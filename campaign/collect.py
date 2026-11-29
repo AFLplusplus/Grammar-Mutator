@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+#
+# american fuzzy lop++ - grammar mutator
+# --------------------------------------
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+"""Helper steps of the smoke campaign.
+
+Usage: collect.py seed-sha DIR
+       collect.py select LIST FETCHED DEST
+       collect.py run INSTANCE DEST --exit-code N
+       collect.py -h | --help
+
+seed-sha  Print the SHA-256 of a seed set: the sorted relative paths of all
+          files in DIR and the SHA-256 of each file.
+select    Copy the seeds named in LIST (one name per line) from anywhere
+          under FETCHED into DEST, flat. DEST is made again. Print the count.
+run       Copy the stats files of the AFL++ instance folder INSTANCE into
+          DEST, and add the exit code and the queue, crash, and hang counts
+          to DEST/run.txt.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import sys
+from pathlib import Path
+
+USAGE = (
+    "usage: collect.py seed-sha DIR\n"
+    "       collect.py select LIST FETCHED DEST\n"
+    "       collect.py run INSTANCE DEST --exit-code N\n"
+    "       collect.py -h | --help"
+)
+
+# The files of an AFL++ instance folder that a result keeps
+STATS_FILES = ("fuzzer_stats", "plot_data", "grammar_mutator_stats")
+
+# The largest number of names in an error message
+NAMES_IN_ERROR = 5
+
+
+class CollectError(Exception):
+    """A problem with the input of a step. The message tells the person."""
+
+
+def file_sha(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def seed_sha(folder: Path) -> str:
+    """Return the SHA-256 of the seed set in FOLDER.
+
+    For each regular file, in byte order of the relative POSIX paths, the
+    hash takes "<relative path>\\0<SHA-256 of the content>\\n".
+    """
+    folder = Path(folder)
+    paths = sorted(
+        (p for p in folder.rglob("*") if p.is_file()),
+        key=lambda p: p.relative_to(folder).as_posix().encode("utf-8"),
+    )
+    digest = hashlib.sha256()
+    for path in paths:
+        name = path.relative_to(folder).as_posix()
+        digest.update(f"{name}\0{file_sha(path)}\n".encode("utf-8"))
+    return digest.hexdigest()
+
+
+def some(names: list) -> str:
+    """Return the first names of a list for an error message."""
+    shown = ", ".join(names[:NAMES_IN_ERROR])
+    if len(names) > NAMES_IN_ERROR:
+        shown += f", and {len(names) - NAMES_IN_ERROR} more"
+    return shown
+
+
+def select_seeds(names_file: Path, fetched: Path, dest: Path) -> int:
+    """Copy the seeds named in NAMES_FILE from under FETCHED into DEST.
+
+    DEST is removed and made again, so it holds only the named seeds.
+    Return the number of seeds.
+    """
+    with open(names_file, encoding="utf-8") as handle:
+        names = [line.strip() for line in handle if line.strip()]
+    found = {}
+    duplicates = set()
+    for path in Path(fetched).rglob("*"):
+        if not path.is_file():
+            continue
+        if path.name in found:
+            duplicates.add(path.name)
+        found[path.name] = path
+    wanted_duplicates = sorted(duplicates.intersection(names))
+    if wanted_duplicates:
+        raise CollectError(
+            f"{fetched}: more than one file has the name {some(wanted_duplicates)}"
+        )
+    missing = [name for name in names if name not in found]
+    if missing:
+        raise CollectError(f"{fetched}: no seed with the name {some(missing)}")
+    dest = Path(dest)
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    for name in names:
+        shutil.copyfile(found[name], dest / name)
+    return len(names)
+
+
+def count_labels(names: list) -> dict:
+    """Count queue file names by their "op:" label.
+
+    A name with "orig:" and no "op:" is a seed. Any other name without "op:"
+    counts as "other".
+    """
+    counts = {}
+    for name in names:
+        label = "other"
+        for part in name.split(","):
+            if part.startswith("op:"):
+                label = part[len("op:") :]
+                break
+        else:
+            if any(part.startswith("orig:") for part in name.split(",")):
+                label = "seed"
+        counts[label] = counts.get(label, 0) + 1
+    return counts
+
+
+def entries(folder: Path) -> list:
+    """Return the names of the files in FOLDER, without dot files and README.txt."""
+    if not folder.is_dir():
+        return []
+    return [
+        p.name
+        for p in folder.iterdir()
+        if p.is_file() and not p.name.startswith(".") and p.name != "README.txt"
+    ]
+
+
+def collect_run(instance: Path, dest: Path, exit_code: int) -> None:
+    """Copy the stats files of INSTANCE to DEST, and add counts to run.txt."""
+    instance = Path(instance)
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    lines = [f"exit_code: {exit_code}"]
+    if instance.is_dir():
+        for name in STATS_FILES:
+            if (instance / name).is_file():
+                shutil.copyfile(instance / name, dest / name)
+        queue = entries(instance / "queue")
+        lines.append(f"queue: {len(queue)}")
+        lines.append(f"crashes: {len(entries(instance / 'crashes'))}")
+        lines.append(f"hangs: {len(entries(instance / 'hangs'))}")
+        for label, value in sorted(count_labels(queue).items()):
+            lines.append(f"op.{label}: {value}")
+    with open(dest / "run.txt", "a", encoding="utf-8") as handle:
+        handle.write("".join(f"{line}\n" for line in lines))
+
+
+def main(argv: list) -> int:
+    if any(a in ("-h", "--help") for a in argv):
+        print(USAGE)
+        return 0
+    try:
+        if len(argv) == 2 and argv[0] == "seed-sha":
+            print(seed_sha(Path(argv[1])))
+            return 0
+        if len(argv) == 4 and argv[0] == "select":
+            print(select_seeds(Path(argv[1]), Path(argv[2]), Path(argv[3])))
+            return 0
+        if len(argv) == 5 and argv[0] == "run" and argv[3] == "--exit-code":
+            try:
+                code = int(argv[4])
+            except ValueError:
+                raise CollectError(f"exit code {argv[4]!r} is not a number")
+            collect_run(Path(argv[1]), Path(argv[2]), code)
+            return 0
+    except CollectError as exc:
+        print(f"collect.py: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"collect.py: {exc.filename}: {exc.strerror or exc}", file=sys.stderr)
+        return 1
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
