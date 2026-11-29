@@ -135,16 +135,28 @@ if [ "$new_seed_sets" = yes ]; then
   set -- "$@" --new-seed-sets
 fi
 
+# The container cannot see the CPU model of the host on all machines
+if [ "$(uname -s)" = Darwin ]; then
+  host_system="$(sw_vers -productName) $(sw_vers -productVersion)"
+  host_cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo unknown)
+else
+  host_system=$(uname -sr)
+  host_cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -n 1)
+fi
+
+name=$(basename "$out")
 echo "[*] Run the campaign; the result goes to $out"
 # A trap (not an ignored signal) lets Ctrl-C reach "docker run", which passes
 # it to the container. The script then waits for the container to stop.
 trap 'echo "run-campaign.sh: stopping the campaign" >&2' INT
 status=0
 docker run --rm --init --stop-timeout 120 \
-  -v "$volume:/work" -v "$out:/result" \
+  -v "$volume:/work" -v "$out:/results/$name" \
   --tmpfs /afl-tmp:rw,size=256m \
   -e GM_DOCKER_CPUS="$(docker info --format '{{.NCPU}}')" \
   -e GM_DOCKER_MEMORY="$(docker info --format '{{.MemTotal}}')" \
-  "$image" /opt/campaign/in-container.sh "$@" || status=$?
+  -e GM_HOST_SYSTEM="$host_system" -e GM_HOST_CPU="${host_cpu:-unknown}" \
+  "$image" /opt/campaign/in-container.sh --result "/results/$name" "$@" \
+  || status=$?
 echo "[*] The result is in $out"
 exit "$status"
