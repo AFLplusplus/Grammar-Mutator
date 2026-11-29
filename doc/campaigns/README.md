@@ -121,6 +121,7 @@ Options:
 | `--build-only` | off | Build the image and stop. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. |
+| `--env NAME=VALUE` | none | Set a mutator setting for each run, for example `--env RANDOM_MUTATION_STEPS=100`. `NAME` is one of `RULES_MUTATION_STEPS`, `RANDOM_MUTATION_STEPS`, `RANDOM_RECURSIVE_MUTATION_STEPS`, `SPLICING_MUTATION_STEPS`, `TRIMMING_STEPS`, and `PARSE_TIME_BUDGET_MS` (see the main `README.md`). The value is a whole number. Give the option once for each setting. |
 
 A failed run does not stop the next run. Each run writes its files to the
 result folder when it ends. A run that does not stop at its time (for
@@ -179,8 +180,9 @@ On a Linux host, the files of the result folder belong to root.
   Docker.
 - `versions.txt`: the mutator commit, the state of the working tree, the
   base image, the AFL++ commit, the target versions, the compiler and
-  package versions, the image ID, the command (without `--out`), and the
-  SHA-256 of each seed set.
+  package versions, the image ID, the command (without `--out`), the
+  mutator settings of `--env` (`env_<NAME>` lines), and the SHA-256 of each
+  seed set.
 - One folder for each run:
   - `run.txt`: the start time, the planned time, the seed and tree counts,
     the mutator commit and image ID, the exit code, and the queue entries by
@@ -207,9 +209,11 @@ hand.
 
 Compare two results only if their `versions.txt` files have the same values
 for all lines except `mutator_ref`, `mutator_commit`, `working_tree`,
-`image_id`, and `command`, and if `platform.txt` shows the same machine
-(`host_system`, `host_cpu`, and the Docker CPUs and memory). The generated
-part has these tables:
+`image_id`, `command`, and the `env_` lines, and if `platform.txt` shows the
+same machine (`host_system`, `host_cpu`, and the Docker CPUs and memory).
+The `env_` lines are the mutator settings. If they are different, the
+comparison shows the effect of the settings. The generated part has these
+tables:
 
 - Runs: the executions per second, the edges, the corpus size, the crashes,
   and the hangs of each run.

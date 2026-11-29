@@ -5,13 +5,15 @@
 # README.md after it.
 #
 # Usage: in-container.sh [--seconds N] [--runs LIST] [--new-seed-sets]
-#                        [--result DIR]
+#                        [--result DIR] [--env NAME=VALUE]...
 set -eu
 
 seconds=14400
 runs=js-custom,js-mixed,ruby-custom,ruby-mixed
 new_seed_sets=no
 RESULT=/result
+# The mutator settings of --env. run-campaign.sh checks them.
+envs=()
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -24,6 +26,7 @@ while [ $# -gt 0 ]; do
     --runs) runs=$2; shift ;;
     --new-seed-sets) new_seed_sets=yes ;;
     --result) RESULT=$2; shift ;;
+    --env) envs+=("$2"); shift ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -197,6 +200,10 @@ export AFL_SKIP_CPUFREQ=1
 export AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1
 export AFL_TMPDIR=/afl-tmp
 export GRAMMAR_MUTATOR_STATS_SECONDS=60
+for pair in "${envs[@]}"; do
+  export "${pair?}"
+  log "mutator setting $pair"
+done
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 

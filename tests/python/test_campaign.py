@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -629,6 +630,41 @@ class ReportTest(TempDirTest):
                     report.check(folder),
                     f"{folder}: README.md differs from report.py output",
                 )
+
+
+class RunCampaignOptionsTest(TempDirTest):
+    """The checks of run-campaign.sh that run before git and Docker.
+
+    The script runs in a folder outside the repository. If it accepts an
+    option by mistake, it stops at the repository check with another
+    message, so no test builds an image.
+    """
+
+    def run_script(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), *args],
+            cwd=self.dir,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def test_env_option_errors(self) -> None:
+        cases = [
+            (["--env", "AFL_NO_UI=1"], "AFL_NO_UI is not a mutator setting"),
+            (["--env", "RANDOM_MUTATION_STEPS"], "RANDOM_MUTATION_STEPS needs a value"),
+            (["--env", "RANDOM_MUTATION_STEPS=ten"], "must be a whole number"),
+            (["--env", "TRIMMING_STEPS="], "must be a whole number"),
+            (
+                ["--env", "TRIMMING_STEPS=1", "--env", "TRIMMING_STEPS=2"],
+                "TRIMMING_STEPS is set more than once",
+            ),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
 
 
 if __name__ == "__main__":

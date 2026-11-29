@@ -23,6 +23,10 @@ Options:
                    (default: grammar-mutator-campaign)
   --out DIR        the result folder (default: doc/campaigns/<UTC date>,
                    then -2, -3, ... if it exists)
+  --env NAME=VALUE set a mutator setting for each run; NAME is one of
+                   RULES_MUTATION_STEPS, RANDOM_MUTATION_STEPS,
+                   RANDOM_RECURSIVE_MUTATION_STEPS, SPLICING_MUTATION_STEPS,
+                   TRIMMING_STEPS, PARSE_TIME_BUDGET_MS (once each)
   -h, --help       show this text
 EOF
 }
@@ -30,6 +34,30 @@ EOF
 die() {
   echo "run-campaign.sh: $*" >&2
   exit 1
+}
+
+# The mutator settings of --env: NAME=VALUE pairs, separated by spaces. A
+# name and a value cannot hold a space.
+envs=
+
+add_env() {
+  name=${1%%=*}
+  case "$name" in
+    RULES_MUTATION_STEPS|RANDOM_MUTATION_STEPS|RANDOM_RECURSIVE_MUTATION_STEPS|\
+    SPLICING_MUTATION_STEPS|TRIMMING_STEPS|PARSE_TIME_BUDGET_MS) ;;
+    *) die "--env: $name is not a mutator setting" ;;
+  esac
+  case "$1" in
+    *=*) ;;
+    *) die "--env: $name needs a value (NAME=VALUE)" ;;
+  esac
+  case "${1#*=}" in
+    ''|*[!0-9]*) die "--env: the value of $name must be a whole number" ;;
+  esac
+  case " $envs " in
+    *" $name="*) die "--env: $name is set more than once" ;;
+  esac
+  envs="${envs:+$envs }$1"
 }
 
 seconds=14400
@@ -49,6 +77,7 @@ while [ $# -gt 0 ]; do
     --build-only) build_only=yes ;;
     --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; shift ;;
     --out) [ $# -ge 2 ] || die "--out needs a value"; out=$2; shift ;;
+    --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -134,6 +163,9 @@ fi
 if [ "$volume" != grammar-mutator-campaign ]; then
   command_line="$command_line --volume $volume"
 fi
+for pair in $envs; do
+  command_line="$command_line --env $pair"
+done
 
 image_id=$(docker image inspect -f '{{.Id}}' "$image")
 {
@@ -151,12 +183,18 @@ image_id=$(docker image inspect -f '{{.Id}}' "$image")
     dpkg-query -W -f="package_\${Package}: \${Version}\n" clang-18 llvm-18 libc6 gcc-13'
   echo "image_id: $image_id"
   echo "command: $command_line"
+  for pair in $envs; do
+    echo "env_${pair%%=*}: ${pair#*=}"
+  done
 } > "$out/versions.txt"
 
 set -- --seconds "$seconds" --runs "$runs"
 if [ "$new_seed_sets" = yes ]; then
   set -- "$@" --new-seed-sets
 fi
+for pair in $envs; do
+  set -- "$@" --env "$pair"
+done
 
 # The container cannot see the CPU model of the host on all machines
 if [ "$(uname -s)" = Darwin ]; then
