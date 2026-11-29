@@ -19,22 +19,21 @@ afl-clang examples/test_json.c -I. libjsonparser.a -lm -o test_json
 
 ## `mruby`
 
-Reference: <https://github.com/putsi/afl-mruby>
+mruby 4.0.0 builds with the AFL++ compilers and its default build
+configuration. The `mruby` shell reads the test case file, so it needs no
+harness. The build needs Ruby, `rake`, `bison`, and `gperf`.
 
 ```bash
-git clone https://github.com/mruby/mruby.git
-cd mruby
-mv build_config.rb build_config.rb.bak
-wget https://github.com/putsi/afl-mruby/raw/master/build_config.rb
-cd mrbgems/mruby-bin-mruby/tools/mruby
-mv mruby.c mruby.c.bak
-wget https://github.com/putsi/afl-mruby/raw/master/stub.c
-mv stub.c mruby.c
-cd ../../../..
-sudo apt install ruby-full
-./minirake
-# Target: ./bin/mruby
+sudo apt install ruby rake bison gperf
+wget -O mruby-4.0.0.tar.gz https://github.com/mruby/mruby/archive/refs/tags/4.0.0.tar.gz
+echo "e2ea271dbed14e9f2b33df773ae447b747dbc242ce2675022c0a57efea85a7b4  mruby-4.0.0.tar.gz" | sha256sum -c -
+tar -xzf mruby-4.0.0.tar.gz
+cd mruby-4.0.0
+CC=afl-clang-fast CXX=afl-clang-fast++ LD=afl-clang-fast rake -m -j"$(nproc)"
+# Target: ./bin/mruby @@
 ```
+
+The smoke campaign image (`campaign/Dockerfile`) uses the same commands.
 
 ## JavaScript Seeds
 
