@@ -1,0 +1,12 @@
+a=0
+b="asdfasdfasdf adaf asdf asdfa sdf asdfasdfasdfa sdf"
+c={1=>1, 2=>"foo", "foo"=>nil, nil=> nil}
+d=[1,nil," sdfg"]
+srand(1337)
+raise d
+d = f_block_arg.umrb_obj_value(){|b| continue a
+continue c
+ }
+def c.pp(d)
+next c
+ end

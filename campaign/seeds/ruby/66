@@ -1,0 +1,17 @@
+a=0
+b="asdfasdfasdf adaf asdf asdfa sdf asdfasdfasdfa sdf"
+c={1=>1, 2=>"foo", "foo"=>nil, nil=> nil}
+d=[1,nil," sdfg"]
+srand(1337)
+a = include.LC(d){|d,| a = 1
+ }
+a = Numeric.Integer(){|d,c| yield c
+ }
+break b
+b = (false..0)
+a = c.body(a,){|c| yield d
+continue c
+continue b
+ }
+yield c
+d = nil

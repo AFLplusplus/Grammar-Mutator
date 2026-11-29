@@ -1,0 +1,17 @@
+a=0
+b="asdfasdfasdf adaf asdf asdfa sdf asdfasdfasdfa sdf"
+c={1=>1, 2=>"foo", "foo"=>nil, nil=> nil}
+d=[1,nil," sdfg"]
+srand(1337)
+c = NONE.mrb_random_init(c){|d| continue b
+c = found.vals(){||  }
+yield d
+break d
+break c
+b = a.rjust(d){|a,|  }
+c = 1
+b = Inf.fclose(){|c| raise b
+yield c
+ }
+ }
+break a

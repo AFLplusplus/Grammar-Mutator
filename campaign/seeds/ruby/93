@@ -1,0 +1,11 @@
+a=0
+b="asdfasdfasdf adaf asdf asdfa sdf asdfasdfasdfa sdf"
+c={1=>1, 2=>"foo", "foo"=>nil, nil=> nil}
+d=[1,nil," sdfg"]
+srand(1337)
+c = T_CLASS.not(){|| b = 0
+ }
+continue c
+yield c
+def c.opt_call_args(b,)
+ end

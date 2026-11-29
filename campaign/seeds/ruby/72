@@ -1,0 +1,15 @@
+a=0
+b="asdfasdfasdf adaf asdf asdfa sdf asdfasdfasdfa sdf"
+c={1=>1, 2=>"foo", "foo"=>nil, nil=> nil}
+d=[1,nil," sdfg"]
+srand(1337)
+def a.max()
+d = each_pair.given(b,d){|d| continue d
+def a.FREE()
+ end
+b = c.TA(){||  }
+next d
+c = 0
+ }
+ end
+continue c

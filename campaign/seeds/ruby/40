@@ -1,0 +1,16 @@
+a=0
+b="asdfasdfasdf adaf asdf asdfa sdf asdfasdfasdfa sdf"
+c={1=>1, 2=>"foo", "foo"=>nil, nil=> nil}
+d=[1,nil," sdfg"]
+srand(1337)
+def c.T_PROC(d,b,d,c,)
+def b.getutc(a)
+continue c
+ end
+break a
+ end
+d = MRB_TT_FIBER.ljust(){|c,| raise c
+ }
+raise b
+d = false
+raise b

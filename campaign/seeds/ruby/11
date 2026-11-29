@@ -1,0 +1,11 @@
+a=0
+b="asdfasdfasdf adaf asdf asdfa sdf asdfasdfasdfa sdf"
+c={1=>1, 2=>"foo", "foo"=>nil, nil=> nil}
+d=[1,nil," sdfg"]
+srand(1337)
+b = oct.dropping(){|c,c| b = keyword_return.log(){|a|  }
+raise d
+yield a
+next b
+continue c
+ }
