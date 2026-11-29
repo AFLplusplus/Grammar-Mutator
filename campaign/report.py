@@ -1,0 +1,596 @@
+#!/usr/bin/env python3
+#
+# american fuzzy lop++ - grammar mutator
+# --------------------------------------
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+"""Write the generated part of the README.md of a smoke campaign result.
+
+Usage: report.py RESULT_DIR [--check]
+       report.py -h | --help
+
+RESULT_DIR holds platform.txt, versions.txt, and one folder for each run.
+A run folder holds run.txt and the copied AFL++ files fuzzer_stats,
+plot_data, and grammar_mutator_stats. The script writes the tables between
+two marker lines of RESULT_DIR/README.md. It does not change the text
+outside the markers. With --check, it writes nothing. It exits with 1 if the
+file differs.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+START_MARKER = "<!-- report.py: start of the generated part -->"
+END_MARKER = "<!-- report.py: end of the generated part -->"
+
+USAGE = "usage: report.py RESULT_DIR [--check]\n       report.py -h | --help"
+
+# The runs of a campaign, in their run order. Other run folders follow in
+# name order.
+RUN_ORDER = ("js-custom", "js-mixed", "ruby-custom", "ruby-mixed")
+
+# The times of the coverage table in seconds
+COVERAGE_TIMES = (900, 3600, 7200, 14400)
+
+# A plot_data line can come up to this many seconds after a time of the
+# coverage table, so a run that stopped this close to the time still counts
+COVERAGE_SLACK = 60
+
+# The smallest number of parses in the window of the growth values
+MIN_WINDOW_PARSES = 1000
+
+NA = "n/a"
+
+# The cache mode result in doc/benchmarks/2026-11-27-2/, over the last
+# quarter of the mutants: parser states and heap KB per 10,000 parses
+CACHE_REFERENCE = {"javascript": (1340, 70588), "ruby": (0, 50)}
+
+# The grammar of a run, from the prefix of its name
+GRAMMAR_PREFIXES = (("js-", "javascript"), ("ruby-", "ruby"))
+
+PLACEHOLDER = "Write this section by hand."
+
+SKELETON = """\
+# Smoke campaign {title}
+
+## What it measured
+
+{placeholder}
+
+## Commands
+
+{placeholder}
+
+## Notes
+
+{placeholder}
+
+{block}
+"""
+
+NOTE = (
+    "n/a means that the value is not known: the file or the line is missing, "
+    "the run did not reach the time, the mutator gave -1, or the window has "
+    f"fewer than {MIN_WINDOW_PARSES:,} parses. "
+    "The heap is the heap of the whole `afl-fuzz` process. It includes the "
+    "chunk store and the AFL++ test case cache, and it comes from glibc on "
+    "Linux. The window of the growth values is the second half of the run "
+    "time. Compare results only at the same versions, seeds, and platform."
+)
+
+REPORT = """\
+## Platform
+
+```
+{platform}
+```
+
+## Versions
+
+```
+{versions}
+```
+
+## Runs
+
+{runs}
+
+## Coverage over time
+
+The edges that AFL++ found at each time of the run.
+
+{coverage}
+
+## Finds by stage
+
+The queue entries of each run by the stage that found them (the `op:` part of
+the file name). `seed` is an initial seed.
+
+{finds}
+
+## Parse cache
+
+The first and the last line of `grammar_mutator_stats`:
+
+{cache_lines}
+
+The growth over the second half of the run time, next to the `cache` mode
+result in `doc/benchmarks/2026-11-27-2/`:
+
+{cache_growth}
+
+## Note
+
+{note}
+"""
+
+
+class ReportError(Exception):
+    """An error in the input. The message names the file."""
+
+
+@dataclass
+class StatsLine:
+    unix_time: int
+    parses: int
+    failed: int
+    limit: int
+    parser_states: int
+    lexer_states: int
+    heap_kb: int
+
+
+@dataclass
+class Run:
+    name: str
+    info: dict
+    labels: dict
+    stats: dict | None
+    plot: list = field(default_factory=list)
+    cache: list | None = None
+
+
+def read_text(path: Path) -> str:
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def parse_key_values(path: Path) -> dict:
+    """Read "key: value" lines. The first ':' ends the key."""
+    values = {}
+    for number, line in enumerate(read_text(path).splitlines(), 1):
+        if not line.strip():
+            continue
+        key, sep, value = line.partition(":")
+        if not sep or not key.strip():
+            raise ReportError(f"{path}:{number}: not a 'key: value' line")
+        values[key.strip()] = value.strip()
+    return values
+
+
+def parse_plot(path: Path) -> list:
+    """Return (relative_time, edges_found) pairs of plot_data."""
+    lines = read_text(path).splitlines()
+    if not lines or not lines[0].startswith("#"):
+        raise ReportError(f"{path}: no header line")
+    names = [n.strip() for n in lines[0].lstrip("#").split(",")]
+    try:
+        time_column = names.index("relative_time")
+        edges_column = names.index("edges_found")
+    except ValueError:
+        raise ReportError(f"{path}: no relative_time or edges_found column")
+    points = []
+    for number, line in enumerate(lines[1:], 2):
+        if not line.strip():
+            continue
+        cells = [c.strip() for c in line.split(",")]
+        try:
+            points.append((int(cells[time_column]), int(cells[edges_column])))
+        except (IndexError, ValueError):
+            raise ReportError(f"{path}:{number}: bad line")
+    return points
+
+
+def parse_cache(path: Path) -> list:
+    lines = []
+    for number, line in enumerate(read_text(path).splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        cells = [c.strip() for c in line.split(",")]
+        try:
+            lines.append(StatsLine(*(int(c) for c in cells)))
+        except (TypeError, ValueError):
+            raise ReportError(f"{path}:{number}: bad line")
+    return lines
+
+
+def load_run(folder: Path) -> Run:
+    entries = parse_key_values(folder / "run.txt")
+    labels = {
+        key[len("op.") :]: int(value)
+        for key, value in entries.items()
+        if key.startswith("op.")
+    }
+    info = {k: v for k, v in entries.items() if not k.startswith("op.")}
+    stats = None
+    if (folder / "fuzzer_stats").is_file():
+        stats = parse_key_values(folder / "fuzzer_stats")
+    plot = []
+    if (folder / "plot_data").is_file():
+        plot = parse_plot(folder / "plot_data")
+    cache = None
+    if (folder / "grammar_mutator_stats").is_file():
+        cache = parse_cache(folder / "grammar_mutator_stats")
+    return Run(folder.name, info, labels, stats, plot, cache)
+
+
+def load_runs(folder: Path) -> list:
+    folders = [p for p in Path(folder).iterdir() if (p / "run.txt").is_file()]
+    if not folders:
+        raise ReportError(f"{folder}: no run folder (a folder with run.txt)")
+
+    def order(path: Path) -> tuple:
+        if path.name in RUN_ORDER:
+            return (0, RUN_ORDER.index(path.name), "")
+        return (1, 0, path.name)
+
+    return [load_run(p) for p in sorted(folders, key=order)]
+
+
+def number(value: object) -> int | None:
+    """Return an int from a text value, or None."""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def count(value: int | None) -> str:
+    return NA if value is None else f"{value:,}"
+
+
+def kb(value: int | None) -> str:
+    return NA if value is None else f"{value:,} KB"
+
+
+def duration(seconds: int | None) -> str:
+    if seconds is None:
+        return NA
+    return f"{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
+
+
+def time_label(seconds: int) -> str:
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600} h"
+    if seconds % 60 == 0:
+        return f"{seconds // 60} min"
+    return f"{seconds} s"
+
+
+def table(header: list, rows: list) -> str:
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    lines += ["| " + " | ".join(row) + " |" for row in rows]
+    return "\n".join(lines)
+
+
+def stat(run: Run, key: str) -> str | None:
+    if run.stats is None:
+        return None
+    return run.stats.get(key)
+
+
+def run_time(run: Run) -> int | None:
+    return number(stat(run, "run_time"))
+
+
+def run_rows(runs: list) -> list:
+    rows = []
+    for run in runs:
+        seconds = run_time(run)
+        planned = number(run.info.get("planned_seconds"))
+        execs = number(stat(run, "execs_done"))
+        rate = NA
+        if execs is not None and seconds:
+            rate = f"{execs / seconds:,.1f}"
+        notes = []
+        if run.stats is None:
+            notes.append("no fuzzer_stats")
+        elif seconds is not None and planned is not None:
+            if seconds + COVERAGE_SLACK < planned:
+                notes.append("stopped early")
+        exit_code = number(run.info.get("exit_code"))
+        if exit_code is None:
+            notes.append("no exit code")
+        elif exit_code != 0:
+            notes.append(f"exit code {exit_code}")
+        rows.append(
+            [
+                run.name,
+                run.info.get("start_utc", NA),
+                duration(planned),
+                duration(seconds),
+                count(number(run.info.get("seeds"))),
+                count(number(run.info.get("seed_trees"))),
+                count(execs),
+                rate,
+                count(number(stat(run, "edges_found"))),
+                stat(run, "bitmap_cvg") or NA,
+                count(number(stat(run, "corpus_count"))),
+                count(number(stat(run, "saved_crashes"))),
+                count(number(stat(run, "saved_hangs"))),
+                stat(run, "stability") or NA,
+                "; ".join(notes),
+            ]
+        )
+    return rows
+
+
+def coverage_times(runs: list) -> list:
+    planned = [number(r.info.get("planned_seconds")) for r in runs]
+    largest = max((p for p in planned if p is not None), default=COVERAGE_TIMES[-1])
+    times = [t for t in COVERAGE_TIMES if t <= largest]
+    if largest not in times:
+        times.append(largest)
+    return times
+
+
+def edges_at(run: Run, seconds: int) -> str:
+    reached = run_time(run)
+    if reached is None or reached < seconds - COVERAGE_SLACK:
+        return NA
+    before = [edges for t, edges in run.plot if t <= seconds]
+    return count(before[-1]) if before else NA
+
+
+def render_coverage(runs: list) -> str:
+    times = coverage_times(runs)
+    rows = [[run.name] + [edges_at(run, t) for t in times] for run in runs]
+    return table(["Run"] + [time_label(t) for t in times], rows)
+
+
+def render_finds(runs: list) -> str:
+    labels = sorted({label for run in runs for label in run.labels})
+    if "seed" in labels:
+        labels.remove("seed")
+        labels.insert(0, "seed")
+    rows = []
+    for label in labels:
+        row = [label]
+        for run in runs:
+            row.append(count(run.labels.get(label, 0)) if run.labels else NA)
+        rows.append(row)
+    return table(["Label"] + [run.name for run in runs], rows)
+
+
+def known(value: int) -> int | None:
+    """The mutator writes -1 for a value that it does not know."""
+    return None if value < 0 else value
+
+
+def utc(unix_time: int) -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(unix_time))
+
+
+def cache_line_row(run: Run, which: str, line: StatsLine | None) -> list:
+    if line is None:
+        return [run.name, which] + [NA] * 7
+    return [
+        run.name,
+        which,
+        utc(line.unix_time),
+        count(line.parses),
+        count(line.failed),
+        count(line.limit),
+        count(known(line.parser_states)),
+        count(known(line.lexer_states)),
+        kb(known(line.heap_kb)),
+    ]
+
+
+def per_10000(start: int | None, end: int | None, parses: int) -> int | None:
+    if start is None or end is None:
+        return None
+    return round((end - start) * 10000 / parses)
+
+
+def grammar(run: Run) -> str | None:
+    for prefix, name in GRAMMAR_PREFIXES:
+        if run.name.startswith(prefix):
+            return name
+    return None
+
+
+def cache_growth_row(run: Run) -> list:
+    reference = CACHE_REFERENCE.get(grammar(run))
+    ref_states = count(reference[0]) if reference else NA
+    ref_heap = kb(reference[1]) if reference else NA
+    if not run.cache:
+        return [run.name, NA, NA, NA, ref_states, ref_heap]
+    first, last = run.cache[0], run.cache[-1]
+    # The window starts at the last line at or before the middle of the run
+    # time, so it covers at least the second half
+    middle = (first.unix_time + last.unix_time) / 2
+    start = [line for line in run.cache if line.unix_time <= middle][-1]
+    parses = last.parses - start.parses
+    states = heap = NA
+    if parses >= MIN_WINDOW_PARSES:
+        states = count(
+            per_10000(known(start.parser_states), known(last.parser_states), parses)
+        )
+        heap = kb(per_10000(known(start.heap_kb), known(last.heap_kb), parses))
+    return [run.name, count(parses), states, heap, ref_states, ref_heap]
+
+
+def render_cache(runs: list) -> tuple:
+    lines = []
+    for run in runs:
+        first = run.cache[0] if run.cache else None
+        last = run.cache[-1] if run.cache else None
+        lines.append(cache_line_row(run, "first", first))
+        lines.append(cache_line_row(run, "last", last))
+    line_table = table(
+        [
+            "Run",
+            "Line",
+            "Time (UTC)",
+            "Parses",
+            "Failed",
+            "Limit",
+            "Parser states",
+            "Lexer states",
+            "Heap",
+        ],
+        lines,
+    )
+    growth_table = table(
+        [
+            "Run",
+            "Parses in window",
+            "Parser states per 10,000 parses",
+            "Heap growth per 10,000 parses",
+            "Cache mode: parser states",
+            "Cache mode: heap",
+        ],
+        [cache_growth_row(run) for run in runs],
+    )
+    return line_table, growth_table
+
+
+def text_block(path: Path) -> str:
+    if not path.is_file():
+        return NA
+    return read_text(path).rstrip("\n")
+
+
+def render(folder: Path) -> str:
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise ReportError(f"{folder}: not a folder")
+    runs = load_runs(folder)
+    cache_lines, cache_growth = render_cache(runs)
+    return REPORT.format(
+        platform=text_block(folder / "platform.txt"),
+        versions=text_block(folder / "versions.txt"),
+        runs=table(
+            [
+                "Run",
+                "Start (UTC)",
+                "Planned",
+                "Run time",
+                "Seeds",
+                "Seed trees",
+                "Executions",
+                "Executions/s",
+                "Edges",
+                "Map coverage",
+                "Corpus",
+                "Crashes",
+                "Hangs",
+                "Stability",
+                "Note",
+            ],
+            run_rows(runs),
+        ),
+        coverage=render_coverage(runs),
+        finds=render_finds(runs),
+        cache_lines=cache_lines,
+        cache_growth=cache_growth,
+        note=NOTE,
+    )
+
+
+def update_readme(
+    text: str | None, generated: str, title: str, where: str = "README.md"
+) -> str:
+    """Put the generated part between the markers of the README text.
+
+    TITLE is the name of the result folder. It names a new README.
+    WHERE is the path of the README. It starts the text of an error.
+    """
+    block = f"{START_MARKER}\n\n{generated}\n{END_MARKER}"
+    if text is None:
+        return SKELETON.format(title=title, placeholder=PLACEHOLDER, block=block)
+    starts = text.count(START_MARKER)
+    ends = text.count(END_MARKER)
+    if starts != 1 or ends != 1:
+        raise ReportError(
+            f"{where}: need exactly one start marker and one end marker"
+            f" (found {starts} and {ends})"
+        )
+    begin = text.index(START_MARKER)
+    end = text.index(END_MARKER)
+    if end < begin:
+        raise ReportError(f"{where}: the end marker is before the start marker")
+    return text[:begin] + block + text[end + len(END_MARKER) :]
+
+
+def read_readme(folder: Path) -> str | None:
+    path = Path(folder) / "README.md"
+    if not path.exists():
+        return None
+    # newline="" keeps the line endings as they are
+    with open(path, encoding="utf-8", newline="") as handle:
+        return handle.read()
+
+
+def expected_readme(folder: Path) -> str:
+    folder = Path(folder)
+    return update_readme(
+        read_readme(folder),
+        render(folder),
+        folder.resolve().name,
+        str(folder / "README.md"),
+    )
+
+
+def check(folder: Path) -> bool:
+    """Return True if README.md is what the script writes."""
+    current = read_readme(folder)
+    return current is not None and current == expected_readme(folder)
+
+
+def main(argv: list) -> int:
+    if any(a in ("-h", "--help") for a in argv):
+        print(USAGE)
+        return 0
+    args = [a for a in argv if a != "--check"]
+    checking = len(args) != len(argv)
+    if len(argv) - len(args) > 1 or len(args) != 1 or args[0].startswith("-"):
+        print(USAGE, file=sys.stderr)
+        return 2
+    folder = Path(args[0])
+    try:
+        wanted = expected_readme(folder)
+        if checking:
+            if read_readme(folder) != wanted:
+                print(
+                    f"report.py: {folder / 'README.md'} is not up to date",
+                    file=sys.stderr,
+                )
+                return 1
+            return 0
+        with open(folder / "README.md", "w", encoding="utf-8", newline="") as handle:
+            handle.write(wanted)
+    except ReportError as exc:
+        print(f"report.py: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(
+            f"report.py: {exc.filename or folder}: {exc.strerror or exc}",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
