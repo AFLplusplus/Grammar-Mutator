@@ -6,25 +6,31 @@
 # (the campaign scripts of the working tree). Each part has its own layer, so
 # a campaign on a new commit builds only the last two layers again.
 
-FROM ubuntu:24.04
+# The base image is pinned by its digest, so that a rebuild after a Docker
+# reset gets the same base. run-campaign.sh records the compiler and package
+# versions in versions.txt.
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Layer 1: the packages. wget and unzip get the ANTLR C++ runtime for the
-# mutator build. Ruby, rake, bison, and gperf are for mruby. CMake is for
+# Layer 1: the packages. unzip extracts the ANTLR C++ runtime for the mutator
+# build. Ruby, rake, bison, and gperf are for mruby. CMake is for
 # JerryScript.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential clang-18 llvm-18 llvm-18-dev lld-18 git ca-certificates \
-      curl wget unzip python3 python3-venv default-jre-headless uuid-dev \
+      curl unzip python3 python3-venv default-jre-headless uuid-dev \
       ruby rake bison gperf cmake \
  && rm -rf /var/lib/apt/lists/*
 
-# Layer 2: AFL++ at a fixed commit
+# Layer 2: AFL++ at a fixed commit. A fetch of only this commit works also if
+# the upstream branch moves.
 ARG AFLPP_COMMIT=2b0c164f7a3dc7d3c9d140ebad9051918bec06ef
-RUN git clone -q https://github.com/AFLplusplus/AFLplusplus /opt/aflplusplus \
+RUN git init -q /opt/aflplusplus \
  && cd /opt/aflplusplus \
- && git checkout -q "$AFLPP_COMMIT" \
+ && git remote add origin https://github.com/AFLplusplus/AFLplusplus \
+ && git fetch -q --depth 1 origin "$AFLPP_COMMIT" \
+ && git checkout -q FETCH_HEAD \
  && make -j"$(nproc)" LLVM_CONFIG=llvm-config-18 >/tmp/afl-build.log 2>&1 \
     || { tail -40 /tmp/afl-build.log; exit 1; } \
  && test -x afl-fuzz && test -x afl-clang-fast && test -x afl-cmin
@@ -56,10 +62,15 @@ RUN curl -fsSL -o /tmp/mruby.tar.gz \
  && CC=afl-clang-fast CXX=afl-clang-fast++ LD=afl-clang-fast rake -m -j"$(nproc)" \
  && test -x bin/mruby
 
-# Layer 5: the ANTLR 4.13.2 JAR
+# Layer 5: the ANTLR 4.13.2 JAR and C++ runtime source. With the zip file in
+# its folder, the mutator build does not download it again.
 RUN curl -fsSL -o /opt/antlr-4.13.2-complete.jar \
       https://www.antlr.org/download/antlr-4.13.2-complete.jar \
  && echo "eae2dfa119a64327444672aff63e9ec35a20180dc5b8090b7a6ab85125df4d76  /opt/antlr-4.13.2-complete.jar" \
+    | sha256sum -c - \
+ && curl -fsSL -o /opt/antlr4-cpp-runtime-4.13.2-source.zip \
+      https://www.antlr.org/download/antlr4-cpp-runtime-4.13.2-source.zip \
+ && echo "0ed13668906e86dbc0dcddf30fdee68c10203dea4e83852b4edb810821bee3c4  /opt/antlr4-cpp-runtime-4.13.2-source.zip" \
     | sha256sum -c -
 
 # Layer 6: the mutator of one commit, built for ruby.json and for the
@@ -67,6 +78,8 @@ RUN curl -fsSL -o /opt/antlr-4.13.2-complete.jar \
 # the ruby.json build.
 ADD mutator.tar /opt/gm-src/
 RUN cp -a /opt/gm-src /opt/gm-ruby \
+ && cp /opt/antlr4-cpp-runtime-4.13.2-source.zip \
+      /opt/gm-ruby/third_party/antlr4-cpp-runtime/ \
  && cd /opt/gm-ruby \
  && make -j"$(nproc)" GRAMMAR_FILE=grammars/ruby.json \
       ANTLR_JAR_LOCATION=/opt/antlr-4.13.2-complete.jar \

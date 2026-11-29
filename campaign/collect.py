@@ -12,12 +12,19 @@
 """Helper steps of the smoke campaign.
 
 Usage: collect.py seed-sha DIR
+       collect.py hashes JS_DIR RUBY_DIR SHIMS
+       collect.py check-hashes EXPECTED JS_DIR RUBY_DIR SHIMS
        collect.py select LIST FETCHED DEST
        collect.py run INSTANCE DEST --exit-code N
        collect.py -h | --help
 
 seed-sha  Print the SHA-256 of a seed set: the sorted relative paths of all
           files in DIR and the SHA-256 of each file.
+hashes    Print the "key: value" lines of the SHA-256 of the JavaScript seed
+          set, the Ruby seed set, and shims.js.
+check-hashes
+          Compare these hashes with the lines in EXPECTED. Exit with 1 and
+          name the hashes that differ.
 select    Copy the seeds named in LIST (one name per line) from anywhere
           under FETCHED into DEST, flat. DEST is made again. Print the count.
 run       Copy the stats files of the AFL++ instance folder INSTANCE into
@@ -34,6 +41,8 @@ from pathlib import Path
 
 USAGE = (
     "usage: collect.py seed-sha DIR\n"
+    "       collect.py hashes JS_DIR RUBY_DIR SHIMS\n"
+    "       collect.py check-hashes EXPECTED JS_DIR RUBY_DIR SHIMS\n"
     "       collect.py select LIST FETCHED DEST\n"
     "       collect.py run INSTANCE DEST --exit-code N\n"
     "       collect.py -h | --help"
@@ -74,6 +83,32 @@ def seed_sha(folder: Path) -> str:
         name = path.relative_to(folder).as_posix()
         digest.update(f"{name}\0{file_sha(path)}\n".encode("utf-8"))
     return digest.hexdigest()
+
+
+def seed_hashes(js_dir: Path, ruby_dir: Path, shims: Path) -> dict:
+    """Return the hashes that identify the seeds of a campaign."""
+    return {
+        "seeds_javascript_sha256": seed_sha(js_dir),
+        "seeds_ruby_sha256": seed_sha(ruby_dir),
+        "shims_sha256": file_sha(shims),
+    }
+
+
+def check_seed_hashes(
+    expected_file: Path, js_dir: Path, ruby_dir: Path, shims: Path
+) -> list:
+    """Return the names of the hashes that differ from EXPECTED_FILE.
+
+    A hash that EXPECTED_FILE does not hold also differs.
+    """
+    expected = {}
+    with open(expected_file, encoding="utf-8") as handle:
+        for line in handle:
+            key, sep, value = line.partition(":")
+            if sep:
+                expected[key.strip()] = value.strip()
+    actual = seed_hashes(js_dir, ruby_dir, shims)
+    return [key for key, value in actual.items() if expected.get(key) != value]
 
 
 def some(names: list) -> str:
@@ -175,6 +210,19 @@ def main(argv: list) -> int:
     try:
         if len(argv) == 2 and argv[0] == "seed-sha":
             print(seed_sha(Path(argv[1])))
+            return 0
+        if len(argv) == 4 and argv[0] == "hashes":
+            hashes = seed_hashes(Path(argv[1]), Path(argv[2]), Path(argv[3]))
+            for key, value in hashes.items():
+                print(f"{key}: {value}")
+            return 0
+        if len(argv) == 5 and argv[0] == "check-hashes":
+            paths = [Path(a) for a in argv[1:]]
+            different = check_seed_hashes(*paths)
+            if different:
+                raise CollectError(
+                    f"the seeds differ from {argv[1]}: {', '.join(different)}"
+                )
             return 0
         if len(argv) == 4 and argv[0] == "select":
             print(select_seeds(Path(argv[1]), Path(argv[2]), Path(argv[3])))

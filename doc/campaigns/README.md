@@ -22,9 +22,12 @@ The campaign runs four runs, one after another:
 Each run fuzzes for 4 hours by default, so a full campaign takes 16 hours.
 Before the time starts, AFL++ runs each seed a few times (about 5 minutes
 for the JavaScript seeds), and the campaign parses the JavaScript seeds into
-trees once (about 5 minutes). Each run uses `-t 1000` and `GRAMMAR_MUTATOR_STATS_SECONDS=60` (see the
-Statistics File section of the main `README.md`). AFL++ and the mutator use
-their defaults for all other settings.
+trees once (about 5 minutes). Each run uses `-t 1000` and
+`GRAMMAR_MUTATOR_STATS_SECONDS=60` (see the Statistics File section of the
+main `README.md`). AFL++ and the mutator use their defaults for all other
+settings. At the pinned AFL++ commit, the defaults include the deterministic
+stage of AFL++, so the mixed runs also have the `flip`, `arith`, and `int`
+stages. `AFL_CUSTOM_MUTATOR_ONLY` turns this stage off in the custom runs.
 
 The targets are `jerry shims.js @@` (see
 [javascript-seeds.md](../javascript-seeds.md)) and `mruby @@` (see
@@ -62,8 +65,13 @@ can be compared.
 - `ruby/`: the Ruby seed files. The Ruby runs get no tree files. The mutator
   parses each seed.
 
-`versions.txt` of each result holds the SHA-256 of each seed set and of
-`shims.js`.
+- `hashes.txt`: the SHA-256 of the JavaScript seed set, the Ruby seed set,
+  and `shims.js`.
+
+A change of `get_seeds.py` or `shims.js` can change the seed content behind
+the same names. So the campaign compares the hashes with `hashes.txt`. If a
+hash is different, the campaign stops before the first run and tells you to
+make new seed sets. `versions.txt` of each result also holds the hashes.
 
 ### Make new seed sets
 
@@ -79,7 +87,8 @@ The option makes new sets, uses them for the campaign, and writes them to
   coverage.
 - Ruby: `grammar_generator-ruby 100 1000` with the random seed 1.
 
-To keep the new sets, copy them to `campaign/seeds/` and commit them. New
+To keep the new sets, copy `javascript.txt`, `ruby/`, and `hashes.txt` to
+`campaign/seeds/` and commit them. New
 seed sets start a new baseline: do not compare a result with a result of
 other seed sets. The filter and `afl-cmin` depend on time limits, so a second
 pass gives a different JavaScript set.
@@ -89,8 +98,8 @@ pass gives a different JavaScript set.
 - Docker with 16 GB of memory. On macOS, Docker Desktop.
 - Disk space in Docker for the volume: about 1.2 GB for the JavaScript test
   suites, and more for the AFL++ output folders.
-- 16 hours for a full campaign. On macOS, the script runs under
-  `caffeinate -i`, so the Mac does not go to sleep. A laptop with a closed lid
+- 16 hours for a full campaign. On macOS, the script runs `caffeinate -i`
+  while it runs, so the Mac does not go to sleep. A laptop with a closed lid
   can still go to sleep.
 - Do not do other heavy work on the computer during a campaign. It can move a
   run to a slow core.
@@ -114,15 +123,52 @@ Options:
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. |
 
 A failed run does not stop the next run. Each run writes its files to the
-result folder when it ends. If you press Ctrl-C, the campaign stops the
-current run, collects it, and writes the report. The runs that finished stay
-in the result folder.
+result folder when it ends. A run that does not stop at its time (for
+example, a mutator that hangs) gets SIGINT 900 s after its planned end, and
+SIGKILL 60 s later.
 
-To delete the work data, remove the volume:
+If you press Ctrl-C, run `docker stop grammar-mutator-campaign`, or close the
+terminal, the campaign stops the current step. It collects the current run
+and writes the report. The runs that finished stay in the result folder. A
+campaign that stops before its first run leaves no result folder.
+
+Only one campaign can use a volume at a time. The container has the name of
+the volume, so a second campaign with the same volume stops at once.
+
+### Run one run again
+
+To run one run again, for example after a failure, give the old result folder
+and the run:
 
 ```bash
-docker volume rm grammar-mutator-campaign
+campaign/run-campaign.sh --out doc/campaigns/<date> --runs js-mixed
 ```
+
+The run replaces its folder. `versions.txt` and `platform.txt` are written
+again. Each `run.txt` holds the mutator commit and the image ID of its run,
+and the report notes a run of another mutator commit.
+
+### Disk space
+
+The volume keeps the AFL++ output folders of each campaign in
+`runs/<UTC time>/`, and each mutator commit adds an image. To see the space:
+
+```bash
+docker system df -v
+```
+
+To remove the output folders of the old campaigns, the work data, or the old
+images:
+
+```bash
+docker run --rm -v grammar-mutator-campaign:/work ubuntu:24.04 \
+  sh -c 'rm -rf /work/runs/*'
+docker volume rm grammar-mutator-campaign
+docker images --format '{{.Repository}}:{{.Tag}}' grammar-mutator-campaign \
+  | xargs docker rmi
+```
+
+On a Linux host, the files of the result folder belong to root.
 
 ## What a result folder holds
 
@@ -131,11 +177,14 @@ docker volume rm grammar-mutator-campaign
 - `platform.txt`: the output of `src/benchmark/platform.sh` in the
   container, the system and CPU of the host, and the CPU count and memory of
   Docker.
-- `versions.txt`: the mutator commit, the AFL++ commit, the target versions,
-  the image ID, the command, and the SHA-256 of each seed set.
+- `versions.txt`: the mutator commit, the state of the working tree, the
+  base image, the AFL++ commit, the target versions, the compiler and
+  package versions, the image ID, the command (without `--out`), and the
+  SHA-256 of each seed set.
 - One folder for each run:
   - `run.txt`: the start time, the planned time, the seed and tree counts,
-    the exit code, and the queue entries by stage;
+    the mutator commit and image ID, the exit code, and the queue entries by
+    stage;
   - `fuzzer_stats` and `plot_data` of AFL++;
   - `grammar_mutator_stats` of the mutator;
   - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed.
@@ -157,9 +206,10 @@ hand.
 ## How to compare two results
 
 Compare two results only if their `versions.txt` files have the same values
-for all lines except `mutator_ref`, `mutator_commit`, `image_id`, and
-`command`, and if `platform.txt` shows the same machine (`host_system`,
-`host_cpu`, and the Docker CPUs and memory). The generated part has these tables:
+for all lines except `mutator_ref`, `mutator_commit`, `working_tree`,
+`image_id`, and `command`, and if `platform.txt` shows the same machine
+(`host_system`, `host_cpu`, and the Docker CPUs and memory). The generated
+part has these tables:
 
 - Runs: the executions per second, the edges, the corpus size, the crashes,
   and the hangs of each run.

@@ -54,6 +54,18 @@ NA = "n/a"
 # quarter of the mutants: parser states and heap KB per 10,000 parses
 CACHE_REFERENCE = {"javascript": (1340, 70588), "ruby": (0, 50)}
 
+# The columns of grammar_mutator_stats that the report reads, in the order of
+# StatsLine. The script finds them by the names in the header line.
+CACHE_COLUMNS = (
+    "unix_time",
+    "parses",
+    "failed_parses",
+    "limit_parses",
+    "parser_states",
+    "lexer_states",
+    "heap_kb",
+)
+
 # The grammar of a run, from the prefix of its name
 GRAMMAR_PREFIXES = (("js-", "javascript"), ("ruby-", "ruby"))
 
@@ -84,7 +96,10 @@ NOTE = (
     "The heap is the heap of the whole `afl-fuzz` process. It includes the "
     "chunk store and the AFL++ test case cache, and it comes from glibc on "
     "Linux. The window of the growth values is the second half of the run "
-    "time. Compare results only at the same versions, seeds, and platform."
+    "time. \"bad <file>\" means that the file has a line that the script "
+    "cannot read, so the report shows the file as missing. \"mutator commit\" "
+    "names a run of another commit than versions.txt. Compare results only "
+    "at the same versions, seeds, and platform."
 )
 
 REPORT = """\
@@ -157,6 +172,8 @@ class Run:
     stats: dict | None
     plot: list = field(default_factory=list)
     cache: list | None = None
+    # The files of the run that the script could not read
+    bad_files: list = field(default_factory=list)
 
 
 def read_text(path: Path) -> str:
@@ -201,14 +218,24 @@ def parse_plot(path: Path) -> list:
 
 
 def parse_cache(path: Path) -> list:
+    text = read_text(path).splitlines()
+    if not text or not text[0].startswith("#"):
+        raise ReportError(f"{path}: no header line")
+    names = [n.strip() for n in text[0].lstrip("#").split(",")]
+    try:
+        columns = [names.index(name) for name in CACHE_COLUMNS]
+    except ValueError:
+        raise ReportError(f"{path}: a column is missing")
     lines = []
-    for number, line in enumerate(read_text(path).splitlines(), 1):
-        if not line.strip() or line.startswith("#"):
+    for number, line in enumerate(text[1:], 2):
+        if not line.strip():
             continue
         cells = [c.strip() for c in line.split(",")]
+        if len(cells) != len(names):
+            raise ReportError(f"{path}:{number}: bad line")
         try:
-            lines.append(StatsLine(*(int(c) for c in cells)))
-        except (TypeError, ValueError):
+            lines.append(StatsLine(*(int(cells[c]) for c in columns)))
+        except ValueError:
             raise ReportError(f"{path}:{number}: bad line")
     return lines
 
@@ -221,16 +248,26 @@ def load_run(folder: Path) -> Run:
         if key.startswith("op.")
     }
     info = {k: v for k, v in entries.items() if not k.startswith("op.")}
-    stats = None
-    if (folder / "fuzzer_stats").is_file():
-        stats = parse_key_values(folder / "fuzzer_stats")
-    plot = []
-    if (folder / "plot_data").is_file():
-        plot = parse_plot(folder / "plot_data")
-    cache = None
-    if (folder / "grammar_mutator_stats").is_file():
-        cache = parse_cache(folder / "grammar_mutator_stats")
-    return Run(folder.name, info, labels, stats, plot, cache)
+    run = Run(folder.name, info, labels, None)
+    # A file of AFL++ or of the mutator can end in a partial line, for
+    # example when the disk is full. The report then treats the file as
+    # missing and names it, so that the other files and runs still show.
+    try:
+        if (folder / "fuzzer_stats").is_file():
+            run.stats = parse_key_values(folder / "fuzzer_stats")
+    except ReportError:
+        run.bad_files.append("fuzzer_stats")
+    try:
+        if (folder / "plot_data").is_file():
+            run.plot = parse_plot(folder / "plot_data")
+    except ReportError:
+        run.bad_files.append("plot_data")
+    try:
+        if (folder / "grammar_mutator_stats").is_file():
+            run.cache = parse_cache(folder / "grammar_mutator_stats")
+    except ReportError:
+        run.bad_files.append("grammar_mutator_stats")
+    return run
 
 
 def load_runs(folder: Path) -> list:
@@ -292,7 +329,12 @@ def run_time(run: Run) -> int | None:
     return number(stat(run, "run_time"))
 
 
-def run_rows(runs: list) -> list:
+def run_rows(runs: list, commit: str | None) -> list:
+    """Return the rows of the runs table.
+
+    COMMIT is the mutator commit of versions.txt. A run of another commit
+    gets a note.
+    """
     rows = []
     for run in runs:
         seconds = run_time(run)
@@ -303,7 +345,10 @@ def run_rows(runs: list) -> list:
             rate = f"{execs / seconds:,.1f}"
         notes = []
         if run.stats is None:
-            notes.append("no fuzzer_stats")
+            if "fuzzer_stats" in run.bad_files:
+                notes.append("bad fuzzer_stats")
+            else:
+                notes.append("no fuzzer_stats")
         elif seconds is not None and planned is not None:
             if seconds + COVERAGE_SLACK < planned:
                 notes.append("stopped early")
@@ -312,6 +357,10 @@ def run_rows(runs: list) -> list:
             notes.append("no exit code")
         elif exit_code != 0:
             notes.append(f"exit code {exit_code}")
+        notes += [f"bad {name}" for name in run.bad_files if name != "fuzzer_stats"]
+        run_commit = run.info.get("mutator_commit")
+        if run_commit and commit and run_commit != commit:
+            notes.append(f"mutator commit {run_commit}")
         rows.append(
             [
                 run.name,
@@ -476,6 +525,9 @@ def render(folder: Path) -> str:
     if not folder.is_dir():
         raise ReportError(f"{folder}: not a folder")
     runs = load_runs(folder)
+    commit = None
+    if (folder / "versions.txt").is_file():
+        commit = parse_key_values(folder / "versions.txt").get("mutator_commit")
     cache_lines, cache_growth = render_cache(runs)
     return REPORT.format(
         platform=text_block(folder / "platform.txt"),
@@ -498,7 +550,7 @@ def render(folder: Path) -> str:
                 "Stability",
                 "Note",
             ],
-            run_rows(runs),
+            run_rows(runs, commit),
         ),
         coverage=render_coverage(runs),
         finds=render_finds(runs),

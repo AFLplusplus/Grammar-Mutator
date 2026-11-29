@@ -40,12 +40,81 @@ LOGS=$WORK/logs
 # The runs in their fixed order
 RUN_ORDER="js-custom js-mixed ruby-custom ruby-mixed"
 
+# The time limit of the tree parse of the JavaScript seeds in seconds. A
+# seed without a tree file is parsed by the mutator instead.
+PARSE_LIMIT=3600
+
+# The time after the planned end of a run, and after a stop, before the run
+# is stopped by force (SIGINT, then SIGKILL)
+GUARD_SECONDS=900
+KILL_AFTER=60
+
 log() {
   echo "[*] $(date -u +%H:%M:%S) $*"
 }
 
 collect() {
   python3 "$TOOLS/collect.py" "$@"
+}
+
+# The process of the long step or of the run that is active now
+step_pid=
+current_run=
+current_out=
+report_failed=no
+
+report() {
+  # The report needs at least one run folder
+  if ! compgen -G "$RESULT/*/run.txt" > /dev/null; then
+    return 0
+  fi
+  if ! python3 "$TOOLS/report.py" "$RESULT"; then
+    echo "in-container.sh: report.py failed" >&2
+    report_failed=yes
+  fi
+}
+
+# Collect one run. Keep the end of the AFL++ output if the run failed.
+finish_run() {
+  local run=$1 out=$2 status=$3
+  collect run "$out/default" "$RESULT/$run" --exit-code "$status"
+  if [ "$status" -ne 0 ]; then
+    tail -n 30 "$out/afl-fuzz.log" > "$RESULT/$run/afl-fuzz-end.txt" 2>/dev/null || true
+  fi
+}
+
+# On Ctrl-C, "docker stop", or a hangup: stop the active step or run. A run
+# is collected. Then write the report. The runs that finished stay in the
+# result folder.
+on_stop() {
+  trap '' INT TERM HUP
+  echo "in-container.sh: stopped" >&2
+  if [ -n "$step_pid" ]; then
+    if [ -n "$current_run" ]; then
+      kill -INT "$step_pid" 2>/dev/null || true
+    else
+      kill -TERM "$step_pid" 2>/dev/null || true
+    fi
+    status=0
+    wait "$step_pid" || status=$?
+    if [ -n "$current_run" ]; then
+      finish_run "$current_run" "$current_out" "$status"
+    fi
+  fi
+  report
+  exit 130
+}
+trap on_stop INT TERM HUP
+
+# Run a long step in the background and wait for it, so that a stop does not
+# wait for the end of the step
+step() {
+  "$@" &
+  step_pid=$!
+  local status=0
+  wait "$step_pid" || status=$?
+  step_pid=
+  return "$status"
 }
 
 mkdir -p "$LOGS" "$SEEDS"
@@ -63,7 +132,7 @@ mkdir -p "$LOGS" "$SEEDS"
 # again from the download each time.
 log "make the JavaScript seeds from the test suites"
 rm -rf "${FETCH:?}/seeds"
-python3 "$TOOLS/js-seed-tool/get_seeds.py" fetch "$FETCH" > "$LOGS/fetch.log" 2>&1 \
+step python3 "$TOOLS/js-seed-tool/get_seeds.py" fetch "$FETCH" > "$LOGS/fetch.log" 2>&1 \
   || { tail -20 "$LOGS/fetch.log"; die "the seed download failed"; }
 
 if [ "$new_seed_sets" = yes ]; then
@@ -72,13 +141,13 @@ if [ "$new_seed_sets" = yes ]; then
   mkdir -p "$new/flat" "$RESULT/seed-sets"
 
   log "keep the JavaScript seeds that JerryScript runs"
-  python3 "$TOOLS/js-seed-tool/get_seeds.py" filter --cmd "$JERRY {shims} {seed}" \
+  step python3 "$TOOLS/js-seed-tool/get_seeds.py" filter --cmd "$JERRY {shims} {seed}" \
     "$FETCH/seeds" "$new/kept" > "$LOGS/filter.log" 2>&1 \
     || { tail -20 "$LOGS/filter.log"; die "the seed filter failed"; }
   find "$new/kept" -type f -exec cp -t "$new/flat" {} +
 
   log "minimize the kept seeds with afl-cmin ($(find "$new/flat" -type f | wc -l) seeds)"
-  AFL_SKIP_CPUFREQ=1 afl-cmin -i "$new/flat" -o "$new/cmin" -T all -t 1000 \
+  AFL_SKIP_CPUFREQ=1 step afl-cmin -i "$new/flat" -o "$new/cmin" -T all -t 1000 \
     -- "$JERRY" "$FETCH/shims.js" @@ > "$LOGS/cmin.log" 2>&1 \
     || { tail -20 "$LOGS/cmin.log"; die "afl-cmin failed"; }
   find "$new/cmin" -maxdepth 1 -type f ! -name '.*' -exec basename {} \; \
@@ -86,7 +155,8 @@ if [ "$new_seed_sets" = yes ]; then
 
   log "make the Ruby seeds"
   /opt/gm-ruby/grammar_generator-ruby 100 1000 "$new/ruby" "$new/ruby-trees" 1 \
-    > "$LOGS/generator.log" 2>&1
+    > "$LOGS/generator.log" 2>&1 \
+    || { tail -20 "$LOGS/generator.log"; die "the Ruby seed generator failed"; }
   cp -R "$new/ruby" "$RESULT/seed-sets/ruby"
 
   js_list=$RESULT/seed-sets/javascript.txt
@@ -96,7 +166,7 @@ else
   js_list=$TOOLS/seeds/javascript.txt
   ruby_set=$TOOLS/seeds/ruby
   seed_sets=committed
-  [ -f "$js_list" ] && [ -d "$ruby_set" ] \
+  [ -f "$js_list" ] && [ -d "$ruby_set" ] && [ -f "$TOOLS/seeds/hashes.txt" ] \
     || die "no committed seed sets in campaign/seeds; use --new-seed-sets"
 fi
 
@@ -105,10 +175,18 @@ collect select "$js_list" "$FETCH/seeds" "$SEEDS/js" > /dev/null
 rm -rf "${SEEDS:?}/ruby"
 cp -R "$ruby_set" "$SEEDS/ruby"
 cp "$FETCH/shims.js" "$SEEDS/shims.js"
+collect hashes "$SEEDS/js" "$SEEDS/ruby" "$SEEDS/shims.js" > "$WORK/hashes.txt"
+if [ "$seed_sets" = new ]; then
+  cp "$WORK/hashes.txt" "$RESULT/seed-sets/hashes.txt"
+elif ! collect check-hashes "$TOOLS/seeds/hashes.txt" \
+    "$SEEDS/js" "$SEEDS/ruby" "$SEEDS/shims.js"; then
+  # The seed names are the same, but the seed tool or shims.js changed the
+  # content. A campaign with other seeds cannot be compared with the
+  # baseline.
+  die "the seeds are not the committed seed sets; make new seed sets with --new-seed-sets (this starts a new baseline)"
+fi
 {
-  echo "seeds_javascript_sha256: $(collect seed-sha "$SEEDS/js")"
-  echo "seeds_ruby_sha256: $(collect seed-sha "$SEEDS/ruby")"
-  echo "shims_sha256: $(sha256sum "$SEEDS/shims.js" | cut -d ' ' -f 1)"
+  cat "$WORK/hashes.txt"
   echo "seed_sets: $seed_sets"
 } >> "$RESULT/versions.txt"
 
@@ -121,38 +199,6 @@ export AFL_TMPDIR=/afl-tmp
 export GRAMMAR_MUTATOR_STATS_SECONDS=60
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-current_pid=
-current_run=
-current_out=
-
-report() {
-  python3 "$TOOLS/report.py" "$RESULT" || echo "in-container.sh: report.py failed" >&2
-}
-
-# Collect one run. Keep the end of the AFL++ output if the run failed.
-finish_run() {
-  local run=$1 out=$2 status=$3
-  collect run "$out/default" "$RESULT/$run" --exit-code "$status"
-  if [ "$status" -ne 0 ]; then
-    tail -n 30 "$out/afl-fuzz.log" > "$RESULT/$run/afl-fuzz-end.txt" 2>/dev/null || true
-  fi
-}
-
-# On Ctrl-C or "docker stop": stop the current run, collect it, and write the
-# report. The runs that finished stay in the result folder.
-on_stop() {
-  trap '' INT TERM
-  echo "in-container.sh: stopped" >&2
-  if [ -n "$current_pid" ]; then
-    kill -INT "$current_pid" 2>/dev/null || true
-    status=0
-    wait "$current_pid" || status=$?
-    finish_run "$current_run" "$current_out" "$status"
-  fi
-  report
-  exit 130
-}
-trap on_stop INT TERM
 
 for run in $RUN_ORDER; do
   case ",$runs," in
@@ -183,8 +229,8 @@ for run in $RUN_ORDER; do
     js_trees=$WORK/runs/$stamp/js-trees
     if [ ! -d "$js_trees" ]; then
       log "parse the JavaScript seeds into trees"
-      /opt/gm-js/grammar_parser-javascript "$seeds" "$js_trees.tmp" \
-        > "$WORK/runs/$stamp/parse.log" 2>&1 || true
+      step timeout "$PARSE_LIMIT" /opt/gm-js/grammar_parser-javascript \
+        "$seeds" "$js_trees.tmp" > "$WORK/runs/$stamp/parse.log" 2>&1 || true
       mkdir -p "$js_trees.tmp"
       mv "$js_trees.tmp" "$js_trees"
     fi
@@ -197,6 +243,8 @@ for run in $RUN_ORDER; do
     echo "planned_seconds: $seconds"
     echo "seeds: $(find "$seeds" -type f | wc -l)"
     echo "seed_trees: $trees"
+    echo "mutator_commit: ${GM_MUTATOR_COMMIT:-unknown}"
+    echo "image_id: ${GM_IMAGE_ID:-unknown}"
   } > "$dest/run.txt"
 
   if [ "${run#*-}" = custom ]; then
@@ -209,16 +257,20 @@ for run in $RUN_ORDER; do
   log "$run: fuzz for $seconds s"
   current_run=$run
   current_out=$out
-  timeout --signal=INT $((seconds + 900)) \
-    afl-fuzz -i "$seeds" -o "$out" -V "$seconds" -t 1000 -- "${target[@]}" \
-    > "$out/afl-fuzz.log" 2>&1 &
-  current_pid=$!
+  # A custom mutator that hangs does not give control back to AFL++, so
+  # SIGINT alone cannot stop the run. --kill-after sends SIGKILL then.
   status=0
-  wait "$current_pid" || status=$?
-  current_pid=
+  step timeout --signal=INT --kill-after="$KILL_AFTER" \
+    $((10#$seconds + GUARD_SECONDS)) \
+    afl-fuzz -i "$seeds" -o "$out" -V "$seconds" -t 1000 -- "${target[@]}" \
+    > "$out/afl-fuzz.log" 2>&1 || status=$?
+  current_run=
   finish_run "$run" "$out" "$status"
   log "$run: done, exit status $status"
 done
 
 report
+if [ "$report_failed" = yes ]; then
+  exit 1
+fi
 log "the campaign is done"

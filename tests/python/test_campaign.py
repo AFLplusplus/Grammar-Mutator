@@ -196,6 +196,56 @@ class CollectTest(TempDirTest):
         )
         self.assertEqual(sorted(p.name for p in dest.iterdir()), ["run.txt"])
 
+    def make_sets(self) -> tuple:
+        js = self.dir / "js"
+        ruby = self.dir / "ruby"
+        shims = self.dir / "shims.js"
+        write(js / "a.js", "1")
+        write(ruby / "0", "puts 1")
+        write(shims, "var x;")
+        return js, ruby, shims
+
+    def test_seed_hashes(self) -> None:
+        js, ruby, shims = self.make_sets()
+        self.assertEqual(
+            collect.seed_hashes(js, ruby, shims),
+            {
+                "seeds_javascript_sha256": collect.seed_sha(js),
+                "seeds_ruby_sha256": collect.seed_sha(ruby),
+                "shims_sha256": collect.file_sha(shims),
+            },
+        )
+
+    def test_check_seed_hashes(self) -> None:
+        js, ruby, shims = self.make_sets()
+        expected = self.dir / "hashes.txt"
+        status, out, _ = run_cli(collect, ["hashes", str(js), str(ruby), str(shims)])
+        self.assertEqual(status, 0)
+        write(expected, out)
+        self.assertEqual(collect.check_seed_hashes(expected, js, ruby, shims), [])
+        write(shims, "var y;")
+        write(js / "a.js", "2")
+        self.assertEqual(
+            collect.check_seed_hashes(expected, js, ruby, shims),
+            ["seeds_javascript_sha256", "shims_sha256"],
+        )
+        write(expected, "seeds_ruby_sha256: " + collect.seed_sha(ruby) + "\n")
+        self.assertEqual(
+            collect.check_seed_hashes(expected, js, ruby, shims),
+            ["seeds_javascript_sha256", "shims_sha256"],
+        )
+
+    def test_check_hashes_cli(self) -> None:
+        js, ruby, shims = self.make_sets()
+        expected = self.dir / "hashes.txt"
+        write(expected, run_cli(collect, ["hashes", str(js), str(ruby), str(shims)])[1])
+        args = ["check-hashes", str(expected), str(js), str(ruby), str(shims)]
+        self.assertEqual(run_cli(collect, args)[0], 0)
+        write(ruby / "0", "puts 2")
+        status, _, err = run_cli(collect, args)
+        self.assertEqual(status, 1)
+        self.assertIn("seeds_ruby_sha256", err)
+
     def test_cli(self) -> None:
         fetched = self.dir / "fetched"
         write(fetched / "a" / "x.js", "x")
@@ -471,6 +521,42 @@ class ReportTest(TempDirTest):
         self.assertEqual(
             self.row(out, "Parse cache", "ruby-mixed", 2)[1:4], ["n/a"] * 3
         )
+
+    def test_cache_columns_by_name(self) -> None:
+        stats = (
+            "# unix_time, parses, new_column, failed_parses, limit_parses,"
+            " parser_states, lexer_states, heap_kb\n"
+            "0, 0, 7, 0, 0, 100, 300, 1000\n"
+            "100, 3000, 7, 5, 1, 500, 300, 6000\n"
+        )
+        self.make_run("js-custom", run_text("js-custom"), stats)
+        self.assertEqual(
+            self.row(self.render(), "Parse cache", "js-custom", 1)[3:9],
+            ["3,000", "5", "1", "500", "300", "6,000 KB"],
+        )
+
+    def test_bad_stats_file_is_noted(self) -> None:
+        stats = STATS_HEADER + stats_line(0, 0, 1, 1) + "100, 50"
+        self.make_run("js-custom", run_text("js-custom"), stats)
+        out = self.render()
+        self.assertIn("bad grammar_mutator_stats", self.row(out, "Runs", "js-custom")[-1])
+        self.assertEqual(self.row(out, "Parse cache", "js-custom", 1)[2:], ["n/a"] * 7)
+        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
+
+    def test_other_commit_is_noted(self) -> None:
+        write(
+            self.dir / "js-custom" / "run.txt",
+            run_text("js-custom", mutator_commit="def"),
+        )
+        write(
+            self.dir / "ruby-mixed" / "run.txt",
+            run_text("ruby-mixed", mutator_commit="abc"),
+        )
+        out = self.render()
+        self.assertEqual(
+            self.row(out, "Runs", "js-custom")[-1], "mutator commit def"
+        )
+        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
 
     def test_run_order(self) -> None:
         self.make_run("zz-extra", run_text("zz-extra"))

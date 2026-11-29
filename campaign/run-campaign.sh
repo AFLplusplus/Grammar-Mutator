@@ -32,12 +32,6 @@ die() {
   exit 1
 }
 
-# Keep a Mac awake for the whole campaign
-if [ "$(uname -s)" = Darwin ] && [ -z "${GM_CAMPAIGN_AWAKE:-}" ] \
-   && command -v caffeinate >/dev/null 2>&1; then
-  GM_CAMPAIGN_AWAKE=1 exec caffeinate -i "$0" "$@"
-fi
-
 seconds=14400
 runs=js-custom,js-mixed,ruby-custom,ruby-mixed
 ref=HEAD
@@ -45,9 +39,6 @@ new_seed_sets=no
 build_only=no
 volume=grammar-mutator-campaign
 out=
-
-# Keep the original arguments for versions.txt
-command_line="campaign/run-campaign.sh $*"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -65,9 +56,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$seconds" in
-  ''|*[!0-9]*) die "--seconds must be a whole number of seconds" ;;
+  ''|*[!0-9]*|0*) die "--seconds must be a whole number of seconds without a leading 0" ;;
 esac
-[ "$seconds" -gt 0 ] || die "--seconds must be more than 0"
 for run in $(echo "$runs" | tr ',' ' '); do
   case "$run" in
     js-custom|js-mixed|ruby-custom|ruby-mixed) ;;
@@ -81,8 +71,22 @@ cd "$root"
 
 commit=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref $ref"
 short=$(git rev-parse --short "$commit")
+working_tree=clean
 if [ -n "$(git status --porcelain)" ]; then
+  working_tree=changed
   echo "run-campaign.sh: warning: the working tree has changes; the mutator uses commit $commit" >&2
+fi
+
+# One campaign at a time for each volume: two campaigns would change the seeds
+# of each other. The container has the name of the volume.
+if [ "$build_only" = no ] \
+   && [ -n "$(docker ps -q --filter "name=^${volume}\$")" ]; then
+  die "a campaign with the volume $volume is running"
+fi
+
+# Keep a Mac awake while this script runs
+if [ "$(uname -s)" = Darwin ] && command -v caffeinate >/dev/null 2>&1; then
+  caffeinate -i -w $$ &
 fi
 
 image="grammar-mutator-campaign:$short"
@@ -108,6 +112,7 @@ if [ "$build_only" = yes ]; then
 fi
 
 # The result folder: --out, or the next free doc/campaigns/<UTC date>[-N]
+new_folder=no
 if [ -z "$out" ]; then
   base=doc/campaigns/$(date -u +%Y-%m-%d)
   out=$base
@@ -116,17 +121,35 @@ if [ -z "$out" ]; then
     out=$base-$n
     n=$((n + 1))
   done
+  new_folder=yes
 fi
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
+# The command without --out: a path can hold the user name
+command_line="campaign/run-campaign.sh --seconds $seconds --runs $runs --ref $ref"
+if [ "$new_seed_sets" = yes ]; then
+  command_line="$command_line --new-seed-sets"
+fi
+if [ "$volume" != grammar-mutator-campaign ]; then
+  command_line="$command_line --volume $volume"
+fi
+
+image_id=$(docker image inspect -f '{{.Id}}' "$image")
 {
   echo "mutator_ref: $ref"
   echo "mutator_commit: $commit"
-  echo "afl_commit: $(docker run --rm "$image" git -C /opt/aflplusplus rev-parse HEAD)"
-  echo "jerryscript: v3.0.0"
-  echo "mruby: 4.0.0"
-  echo "image_id: $(docker image inspect -f '{{.Id}}' "$image")"
+  echo "working_tree: $working_tree"
+  echo "base_image: $(sed -n 's/^FROM //p' campaign/Dockerfile)"
+  # The versions in the image, read from the image
+  # shellcheck disable=SC2016
+  docker run --rm "$image" sh -c '
+    echo "afl_commit: $(git -C /opt/aflplusplus rev-parse HEAD)"
+    echo "jerryscript: $(/opt/jerryscript-3.0.0/build/bin/jerry --version 2>&1 | head -n 1)"
+    echo "mruby: $(/opt/mruby-4.0.0/bin/mruby --version 2>&1 | head -n 1)"
+    echo "clang: $(clang-18 --version | head -n 1)"
+    dpkg-query -W -f="package_\${Package}: \${Version}\n" clang-18 llvm-18 libc6 gcc-13'
+  echo "image_id: $image_id"
   echo "command: $command_line"
 } > "$out/versions.txt"
 
@@ -146,17 +169,27 @@ fi
 
 name=$(basename "$out")
 echo "[*] Run the campaign; the result goes to $out"
-# A trap (not an ignored signal) lets Ctrl-C reach "docker run", which passes
-# it to the container. The script then waits for the container to stop.
-trap 'echo "run-campaign.sh: stopping the campaign" >&2' INT
+# A trap (not an ignored signal) lets Ctrl-C and a hangup reach "docker run",
+# which passes them to the container. The script then waits for the container
+# to stop.
+trap 'echo "run-campaign.sh: stopping the campaign" >&2' INT HUP
 status=0
-docker run --rm --init --stop-timeout 120 \
+docker run --rm --init --stop-timeout 120 --name "$volume" \
   -v "$volume:/work" -v "$out:/results/$name" \
   --tmpfs /afl-tmp:rw,size=256m \
   -e GM_DOCKER_CPUS="$(docker info --format '{{.NCPU}}')" \
   -e GM_DOCKER_MEMORY="$(docker info --format '{{.MemTotal}}')" \
   -e GM_HOST_SYSTEM="$host_system" -e GM_HOST_CPU="${host_cpu:-unknown}" \
+  -e GM_MUTATOR_COMMIT="$commit" -e GM_IMAGE_ID="$image_id" \
   "$image" /opt/campaign/in-container.sh --result "/results/$name" "$@" \
   || status=$?
+
+# A campaign that stopped before its first run leaves no result. Remove the
+# folder that this script made, so that the next campaign gets its name.
+if [ "$new_folder" = yes ] && ! ls "$out"/*/run.txt >/dev/null 2>&1; then
+  rm -rf "${out:?}"
+  echo "run-campaign.sh: the campaign stopped before its first run; no result" >&2
+  exit "$status"
+fi
 echo "[*] The result is in $out"
 exit "$status"
