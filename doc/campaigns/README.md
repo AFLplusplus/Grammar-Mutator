@@ -222,4 +222,5 @@ part has these tables:
 
 ## Results
 
-No result yet.
+- [2026-11-29](2026-11-29/README.md): release 1.3.0, the committed seed
+  sets, and the AFL++ defaults. This is the first baseline.
