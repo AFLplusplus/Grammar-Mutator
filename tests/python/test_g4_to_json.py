@@ -107,6 +107,29 @@ class ConverterTest(unittest.TestCase):
         self.assertNotIn(["\n"], rules["<e>"])
         self.assertFalse(any("break" in a for a in pmap["kinds"]["<e>"]))
 
+    def test_no_break_when_another_alternative_reaches_an_empty_rule(self) -> None:
+        rules, pmap = convert_with_map([self.write("T.g4", """
+            grammar T;
+            s : A e ;
+            e : ';' | {p()}? | opt ;
+            opt : B? ;
+            A : 'a' ;
+            B : 'b' ;
+        """)])
+        self.assertIn([], rules["<e>"])
+        self.assertNotIn(["\n"], rules["<e>"])
+        self.assertFalse(any("break" in a for a in pmap["kinds"]["<e>"]))
+
+    def test_single_predicate_alternative_is_a_line_break(self) -> None:
+        rules, pmap = convert_with_map([self.write("T.g4", """
+            grammar T;
+            s : A e ;
+            e : {p()}? ;
+            A : 'a' ;
+        """)])
+        self.assertEqual(rules["<e>"], [["\n"]])
+        self.assertEqual(pmap["kinds"]["<e>"], [["break"]])
+
     def test_line_break_in_a_subrule(self) -> None:
         rules, pmap = convert_with_map([self.write("T.g4", """
             grammar T;
