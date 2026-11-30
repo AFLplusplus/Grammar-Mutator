@@ -54,6 +54,26 @@ constexpr int64_t NO_TYPE = -2;
 // A rule that has no key
 constexpr int64_t NO_KEY = -1;
 
+// Return true if key has an alternative of only a break symbol
+bool has_break(const Grammar &grammar, uint32_t key) {
+
+  const Key &k = grammar.keys[key];
+  for (uint32_t a = 0; a < k.alternative_count; ++a) {
+
+    const Alternative &alternative = k.alternatives[a];
+    if (alternative.symbol_count == 1 &&
+        alternative.symbols[0].kind == Kind::Break) {
+
+      return true;
+
+    }
+
+  }
+
+  return false;
+
+}
+
 // The token types and rules of the tables as numbers, for one grammar
 struct Names {
 
@@ -61,6 +81,8 @@ struct Names {
   std::vector<int64_t> token_type;
   // For each parser rule index: its key, or NO_KEY
   std::vector<int64_t> rule_key;
+  // For each key: true if it has an alternative of only a break symbol
+  std::vector<bool> has_break;
 
 };
 
@@ -130,6 +152,13 @@ const Names &names_of(const Grammar &grammar, const antlr4::Parser &parser) {
       missing.push_back("token type " + std::string(name));
 
     }
+
+  }
+
+  made->has_break.assign(grammar.key_count, false);
+  for (uint32_t k = 0; k < grammar.key_count; ++k) {
+
+    made->has_break[k] = has_break(grammar, k);
 
   }
 
@@ -672,27 +701,6 @@ bool same_bytes(node_t *root, const uint8_t *buf, size_t len) {
 
 }
 
-// Return true if key has an alternative of only a break symbol
-bool has_break(const Grammar &grammar, int64_t key) {
-
-  if (key < 0) return false;
-  const Key &k = grammar.keys[key];
-  for (uint32_t a = 0; a < k.alternative_count; ++a) {
-
-    const Alternative &alternative = k.alternatives[a];
-    if (alternative.symbol_count == 1 &&
-        alternative.symbols[0].kind == Kind::Break) {
-
-      return true;
-
-    }
-
-  }
-
-  return false;
-
-}
-
 // Change the parse tree into a tree. Return nullptr if it does not match.
 tree_t *make_tree(const Grammar &grammar, const Names &names,
                   antlr4::ParserRuleContext *root_ctx, const uint8_t *buf,
@@ -721,7 +729,8 @@ tree_t *make_tree(const Grammar &grammar, const Names &names,
     walk.pop_back();
     if (node->getTreeType() == antlr4::tree::ParseTreeType::RULE) {
 
-      if (has_break(grammar, rule_key(node))) {
+      int64_t key = rule_key(node);
+      if (key >= 0 && names.has_break[key]) {
 
         bool only_eof = true;
         for (antlr4::tree::ParseTree *child : node->children) {
