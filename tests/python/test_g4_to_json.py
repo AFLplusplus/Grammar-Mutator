@@ -130,15 +130,16 @@ class ConverterTest(unittest.TestCase):
         self.assertEqual(rules["<e>"], [["\n"]])
         self.assertEqual(pmap["kinds"]["<e>"], [["break"]])
 
-    def test_line_break_in_a_subrule(self) -> None:
+    def test_subrule_alternative_stays_empty(self) -> None:
         rules, pmap = convert_with_map([self.write("T.g4", """
             grammar T;
             s : A (';' | {p()}?) ;
             A : 'a' ;
         """)])
         helpers = [k for k in rules if k.startswith("<s__")]
-        self.assertTrue(any(["\n"] in rules[k] for k in helpers))
-        self.assertTrue(any(["break"] in pmap["kinds"][k] for k in helpers))
+        self.assertTrue(any([] in rules[k] for k in helpers))
+        self.assertFalse(any(["\n"] in rules[k] for k in helpers))
+        self.assertFalse(any(["break"] in pmap["kinds"][k] for k in helpers))
 
     def test_javascript_eos_gets_a_line_break(self) -> None:
         root = Path(__file__).resolve().parents[2] / "grammars" / "g4" / "javascript"

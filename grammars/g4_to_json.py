@@ -24,7 +24,9 @@ The conversion does these steps:
   that skip whitespace do not give one.
 - It ignores actions, labels, and options. It ignores predicates and EOF,
   except in an alternative of only predicates or EOF: this alternative
-  becomes a line break.
+  becomes a line break. This applies only to an alternative of a rule, not
+  of a subrule, and only if no other alternative of the rule can match empty
+  input.
 - It removes the rules that the start rule cannot reach, and the rules that
   cannot give a finite test case.
 """
@@ -410,11 +412,12 @@ class ParserRuleReader:
     """Read the body of a parser rule."""
 
     def block(self, ctx: Any) -> Node:
-        return Choice(tuple(self.alternative(a) for a in ctx.altList().alternative()))
+        # A subrule alternative of only predicates or EOF stays empty.
+        return Choice(tuple(self.alternative(a, line_break=False) for a in ctx.altList().alternative()))
 
-    def alternative(self, ctx: Any) -> Node:
+    def alternative(self, ctx: Any, *, line_break: bool = True) -> Node:
         elements = ctx.element()
-        if elements and all(self.is_predicate_or_eof(e) for e in elements):
+        if line_break and elements and all(self.is_predicate_or_eof(e) for e in elements):
             return LINE_BREAK
         return Seq(tuple(self.element(e) for e in elements))
 

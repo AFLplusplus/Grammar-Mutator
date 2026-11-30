@@ -108,6 +108,8 @@ DECLARE_GRAMMAR(handmade)
 DECLARE_GRAMMAR(bom)
 DECLARE_GRAMMAR(stmtend)
 DECLARE_GRAMMAR(breakstart)
+DECLARE_GRAMMAR(subeof)
+DECLARE_GRAMMAR(subpred)
 
 // The tree code in src/tree.c calls tree_parse. Here it parses with the JSON
 // test grammar.
@@ -642,6 +644,20 @@ void statement_end_at_input_start() {
 
 }
 
+void subrule_with_eof_alternative() {
+
+  // A subrule alternative of only EOF is not a line break leaf.
+  round_trip(t_subeof::grammar, "a\nb");
+
+}
+
+void subrule_with_predicate_alternative() {
+
+  // A subrule alternative of only a predicate is not a line break leaf.
+  round_trip(t_subpred::grammar, "a\nb");
+
+}
+
 void syntax_error() {
 
   check_status(t_json::grammar, "{\"a\": }", PARSE_SYNTAX_ERROR);
@@ -1166,6 +1182,9 @@ const Test TESTS[] = {
     {"statement_end_keeps_a_comment", statement_end_keeps_a_comment},
     {"two_statement_ends_after_one_token", two_statement_ends_after_one_token},
     {"statement_end_at_input_start", statement_end_at_input_start},
+    {"subrule_with_eof_alternative", subrule_with_eof_alternative},
+    {"subrule_with_predicate_alternative",
+     subrule_with_predicate_alternative},
     {"syntax_error", syntax_error},
     {"lexer_error", lexer_error},
     {"not_utf8", not_utf8},
