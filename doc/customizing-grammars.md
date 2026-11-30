@@ -58,8 +58,10 @@ cmake -DGRAMMAR_FILE="/path/JavaScriptLexer.g4;/path/JavaScriptParser.g4" ...
   the example above gives `javascript`.
 
 The generator ignores actions and predicates, so some generated test cases
-can be invalid. It writes ASCII characters only, and it puts a space after
-each token.
+can be invalid. An alternative of only predicates or `EOF` (for example a
+statement end that depends on a line break) becomes a line break. Generation
+writes `"\n"`, and a parsed seed keeps its line break in that node. The
+generator writes ASCII characters only, and it puts a space after each token.
 
 ### Parse Existing Test Cases
 
