@@ -586,33 +586,60 @@ void trailing_tokens_are_a_syntax_error() {
 using Leaves = std::vector<std::string>;
 
 void statement_end_takes_the_line_break() {
+
   Tree tree = round_trip(t_stmtend::grammar, "a = b\nc = d;");
-  if (tree) CHECK((leaves(tree->root) == Leaves{"", "a", " ", "=", " ", "b", "", "\n",
-                                                "c", " ", "=", " ", "d", "", ";", ""}));
+  if (!tree) return;
+  CHECK((leaves(tree->root) ==
+         Leaves{"", "a", " ", "=", " ", "b", "", "\n", "c", " ", "=", " ", "d",
+                "", ";", ""}));
+
 }
 
 void statement_end_at_eof() {
+
   Tree tree = round_trip(t_stmtend::grammar, "a = b\n");
-  if (tree) CHECK((leaves(tree->root) == Leaves{"", "a", " ", "=", " ", "b", "", "\n"}));
+  if (tree) {
+
+    CHECK((leaves(tree->root) ==
+           Leaves{"", "a", " ", "=", " ", "b", "", "\n"}));
+
+  }
+
   tree = round_trip(t_stmtend::grammar, "a = b");
-  if (tree) CHECK((leaves(tree->root) == Leaves{"", "a", " ", "=", " ", "b", "", ""}));
+  if (tree) {
+
+    CHECK((leaves(tree->root) ==
+           Leaves{"", "a", " ", "=", " ", "b", "", ""}));
+
+  }
+
 }
 
 void statement_end_keeps_a_comment() {
+
   Tree tree = round_trip(t_stmtend::grammar, "a = b // c\nc = d;");
-  if (tree) CHECK((leaves(tree->root) == Leaves{"", "a", " ", "=", " ", "b", "", " // c\n",
-                                                "c", " ", "=", " ", "d", "", ";", ""}));
+  if (!tree) return;
+  CHECK((leaves(tree->root) ==
+         Leaves{"", "a", " ", "=", " ", "b", "", " // c\n", "c", " ", "=", " ",
+                "d", "", ";", ""}));
+
 }
 
 void two_statement_ends_after_one_token() {
+
   Tree tree = round_trip(t_stmtend::grammar, "x\na = b;");
-  if (tree) CHECK((leaves(tree->root) == Leaves{"", "x", "", "\n", "", "a", " ", "=", " ",
-                                                "b", "", ";", ""}));
+  if (!tree) return;
+  CHECK((leaves(tree->root) ==
+         Leaves{"", "x", "", "\n", "", "a", " ", "=", " ", "b", "", ";", ""}));
+
 }
 
 void statement_end_at_input_start() {
+
   Tree tree = round_trip(t_breakstart::grammar, "  a");
-  if (tree) CHECK((leaves(tree->root) == Leaves{"  ", "", "a", ""}));
+  if (!tree) return;
+  CHECK((leaves(tree->root) == Leaves{"  ", "", "a", ""}));
+
 }
 
 void syntax_error() {

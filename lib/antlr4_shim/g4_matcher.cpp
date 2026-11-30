@@ -475,6 +475,8 @@ class Matcher {
   const Names   &names_;
   const uint8_t *buf_;
   Span           leading_;
+  // The break span of the current match call. It is valid only during one
+  // call of match.
   Span           brk_{0, 0};
 
 };
@@ -701,7 +703,11 @@ tree_t *make_tree(const Grammar &grammar, const Names &names,
   // input, so it also has the skipped tokens.
   std::vector<antlr4::Token *>           tokens;
   std::vector<antlr4::tree::ParseTree *> walk{root_ctx};
-  // The rule nodes that can take a break leaf, in tree order
+  // The rule nodes that can take a break leaf, in tree order. A key with a
+  // break alternative has no other alternative that matches empty children.
+  // The converter (settle_line_breaks in g4_to_json.py) keeps it so. If a
+  // table breaks this rule, the break span can go unused. Then same_bytes
+  // rejects the input.
   std::vector<antlr4::ParserRuleContext *> breaks;
   auto rule_key = [&](antlr4::tree::ParseTree *ctx) {
 
@@ -796,7 +802,9 @@ tree_t *make_tree(const Grammar &grammar, const Names &names,
     auto         it = std::lower_bound(
         tokens.begin(), tokens.end(), s,
         [](antlr4::Token *token, size_t index) {
+
           return token->getTokenIndex() < index;
+
         });
     if (it == tokens.begin()) {
 
