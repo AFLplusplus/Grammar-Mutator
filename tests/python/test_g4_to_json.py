@@ -73,6 +73,55 @@ class ConverterTest(unittest.TestCase):
         """)
         self.assertEqual(rules["<s>"], [["a", " "]])
 
+    def test_predicate_only_alternative_becomes_a_line_break(self) -> None:
+        rules, pmap = convert_with_map([self.write("T.g4", """
+            grammar T;
+            s : A e ;
+            e : ';' | EOF | {p()}? | {q()}? ;
+            A : 'a' ;
+        """)])
+        self.assertEqual(rules["<e>"], [[";", " "], ["\n"]])
+        self.assertEqual(pmap["kinds"]["<e>"], [["literal", "sep"], ["break"]])
+        self.assertEqual(pmap["version"], 2)
+
+    def test_empty_and_action_only_alternatives_stay_empty(self) -> None:
+        rules = self.convert_text("""
+            grammar T;
+            s : A e f ;
+            e : ';' | ;
+            f : ';' | {act();} ;
+            A : 'a' ;
+        """)
+        self.assertEqual(rules["<e>"], [[";", " "], []])
+        self.assertEqual(rules["<f>"], [[";", " "], []])
+
+    def test_no_break_when_another_alternative_can_be_empty(self) -> None:
+        rules, pmap = convert_with_map([self.write("T.g4", """
+            grammar T;
+            s : A e ;
+            e : ';' | {p()}? | B? ;
+            A : 'a' ;
+            B : 'b' ;
+        """)])
+        self.assertIn([], rules["<e>"])
+        self.assertNotIn(["\n"], rules["<e>"])
+        self.assertFalse(any("break" in a for a in pmap["kinds"]["<e>"]))
+
+    def test_line_break_in_a_subrule(self) -> None:
+        rules, pmap = convert_with_map([self.write("T.g4", """
+            grammar T;
+            s : A (';' | {p()}?) ;
+            A : 'a' ;
+        """)])
+        helpers = [k for k in rules if k.startswith("<s__")]
+        self.assertTrue(any(["\n"] in rules[k] for k in helpers))
+        self.assertTrue(any(["break"] in pmap["kinds"][k] for k in helpers))
+
+    def test_javascript_eos_gets_a_line_break(self) -> None:
+        root = Path(__file__).resolve().parents[2] / "grammars" / "g4" / "javascript"
+        rules = convert([root / "JavaScriptLexer.g4", root / "JavaScriptParser.g4"])
+        self.assertEqual(rules["<eos>"], [["<SemiColon>", " "], ["\n"]])
+
     def test_suffixes_become_helper_rules(self) -> None:
         rules = self.convert_text("""
             grammar T;
@@ -198,7 +247,7 @@ class ConverterTest(unittest.TestCase):
         self.assertEqual(code, 0)
         _, expected = convert_with_map([g4])
         self.assertEqual(json.loads(map_file.read_text()), expected)
-        self.assertEqual(expected["version"], 1)
+        self.assertEqual(expected["version"], 2)
 
     def test_parse_map_split_literal(self) -> None:
         _, pmap = convert_with_map([self.write("T.g4", "grammar T;\ns : '<x>' ;\n")])

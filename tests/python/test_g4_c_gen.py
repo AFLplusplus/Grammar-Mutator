@@ -103,7 +103,7 @@ def symbols_of(keys: list[Any], alternative: list[tuple[str, int, bytes]]) -> li
 def small_map(kinds: dict[str, list[list[str]]], **fields: object) -> dict[str, Any]:
     """Return a parse map for a combined grammar T with the start rule s."""
     parse_map = {
-        "version": 1,
+        "version": 2,
         "start_rule": "s",
         "lexer_module": "TLexer",
         "parser_module": "TParser",
@@ -285,11 +285,25 @@ class CheckTest(unittest.TestCase):
         with self.assertRaisesRegex(GrammarError, "cycle: <a>, <b>"):
             check_helpers(grammar, {"kinds": kinds})
 
+    def test_break_symbol_must_be_alone(self) -> None:
+        grammar = {"<START>": [["", "<s>"]], "<s>": [["\n", " "]]}
+        kinds = {"<START>": [["lead", "rule"]], "<s>": [["break", "sep"]]}
+        with self.assertRaisesRegex(GrammarError, "break symbol"):
+            generate(grammar, small_map(kinds), "t")
+
+    def test_break_symbol_gives_a_break_entry(self) -> None:
+        grammar = {"<START>": [["", "<s>"]], "<s>": [["a", " ", "<e>"]], "<e>": [[";", " "], ["\n"]]}
+        kinds = {"<START>": [["lead", "rule"]], "<s>": [["literal", "sep", "rule"]],
+                 "<e>": [["literal", "sep"], ["break"]]}
+        keys = read_tables(generate(grammar, small_map(kinds), "t"))
+        e = [alts for name, alts, _t in keys if name == "<e>"][0]
+        self.assertIn([("Break", 0, b"\n")], e)
+
     def test_bad_tables_are_rejected(self) -> None:
         grammar = {"<START>": [["", "<s>"]], "<s>": [["a", " "]]}
         good = {"<START>": [["lead", "rule"]], "<s>": [["literal", "sep"]]}
         cases = [
-            ("version 2", small_map(good, version=2)),
+            ("version 1", small_map(good, version=1)),
             ("no lexer module", small_map(good, lexer_module=None)),
             ("do not agree", small_map({"<START>": [["lead", "rule"]], "<s>": [["literal"]]})),
             ("do not agree", small_map({**good, "<t>": [[]]})),
