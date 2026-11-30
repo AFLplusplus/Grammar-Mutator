@@ -1,0 +1,233 @@
+#!/bin/sh
+# Build the smoke campaign image and run the campaign in Docker.
+#
+# Usage: campaign/run-campaign.sh [options]
+# See usage() below and doc/campaigns/README.md.
+set -eu
+
+usage() {
+  cat <<'EOF'
+Usage: campaign/run-campaign.sh [options]
+
+Build the smoke campaign image, run the fuzzing runs one after another in a
+container, and write a result folder.
+
+Options:
+  --seconds N      the time of each run in seconds (default: 14400)
+  --runs LIST      the runs to do, separated by commas (default:
+                   js-custom,js-mixed,ruby-custom,ruby-mixed)
+  --ref REF        the git commit of the mutator (default: HEAD)
+  --new-seed-sets  make new seed sets and write them to the result folder
+  --build-only     build the image and stop
+  --volume NAME    the Docker volume of the work data
+                   (default: grammar-mutator-campaign)
+  --out DIR        the result folder (default: doc/campaigns/<UTC date>,
+                   then -2, -3, ... if it exists)
+  --env NAME=VALUE set a mutator setting for each run; NAME is one of
+                   RULES_MUTATION_STEPS, RANDOM_MUTATION_STEPS,
+                   RANDOM_RECURSIVE_MUTATION_STEPS, SPLICING_MUTATION_STEPS,
+                   TRIMMING_STEPS, PARSE_TIME_BUDGET_MS (once each)
+  -h, --help       show this text
+EOF
+}
+
+die() {
+  echo "run-campaign.sh: $*" >&2
+  exit 1
+}
+
+# The mutator settings of --env: NAME=VALUE pairs, separated by spaces. A
+# name and a value cannot hold a space.
+envs=
+
+add_env() {
+  name=${1%%=*}
+  case "$name" in
+    RULES_MUTATION_STEPS|RANDOM_MUTATION_STEPS|RANDOM_RECURSIVE_MUTATION_STEPS|\
+    SPLICING_MUTATION_STEPS|TRIMMING_STEPS|PARSE_TIME_BUDGET_MS) ;;
+    *) die "--env: $name is not a mutator setting" ;;
+  esac
+  case "$1" in
+    *=*) ;;
+    *) die "--env: $name needs a value (NAME=VALUE)" ;;
+  esac
+  case "${1#*=}" in
+    ''|*[!0-9]*) die "--env: the value of $name must be a whole number" ;;
+  esac
+  case " $envs " in
+    *" $name="*) die "--env: $name is set more than once" ;;
+  esac
+  envs="${envs:+$envs }$1"
+}
+
+seconds=14400
+runs=js-custom,js-mixed,ruby-custom,ruby-mixed
+ref=HEAD
+new_seed_sets=no
+build_only=no
+volume=grammar-mutator-campaign
+out=
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --seconds) [ $# -ge 2 ] || die "--seconds needs a value"; seconds=$2; shift ;;
+    --runs) [ $# -ge 2 ] || die "--runs needs a value"; runs=$2; shift ;;
+    --ref) [ $# -ge 2 ] || die "--ref needs a value"; ref=$2; shift ;;
+    --new-seed-sets) new_seed_sets=yes ;;
+    --build-only) build_only=yes ;;
+    --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; shift ;;
+    --out) [ $# -ge 2 ] || die "--out needs a value"; out=$2; shift ;;
+    --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+case "$seconds" in
+  ''|*[!0-9]*|0*) die "--seconds must be a whole number of seconds without a leading 0" ;;
+esac
+for run in $(echo "$runs" | tr ',' ' '); do
+  case "$run" in
+    js-custom|js-mixed|ruby-custom|ruby-mixed) ;;
+    *) die "unknown run $run" ;;
+  esac
+done
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) \
+  || die "run the script in the Grammar-Mutator repository"
+cd "$root"
+
+commit=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref $ref"
+short=$(git rev-parse --short "$commit")
+working_tree=clean
+if [ -n "$(git status --porcelain)" ]; then
+  working_tree=changed
+  echo "run-campaign.sh: warning: the working tree has changes; the mutator uses commit $commit" >&2
+fi
+
+# One campaign at a time for each volume: two campaigns would change the seeds
+# of each other. The container has the name of the volume.
+if [ "$build_only" = no ] \
+   && [ -n "$(docker ps -q --filter "name=^${volume}\$")" ]; then
+  die "a campaign with the volume $volume is running"
+fi
+
+# Keep a Mac awake while this script runs
+if [ "$(uname -s)" = Darwin ] && command -v caffeinate >/dev/null 2>&1; then
+  caffeinate -i -w $$ &
+fi
+
+image="grammar-mutator-campaign:$short"
+
+# The context folder holds the mutator commit and the tools of the working tree
+context=$(mktemp -d "${TMPDIR:-/tmp}/gm-campaign.XXXXXX")
+trap 'rm -rf "${context:?}"' EXIT
+git archive --format=tar -o "$context/mutator.tar" "$commit"
+mkdir "$context/tools"
+cp campaign/in-container.sh campaign/collect.py campaign/report.py \
+  src/benchmark/platform.sh "$context/tools/"
+cp -R grammars/g4/javascript/seeds "$context/tools/js-seed-tool"
+if [ -d campaign/seeds ]; then
+  cp -R campaign/seeds "$context/tools/seeds"
+fi
+
+echo "[*] Build the image $image (mutator commit $commit)"
+docker build -f campaign/Dockerfile -t "$image" "$context"
+
+if [ "$build_only" = yes ]; then
+  echo "[+] The image $image is ready"
+  exit 0
+fi
+
+# The result folder: --out, or the next free doc/campaigns/<UTC date>[-N]
+new_folder=no
+if [ -z "$out" ]; then
+  base=doc/campaigns/$(date -u +%Y-%m-%d)
+  out=$base
+  n=2
+  while [ -e "$out" ]; do
+    out=$base-$n
+    n=$((n + 1))
+  done
+  new_folder=yes
+fi
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+# The command without --out: a path can hold the user name
+command_line="campaign/run-campaign.sh --seconds $seconds --runs $runs --ref $ref"
+if [ "$new_seed_sets" = yes ]; then
+  command_line="$command_line --new-seed-sets"
+fi
+if [ "$volume" != grammar-mutator-campaign ]; then
+  command_line="$command_line --volume $volume"
+fi
+for pair in $envs; do
+  command_line="$command_line --env $pair"
+done
+
+image_id=$(docker image inspect -f '{{.Id}}' "$image")
+{
+  echo "mutator_ref: $ref"
+  echo "mutator_commit: $commit"
+  echo "working_tree: $working_tree"
+  echo "base_image: $(sed -n 's/^FROM //p' campaign/Dockerfile)"
+  # The versions in the image, read from the image
+  # shellcheck disable=SC2016
+  docker run --rm "$image" sh -c '
+    echo "afl_commit: $(git -C /opt/aflplusplus rev-parse HEAD)"
+    echo "jerryscript: $(/opt/jerryscript-3.0.0/build/bin/jerry --version 2>&1 | head -n 1)"
+    echo "mruby: $(/opt/mruby-4.0.0/bin/mruby --version 2>&1 | head -n 1)"
+    echo "clang: $(clang-18 --version | head -n 1)"
+    dpkg-query -W -f="package_\${Package}: \${Version}\n" clang-18 llvm-18 libc6 gcc-13'
+  echo "image_id: $image_id"
+  echo "command: $command_line"
+  for pair in $envs; do
+    echo "env_${pair%%=*}: ${pair#*=}"
+  done
+} > "$out/versions.txt"
+
+set -- --seconds "$seconds" --runs "$runs"
+if [ "$new_seed_sets" = yes ]; then
+  set -- "$@" --new-seed-sets
+fi
+for pair in $envs; do
+  set -- "$@" --env "$pair"
+done
+
+# The container cannot see the CPU model of the host on all machines
+if [ "$(uname -s)" = Darwin ]; then
+  host_system="$(sw_vers -productName) $(sw_vers -productVersion)"
+  host_cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo unknown)
+else
+  host_system=$(uname -sr)
+  host_cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -n 1)
+fi
+
+name=$(basename "$out")
+echo "[*] Run the campaign; the result goes to $out"
+# A trap (not an ignored signal) lets Ctrl-C and a hangup reach "docker run",
+# which passes them to the container. The script then waits for the container
+# to stop.
+trap 'echo "run-campaign.sh: stopping the campaign" >&2' INT HUP
+status=0
+docker run --rm --init --stop-timeout 120 --name "$volume" \
+  -v "$volume:/work" -v "$out:/results/$name" \
+  --tmpfs /afl-tmp:rw,size=256m \
+  -e GM_DOCKER_CPUS="$(docker info --format '{{.NCPU}}')" \
+  -e GM_DOCKER_MEMORY="$(docker info --format '{{.MemTotal}}')" \
+  -e GM_HOST_SYSTEM="$host_system" -e GM_HOST_CPU="${host_cpu:-unknown}" \
+  -e GM_MUTATOR_COMMIT="$commit" -e GM_IMAGE_ID="$image_id" \
+  "$image" /opt/campaign/in-container.sh --result "/results/$name" "$@" \
+  || status=$?
+
+# A campaign that stopped before its first run leaves no result. Remove the
+# folder that this script made, so that the next campaign gets its name.
+if [ "$new_folder" = yes ] && ! ls "$out"/*/run.txt >/dev/null 2>&1; then
+  rm -rf "${out:?}"
+  echo "run-campaign.sh: the campaign stopped before its first run; no result" >&2
+  exit "$status"
+fi
+echo "[*] The result is in $out"
+exit "$status"

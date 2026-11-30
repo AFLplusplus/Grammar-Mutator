@@ -1,0 +1,17 @@
+run: js-custom
+start_utc: 2026-11-29T23:19:08Z
+planned_seconds: 3600
+seeds: 5574
+seed_trees: 5472
+mutator_commit: b7fd745d9788cef691fa85a9eed20572a05dc18c
+image_id: sha256:7330a329a4d0ba034ae31923d3a35f2af4989cbe0043d83a8a166baed608e756
+exit_code: 0
+queue: 10408
+crashes: 12
+hangs: 254
+op.gm-random: 552
+op.gm-recursive: 1951
+op.gm-rules: 943
+op.gm-splice: 985
+op.ptrim: 403
+op.seed: 5574

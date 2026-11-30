@@ -1,0 +1,9 @@
+a=0
+b="asdfasdfasdf adaf asdf asdfa sdf asdfasdfasdfa sdf"
+c={1=>1, 2=>"foo", "foo"=>nil, nil=> nil}
+d=[1,nil," sdfg"]
+srand(1337)
+def c.included(c,a,a)
+yield d
+ end
+d = f_larglist.So(c,b){|c,d|  }

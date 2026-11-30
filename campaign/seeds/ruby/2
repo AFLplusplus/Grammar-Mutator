@@ -1,0 +1,13 @@
+a=0
+b="asdfasdfasdf adaf asdf asdfa sdf asdfasdfasdfa sdf"
+c={1=>1, 2=>"foo", "foo"=>nil, nil=> nil}
+d=[1,nil," sdfg"]
+srand(1337)
+break a
+def b.term()
+ end
+b = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,nil]
+a = (1..0.0)
+d = {}
+c = File.reg(d){||  }
+next b

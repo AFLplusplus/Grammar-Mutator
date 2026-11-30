@@ -24,10 +24,10 @@ on:
   pull_request:
 
 jobs:
-  # Always run. The unit tests of the benchmark report script and of the
-  # JavaScript seed tool run here. They also check that the committed benchmark
-  # results match the script. A pull request of only results skips the build
-  # jobs.
+  # Always run. The unit tests of the benchmark report script, of the
+  # JavaScript seed tool, and of the smoke campaign scripts run here. They also
+  # check that the committed benchmark and campaign results match the scripts.
+  # A pull request of only results skips the build jobs.
   benchmark-report:
     runs-on: ubuntu-24.04
 
@@ -37,6 +37,8 @@ jobs:
       run: python3 -m unittest discover -s tests/python -p 'test_benchmark_report.py' -v
     - name: Test the JavaScript seed tool
       run: python3 -m unittest discover -s tests/python -p 'test_js_seeds.py' -v
+    - name: Test the smoke campaign scripts
+      run: python3 -m unittest discover -s tests/python -p 'test_campaign.py' -v
 
   # Decide whether the change needs the build jobs. A pull request that changes
   # only documentation skips them. GitHub counts a skipped job as passed, so the

@@ -1,0 +1,671 @@
+#
+# american fuzzy lop++ - grammar mutator
+# --------------------------------------
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+"""Unit tests for campaign/collect.py and campaign/report.py.
+
+Run them with `make test-python`.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+CAMPAIGN_DIR = Path(__file__).resolve().parents[2] / "campaign"
+
+
+def load(name: str, file_name: str):
+    """Load a campaign script under its own module name.
+
+    test_benchmark_report.py imports a module named "report". The tests run
+    in one process, so the campaign scripts must use other names.
+    """
+    spec = importlib.util.spec_from_file_location(name, CAMPAIGN_DIR / file_name)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+collect = load("campaign_collect", "collect.py")
+report = load("campaign_report", "report.py")
+
+QUEUE_NAMES = [
+    "id:000000,time:0,execs:0,orig:a.rb",
+    "id:000001,src:000000,time:5,execs:9,op:gm-rules,pos:0,+cov",
+    "id:000002,src:000000,time:6,execs:12,op:havoc,rep:2",
+    "id:000003,src:000001,time:7,execs:20,op:gm-rules",
+    "id:000004,sync:other,src:000001",
+]
+
+
+def write(path: Path, data: str | bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, bytes):
+        path.write_bytes(data)
+    else:
+        path.write_text(data, encoding="utf-8")
+
+
+def run_cli(module, argv: list) -> tuple:
+    """Run main() and return the status, stdout, and stderr."""
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        status = module.main(argv)
+    return status, out.getvalue(), err.getvalue()
+
+
+class TempDirTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+
+class CollectTest(TempDirTest):
+    def test_seed_sha_is_stable_and_sensitive(self) -> None:
+        one = self.dir / "one"
+        two = self.dir / "two"
+        write(one / "a.js", "1")
+        write(one / "sub" / "b.js", "2")
+        write(two / "sub" / "b.js", "2")
+        write(two / "a.js", "1")
+        base = collect.seed_sha(one)
+        self.assertEqual(base, collect.seed_sha(two))
+        self.assertRegex(base, r"^[0-9a-f]{64}$")
+
+        write(two / "a.js", "x")
+        self.assertNotEqual(base, collect.seed_sha(two))
+        write(two / "a.js", "1")
+        (two / "a.js").rename(two / "c.js")
+        self.assertNotEqual(base, collect.seed_sha(two))
+        (two / "c.js").rename(two / "a.js")
+        self.assertEqual(base, collect.seed_sha(two))
+        write(two / "empty.js", "")
+        self.assertNotEqual(base, collect.seed_sha(two))
+
+    def test_select_copies_flat(self) -> None:
+        fetched = self.dir / "fetched"
+        write(fetched / "a" / "x.js", "x")
+        write(fetched / "b" / "y.js", b"y\x00")
+        write(fetched / "b" / "unused.js", "u")
+        names = self.dir / "list.txt"
+        write(names, "y.js\n\nx.js\n")
+        dest = self.dir / "dest"
+        self.assertEqual(collect.select_seeds(names, fetched, dest), 2)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["x.js", "y.js"])
+        self.assertEqual((dest / "x.js").read_bytes(), b"x")
+        self.assertEqual((dest / "y.js").read_bytes(), b"y\x00")
+
+    def test_select_replaces_old_content(self) -> None:
+        fetched = self.dir / "fetched"
+        write(fetched / "a" / "x.js", "x")
+        names = self.dir / "list.txt"
+        write(names, "x.js\n")
+        dest = self.dir / "dest"
+        write(dest / "old.js", "old")
+        collect.select_seeds(names, fetched, dest)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["x.js"])
+
+    def test_select_missing_name(self) -> None:
+        fetched = self.dir / "fetched"
+        write(fetched / "a" / "x.js", "x")
+        names = self.dir / "list.txt"
+        write(names, "x.js\nz.js\n")
+        dest = self.dir / "dest"
+        with self.assertRaises(collect.CollectError) as caught:
+            collect.select_seeds(names, fetched, dest)
+        self.assertIn("z.js", str(caught.exception))
+        self.assertFalse(dest.exists())
+
+    def test_select_duplicate_name(self) -> None:
+        fetched = self.dir / "fetched"
+        write(fetched / "a" / "x.js", "x")
+        write(fetched / "b" / "x.js", "x2")
+        names = self.dir / "list.txt"
+        write(names, "x.js\n")
+        with self.assertRaises(collect.CollectError) as caught:
+            collect.select_seeds(names, fetched, self.dir / "dest")
+        self.assertIn("x.js", str(caught.exception))
+
+    def test_count_labels(self) -> None:
+        self.assertEqual(
+            collect.count_labels(QUEUE_NAMES),
+            {"seed": 1, "gm-rules": 2, "havoc": 1, "other": 1},
+        )
+
+    def make_instance(self) -> Path:
+        instance = self.dir / "out" / "default"
+        write(instance / "fuzzer_stats", "run_time          : 300\n")
+        write(instance / "plot_data", "# relative_time, edges_found\n")
+        write(instance / "grammar_mutator_stats", "# unix_time\n")
+        for name in QUEUE_NAMES:
+            write(instance / "queue" / name, "q")
+        (instance / "queue" / ".state").mkdir()
+        write(instance / "crashes" / "README.txt", "readme")
+        write(instance / "crashes" / "id:000000,sig:11,src:000001", "c")
+        (instance / "hangs").mkdir()
+        return instance
+
+    def test_collect_run_copies_and_counts(self) -> None:
+        instance = self.make_instance()
+        dest = self.dir / "result" / "ruby-custom"
+        write(dest / "run.txt", "run: ruby-custom\n")
+        collect.collect_run(instance, dest, 0)
+        for name in ("fuzzer_stats", "plot_data", "grammar_mutator_stats"):
+            self.assertEqual(
+                (dest / name).read_bytes(), (instance / name).read_bytes()
+            )
+        self.assertEqual(
+            (dest / "run.txt").read_text(encoding="utf-8").splitlines(),
+            [
+                "run: ruby-custom",
+                "exit_code: 0",
+                "queue: 5",
+                "crashes: 1",
+                "hangs: 0",
+                "op.gm-rules: 2",
+                "op.havoc: 1",
+                "op.other: 1",
+                "op.seed: 1",
+            ],
+        )
+
+    def test_collect_run_missing_instance(self) -> None:
+        dest = self.dir / "result" / "js-custom"
+        write(dest / "run.txt", "run: js-custom\n")
+        collect.collect_run(self.dir / "missing" / "default", dest, 1)
+        self.assertEqual(
+            (dest / "run.txt").read_text(encoding="utf-8").splitlines(),
+            ["run: js-custom", "exit_code: 1"],
+        )
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["run.txt"])
+
+    def make_sets(self) -> tuple:
+        js = self.dir / "js"
+        ruby = self.dir / "ruby"
+        shims = self.dir / "shims.js"
+        write(js / "a.js", "1")
+        write(ruby / "0", "puts 1")
+        write(shims, "var x;")
+        return js, ruby, shims
+
+    def test_seed_hashes(self) -> None:
+        js, ruby, shims = self.make_sets()
+        self.assertEqual(
+            collect.seed_hashes(js, ruby, shims),
+            {
+                "seeds_javascript_sha256": collect.seed_sha(js),
+                "seeds_ruby_sha256": collect.seed_sha(ruby),
+                "shims_sha256": collect.file_sha(shims),
+            },
+        )
+
+    def test_check_seed_hashes(self) -> None:
+        js, ruby, shims = self.make_sets()
+        expected = self.dir / "hashes.txt"
+        status, out, _ = run_cli(collect, ["hashes", str(js), str(ruby), str(shims)])
+        self.assertEqual(status, 0)
+        write(expected, out)
+        self.assertEqual(collect.check_seed_hashes(expected, js, ruby, shims), [])
+        write(shims, "var y;")
+        write(js / "a.js", "2")
+        self.assertEqual(
+            collect.check_seed_hashes(expected, js, ruby, shims),
+            ["seeds_javascript_sha256", "shims_sha256"],
+        )
+        write(expected, "seeds_ruby_sha256: " + collect.seed_sha(ruby) + "\n")
+        self.assertEqual(
+            collect.check_seed_hashes(expected, js, ruby, shims),
+            ["seeds_javascript_sha256", "shims_sha256"],
+        )
+
+    def test_check_hashes_cli(self) -> None:
+        js, ruby, shims = self.make_sets()
+        expected = self.dir / "hashes.txt"
+        write(expected, run_cli(collect, ["hashes", str(js), str(ruby), str(shims)])[1])
+        args = ["check-hashes", str(expected), str(js), str(ruby), str(shims)]
+        self.assertEqual(run_cli(collect, args)[0], 0)
+        write(ruby / "0", "puts 2")
+        status, _, err = run_cli(collect, args)
+        self.assertEqual(status, 1)
+        self.assertIn("seeds_ruby_sha256", err)
+
+    def test_cli(self) -> None:
+        fetched = self.dir / "fetched"
+        write(fetched / "a" / "x.js", "x")
+        names = self.dir / "list.txt"
+        write(names, "x.js\n")
+        status, out, _ = run_cli(
+            collect, ["select", str(names), str(fetched), str(self.dir / "dest")]
+        )
+        self.assertEqual((status, out), (0, "1\n"))
+        status, out, _ = run_cli(collect, ["seed-sha", str(self.dir / "dest")])
+        self.assertEqual(status, 0)
+        self.assertEqual(out, collect.seed_sha(self.dir / "dest") + "\n")
+
+    def test_cli_errors(self) -> None:
+        names = self.dir / "list.txt"
+        write(names, "z.js\n")
+        (self.dir / "fetched").mkdir()
+        status, _, err = run_cli(
+            collect,
+            ["select", str(names), str(self.dir / "fetched"), str(self.dir / "d")],
+        )
+        self.assertEqual(status, 1)
+        self.assertTrue(err.startswith("collect.py: "), err)
+        self.assertEqual(run_cli(collect, [])[0], 2)
+        self.assertEqual(run_cli(collect, ["run", "a", "b"])[0], 2)
+
+
+STATS_HEADER = (
+    "# unix_time, parses, failed_parses, limit_parses, parser_states,"
+    " lexer_states, heap_kb\n"
+)
+PLOT_HEADER = (
+    "# relative_time, cycles_done, cur_item, corpus_count, pending_total,"
+    " pending_favs, map_size, saved_crashes, saved_hangs, max_depth,"
+    " execs_per_sec, total_execs, edges_found, total_crashes, servers_count\n"
+)
+
+
+def fuzzer_stats(**values) -> str:
+    fields = {
+        "start_time": 1764374400,
+        "run_time": 14400,
+        "execs_done": 1440000,
+        "corpus_count": 1234,
+        "saved_crashes": 0,
+        "saved_hangs": 2,
+        "stability": "99.50%",
+        "bitmap_cvg": "12.34%",
+        "edges_found": 5678,
+    }
+    fields.update(values)
+    return "".join(f"{key:<18}: {value}\n" for key, value in fields.items())
+
+
+def plot_line(seconds: int, edges: int) -> str:
+    return f"{seconds}, 0, 1, 10, 5, 1, 1.00%, 0, 0, 2, 100.00, {seconds * 100}, {edges}, 0, 0\n"
+
+
+def stats_line(unix: int, parses: int, states: int, heap: int) -> str:
+    return f"{unix}, {parses}, 0, 0, {states}, 300, {heap}\n"
+
+
+def run_text(name: str, **values) -> str:
+    fields = {
+        "run": name,
+        "start_utc": "2026-11-29T00:00:00Z",
+        "planned_seconds": 14400,
+        "seeds": 3000,
+        "seed_trees": 2950,
+        "exit_code": 0,
+        "queue": 10,
+        "crashes": 0,
+        "hangs": 2,
+    }
+    fields.update(values)
+    return "".join(f"{key}: {value}\n" for key, value in fields.items())
+
+
+HAND_TEXT = (
+    "# Smoke campaign x\n\nhand text\n\n"
+    + "{start}\nold\n{end}\n\nafter\n"
+)
+
+
+class ReportTest(TempDirTest):
+    def setUp(self) -> None:
+        super().setUp()
+        write(self.dir / "platform.txt", "system: Linux\n")
+        write(self.dir / "versions.txt", "mutator_commit: abc\n")
+        self.make_run(
+            "js-custom",
+            run_text("js-custom") + "op.gm-rules: 4\nop.seed: 3\n",
+        )
+        self.make_run(
+            "ruby-mixed",
+            run_text("ruby-mixed", seeds=100, seed_trees=0)
+            + "op.havoc: 5\nop.seed: 2\n",
+        )
+
+    def make_run(self, name: str, run: str, stats: str | None = None) -> Path:
+        folder = self.dir / name
+        write(folder / "run.txt", run)
+        write(folder / "fuzzer_stats", fuzzer_stats())
+        write(
+            folder / "plot_data",
+            PLOT_HEADER
+            + "".join(
+                plot_line(t, e)
+                for t, e in ((60, 5), (890, 10), (905, 12), (3600, 20), (7200, 30), (14400, 40))
+            ),
+        )
+        if stats is None:
+            stats = STATS_HEADER + "".join(
+                stats_line(u, p, s, h)
+                for u, p, s, h in ((0, 0, 100, 1000), (50, 1000, 200, 2000), (100, 3000, 500, 6000))
+            )
+        write(folder / "grammar_mutator_stats", stats)
+        return folder
+
+    def render(self) -> str:
+        return report.render(self.dir)
+
+    def section(self, out: str, title: str) -> str:
+        start = out.index(f"## {title}\n")
+        end = out.find("\n## ", start + 1)
+        return out[start : end if end != -1 else len(out)]
+
+    def row(self, out: str, title: str, first: str, nth: int = 0) -> list:
+        rows = [
+            line
+            for line in self.section(out, title).splitlines()
+            if line.startswith(f"| {first} |")
+        ]
+        return [cell.strip() for cell in rows[nth].strip("|").split("|")]
+
+    def test_platform_and_versions(self) -> None:
+        out = self.render()
+        self.assertIn("system: Linux", self.section(out, "Platform"))
+        self.assertIn("mutator_commit: abc", self.section(out, "Versions"))
+
+    def test_runs_table(self) -> None:
+        out = self.render()
+        self.assertIn(
+            "| Run | Start (UTC) | Planned | Run time | Seeds | Seed trees |"
+            " Executions | Executions/s | Edges | Map coverage | Corpus |"
+            " Crashes | Hangs | Stability | Note |",
+            out,
+        )
+        self.assertEqual(
+            self.row(out, "Runs", "js-custom"),
+            [
+                "js-custom", "2026-11-29T00:00:00Z", "4:00:00", "4:00:00",
+                "3,000", "2,950", "1,440,000", "100.0", "5,678", "12.34%",
+                "1,234", "0", "2", "99.50%", "",
+            ],
+        )
+
+    def test_stopped_early_and_exit_code(self) -> None:
+        write(self.dir / "js-custom" / "fuzzer_stats", fuzzer_stats(run_time=7000))
+        write(
+            self.dir / "js-custom" / "run.txt",
+            run_text("js-custom", exit_code=2),
+        )
+        self.assertEqual(
+            self.row(self.render(), "Runs", "js-custom")[-1],
+            "stopped early; exit code 2",
+        )
+
+    def test_missing_fuzzer_stats_shows_na(self) -> None:
+        (self.dir / "js-custom" / "fuzzer_stats").unlink()
+        row = self.row(self.render(), "Runs", "js-custom")
+        self.assertEqual(row[3], "n/a")
+        self.assertEqual(row[6:14], ["n/a"] * 8)
+        self.assertEqual(row[-1], "no fuzzer_stats")
+
+    def test_coverage_full_run(self) -> None:
+        out = self.render()
+        self.assertIn("| Run | 15 min | 1 h | 2 h | 4 h |", out)
+        self.assertEqual(
+            self.row(out, "Coverage over time", "js-custom"),
+            ["js-custom", "10", "20", "30", "40"],
+        )
+
+    def test_coverage_stopped_run(self) -> None:
+        write(self.dir / "js-custom" / "fuzzer_stats", fuzzer_stats(run_time=3000))
+        self.assertEqual(
+            self.row(self.render(), "Coverage over time", "js-custom"),
+            ["js-custom", "10", "n/a", "n/a", "n/a"],
+        )
+
+    def test_coverage_short_run(self) -> None:
+        for name in ("js-custom", "ruby-mixed"):
+            write(
+                self.dir / name / "run.txt",
+                run_text(name, planned_seconds=300),
+            )
+            write(self.dir / name / "fuzzer_stats", fuzzer_stats(run_time=301))
+        out = self.render()
+        self.assertIn("| Run | 5 min |", out)
+        self.assertEqual(
+            self.row(out, "Coverage over time", "js-custom"), ["js-custom", "5"]
+        )
+
+    def test_finds_by_stage(self) -> None:
+        out = self.render()
+        self.assertIn("| Label | js-custom | ruby-mixed |", out)
+        labels = [
+            line.split("|")[1].strip()
+            for line in self.section(out, "Finds by stage").splitlines()
+            if line.startswith("| ") and not line.startswith("| Label")
+        ]
+        self.assertEqual(labels, ["seed", "gm-rules", "havoc"])
+        self.assertEqual(
+            self.row(out, "Finds by stage", "havoc"), ["havoc", "0", "5"]
+        )
+
+    def test_finds_without_counts(self) -> None:
+        write(self.dir / "ruby-mixed" / "run.txt", run_text("ruby-mixed"))
+        self.assertEqual(
+            self.row(self.render(), "Finds by stage", "seed"), ["seed", "3", "n/a"]
+        )
+
+    def test_cache_lines(self) -> None:
+        out = self.render()
+        self.assertIn(
+            "| Run | Line | Time (UTC) | Parses | Failed | Limit | Parser states |"
+            " Lexer states | Heap |",
+            out,
+        )
+        self.assertEqual(
+            self.row(out, "Parse cache", "js-custom", 1),
+            [
+                "js-custom", "last", "1970-01-01 00:01:40", "3,000", "0", "0",
+                "500", "300", "6,000 KB",
+            ],
+        )
+
+    def test_cache_growth(self) -> None:
+        out = self.render()
+        self.assertIn(
+            "| Run | Parses in window | Parser states per 10,000 parses |"
+            " Heap growth per 10,000 parses | Cache mode: parser states |"
+            " Cache mode: heap |",
+            out,
+        )
+        self.assertEqual(
+            self.row(out, "Parse cache", "js-custom", 2),
+            ["js-custom", "2,000", "1,500", "20,000 KB", "1,340", "70,588 KB"],
+        )
+        self.assertEqual(
+            self.row(out, "Parse cache", "ruby-mixed", 2)[-2:], ["0", "50 KB"]
+        )
+
+    def test_cache_too_few_parses(self) -> None:
+        stats = STATS_HEADER + stats_line(0, 0, 1, 1) + stats_line(100, 999, 2, 2)
+        self.make_run("js-custom", run_text("js-custom"), stats)
+        row = self.row(self.render(), "Parse cache", "js-custom", 2)
+        self.assertEqual(row[1:4], ["999", "n/a", "n/a"])
+
+    def test_cache_unknown_values(self) -> None:
+        stats = (
+            STATS_HEADER + stats_line(0, 0, 1, 1) + stats_line(100, 5000, -1, 9)
+        )
+        self.make_run("js-custom", run_text("js-custom"), stats)
+        (self.dir / "ruby-mixed" / "grammar_mutator_stats").unlink()
+        out = self.render()
+        self.assertEqual(self.row(out, "Parse cache", "js-custom", 1)[6], "n/a")
+        self.assertEqual(
+            self.row(out, "Parse cache", "js-custom", 2)[2:4], ["n/a", "16 KB"]
+        )
+        ruby = self.row(out, "Parse cache", "ruby-mixed")
+        self.assertEqual(ruby[2:], ["n/a"] * 7)
+        self.assertEqual(
+            self.row(out, "Parse cache", "ruby-mixed", 2)[1:4], ["n/a"] * 3
+        )
+
+    def test_cache_columns_by_name(self) -> None:
+        stats = (
+            "# unix_time, parses, new_column, failed_parses, limit_parses,"
+            " parser_states, lexer_states, heap_kb\n"
+            "0, 0, 7, 0, 0, 100, 300, 1000\n"
+            "100, 3000, 7, 5, 1, 500, 300, 6000\n"
+        )
+        self.make_run("js-custom", run_text("js-custom"), stats)
+        self.assertEqual(
+            self.row(self.render(), "Parse cache", "js-custom", 1)[3:9],
+            ["3,000", "5", "1", "500", "300", "6,000 KB"],
+        )
+
+    def test_bad_stats_file_is_noted(self) -> None:
+        stats = STATS_HEADER + stats_line(0, 0, 1, 1) + "100, 50"
+        self.make_run("js-custom", run_text("js-custom"), stats)
+        out = self.render()
+        self.assertIn("bad grammar_mutator_stats", self.row(out, "Runs", "js-custom")[-1])
+        self.assertEqual(self.row(out, "Parse cache", "js-custom", 1)[2:], ["n/a"] * 7)
+        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
+
+    def test_other_commit_is_noted(self) -> None:
+        write(
+            self.dir / "js-custom" / "run.txt",
+            run_text("js-custom", mutator_commit="def"),
+        )
+        write(
+            self.dir / "ruby-mixed" / "run.txt",
+            run_text("ruby-mixed", mutator_commit="abc"),
+        )
+        out = self.render()
+        self.assertEqual(
+            self.row(out, "Runs", "js-custom")[-1], "mutator commit def"
+        )
+        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
+
+    def test_run_order(self) -> None:
+        self.make_run("zz-extra", run_text("zz-extra"))
+        out = self.render()
+        runs = [
+            line.split("|")[1].strip()
+            for line in self.section(out, "Runs").splitlines()
+            if line.startswith("| ") and not line.startswith("| Run")
+        ]
+        self.assertEqual(runs, ["js-custom", "ruby-mixed", "zz-extra"])
+
+    def test_note(self) -> None:
+        out = self.render()
+        self.assertIn("n/a", self.section(out, "Note"))
+        self.assertIn("whole `afl-fuzz` process", out)
+
+    def test_errors(self) -> None:
+        empty = self.dir / "empty"
+        empty.mkdir()
+        with self.assertRaises(report.ReportError):
+            report.render(empty)
+        write(self.dir / "js-custom" / "run.txt", "no colon here\n")
+        with self.assertRaises(report.ReportError) as caught:
+            report.render(self.dir)
+        self.assertIn("run.txt", str(caught.exception))
+
+    def hand_text(self) -> str:
+        return HAND_TEXT.format(start=report.START_MARKER, end=report.END_MARKER)
+
+    def test_keeps_text_outside_markers(self) -> None:
+        text = self.hand_text()
+        new = report.update_readme(text, self.render(), "x")
+        self.assertTrue(
+            new.startswith(text[: text.index(report.START_MARKER)] + report.START_MARKER)
+        )
+        self.assertTrue(new.endswith(report.END_MARKER + "\n\nafter\n"))
+        self.assertIn("## Runs", new)
+        self.assertNotIn("\nold\n", new)
+        with self.assertRaises(report.ReportError):
+            report.update_readme("no markers\n", self.render(), "x")
+
+    def test_skeleton(self) -> None:
+        out = report.update_readme(None, self.render(), "2026-11-29")
+        self.assertTrue(out.startswith("# Smoke campaign 2026-11-29\n"))
+        self.assertIn(report.PLACEHOLDER, out)
+        self.assertLess(out.index(report.PLACEHOLDER), out.index(report.START_MARKER))
+        self.assertEqual(report.update_readme(out, self.render(), "2026-11-29"), out)
+
+    def test_check(self) -> None:
+        self.assertEqual(run_cli(report, [str(self.dir)])[0], 0)
+        self.assertTrue(report.check(self.dir))
+        self.assertEqual(run_cli(report, [str(self.dir), "--check"])[0], 0)
+        write(self.dir / "js-custom" / "fuzzer_stats", fuzzer_stats(run_time=1))
+        self.assertFalse(report.check(self.dir))
+        self.assertEqual(run_cli(report, [str(self.dir), "--check"])[0], 1)
+        self.assertEqual(run_cli(report, [])[0], 2)
+
+    def test_committed_results_match(self) -> None:
+        root = Path(__file__).resolve().parents[2] / "doc" / "campaigns"
+        folders = [
+            readme.parent
+            for readme in sorted(root.glob("*/README.md"))
+            if report.START_MARKER in readme.read_text(encoding="utf-8")
+        ]
+        if not folders:
+            self.skipTest("no committed campaign result")
+        for folder in folders:
+            with self.subTest(folder=folder.name):
+                self.assertTrue(
+                    report.check(folder),
+                    f"{folder}: README.md differs from report.py output",
+                )
+
+
+class RunCampaignOptionsTest(TempDirTest):
+    """The checks of run-campaign.sh that run before git and Docker.
+
+    The script runs in a folder outside the repository. If it accepts an
+    option by mistake, it stops at the repository check with another
+    message, so no test builds an image.
+    """
+
+    def run_script(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), *args],
+            cwd=self.dir,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def test_env_option_errors(self) -> None:
+        cases = [
+            (["--env", "AFL_NO_UI=1"], "AFL_NO_UI is not a mutator setting"),
+            (["--env", "RANDOM_MUTATION_STEPS"], "RANDOM_MUTATION_STEPS needs a value"),
+            (["--env", "RANDOM_MUTATION_STEPS=ten"], "must be a whole number"),
+            (["--env", "TRIMMING_STEPS="], "must be a whole number"),
+            (
+                ["--env", "TRIMMING_STEPS=1", "--env", "TRIMMING_STEPS=2"],
+                "TRIMMING_STEPS is set more than once",
+            ),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

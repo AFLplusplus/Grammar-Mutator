@@ -1,0 +1,14 @@
+a=0
+b="asdfasdfasdf adaf asdf asdfa sdf asdfasdfasdfa sdf"
+c={1=>1, 2=>"foo", "foo"=>nil, nil=> nil}
+d=[1,nil," sdfg"]
+srand(1337)
+continue b
+b = /foo/
+b = b.mode(b){||  }
+a = usec.buf(c){|b,a| def b.h5(c,)
+ end
+a = c.Time(b,a,b,c,b,d){|b| return c
+yield a
+ }
+ }

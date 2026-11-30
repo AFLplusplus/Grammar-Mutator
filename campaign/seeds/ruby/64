@@ -1,0 +1,9 @@
+a=0
+b="asdfasdfasdf adaf asdf asdfa sdf asdfasdfasdfa sdf"
+c={1=>1, 2=>"foo", "foo"=>nil, nil=> nil}
+d=[1,nil," sdfg"]
+srand(1337)
+d = block_arg.keyword__ENCODING__(b,d){|d| yield d
+ }
+yield a
+c = mrb_ary_times.LII(a,a){||  }

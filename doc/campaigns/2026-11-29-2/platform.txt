@@ -1,0 +1,14 @@
+date: 2026-11-29
+system: Ubuntu 24.04.5 LTS
+kernel: Linux 7.0.14-linuxkit
+machine: aarch64
+cpu: unknown
+cores: unknown physical, 10 logical
+memory: 15.6 GiB
+cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+c++: c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+cmake: cmake version 3.28.3
+host_system: macOS 26.6.2
+host_cpu: Apple M4
+docker_cpus: 10
+docker_memory: 16745824256
