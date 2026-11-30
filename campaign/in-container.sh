@@ -169,8 +169,10 @@ else
   js_list=$TOOLS/seeds/javascript.txt
   ruby_set=$TOOLS/seeds/ruby
   seed_sets=committed
-  [ -f "$js_list" ] && [ -d "$ruby_set" ] && [ -f "$TOOLS/seeds/hashes.txt" ] \
-    || die "no committed seed sets in campaign/seeds; use --new-seed-sets"
+  if [ ! -f "$js_list" ] || [ ! -d "$ruby_set" ] \
+     || [ ! -f "$TOOLS/seeds/hashes.txt" ]; then
+    die "no committed seed sets in campaign/seeds; use --new-seed-sets"
+  fi
 fi
 
 log "select the seed sets"
