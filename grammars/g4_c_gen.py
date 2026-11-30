@@ -38,7 +38,7 @@ from f1_common import LimitFuzzer
 # package, and the system python3 does not have it.
 START_KEY = "<START>"
 # The parse map format that g4_to_json.py writes
-PARSE_MAP_VERSION = 1
+PARSE_MAP_VERSION = 2
 
 # The reserved words of the ANTLR 4.13.2 C++ target: the set in
 # org/antlr/v4/codegen/target/CppTarget.class in antlr-4.13.2-complete.jar.
@@ -66,6 +66,7 @@ KINDS = {
     "sep": "Sep",
     "lead": "Lead",
     "helper": "Helper",
+    "break": "Break",
 }
 # The kinds whose symbol is a key. The symbol of the other kinds is text.
 KEY_KINDS = ("rule", "token", "helper")
@@ -179,6 +180,9 @@ def table_symbols(
             raise GrammarError(msg)
         if kind == "literal_cont" and (i == 0 or kinds[i - 1] not in ("literal", "literal_cont")):
             msg = f"the key {key} has a literal_cont symbol that does not follow a literal symbol"
+            raise GrammarError(msg)
+        if kind == "break" and len(kinds) != 1:
+            msg = f"the key {key} has a break symbol that is not alone in its alternative"
             raise GrammarError(msg)
         if kind == "token" and symbol not in token_keys:
             msg = f"the token key {symbol} has no token type name in the parse map"

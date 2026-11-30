@@ -106,6 +106,10 @@ DECLARE_GRAMMAR(spin)
 DECLARE_GRAMMAR(ambig)
 DECLARE_GRAMMAR(handmade)
 DECLARE_GRAMMAR(bom)
+DECLARE_GRAMMAR(stmtend)
+DECLARE_GRAMMAR(breakstart)
+DECLARE_GRAMMAR(subeof)
+DECLARE_GRAMMAR(subpred)
 
 // The tree code in src/tree.c calls tree_parse. Here it parses with the JSON
 // test grammar.
@@ -578,6 +582,79 @@ void trailing_tokens_are_a_syntax_error() {
 
   round_trip(t_trailing::grammar, "a ");
   check_status(t_trailing::grammar, "a b c", PARSE_SYNTAX_ERROR);
+
+}
+
+using Leaves = std::vector<std::string>;
+
+void statement_end_takes_the_line_break() {
+
+  Tree tree = round_trip(t_stmtend::grammar, "a = b\nc = d;");
+  if (!tree) return;
+  CHECK((leaves(tree->root) ==
+         Leaves{"", "a", " ", "=", " ", "b", "", "\n", "c", " ", "=", " ", "d",
+                "", ";", ""}));
+
+}
+
+void statement_end_at_eof() {
+
+  Tree tree = round_trip(t_stmtend::grammar, "a = b\n");
+  if (tree) {
+
+    CHECK((leaves(tree->root) ==
+           Leaves{"", "a", " ", "=", " ", "b", "", "\n"}));
+
+  }
+
+  tree = round_trip(t_stmtend::grammar, "a = b");
+  if (tree) {
+
+    CHECK((leaves(tree->root) ==
+           Leaves{"", "a", " ", "=", " ", "b", "", ""}));
+
+  }
+
+}
+
+void statement_end_keeps_a_comment() {
+
+  Tree tree = round_trip(t_stmtend::grammar, "a = b // c\nc = d;");
+  if (!tree) return;
+  CHECK((leaves(tree->root) ==
+         Leaves{"", "a", " ", "=", " ", "b", "", " // c\n", "c", " ", "=", " ",
+                "d", "", ";", ""}));
+
+}
+
+void two_statement_ends_after_one_token() {
+
+  Tree tree = round_trip(t_stmtend::grammar, "x\na = b;");
+  if (!tree) return;
+  CHECK((leaves(tree->root) ==
+         Leaves{"", "x", "", "\n", "", "a", " ", "=", " ", "b", "", ";", ""}));
+
+}
+
+void statement_end_at_input_start() {
+
+  Tree tree = round_trip(t_breakstart::grammar, "  a");
+  if (!tree) return;
+  CHECK((leaves(tree->root) == Leaves{"  ", "", "a", ""}));
+
+}
+
+void subrule_with_eof_alternative() {
+
+  // A subrule alternative of only EOF is not a line break leaf.
+  round_trip(t_subeof::grammar, "a\nb");
+
+}
+
+void subrule_with_predicate_alternative() {
+
+  // A subrule alternative of only a predicate is not a line break leaf.
+  round_trip(t_subpred::grammar, "a\nb");
 
 }
 
@@ -1100,6 +1177,14 @@ const Test TESTS[] = {
     {"left_recursion", left_recursion},
     {"long_list_has_no_depth_limit", long_list_has_no_depth_limit},
     {"trailing_tokens_are_a_syntax_error", trailing_tokens_are_a_syntax_error},
+    {"statement_end_takes_the_line_break", statement_end_takes_the_line_break},
+    {"statement_end_at_eof", statement_end_at_eof},
+    {"statement_end_keeps_a_comment", statement_end_keeps_a_comment},
+    {"two_statement_ends_after_one_token", two_statement_ends_after_one_token},
+    {"statement_end_at_input_start", statement_end_at_input_start},
+    {"subrule_with_eof_alternative", subrule_with_eof_alternative},
+    {"subrule_with_predicate_alternative",
+     subrule_with_predicate_alternative},
     {"syntax_error", syntax_error},
     {"lexer_error", lexer_error},
     {"not_utf8", not_utf8},

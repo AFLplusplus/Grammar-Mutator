@@ -19,12 +19,16 @@
    - A token gets one leaf with the exact token text. A separator leaf gets
      the text between its token and the next token (whitespace, comments, and
      skipped tokens). The text before the first token goes to the lead leaf.
+   - A break leaf takes the text after the token before it. That token then
+     gets an empty separator leaf. Without such a token, the break leaf is
+     empty.
 
    So the leaves of the tree give the exact bytes of the input. All leaf text
    comes from the input bytes. The matching and the node building use
    explicit stacks, not recursion.
  */
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -50,6 +54,26 @@ constexpr int64_t NO_TYPE = -2;
 // A rule that has no key
 constexpr int64_t NO_KEY = -1;
 
+// Return true if key has an alternative of only a break symbol
+bool has_break(const Grammar &grammar, uint32_t key) {
+
+  const Key &k = grammar.keys[key];
+  for (uint32_t a = 0; a < k.alternative_count; ++a) {
+
+    const Alternative &alternative = k.alternatives[a];
+    if (alternative.symbol_count == 1 &&
+        alternative.symbols[0].kind == Kind::Break) {
+
+      return true;
+
+    }
+
+  }
+
+  return false;
+
+}
+
 // The token types and rules of the tables as numbers, for one grammar
 struct Names {
 
@@ -57,6 +81,8 @@ struct Names {
   std::vector<int64_t> token_type;
   // For each parser rule index: its key, or NO_KEY
   std::vector<int64_t> rule_key;
+  // For each key: true if it has an alternative of only a break symbol
+  std::vector<bool> has_break;
 
 };
 
@@ -126,6 +152,13 @@ const Names &names_of(const Grammar &grammar, const antlr4::Parser &parser) {
       missing.push_back("token type " + std::string(name));
 
     }
+
+  }
+
+  made->has_break.assign(grammar.key_count, false);
+  for (uint32_t k = 0; k < grammar.key_count; ++k) {
+
+    made->has_break[k] = has_break(grammar, k);
 
   }
 
@@ -262,7 +295,10 @@ class Matcher {
   // with the same callers at the same position failed before (or is an empty
   // loop), so the search skips it. So each choice point runs at most once per
   // child position.
-  bool match(uint32_t key, const std::vector<Kid> &kids) {
+  // The break span is the text for a break symbol of key.
+  bool match(uint32_t key, const std::vector<Kid> &kids, Span brk) {
+
+    brk_ = brk;
 
     struct Entry {
 
@@ -446,6 +482,13 @@ class Matcher {
 
           return Run::Choice;
 
+        case Kind::Break:
+          if (!kids.empty()) return Run::Fail;
+          events.push_back(
+              Event{Tag::Leaf, 0, brk_.end - brk_.begin,
+                    reinterpret_cast<const char *>(buf_) + brk_.begin});
+          break;
+
         default:
           return Run::Fail;
 
@@ -461,6 +504,9 @@ class Matcher {
   const Names   &names_;
   const uint8_t *buf_;
   Span           leading_;
+  // The break span of the current match call. It is valid only during one
+  // call of match.
+  Span           brk_{0, 0};
 
 };
 
@@ -665,11 +711,49 @@ tree_t *make_tree(const Grammar &grammar, const Names &names,
   // input, so it also has the skipped tokens.
   std::vector<antlr4::Token *>           tokens;
   std::vector<antlr4::tree::ParseTree *> walk{root_ctx};
+  // The rule nodes that can take a break leaf, in tree order. A key with a
+  // break alternative has no other alternative that matches empty children.
+  // The converter (settle_line_breaks in g4_to_json.py) keeps it so. If a
+  // table breaks this rule, the break span can go unused. Then same_bytes
+  // rejects the input.
+  std::vector<antlr4::ParserRuleContext *> breaks;
+  auto rule_key = [&](antlr4::tree::ParseTree *ctx) {
+
+    size_t rule = static_cast<antlr4::RuleContext *>(ctx)->getRuleIndex();
+    return rule < names.rule_key.size() ? names.rule_key[rule] : NO_KEY;
+
+  };
   while (!walk.empty()) {
 
     antlr4::tree::ParseTree *node = walk.back();
     walk.pop_back();
     if (node->getTreeType() == antlr4::tree::ParseTreeType::RULE) {
+
+      int64_t key = rule_key(node);
+      if (key >= 0 && names.has_break[key]) {
+
+        bool only_eof = true;
+        for (antlr4::tree::ParseTree *child : node->children) {
+
+          if (child->getTreeType() == antlr4::tree::ParseTreeType::RULE ||
+              static_cast<antlr4::tree::TerminalNode *>(child)
+                      ->getSymbol()
+                      ->getType() != antlr4::Token::EOF) {
+
+            only_eof = false;
+            break;
+
+          }
+
+        }
+
+        if (only_eof) {
+
+          breaks.push_back(static_cast<antlr4::ParserRuleContext *>(node));
+
+        }
+
+      }
 
       walk.insert(walk.end(), node->children.rbegin(), node->children.rend());
 
@@ -719,12 +803,31 @@ tree_t *make_tree(const Grammar &grammar, const Names &names,
 
   }
 
-  auto rule_key = [&](antlr4::tree::ParseTree *ctx) {
+  // A break leaf takes the text after the token before its rule node.
+  std::unordered_map<antlr4::tree::ParseTree *, Span> break_span;
+  for (antlr4::ParserRuleContext *ctx : breaks) {
 
-    size_t rule = static_cast<antlr4::RuleContext *>(ctx)->getRuleIndex();
-    return rule < names.rule_key.size() ? names.rule_key[rule] : NO_KEY;
+    const size_t s = ctx->getStart()->getTokenIndex();
+    auto         it = std::lower_bound(
+        tokens.begin(), tokens.end(), s,
+        [](antlr4::Token *token, size_t index) {
 
-  };
+          return token->getTokenIndex() < index;
+
+        });
+    if (it == tokens.begin()) {
+
+      break_span[ctx] = Span{0, 0};
+
+    } else {
+
+      Span &span = hidden[(*(it - 1))->getTokenIndex()];
+      break_span[ctx] = span;
+      span = Span{span.begin, span.begin};
+
+    }
+
+  }
 
   NodePtr           root(checked(node_create(grammar.start_key + 1)));
   std::vector<Todo> todo{Todo{grammar.start_key, nullptr, root.get()}};
@@ -765,7 +868,10 @@ tree_t *make_tree(const Grammar &grammar, const Names &names,
 
     }
 
-    if (!matcher.match(item.key, kids)) return nullptr;
+    Span brk{0, 0};
+    auto found = break_span.find(item.ctx);
+    if (found != break_span.end()) brk = found->second;
+    if (!matcher.match(item.key, kids, brk)) return nullptr;
     build_nodes(matcher.events, item.node, kids, buf, todo);
 
   }

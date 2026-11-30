@@ -22,7 +22,11 @@ The conversion does these steps:
   characters.
 - It puts a space after each token of a parser rule, because the lexer rules
   that skip whitespace do not give one.
-- It ignores actions, predicates, labels, options, and EOF.
+- It ignores actions, labels, and options. It ignores predicates and EOF,
+  except in an alternative of only predicates or EOF: this alternative
+  becomes a line break. This applies only to an alternative of a rule, not
+  of a subrule, and only if no other alternative of the rule can match empty
+  input.
 - It removes the rules that the start rule cannot reach, and the rules that
   cannot give a finite test case.
 """
@@ -64,7 +68,7 @@ LINE_SEPARATOR = "\n"
 START_KEY = "<START>"
 
 # A symbol of an alternative with its kind, which the parse map describes. The
-# kinds are: lead, rule, token, helper, literal, literal_cont, sep.
+# kinds are: lead, rule, token, helper, literal, literal_cont, sep, break.
 Symbol = Tuple[str, str]
 
 
@@ -124,10 +128,16 @@ class Repeat:
     suffix: str
 
 
+@dataclass(frozen=True)
+class LineBreak:
+    """An alternative of only predicates or EOF. Generation writes a line break."""
+
+
 # Union, not "|": the type runs at import time, and "|" needs Python 3.10.
-Node = Union[Literal, RuleRef, CharSet, TokenSet, Seq, Choice, Repeat]
+Node = Union[Literal, RuleRef, CharSet, TokenSet, Seq, Choice, Repeat, LineBreak]
 
 EMPTY = Seq(())
+LINE_BREAK = LineBreak()
 
 
 @dataclass
@@ -402,10 +412,25 @@ class ParserRuleReader:
     """Read the body of a parser rule."""
 
     def block(self, ctx: Any) -> Node:
-        return Choice(tuple(self.alternative(a) for a in ctx.altList().alternative()))
+        # A subrule alternative of only predicates or EOF stays empty.
+        return Choice(tuple(self.alternative(a, line_break=False) for a in ctx.altList().alternative()))
 
-    def alternative(self, ctx: Any) -> Node:
-        return Seq(tuple(self.element(e) for e in ctx.element()))
+    def alternative(self, ctx: Any, *, line_break: bool = True) -> Node:
+        elements = ctx.element()
+        if line_break and elements and all(self.is_predicate_or_eof(e) for e in elements):
+            return LINE_BREAK
+        return Seq(tuple(self.element(e) for e in elements))
+
+    @staticmethod
+    def is_predicate_or_eof(ctx: Any) -> bool:
+        """Return True if the element is a predicate or a bare EOF."""
+        if ctx.actionBlock() is not None:
+            return ctx.QUESTION() is not None
+        atom = ctx.atom()
+        if atom is None or ctx.ebnfSuffix() is not None:
+            return False
+        terminal = atom.terminalDef()
+        return terminal is not None and terminal.TOKEN_REF() is not None and terminal.TOKEN_REF().getText() == "EOF"
 
     def element(self, ctx: Any) -> Node:
         if ctx.labeledElement() is not None:
@@ -630,6 +655,60 @@ def rule_refs(node: Node) -> set[str]:
     return names
 
 
+def can_be_empty(node: Node, empty_rules: set[str]) -> bool:
+    """Return True if `node` can match empty input, given the empty rules."""
+    if isinstance(node, Literal):
+        return not node.text
+    if isinstance(node, RuleRef):
+        return node.name in empty_rules
+    if isinstance(node, Seq):
+        return all(can_be_empty(i, empty_rules) for i in node.items)
+    if isinstance(node, Choice):
+        return any(can_be_empty(a, empty_rules) for a in node.alternatives)
+    if isinstance(node, Repeat):
+        return node.suffix in "?*" or can_be_empty(node.item, empty_rules)
+    return False
+
+
+def empty_parser_rules(grammar: Grammar) -> set[str]:
+    """Return the names of the parser rules that can match empty input."""
+    empty: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for name, rule in grammar.rules.items():
+            if not rule.is_lexer and name not in empty and can_be_empty(rule.body, empty):
+                empty.add(name)
+                changed = True
+    return empty
+
+
+def settle_node(node: Node, empty_rules: set[str]) -> Node:
+    """Return `node` with a line break removed from each choice that can be empty."""
+    if isinstance(node, Seq):
+        return Seq(tuple(settle_node(i, empty_rules) for i in node.items))
+    if isinstance(node, Repeat):
+        return Repeat(settle_node(node.item, empty_rules), node.suffix)
+    if not isinstance(node, Choice):
+        return node
+    alternatives = tuple(settle_node(a, empty_rules) for a in node.alternatives)
+    if any(not isinstance(a, LineBreak) and can_be_empty(a, empty_rules) for a in alternatives):
+        alternatives = tuple(EMPTY if isinstance(a, LineBreak) else a for a in alternatives)
+    return Choice(alternatives)
+
+
+def settle_line_breaks(grammar: Grammar) -> None:
+    """Keep a line break only in a choice where no other alternative is empty.
+
+    If another alternative can be empty, the line break alternative would add
+    nothing that the empty alternative does not give. It becomes empty.
+    """
+    empty_rules = empty_parser_rules(grammar)
+    for rule in grammar.rules.values():
+        if not rule.is_lexer:
+            rule.body = settle_node(rule.body, empty_rules)
+
+
 def check_references(grammar: Grammar) -> None:
     """Raise G4Error if an import or a rule reference has no definition."""
     missing_imports = sorted(set(grammar.imports) - set(grammar.grammar_names))
@@ -784,6 +863,8 @@ class JsonWriter:
             for item in node.items:
                 symbols.extend(self.sequence(item, owner, in_parser=in_parser))
             return symbols
+        if isinstance(node, LineBreak):
+            return [(LINE_SEPARATOR, "break")]
         if isinstance(node, Literal):
             if not node.text:
                 return []
@@ -975,6 +1056,7 @@ def convert_with_map(
     """Convert the grammar. Return the JSON rules and the parse map."""
     grammar = read_grammar(paths, meta_parser_dir)
     check_references(grammar)
+    settle_line_breaks(grammar)
     if not grammar.parser_rule_order:
         msg = "the grammar has no parser rule"
         raise G4Error(msg)
@@ -1002,7 +1084,7 @@ def convert_with_map(
     }
     lexer_module, parser_module = module_names(grammar)
     parse_map: dict[str, Any] = {
-        "version": 1,
+        "version": 2,
         "start_rule": start,
         "lexer_module": lexer_module,
         "parser_module": parser_module,

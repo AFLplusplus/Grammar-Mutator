@@ -77,6 +77,11 @@ enum class Kind : uint8_t {
   Lead,
   /* A helper key. The matcher enters its alternatives (a choice point). */
   Helper,
+  /* A break leaf. It matches no child, and it is the only symbol of its
+     alternative. Its text is the input text after the last visible token
+     before the rule context (make_tree moves it there from the separator of
+     that token). */
+  Break,
 
 };
 
