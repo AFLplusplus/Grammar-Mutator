@@ -43,6 +43,7 @@ The command uses the default options: the four runs, 14,400 s each, and
     `fuzzer_stats`), at about 71 executions per second. A large JavaScript
     tree gives many rules mutations. The seeds give most of the coverage:
     14,704 edges 1 minute after the start, and 14,823 edges at 4 hours.
+  - The campaigns 2026-11-29-2 and 2026-11-29-3 test lower counts.
 - Each setup has one run. Do not read the difference between a custom run
   and a mixed run as a result about the two modes. The stall of
   `ruby-custom` changes its last hour.

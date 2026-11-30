@@ -1,0 +1,17 @@
+run: ruby-custom
+start_utc: 2026-11-29T22:14:10Z
+planned_seconds: 3600
+seeds: 100
+seed_trees: 0
+mutator_commit: b7fd745d9788cef691fa85a9eed20572a05dc18c
+image_id: sha256:7330a329a4d0ba034ae31923d3a35f2af4989cbe0043d83a8a166baed608e756
+exit_code: 0
+queue: 6895
+crashes: 0
+hangs: 134
+op.gm-random: 465
+op.gm-recursive: 2927
+op.gm-rules: 648
+op.gm-splice: 1614
+op.ptrim: 1141
+op.seed: 100

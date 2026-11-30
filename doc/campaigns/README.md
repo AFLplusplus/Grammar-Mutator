@@ -228,3 +228,10 @@ tables:
 
 - [2026-11-29](2026-11-29/README.md): release 1.3.0, the committed seed
   sets, and the AFL++ defaults. This is the first baseline.
+- [2026-11-29-2](2026-11-29-2/README.md): as 2026-11-29, but at most 100
+  mutations of each kind for each queue entry. `js-custom` and
+  `ruby-custom`, 1 hour each. Neither run found more edges than the
+  baseline in its first hour.
+- [2026-11-29-3](2026-11-29-3/README.md): as 2026-11-29-2, and also at most
+  100 trimming steps. `js-custom`, 1 hour. In 1 hour, it found more edges,
+  queue entries, and crash files than the baseline `js-custom` in 4 hours.
