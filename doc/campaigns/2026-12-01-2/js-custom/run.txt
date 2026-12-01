@@ -1,0 +1,20 @@
+run: js-custom
+start_utc: 2026-12-01T15:13:20Z
+planned_seconds: 3600
+seeds: 5574
+seed_trees: 5472
+run_mode: parallel js-custom@1
+cpu: 1
+mutator_commit: 439db420eed34b7b72d690bb965bbfbb0e66dc56
+image_id: sha256:da9c67f7cf43beb6a9e2de42edef90fe3de0a6e370c1f4ff4ee084c9587c86d6
+exit_code: 0
+seed_timeouts: 12
+queue: 8898
+crashes: 8
+hangs: 191
+op.gm-random: 390
+op.gm-recursive: 1283
+op.gm-rules: 690
+op.gm-splice: 714
+op.ptrim: 247
+op.seed: 5574

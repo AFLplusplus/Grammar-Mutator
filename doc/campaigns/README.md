@@ -310,3 +310,12 @@ The generated part has these tables:
 - [2026-11-29-3](2026-11-29-3/README.md): as 2026-11-29-2, and also at most
   100 trimming steps. `js-custom`, 1 hour. In 1 hour, it found more edges,
   queue entries, and crash files than the baseline `js-custom` in 4 hours.
+- [2026-12-01](2026-12-01/README.md): the first baseline on a Linux host
+  with an AMD Ryzen 5 3600X. The mutator of `439db42`, the committed seed
+  sets, and the AFL++ defaults. The four runs ran at the same time
+  (`--parallel`). Do not compare it with the results above: they ran on
+  another machine.
+- [2026-12-01-2](2026-12-01-2/README.md): as 2026-11-29-3, on the machine
+  of 2026-12-01. `js-custom`, 1 hour, alone on one core. In 1 hour, it
+  found more edges, queue entries, and crash files than the baseline
+  `js-custom` of 2026-12-01 in 4 hours.
