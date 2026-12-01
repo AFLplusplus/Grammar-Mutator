@@ -20,6 +20,5 @@ set -e
 set -x
 
 sudo apt-get update
-sudo apt-get upgrade -y
 sudo apt install -y valgrind uuid-dev
 make -f GNUmakefile antlr-jar
