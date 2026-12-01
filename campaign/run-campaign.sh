@@ -9,8 +9,9 @@ usage() {
   cat <<'EOF'
 Usage: campaign/run-campaign.sh [options]
 
-Build the smoke campaign image, run the fuzzing runs one after another in a
-container, and write a result folder.
+Build the smoke campaign image, run the fuzzing runs in a container (one
+after another, or at the same time with --parallel), and write a result
+folder.
 
 Options:
   --seconds N      the time of each run in seconds (default: 14400)

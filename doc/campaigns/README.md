@@ -23,14 +23,16 @@ The campaign runs four runs. By default, the runs go one after another. With
 
 Each run fuzzes for 4 hours by default, so a full campaign takes 16 hours, or
 4 hours with `--parallel`.
-Before the time starts, AFL++ runs each seed a few times (about 5 minutes
-for the JavaScript seeds), and the campaign parses the JavaScript seeds into
-trees once (about 5 minutes). Each run uses `-t 1000` and
-`GRAMMAR_MUTATOR_STATS_SECONDS=60` (see the Statistics File section of the
-main `README.md`). AFL++ and the mutator use their defaults for all other
-settings. At the pinned AFL++ commit, the defaults include the deterministic
-stage of AFL++, so the mixed runs also have the `flip`, `arith`, and `int`
-stages. `AFL_CUSTOM_MUTATOR_ONLY` turns this stage off in the custom runs.
+Before the time starts, the campaign parses the JavaScript seeds into trees
+once, and AFL++ runs each seed a few times (the dry run). For the JavaScript
+seeds, each step takes about 5 minutes on an Apple M4. On a Ryzen 5 3600X,
+the parse takes about 8 minutes and the dry run about 11 minutes. Each run
+uses `-t 1000` and `GRAMMAR_MUTATOR_STATS_SECONDS=60` (see the Statistics
+File section of the main `README.md`). AFL++ and the mutator use their
+defaults for all other settings. At the pinned AFL++ commit, the defaults
+include the deterministic stage of AFL++, so the mixed runs also have the
+`flip`, `arith`, and `int` stages. `AFL_CUSTOM_MUTATOR_ONLY` turns this
+stage off in the custom runs.
 
 The targets are `jerry shims.js @@` (see
 [javascript-seeds.md](../javascript-seeds.md)) and `mruby @@` (see
@@ -176,6 +178,10 @@ CPUs 0 and 3 free:
 ```bash
 campaign/run-campaign.sh --parallel 1,4,2,5
 ```
+
+The time of a run starts after its dry run. So the JavaScript runs start to
+fuzz later than the Ruby runs (about 11 minutes on a Ryzen 5 3600X), and
+they also stop later.
 
 The runs at the same time share the L3 cache and the memory. Also, a CPU
 boosts less when more cores are busy. So compare a run only with a run of
