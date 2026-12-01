@@ -55,9 +55,12 @@ RUN_ORDER="js-custom js-mixed ruby-custom ruby-mixed"
 # seed without a tree file is parsed by the mutator instead.
 PARSE_LIMIT=3600
 
-# The time after the planned end of a run, and after a stop, before the run
-# is stopped by force (SIGINT, then SIGKILL)
-GUARD_SECONDS=900
+# The time limit of a run is the planned time plus GUARD_SECONDS. timeout
+# counts from the start of afl-fuzz, but -V counts from the end of the dry
+# run. So the guard also holds the dry run (about 11 minutes for the
+# JavaScript seeds on a Ryzen 5 3600X). At the time limit, the run gets
+# SIGINT. KILL_AFTER seconds after SIGINT or a stop, it gets SIGKILL.
+GUARD_SECONDS=3600
 KILL_AFTER=60
 
 log() {
