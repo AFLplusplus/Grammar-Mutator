@@ -329,12 +329,15 @@ def run_time(run: Run) -> int | None:
     return number(stat(run, "run_time"))
 
 
-def run_rows(runs: list, commit: str | None) -> list:
+def run_rows(runs: list, versions: dict) -> list:
     """Return the rows of the runs table.
 
-    COMMIT is the mutator commit of versions.txt. A run of another commit
-    gets a note.
+    VERSIONS holds the lines of versions.txt. A run of another mutator
+    commit or of another run mode gets a note. "Run one run again" writes
+    versions.txt again, so the other runs can differ from it.
     """
+    commit = versions.get("mutator_commit")
+    mode = versions.get("run_mode")
     rows = []
     for run in runs:
         seconds = run_time(run)
@@ -361,6 +364,12 @@ def run_rows(runs: list, commit: str | None) -> list:
         run_commit = run.info.get("mutator_commit")
         if run_commit and commit and run_commit != commit:
             notes.append(f"mutator commit {run_commit}")
+        run_mode = run.info.get("run_mode")
+        if run_mode and mode and run_mode != mode:
+            notes.append(f"run mode {run_mode}")
+        timeouts = number(run.info.get("seed_timeouts"))
+        if timeouts:
+            notes.append(f"{count(timeouts)} seeds timed out")
         rows.append(
             [
                 run.name,
@@ -525,9 +534,9 @@ def render(folder: Path) -> str:
     if not folder.is_dir():
         raise ReportError(f"{folder}: not a folder")
     runs = load_runs(folder)
-    commit = None
+    versions = {}
     if (folder / "versions.txt").is_file():
-        commit = parse_key_values(folder / "versions.txt").get("mutator_commit")
+        versions = parse_key_values(folder / "versions.txt")
     cache_lines, cache_growth = render_cache(runs)
     return REPORT.format(
         platform=text_block(folder / "platform.txt"),
@@ -550,7 +559,7 @@ def render(folder: Path) -> str:
                 "Stability",
                 "Note",
             ],
-            run_rows(runs, commit),
+            run_rows(runs, versions),
         ),
         coverage=render_coverage(runs),
         finds=render_finds(runs),

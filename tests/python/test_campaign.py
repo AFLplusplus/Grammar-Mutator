@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -163,11 +164,22 @@ class CollectTest(TempDirTest):
         (instance / "hangs").mkdir()
         return instance
 
+    def make_log(self) -> Path:
+        """Write an afl-fuzz.log with two seed timeouts beside the instance."""
+        log = self.dir / "out" / "afl-fuzz.log"
+        write(
+            log,
+            b"[!] WARNING: Test case results in a timeout (skipping)\n"
+            b"[!] WARNING: Test case 'x' results in a timeout, skipping\n"
+            b"other line \xff\n",
+        )
+        return log
+
     def test_collect_run_copies_and_counts(self) -> None:
         instance = self.make_instance()
         dest = self.dir / "result" / "ruby-custom"
         write(dest / "run.txt", "run: ruby-custom\n")
-        collect.collect_run(instance, dest, 0)
+        collect.collect_run(instance, dest, 0, self.make_log())
         for name in ("fuzzer_stats", "plot_data", "grammar_mutator_stats"):
             self.assertEqual(
                 (dest / name).read_bytes(), (instance / name).read_bytes()
@@ -177,6 +189,7 @@ class CollectTest(TempDirTest):
             [
                 "run: ruby-custom",
                 "exit_code: 0",
+                "seed_timeouts: 2",
                 "queue: 5",
                 "crashes: 1",
                 "hangs: 0",
@@ -190,7 +203,9 @@ class CollectTest(TempDirTest):
     def test_collect_run_missing_instance(self) -> None:
         dest = self.dir / "result" / "js-custom"
         write(dest / "run.txt", "run: js-custom\n")
-        collect.collect_run(self.dir / "missing" / "default", dest, 1)
+        collect.collect_run(
+            self.dir / "missing" / "default", dest, 1, self.dir / "missing" / "log"
+        )
         self.assertEqual(
             (dest / "run.txt").read_text(encoding="utf-8").splitlines(),
             ["run: js-custom", "exit_code: 1"],
@@ -259,6 +274,12 @@ class CollectTest(TempDirTest):
         status, out, _ = run_cli(collect, ["seed-sha", str(self.dir / "dest")])
         self.assertEqual(status, 0)
         self.assertEqual(out, collect.seed_sha(self.dir / "dest") + "\n")
+        dest = self.dir / "result" / "js-custom"
+        args = ["run", str(self.make_instance()), str(dest), "--exit-code", "3"]
+        status, _, _ = run_cli(collect, args + ["--log", str(self.make_log())])
+        self.assertEqual(status, 0)
+        lines = (dest / "run.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[:2], ["exit_code: 3", "seed_timeouts: 2"])
 
     def test_cli_errors(self) -> None:
         names = self.dir / "list.txt"
@@ -272,6 +293,12 @@ class CollectTest(TempDirTest):
         self.assertTrue(err.startswith("collect.py: "), err)
         self.assertEqual(run_cli(collect, [])[0], 2)
         self.assertEqual(run_cli(collect, ["run", "a", "b"])[0], 2)
+        # --log is required. The paths are in the temp folder, so that a
+        # wrong accept cannot write to the current folder.
+        dest = self.dir / "dest-run"
+        args = ["run", str(self.dir / "instance"), str(dest), "--exit-code", "0"]
+        self.assertEqual(run_cli(collect, args)[0], 2)
+        self.assertFalse(dest.exists())
 
 
 STATS_HEADER = (
@@ -559,6 +586,47 @@ class ReportTest(TempDirTest):
         )
         self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
 
+    def test_seed_timeouts_are_noted(self) -> None:
+        write(
+            self.dir / "js-custom" / "run.txt",
+            run_text("js-custom", seed_timeouts=1234),
+        )
+        write(
+            self.dir / "ruby-mixed" / "run.txt",
+            run_text("ruby-mixed", seed_timeouts=0),
+        )
+        out = self.render()
+        self.assertEqual(
+            self.row(out, "Runs", "js-custom")[-1], "1,234 seeds timed out"
+        )
+        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
+
+    def test_other_run_mode_is_noted(self) -> None:
+        # "Run one run again" wrote versions.txt again for js-mixed alone
+        write(
+            self.dir / "versions.txt",
+            "mutator_commit: abc\nrun_mode: parallel js-mixed@4\n",
+        )
+        write(
+            self.dir / "js-custom" / "run.txt",
+            run_text("js-custom", run_mode="parallel js-custom@1,ruby-mixed@5"),
+        )
+        write(
+            self.dir / "ruby-mixed" / "run.txt",
+            run_text("ruby-mixed", run_mode="parallel js-mixed@4"),
+        )
+        out = self.render()
+        self.assertEqual(
+            self.row(out, "Runs", "js-custom")[-1],
+            "run mode parallel js-custom@1,ruby-mixed@5",
+        )
+        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
+        # An old versions.txt has no run_mode: no note
+        write(self.dir / "versions.txt", "mutator_commit: abc\n")
+        out = self.render()
+        self.assertEqual(self.row(out, "Runs", "js-custom")[-1], "")
+        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
+
     def test_run_order(self) -> None:
         self.make_run("zz-extra", run_text("zz-extra"))
         out = self.render()
@@ -665,6 +733,104 @@ class RunCampaignOptionsTest(TempDirTest):
                 result = self.run_script(*args)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
+
+    def test_parallel_option_errors(self) -> None:
+        not_a_list = "--parallel needs CPU numbers separated by commas"
+        cases = [
+            (["--parallel"], "--parallel needs a value"),
+            (["--parallel", ""], "--parallel needs a value"),
+            (["--parallel", "1,x,2,3"], not_a_list),
+            (["--parallel", "01,2,3,4"], not_a_list),
+            (["--parallel", "1,,2,3"], not_a_list),
+            (
+                ["--parallel", "1,2"],
+                "--parallel needs one CPU for each run (runs: 4, CPUs: 2)",
+            ),
+            (["--parallel", "1,1,2,3"], "CPU 1 is in --parallel more than once"),
+            # A run named twice counts once
+            (
+                ["--runs", "js-custom,js-custom", "--parallel", "1,2"],
+                "--parallel needs one CPU for each run (runs: 1, CPUs: 2)",
+            ),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_parallel_option_accepted(self) -> None:
+        # CPU 0 is valid. The script passes the option checks and stops at
+        # the repository check, because the test runs outside the repository.
+        result = self.run_script("--runs", "ruby-custom,js-custom", "--parallel", "0,7")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+
+
+# A fake docker: it logs each call and gives the output that run-campaign.sh
+# reads. "docker info" gives FAKE_DOCKER_INFO for each format.
+FAKE_DOCKER = """#!/bin/sh
+echo "$*" >> "$FAKE_DOCKER_LOG"
+case "$1" in
+  info) echo "$FAKE_DOCKER_INFO" ;;
+  image) echo sha256:fake ;;
+esac
+exit 0
+"""
+
+
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and os.getuid() != 0,
+    "run-campaign.sh gives the files back only to a user other than root on Linux",
+)
+class RunCampaignOwnerTest(TempDirTest):
+    """The step that gives the result files back to the user on a Linux host.
+
+    The whole script runs with a fake docker. The result folder holds the
+    files of a campaign and one other folder.
+    """
+
+    def chown_calls(self, security_options: str) -> list:
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER)
+        (bin_dir / "docker").chmod(0o755)
+        out = self.dir / "result"
+        for name in ["README.md", "platform.txt", "ruby-custom/run.txt", "other/file.txt"]:
+            write(out / name, "x\n")
+        log = self.dir / "docker.log"
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO=security_options,
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", "ruby-custom",
+             "--seconds", "60", "--out", str(out)],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [line.split() for line in log.read_text().splitlines() if " chown " in line]
+
+    def test_only_the_campaign_files_change_owner(self) -> None:
+        calls = self.chown_calls("[name=apparmor,profile=default name=seccomp,profile=builtin]")
+        self.assertEqual(len(calls), 1, calls)
+        words = calls[0]
+        self.assertEqual(
+            words[words.index("chown"):],
+            ["chown", "-R", f"{os.getuid()}:{os.getgid()}", "/result/README.md",
+             "/result/platform.txt", "/result/versions.txt", "/result/ruby-custom"],
+        )
+
+    def test_rootless_docker_changes_no_owner(self) -> None:
+        # Rootless Docker writes the files as the user. A chown in the
+        # container would give them to a subordinate user ID.
+        self.assertEqual(self.chown_calls("[name=seccomp,profile=builtin name=rootless]"), [])
 
 
 if __name__ == "__main__":

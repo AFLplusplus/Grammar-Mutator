@@ -6,6 +6,12 @@
 #
 # Usage: in-container.sh [--seconds N] [--runs LIST] [--new-seed-sets]
 #                        [--result DIR] [--env NAME=VALUE]...
+#                        [--parallel MAP]
+#
+# Without --parallel, the runs go one after another, and AFL++ picks the CPU
+# of each run. With --parallel, the runs go at the same time. MAP holds
+# run@cpu pairs, separated by commas, for example js-custom@1,js-mixed@4.
+# run-campaign.sh makes MAP and checks it.
 set -eu
 
 seconds=14400
@@ -14,6 +20,7 @@ new_seed_sets=no
 RESULT=/result
 # The mutator settings of --env. run-campaign.sh checks them.
 envs=()
+parallel=
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -27,6 +34,7 @@ while [ $# -gt 0 ]; do
     --new-seed-sets) new_seed_sets=yes ;;
     --result) RESULT=$2; shift ;;
     --env) envs+=("$2"); shift ;;
+    --parallel) parallel=$2; shift ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -47,9 +55,12 @@ RUN_ORDER="js-custom js-mixed ruby-custom ruby-mixed"
 # seed without a tree file is parsed by the mutator instead.
 PARSE_LIMIT=3600
 
-# The time after the planned end of a run, and after a stop, before the run
-# is stopped by force (SIGINT, then SIGKILL)
-GUARD_SECONDS=900
+# The time limit of a run is the planned time plus GUARD_SECONDS. timeout
+# counts from the start of afl-fuzz, but -V counts from the end of the dry
+# run. So the guard also holds the dry run (about 11 minutes for the
+# JavaScript seeds on a Ryzen 5 3600X). At the time limit, the run gets
+# SIGINT. KILL_AFTER seconds after SIGINT or a stop, it gets SIGKILL.
+GUARD_SECONDS=3600
 KILL_AFTER=60
 
 log() {
@@ -60,10 +71,10 @@ collect() {
   python3 "$TOOLS/collect.py" "$@"
 }
 
-# The process of the long step or of the run that is active now
+# The process of the long step that is active now
 step_pid=
-current_run=
-current_out=
+# The process and the AFL++ output folder of each active run
+declare -A RUN_PID=() RUN_OUT=()
 report_failed=no
 
 report() {
@@ -80,30 +91,35 @@ report() {
 # Collect one run. Keep the end of the AFL++ output if the run failed.
 finish_run() {
   local run=$1 out=$2 status=$3
-  collect run "$out/default" "$RESULT/$run" --exit-code "$status"
+  collect run "$out/default" "$RESULT/$run" --exit-code "$status" \
+    --log "$out/afl-fuzz.log"
   if [ "$status" -ne 0 ]; then
     tail -n 30 "$out/afl-fuzz.log" > "$RESULT/$run/afl-fuzz-end.txt" 2>/dev/null || true
   fi
 }
 
-# On Ctrl-C, "docker stop", or a hangup: stop the active step or run. A run
-# is collected. Then write the report. The runs that finished stay in the
-# result folder.
+# On Ctrl-C, "docker stop", or a hangup: stop the active step or the active
+# runs. Each active run is collected. Then write the report. The runs that
+# finished stay in the result folder.
 on_stop() {
   trap '' INT TERM HUP
   echo "in-container.sh: stopped" >&2
+  local run status
   if [ -n "$step_pid" ]; then
-    if [ -n "$current_run" ]; then
-      kill -INT "$step_pid" 2>/dev/null || true
-    else
-      kill -TERM "$step_pid" 2>/dev/null || true
-    fi
-    status=0
-    wait "$step_pid" || status=$?
-    if [ -n "$current_run" ]; then
-      finish_run "$current_run" "$current_out" "$status"
-    fi
+    kill -TERM "$step_pid" 2>/dev/null || true
+    wait "$step_pid" || true
   fi
+  # Signal all runs before the first wait. A run can need KILL_AFTER seconds
+  # to stop, and "docker stop" waits only 120 s.
+  for run in "${!RUN_PID[@]}"; do
+    kill -INT "${RUN_PID[$run]}" 2>/dev/null || true
+  done
+  for run in $RUN_ORDER; do
+    [ -n "${RUN_PID[$run]:-}" ] || continue
+    status=0
+    wait "${RUN_PID[$run]}" || status=$?
+    finish_run "$run" "${RUN_OUT[$run]}" "$status"
+  done
   report
   exit 130
 }
@@ -120,14 +136,61 @@ step() {
   return "$status"
 }
 
+# Print the first line of a file, or "unknown"
+read_or_unknown() {
+  local value=
+  value=$(head -n 1 "$1" 2>/dev/null) || value=
+  echo "${value:-unknown}"
+}
+
+# The selected runs in the run order
+selected=()
+for run in $RUN_ORDER; do
+  case ",$runs," in
+    *",$run,"*) selected+=("$run") ;;
+  esac
+done
+
+# The CPU of each run with --parallel
+declare -A RUN_CPU=()
+run_mode=sequential
+if [ -n "$parallel" ]; then
+  run_mode="parallel $parallel"
+  IFS=, read -r -a pairs <<< "$parallel"
+  for pair in "${pairs[@]}"; do
+    RUN_CPU[${pair%@*}]=${pair#*@}
+  done
+  for run in "${selected[@]}"; do
+    [ -n "${RUN_CPU[$run]:-}" ] || die "--parallel has no CPU for $run"
+  done
+  # Stop before the long steps if the container cannot use a CPU
+  python3 -c '
+import os
+import sys
+
+allowed = os.sched_getaffinity(0)
+for cpu in sys.argv[1:]:
+    if int(cpu) not in allowed:
+        sys.exit(f"in-container.sh: CPU {cpu} is not available in the container")
+' "${RUN_CPU[@]}" || exit 1
+fi
+
 mkdir -p "$LOGS" "$SEEDS"
 
+# The kernel settings that change the speed. On macOS, these are the values
+# of the Docker VM.
+CPUFREQ=/sys/devices/system/cpu/cpu0/cpufreq
 "$TOOLS/platform.sh" > "$RESULT/platform.txt"
 {
   echo "host_system: ${GM_HOST_SYSTEM:-unknown}"
   echo "host_cpu: ${GM_HOST_CPU:-unknown}"
   echo "docker_cpus: ${GM_DOCKER_CPUS:-unknown}"
   echo "docker_memory: ${GM_DOCKER_MEMORY:-unknown}"
+  echo "core_pattern: $(read_or_unknown /proc/sys/kernel/core_pattern)"
+  echo "cpufreq_driver: $(read_or_unknown "$CPUFREQ/scaling_driver")"
+  echo "cpufreq_governor: $(read_or_unknown "$CPUFREQ/scaling_governor")"
+  echo "cpufreq_epp: $(read_or_unknown "$CPUFREQ/energy_performance_preference")"
+  echo "cpufreq_boost: $(read_or_unknown /sys/devices/system/cpu/cpufreq/boost)"
 } >> "$RESULT/platform.txt"
 
 # The JavaScript seeds come from the pinned test suites. The download stays in
@@ -196,11 +259,10 @@ fi
 } >> "$RESULT/versions.txt"
 
 # The settings of every run. The mutator and AFL++ use their defaults for
-# everything else.
+# everything else. start_run sets the settings that differ between runs.
 export AFL_NO_UI=1
 export AFL_SKIP_CPUFREQ=1
 export AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1
-export AFL_TMPDIR=/afl-tmp
 export GRAMMAR_MUTATOR_STATS_SECONDS=60
 for pair in "${envs[@]}"; do
   export "${pair?}"
@@ -208,12 +270,27 @@ for pair in "${envs[@]}"; do
 done
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
+RUNS_DIR=$WORK/runs/$stamp
+mkdir -p "$RUNS_DIR"
 
-for run in $RUN_ORDER; do
-  case ",$runs," in
-    *",$run,"*) ;;
-    *) continue ;;
-  esac
+# The JavaScript runs get the tree files of the seeds. The parse takes
+# minutes, so it runs once for each campaign, before the first run.
+js_trees=$RUNS_DIR/js-trees
+case " ${selected[*]} " in
+  *" js-"*)
+    log "parse the JavaScript seeds into trees"
+    step timeout "$PARSE_LIMIT" /opt/gm-js/grammar_parser-javascript \
+      "$SEEDS/js" "$js_trees.tmp" > "$RUNS_DIR/parse.log" 2>&1 || true
+    mkdir -p "$js_trees.tmp"
+    mv "$js_trees.tmp" "$js_trees"
+    ;;
+esac
+
+# Start one run in the background. CPU is a CPU number, or "any" to let
+# AFL++ pick the CPU.
+start_run() {
+  local run=$1 cpu=$2 seeds library out dest trees=0
+  local -a target bind=() mode=()
   case "$run" in
     js-*)
       seeds=$SEEDS/js
@@ -226,23 +303,12 @@ for run in $RUN_ORDER; do
       target=("$MRUBY" @@)
       ;;
   esac
-  out=$WORK/runs/$stamp/$run
+  out=$RUNS_DIR/$run
   dest=$RESULT/$run
   rm -rf "${dest:?}"
-  mkdir -p "$out/default" "$dest"
-
-  # The JavaScript runs get the tree files of the seeds. The parse takes
-  # minutes, so it runs once for each campaign.
-  trees=0
-  if [ "$run" = js-custom ] || [ "$run" = js-mixed ]; then
-    js_trees=$WORK/runs/$stamp/js-trees
-    if [ ! -d "$js_trees" ]; then
-      log "parse the JavaScript seeds into trees"
-      step timeout "$PARSE_LIMIT" /opt/gm-js/grammar_parser-javascript \
-        "$seeds" "$js_trees.tmp" > "$WORK/runs/$stamp/parse.log" 2>&1 || true
-      mkdir -p "$js_trees.tmp"
-      mv "$js_trees.tmp" "$js_trees"
-    fi
+  # Each run has its own AFL_TMPDIR, because AFL++ writes .cur_input there
+  mkdir -p "$out/default" "$dest" "/afl-tmp/$run"
+  if [ "${run%%-*}" = js ]; then
     cp -R "$js_trees" "$out/default/trees"
     trees=$(find "$out/default/trees" -type f | wc -l)
   fi
@@ -252,31 +318,55 @@ for run in $RUN_ORDER; do
     echo "planned_seconds: $seconds"
     echo "seeds: $(find "$seeds" -type f | wc -l)"
     echo "seed_trees: $trees"
+    echo "run_mode: $run_mode"
+    echo "cpu: $cpu"
     echo "mutator_commit: ${GM_MUTATOR_COMMIT:-unknown}"
     echo "image_id: ${GM_IMAGE_ID:-unknown}"
   } > "$dest/run.txt"
 
-  if [ "${run#*-}" = custom ]; then
-    export AFL_CUSTOM_MUTATOR_ONLY=1
+  if [ "$cpu" = any ]; then
+    log "$run: fuzz for $seconds s"
   else
-    unset AFL_CUSTOM_MUTATOR_ONLY
+    bind=(-b "$cpu")
+    log "$run: fuzz for $seconds s on CPU $cpu"
   fi
-  export AFL_CUSTOM_MUTATOR_LIBRARY=$library
-
-  log "$run: fuzz for $seconds s"
-  current_run=$run
-  current_out=$out
+  if [ "${run#*-}" = custom ]; then
+    mode=(AFL_CUSTOM_MUTATOR_ONLY=1)
+  fi
   # A custom mutator that hangs does not give control back to AFL++, so
   # SIGINT alone cannot stop the run. --kill-after sends SIGKILL then.
-  status=0
-  step timeout --signal=INT --kill-after="$KILL_AFTER" \
+  env AFL_CUSTOM_MUTATOR_LIBRARY="$library" AFL_TMPDIR="/afl-tmp/$run" \
+    "${mode[@]}" \
+    timeout --signal=INT --kill-after="$KILL_AFTER" \
     $((10#$seconds + GUARD_SECONDS)) \
-    afl-fuzz -i "$seeds" -o "$out" -V "$seconds" -t 1000 -- "${target[@]}" \
-    > "$out/afl-fuzz.log" 2>&1 || status=$?
-  current_run=
-  finish_run "$run" "$out" "$status"
+    afl-fuzz "${bind[@]}" -i "$seeds" -o "$out" -V "$seconds" -t 1000 \
+    -- "${target[@]}" > "$out/afl-fuzz.log" 2>&1 &
+  RUN_PID[$run]=$!
+  RUN_OUT[$run]=$out
+}
+
+# Wait for one run and collect it
+wait_run() {
+  local run=$1 status=0
+  wait "${RUN_PID[$run]}" || status=$?
+  unset "RUN_PID[$run]"
+  finish_run "$run" "${RUN_OUT[$run]}" "$status"
   log "$run: done, exit status $status"
+}
+
+for run in "${selected[@]}"; do
+  if [ "$run_mode" = sequential ]; then
+    start_run "$run" any
+    wait_run "$run"
+  else
+    start_run "$run" "${RUN_CPU[$run]}"
+  fi
 done
+if [ "$run_mode" != sequential ]; then
+  for run in "${selected[@]}"; do
+    wait_run "$run"
+  done
+fi
 
 report
 if [ "$report_failed" = yes ]; then

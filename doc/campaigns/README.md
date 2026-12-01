@@ -10,7 +10,9 @@ results can be noise.
 
 ## What a campaign runs
 
-The campaign runs four runs, one after another:
+The campaign runs four runs. By default, the runs go one after another. With
+`--parallel`, they go at the same time (see
+[Run the runs at the same time](#run-the-runs-at-the-same-time)).
 
 | Run | Target | Grammar | Mode |
 |---|---|---|---|
@@ -19,15 +21,18 @@ The campaign runs four runs, one after another:
 | `ruby-custom` | mruby 4.0.0 | `ruby.json` | `AFL_CUSTOM_MUTATOR_ONLY=1` |
 | `ruby-mixed` | mruby 4.0.0 | `ruby.json` | the custom mutator and the AFL++ stages |
 
-Each run fuzzes for 4 hours by default, so a full campaign takes 16 hours.
-Before the time starts, AFL++ runs each seed a few times (about 5 minutes
-for the JavaScript seeds), and the campaign parses the JavaScript seeds into
-trees once (about 5 minutes). Each run uses `-t 1000` and
-`GRAMMAR_MUTATOR_STATS_SECONDS=60` (see the Statistics File section of the
-main `README.md`). AFL++ and the mutator use their defaults for all other
-settings. At the pinned AFL++ commit, the defaults include the deterministic
-stage of AFL++, so the mixed runs also have the `flip`, `arith`, and `int`
-stages. `AFL_CUSTOM_MUTATOR_ONLY` turns this stage off in the custom runs.
+Each run fuzzes for 4 hours by default, so a full campaign takes 16 hours, or
+4 hours with `--parallel`.
+Before the time starts, the campaign parses the JavaScript seeds into trees
+once, and AFL++ runs each seed a few times (the dry run). For the JavaScript
+seeds, each step takes about 5 minutes on an Apple M4. On a Ryzen 5 3600X,
+the parse takes about 8 minutes and the dry run about 11 minutes. Each run
+uses `-t 1000` and `GRAMMAR_MUTATOR_STATS_SECONDS=60` (see the Statistics
+File section of the main `README.md`). AFL++ and the mutator use their
+defaults for all other settings. At the pinned AFL++ commit, the defaults
+include the deterministic stage of AFL++, so the mixed runs also have the
+`flip`, `arith`, and `int` stages. `AFL_CUSTOM_MUTATOR_ONLY` turns this
+stage off in the custom runs.
 
 The targets are `jerry shims.js @@` (see
 [javascript-seeds.md](../javascript-seeds.md)) and `mruby @@` (see
@@ -95,12 +100,23 @@ pass gives a different JavaScript set.
 
 ## Requirements
 
-- Docker with 16 GB of memory. On macOS, Docker Desktop.
+- Docker. On macOS, Docker Desktop with 16 GB of memory. On a Linux host,
+  the script sets no memory limit.
 - Disk space in Docker for the volume: about 1.2 GB for the JavaScript test
   suites, and more for the AFL++ output folders.
-- 16 hours for a full campaign. On macOS, the script runs `caffeinate -i`
-  while it runs, so the Mac does not go to sleep. A laptop with a closed lid
-  can still go to sleep.
+- 16 hours for a full campaign, or 4 hours with `--parallel`. On macOS, the
+  script runs `caffeinate -i` while it runs, so the Mac does not go to
+  sleep. A laptop with a closed lid can still go to sleep.
+- On a Linux host, set `core_pattern` to `core` before a campaign:
+
+  ```bash
+  echo core | sudo tee /proc/sys/kernel/core_pattern
+  ```
+
+  The container uses the value of the host. If the value starts with `|`,
+  the kernel starts a program at each crash of the target, and AFL++ waits
+  for it. The script warns about this value. On Ubuntu, apport sets the `|`
+  value again at each boot.
 - Do not do other heavy work on the computer during a campaign. It can move a
   run to a slow core.
 
@@ -117,6 +133,7 @@ Options:
 | `--seconds N` | 14400 | The time of each run in seconds. |
 | `--runs LIST` | all four | The runs to do, separated by commas, for example `ruby-custom,ruby-mixed`. |
 | `--ref REF` | `HEAD` | The git commit of the mutator. |
+| `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order of the table above, separated by commas. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
 | `--new-seed-sets` | off | Make new seed sets (see above). |
 | `--build-only` | off | Build the image and stop. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
@@ -136,6 +153,43 @@ campaign that stops before its first run leaves no result folder.
 Only one campaign can use a volume at a time. The container has the name of
 the volume, so a second campaign with the same volume stops at once.
 
+### Run the runs at the same time
+
+With `--parallel`, the runs go at the same time, and `afl-fuzz -b` keeps each
+run on one CPU. The first CPU of the list goes to the first run in the run
+order (`js-custom`, `js-mixed`, `ruby-custom`, `ruby-mixed`), the second CPU
+to the second run, and so on. With `--runs`, only the selected runs count.
+Without `--parallel`, AFL++ picks the CPU of each run.
+
+Choose the CPUs with care:
+
+- Use one CPU on each physical core. Two CPUs of one core share the core,
+  so both runs get slower.
+- Put the same number of runs on each L3 cache. The runs on one L3 cache
+  share it.
+- Do not use CPU 0. It gets the most interrupts.
+
+`lscpu -e` shows the core (`CORE`) and the L3 cache (the last number of
+`L1d:L1i:L2:L3`) of each CPU. On a Ryzen 5 3600X, CPU n and CPU n+6 are one
+core, CPUs 0 to 2 share one L3 cache, and CPUs 3 to 5 share the other. This
+command puts one JavaScript run and one Ruby run on each L3 cache, and keeps
+CPUs 0 and 3 free:
+
+```bash
+campaign/run-campaign.sh --parallel 1,4,2,5
+```
+
+The time of a run starts after its dry run. So the JavaScript runs start to
+fuzz later than the Ruby runs (about 11 minutes on a Ryzen 5 3600X), and
+they also stop later.
+
+The runs at the same time share the L3 cache and the memory. Also, a CPU
+boosts less when more cores are busy. So compare a run only with a run of
+the same run mode (see [How to compare two results](#how-to-compare-two-results)).
+
+Do not use `--parallel` on macOS. Docker Desktop runs in a VM, and a CPU of
+the VM can move between the performance cores and the efficiency cores.
+
 ### Run one run again
 
 To run one run again, for example after a failure, give the old result folder
@@ -146,8 +200,12 @@ campaign/run-campaign.sh --out doc/campaigns/<date> --runs js-mixed
 ```
 
 The run replaces its folder. `versions.txt` and `platform.txt` are written
-again. Each `run.txt` holds the mutator commit and the image ID of its run,
-and the report notes a run of another mutator commit.
+again. Each `run.txt` holds the mutator commit, the image ID, and the run
+mode of its run. The report notes a run of another mutator commit or of
+another run mode than `versions.txt`. In a parallel campaign, give the CPU
+of the run again (for example `--runs js-mixed --parallel 4`). The run then
+runs alone, so its run mode is different, and the report notes the other
+runs.
 
 ### Disk space
 
@@ -169,24 +227,32 @@ docker images --format '{{.Repository}}:{{.Tag}}' grammar-mutator-campaign \
   | xargs docker rmi
 ```
 
-On a Linux host, the files of the result folder belong to root.
+On a Linux host, the container writes its files as root. At the end, the
+script gives the files of the campaign (not the other files in `--out`) to
+the user who runs it. With rootless Docker, the files belong to the user
+already, and the script does not change them.
 
 ## What a result folder holds
 
 - `README.md`: a hand-written part and a generated part between two marker
   lines.
 - `platform.txt`: the output of `src/benchmark/platform.sh` in the
-  container, the system and CPU of the host, and the CPU count and memory of
-  Docker.
+  container, the system and CPU of the host, the CPU count and memory of
+  Docker, `core_pattern`, and the CPU frequency settings
+  (`cpufreq_driver`, `cpufreq_governor`, `cpufreq_epp`, and
+  `cpufreq_boost`). A value that the kernel does not give is `unknown`. On
+  macOS, the values are those of the Docker VM.
 - `versions.txt`: the mutator commit, the state of the working tree, the
   base image, the AFL++ commit, the target versions, the compiler and
-  package versions, the image ID, the command (without `--out`), the
-  mutator settings of `--env` (`env_<NAME>` lines), and the SHA-256 of each
-  seed set.
+  package versions, the image ID, the command (without `--out`), the run
+  mode (`run_mode: sequential`, or `run_mode: parallel` and the CPU of each
+  run, for example `js-custom@1`), the mutator settings of `--env`
+  (`env_<NAME>` lines), and the SHA-256 of each seed set.
 - One folder for each run:
   - `run.txt`: the start time, the planned time, the seed and tree counts,
-    the mutator commit and image ID, the exit code, and the queue entries by
-    stage;
+    the run mode, the CPU (`any` if AFL++ picks it), the mutator commit and
+    image ID, the exit code, the number of seeds that timed out
+    (`seed_timeouts`), and the queue entries by stage;
   - `fuzzer_stats` and `plot_data` of AFL++;
   - `grammar_mutator_stats` of the mutator;
   - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed.
@@ -210,13 +276,22 @@ hand.
 Compare two results only if their `versions.txt` files have the same values
 for all lines except `mutator_ref`, `mutator_commit`, `working_tree`,
 `image_id`, `command`, and the `env_` lines, and if `platform.txt` shows the
-same machine (`host_system`, `host_cpu`, and the Docker CPUs and memory).
+same machine (`host_system`, `host_cpu`, and the Docker CPUs and memory)
+with the same settings (`core_pattern` and the `cpufreq_` lines).
 The `env_` lines are the mutator settings. If they are different, the
-comparison shows the effect of the settings. The generated part has these
-tables:
+comparison shows the effect of the settings. The `run_mode` line must be the
+same, because the runs at the same time share the L3 cache and the memory.
+
+With `-t`, AFL++ skips a seed that times out and does not stop. So a slower
+CPU can change the seeds that a run uses, while the seed hashes stay the
+same. Look at the seeds that timed out before you compare two runs.
+
+The generated part has these tables:
 
 - Runs: the executions per second, the edges, the corpus size, the crashes,
-  and the hangs of each run.
+  and the hangs of each run. The note column names a run of another
+  mutator commit or run mode than `versions.txt`, and the seeds that timed
+  out.
 - Coverage over time: the edges at 15 minutes, 1 hour, 2 hours, and 4 hours.
 - Finds by stage: the queue entries of each run by the stage that found
   them.
@@ -235,3 +310,12 @@ tables:
 - [2026-11-29-3](2026-11-29-3/README.md): as 2026-11-29-2, and also at most
   100 trimming steps. `js-custom`, 1 hour. In 1 hour, it found more edges,
   queue entries, and crash files than the baseline `js-custom` in 4 hours.
+- [2026-12-01](2026-12-01/README.md): the first baseline on a Linux host
+  with an AMD Ryzen 5 3600X. The mutator of `439db42`, the committed seed
+  sets, and the AFL++ defaults. The four runs ran at the same time
+  (`--parallel`). Do not compare it with the results above: they ran on
+  another machine.
+- [2026-12-01-2](2026-12-01-2/README.md): as 2026-11-29-3, on the machine
+  of 2026-12-01. `js-custom`, 1 hour, alone on one core. In 1 hour, it
+  found more edges, queue entries, and crash files than the baseline
+  `js-custom` of 2026-12-01 in 4 hours.
