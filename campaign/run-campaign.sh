@@ -17,6 +17,9 @@ Options:
   --runs LIST      the runs to do, separated by commas (default:
                    js-custom,js-mixed,ruby-custom,ruby-mixed)
   --ref REF        the git commit of the mutator (default: HEAD)
+  --parallel CPUS  run the runs at the same time, each on its own CPU;
+                   CPUS has one CPU number for each run, in the run order
+                   above, separated by commas (for example 1,4,2,5)
   --new-seed-sets  make new seed sets and write them to the result folder
   --build-only     build the image and stop
   --volume NAME    the Docker volume of the work data
@@ -60,9 +63,18 @@ add_env() {
   envs="${envs:+$envs }$1"
 }
 
+# Print the number of words in a list
+count_words() {
+  # The words are run names and CPU numbers, so no word is a pattern
+  # shellcheck disable=SC2086
+  set -- $1
+  echo $#
+}
+
 seconds=14400
 runs=js-custom,js-mixed,ruby-custom,ruby-mixed
 ref=HEAD
+parallel=
 new_seed_sets=no
 build_only=no
 volume=grammar-mutator-campaign
@@ -73,6 +85,7 @@ while [ $# -gt 0 ]; do
     --seconds) [ $# -ge 2 ] || die "--seconds needs a value"; seconds=$2; shift ;;
     --runs) [ $# -ge 2 ] || die "--runs needs a value"; runs=$2; shift ;;
     --ref) [ $# -ge 2 ] || die "--ref needs a value"; ref=$2; shift ;;
+    --parallel) [ $# -ge 2 ] && [ -n "$2" ] || die "--parallel needs a value"; parallel=$2; shift ;;
     --new-seed-sets) new_seed_sets=yes ;;
     --build-only) build_only=yes ;;
     --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; shift ;;
@@ -94,6 +107,43 @@ for run in $(echo "$runs" | tr ',' ' '); do
   esac
 done
 
+# The selected runs in the run order, each once
+selected=
+for run in js-custom js-mixed ruby-custom ruby-mixed; do
+  case ",$runs," in
+    *",$run,"*) selected="${selected:+$selected }$run" ;;
+  esac
+done
+
+# --parallel gives the n-th CPU to the n-th selected run. The map holds
+# run@cpu pairs, for example js-custom@1,js-mixed@4.
+run_mode=sequential
+map=
+if [ -n "$parallel" ]; then
+  if ! printf '%s\n' "$parallel" | grep -Eqx '(0|[1-9][0-9]*)(,(0|[1-9][0-9]*))*'; then
+    die "--parallel needs CPU numbers separated by commas, for example 1,4,2,5"
+  fi
+  cpus=$(echo "$parallel" | tr ',' ' ')
+  n_runs=$(count_words "$selected")
+  n_cpus=$(count_words "$cpus")
+  if [ "$n_runs" -ne "$n_cpus" ]; then
+    die "--parallel needs one CPU for each run (runs: $n_runs, CPUs: $n_cpus)"
+  fi
+  seen=" "
+  for cpu in $cpus; do
+    case "$seen" in
+      *" $cpu "*) die "CPU $cpu is in --parallel more than once" ;;
+    esac
+    seen="$seen$cpu "
+  done
+  i=1
+  for run in $selected; do
+    map="${map:+$map,}$run@$(echo "$parallel" | cut -d, -f"$i")"
+    i=$((i + 1))
+  done
+  run_mode="parallel $map"
+fi
+
 root=$(git rev-parse --show-toplevel 2>/dev/null) \
   || die "run the script in the Grammar-Mutator repository"
 cd "$root"
@@ -104,6 +154,16 @@ working_tree=clean
 if [ -n "$(git status --porcelain)" ]; then
   working_tree=changed
   echo "run-campaign.sh: warning: the working tree has changes; the mutator uses commit $commit" >&2
+fi
+
+# A core_pattern pipe makes the kernel start a program at each crash, and
+# AFL++ waits for it. The container uses the value of the host.
+if [ "$(uname -s)" = Linux ] && [ -r /proc/sys/kernel/core_pattern ]; then
+  case "$(cat /proc/sys/kernel/core_pattern)" in
+    '|'*)
+      echo "run-campaign.sh: warning: core_pattern sends crashes to a program; AFL++ waits for it at each crash. Run: echo core | sudo tee /proc/sys/kernel/core_pattern" >&2
+      ;;
+  esac
 fi
 
 # One campaign at a time for each volume: two campaigns would change the seeds
@@ -157,6 +217,9 @@ out=$(cd "$out" && pwd)
 
 # The command without --out: a path can hold the user name
 command_line="campaign/run-campaign.sh --seconds $seconds --runs $runs --ref $ref"
+if [ -n "$parallel" ]; then
+  command_line="$command_line --parallel $parallel"
+fi
 if [ "$new_seed_sets" = yes ]; then
   command_line="$command_line --new-seed-sets"
 fi
@@ -183,12 +246,16 @@ image_id=$(docker image inspect -f '{{.Id}}' "$image")
     dpkg-query -W -f="package_\${Package}: \${Version}\n" clang-18 llvm-18 libc6 gcc-13'
   echo "image_id: $image_id"
   echo "command: $command_line"
+  echo "run_mode: $run_mode"
   for pair in $envs; do
     echo "env_${pair%%=*}: ${pair#*=}"
   done
 } > "$out/versions.txt"
 
 set -- --seconds "$seconds" --runs "$runs"
+if [ -n "$parallel" ]; then
+  set -- "$@" --parallel "$map"
+fi
 if [ "$new_seed_sets" = yes ]; then
   set -- "$@" --new-seed-sets
 fi
@@ -221,6 +288,14 @@ docker run --rm --init --stop-timeout 120 --name "$volume" \
   -e GM_MUTATOR_COMMIT="$commit" -e GM_IMAGE_ID="$image_id" \
   "$image" /opt/campaign/in-container.sh --result "/results/$name" "$@" \
   || status=$?
+
+# On a Linux host, the container writes the result folder as root. Give it
+# to the user who runs this script.
+if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ]; then
+  docker run --rm -v "$out:/result" "$image" \
+    chown -R "$(id -u):$(id -g)" /result \
+    || echo "run-campaign.sh: warning: cannot give $out to the user" >&2
+fi
 
 # A campaign that stopped before its first run leaves no result. Remove the
 # folder that this script made, so that the next campaign gets its name.

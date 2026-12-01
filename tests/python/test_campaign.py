@@ -729,6 +729,38 @@ class RunCampaignOptionsTest(TempDirTest):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
 
+    def test_parallel_option_errors(self) -> None:
+        not_a_list = "--parallel needs CPU numbers separated by commas"
+        cases = [
+            (["--parallel"], "--parallel needs a value"),
+            (["--parallel", ""], "--parallel needs a value"),
+            (["--parallel", "1,x,2,3"], not_a_list),
+            (["--parallel", "01,2,3,4"], not_a_list),
+            (["--parallel", "1,,2,3"], not_a_list),
+            (
+                ["--parallel", "1,2"],
+                "--parallel needs one CPU for each run (runs: 4, CPUs: 2)",
+            ),
+            (["--parallel", "1,1,2,3"], "CPU 1 is in --parallel more than once"),
+            # A run named twice counts once
+            (
+                ["--runs", "js-custom,js-custom", "--parallel", "1,2"],
+                "--parallel needs one CPU for each run (runs: 1, CPUs: 2)",
+            ),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_parallel_option_accepted(self) -> None:
+        # CPU 0 is valid. The script passes the option checks and stops at
+        # the repository check, because the test runs outside the repository.
+        result = self.run_script("--runs", "ruby-custom,js-custom", "--parallel", "0,7")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
