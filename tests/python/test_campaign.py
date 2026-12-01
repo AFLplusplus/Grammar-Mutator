@@ -292,8 +292,12 @@ class CollectTest(TempDirTest):
         self.assertTrue(err.startswith("collect.py: "), err)
         self.assertEqual(run_cli(collect, [])[0], 2)
         self.assertEqual(run_cli(collect, ["run", "a", "b"])[0], 2)
-        # --log is required
-        self.assertEqual(run_cli(collect, ["run", "a", "b", "--exit-code", "0"])[0], 2)
+        # --log is required. The paths are in the temp folder, so that a
+        # wrong accept cannot write to the current folder.
+        dest = self.dir / "dest-run"
+        args = ["run", str(self.dir / "instance"), str(dest), "--exit-code", "0"]
+        self.assertEqual(run_cli(collect, args)[0], 2)
+        self.assertFalse(dest.exists())
 
 
 STATS_HEADER = (
