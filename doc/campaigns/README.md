@@ -221,8 +221,10 @@ docker images --format '{{.Repository}}:{{.Tag}}' grammar-mutator-campaign \
   | xargs docker rmi
 ```
 
-On a Linux host, the container writes the result folder as root. At the
-end, the script gives the folder to the user who runs it.
+On a Linux host, the container writes its files as root. At the end, the
+script gives the files of the campaign (not the other files in `--out`) to
+the user who runs it. With rootless Docker, the files belong to the user
+already, and the script does not change them.
 
 ## What a result folder holds
 

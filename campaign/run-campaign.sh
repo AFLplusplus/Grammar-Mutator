@@ -289,12 +289,26 @@ docker run --rm --init --stop-timeout 120 --name "$volume" \
   "$image" /opt/campaign/in-container.sh --result "/results/$name" "$@" \
   || status=$?
 
-# On a Linux host, the container writes the result folder as root. Give it
-# to the user who runs this script.
+# On a Linux host, the container writes its files as root. Give the files of
+# the campaign (not all of --out) to the user who runs this script. Rootless
+# Docker writes them as this user, and a chown would give them to another ID.
 if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ]; then
-  docker run --rm -v "$out:/result" "$image" \
-    chown -R "$(id -u):$(id -g)" /result \
-    || echo "run-campaign.sh: warning: cannot give $out to the user" >&2
+  case "$(docker info --format '{{.SecurityOptions}}' 2>/dev/null)" in
+    *name=rootless*) ;;
+    *)
+      paths=
+      for path in README.md platform.txt versions.txt seed-sets $selected; do
+        if [ -e "$out/$path" ]; then
+          paths="$paths /result/$path"
+        fi
+      done
+      # The paths are fixed names without spaces
+      # shellcheck disable=SC2086
+      docker run --rm -v "$out:/result" "$image" \
+        chown -R "$(id -u):$(id -g)" $paths \
+        || echo "run-campaign.sh: warning: cannot give the files in $out to the user" >&2
+      ;;
+  esac
 fi
 
 # A campaign that stopped before its first run leaves no result. Remove the

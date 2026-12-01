@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -764,6 +765,72 @@ class RunCampaignOptionsTest(TempDirTest):
         result = self.run_script("--runs", "ruby-custom,js-custom", "--parallel", "0,7")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+
+
+# A fake docker: it logs each call and gives the output that run-campaign.sh
+# reads. "docker info" gives FAKE_DOCKER_INFO for each format.
+FAKE_DOCKER = """#!/bin/sh
+echo "$*" >> "$FAKE_DOCKER_LOG"
+case "$1" in
+  info) echo "$FAKE_DOCKER_INFO" ;;
+  image) echo sha256:fake ;;
+esac
+exit 0
+"""
+
+
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and os.getuid() != 0,
+    "run-campaign.sh gives the files back only to a user other than root on Linux",
+)
+class RunCampaignOwnerTest(TempDirTest):
+    """The step that gives the result files back to the user on a Linux host.
+
+    The whole script runs with a fake docker. The result folder holds the
+    files of a campaign and one other folder.
+    """
+
+    def chown_calls(self, security_options: str) -> list:
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER)
+        (bin_dir / "docker").chmod(0o755)
+        out = self.dir / "result"
+        for name in ["README.md", "platform.txt", "ruby-custom/run.txt", "other/file.txt"]:
+            write(out / name, "x\n")
+        log = self.dir / "docker.log"
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO=security_options,
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", "ruby-custom",
+             "--seconds", "60", "--out", str(out)],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [line.split() for line in log.read_text().splitlines() if " chown " in line]
+
+    def test_only_the_campaign_files_change_owner(self) -> None:
+        calls = self.chown_calls("[name=apparmor,profile=default name=seccomp,profile=builtin]")
+        self.assertEqual(len(calls), 1, calls)
+        words = calls[0]
+        self.assertEqual(
+            words[words.index("chown"):],
+            ["chown", "-R", f"{os.getuid()}:{os.getgid()}", "/result/README.md",
+             "/result/platform.txt", "/result/versions.txt", "/result/ruby-custom"],
+        )
+
+    def test_rootless_docker_changes_no_owner(self) -> None:
+        # Rootless Docker writes the files as the user. A chown in the
+        # container would give them to a subordinate user ID.
+        self.assertEqual(self.chown_calls("[name=seccomp,profile=builtin name=rootless]"), [])
 
 
 if __name__ == "__main__":
