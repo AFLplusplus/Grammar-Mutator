@@ -163,11 +163,22 @@ class CollectTest(TempDirTest):
         (instance / "hangs").mkdir()
         return instance
 
+    def make_log(self) -> Path:
+        """Write an afl-fuzz.log with two seed timeouts beside the instance."""
+        log = self.dir / "out" / "afl-fuzz.log"
+        write(
+            log,
+            b"[!] WARNING: Test case results in a timeout (skipping)\n"
+            b"[!] WARNING: Test case 'x' results in a timeout, skipping\n"
+            b"other line \xff\n",
+        )
+        return log
+
     def test_collect_run_copies_and_counts(self) -> None:
         instance = self.make_instance()
         dest = self.dir / "result" / "ruby-custom"
         write(dest / "run.txt", "run: ruby-custom\n")
-        collect.collect_run(instance, dest, 0)
+        collect.collect_run(instance, dest, 0, self.make_log())
         for name in ("fuzzer_stats", "plot_data", "grammar_mutator_stats"):
             self.assertEqual(
                 (dest / name).read_bytes(), (instance / name).read_bytes()
@@ -177,6 +188,7 @@ class CollectTest(TempDirTest):
             [
                 "run: ruby-custom",
                 "exit_code: 0",
+                "seed_timeouts: 2",
                 "queue: 5",
                 "crashes: 1",
                 "hangs: 0",
@@ -190,7 +202,9 @@ class CollectTest(TempDirTest):
     def test_collect_run_missing_instance(self) -> None:
         dest = self.dir / "result" / "js-custom"
         write(dest / "run.txt", "run: js-custom\n")
-        collect.collect_run(self.dir / "missing" / "default", dest, 1)
+        collect.collect_run(
+            self.dir / "missing" / "default", dest, 1, self.dir / "missing" / "log"
+        )
         self.assertEqual(
             (dest / "run.txt").read_text(encoding="utf-8").splitlines(),
             ["run: js-custom", "exit_code: 1"],
@@ -259,6 +273,12 @@ class CollectTest(TempDirTest):
         status, out, _ = run_cli(collect, ["seed-sha", str(self.dir / "dest")])
         self.assertEqual(status, 0)
         self.assertEqual(out, collect.seed_sha(self.dir / "dest") + "\n")
+        dest = self.dir / "result" / "js-custom"
+        args = ["run", str(self.make_instance()), str(dest), "--exit-code", "3"]
+        status, _, _ = run_cli(collect, args + ["--log", str(self.make_log())])
+        self.assertEqual(status, 0)
+        lines = (dest / "run.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[:2], ["exit_code: 3", "seed_timeouts: 2"])
 
     def test_cli_errors(self) -> None:
         names = self.dir / "list.txt"
@@ -272,6 +292,8 @@ class CollectTest(TempDirTest):
         self.assertTrue(err.startswith("collect.py: "), err)
         self.assertEqual(run_cli(collect, [])[0], 2)
         self.assertEqual(run_cli(collect, ["run", "a", "b"])[0], 2)
+        # --log is required
+        self.assertEqual(run_cli(collect, ["run", "a", "b", "--exit-code", "0"])[0], 2)
 
 
 STATS_HEADER = (
@@ -557,6 +579,47 @@ class ReportTest(TempDirTest):
         self.assertEqual(
             self.row(out, "Runs", "js-custom")[-1], "mutator commit def"
         )
+        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
+
+    def test_seed_timeouts_are_noted(self) -> None:
+        write(
+            self.dir / "js-custom" / "run.txt",
+            run_text("js-custom", seed_timeouts=1234),
+        )
+        write(
+            self.dir / "ruby-mixed" / "run.txt",
+            run_text("ruby-mixed", seed_timeouts=0),
+        )
+        out = self.render()
+        self.assertEqual(
+            self.row(out, "Runs", "js-custom")[-1], "1,234 seeds timed out"
+        )
+        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
+
+    def test_other_run_mode_is_noted(self) -> None:
+        # "Run one run again" wrote versions.txt again for js-mixed alone
+        write(
+            self.dir / "versions.txt",
+            "mutator_commit: abc\nrun_mode: parallel js-mixed@4\n",
+        )
+        write(
+            self.dir / "js-custom" / "run.txt",
+            run_text("js-custom", run_mode="parallel js-custom@1,ruby-mixed@5"),
+        )
+        write(
+            self.dir / "ruby-mixed" / "run.txt",
+            run_text("ruby-mixed", run_mode="parallel js-mixed@4"),
+        )
+        out = self.render()
+        self.assertEqual(
+            self.row(out, "Runs", "js-custom")[-1],
+            "run mode parallel js-custom@1,ruby-mixed@5",
+        )
+        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
+        # An old versions.txt has no run_mode: no note
+        write(self.dir / "versions.txt", "mutator_commit: abc\n")
+        out = self.render()
+        self.assertEqual(self.row(out, "Runs", "js-custom")[-1], "")
         self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
 
     def test_run_order(self) -> None:

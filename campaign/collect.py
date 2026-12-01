@@ -15,7 +15,7 @@ Usage: collect.py seed-sha DIR
        collect.py hashes JS_DIR RUBY_DIR SHIMS
        collect.py check-hashes EXPECTED JS_DIR RUBY_DIR SHIMS
        collect.py select LIST FETCHED DEST
-       collect.py run INSTANCE DEST --exit-code N
+       collect.py run INSTANCE DEST --exit-code N --log LOG
        collect.py -h | --help
 
 seed-sha  Print the SHA-256 of a seed set: the sorted relative paths of all
@@ -28,8 +28,9 @@ check-hashes
 select    Copy the seeds named in LIST (one name per line) from anywhere
           under FETCHED into DEST, flat. DEST is made again. Print the count.
 run       Copy the stats files of the AFL++ instance folder INSTANCE into
-          DEST, and add the exit code and the queue, crash, and hang counts
-          to DEST/run.txt.
+          DEST, and add the exit code, the seeds that timed out (from the
+          afl-fuzz output LOG), and the queue, crash, and hang counts to
+          DEST/run.txt.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ USAGE = (
     "       collect.py hashes JS_DIR RUBY_DIR SHIMS\n"
     "       collect.py check-hashes EXPECTED JS_DIR RUBY_DIR SHIMS\n"
     "       collect.py select LIST FETCHED DEST\n"
-    "       collect.py run INSTANCE DEST --exit-code N\n"
+    "       collect.py run INSTANCE DEST --exit-code N --log LOG\n"
     "       collect.py -h | --help"
 )
 
@@ -53,6 +54,10 @@ STATS_FILES = ("fuzzer_stats", "plot_data", "grammar_mutator_stats")
 
 # The largest number of names in an error message
 NAMES_IN_ERROR = 5
+
+# The text of the afl-fuzz warning for a seed that times out in the dry run.
+# With -t, AFL++ skips such a seed and does not stop.
+SEED_TIMEOUT_TEXT = "results in a timeout"
 
 
 class CollectError(Exception):
@@ -183,12 +188,28 @@ def entries(folder: Path) -> list:
     ]
 
 
-def collect_run(instance: Path, dest: Path, exit_code: int) -> None:
-    """Copy the stats files of INSTANCE to DEST, and add counts to run.txt."""
+def seed_timeouts(log: Path) -> int | None:
+    """Count the seeds that timed out in the dry run, or None without LOG."""
+    try:
+        with open(log, encoding="utf-8", errors="replace") as handle:
+            return sum(SEED_TIMEOUT_TEXT in line for line in handle)
+    except FileNotFoundError:
+        return None
+
+
+def collect_run(instance: Path, dest: Path, exit_code: int, log: Path) -> None:
+    """Copy the stats files of INSTANCE to DEST, and add counts to run.txt.
+
+    LOG is the output of afl-fuzz. Without it, run.txt gets no seed_timeouts
+    line.
+    """
     instance = Path(instance)
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     lines = [f"exit_code: {exit_code}"]
+    timeouts = seed_timeouts(Path(log))
+    if timeouts is not None:
+        lines.append(f"seed_timeouts: {timeouts}")
     if instance.is_dir():
         for name in STATS_FILES:
             if (instance / name).is_file():
@@ -227,12 +248,17 @@ def main(argv: list) -> int:
         if len(argv) == 4 and argv[0] == "select":
             print(select_seeds(Path(argv[1]), Path(argv[2]), Path(argv[3])))
             return 0
-        if len(argv) == 5 and argv[0] == "run" and argv[3] == "--exit-code":
+        if (
+            len(argv) == 7
+            and argv[0] == "run"
+            and argv[3] == "--exit-code"
+            and argv[5] == "--log"
+        ):
             try:
                 code = int(argv[4])
             except ValueError:
                 raise CollectError(f"exit code {argv[4]!r} is not a number")
-            collect_run(Path(argv[1]), Path(argv[2]), code)
+            collect_run(Path(argv[1]), Path(argv[2]), code, Path(argv[6]))
             return 0
     except CollectError as exc:
         print(f"collect.py: {exc}", file=sys.stderr)
