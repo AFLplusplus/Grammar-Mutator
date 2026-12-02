@@ -46,9 +46,9 @@ size_t default_splicing_mutation_steps = 1000;
 // Maximum rules mutations per entry; unlimited by default.
 // env: RULES_MUTATION_STEPS
 size_t default_rules_mutation_steps = SIZE_MAX;
-// Maximum trimming steps per entry; unlimited by default.
+// Maximum trimming steps per entry (default 100); 0 turns trimming off.
 // env: TRIMMING_STEPS
-size_t default_trimming_steps = SIZE_MAX;
+size_t default_trimming_steps = 100;
 
 // The smallest time limit of a parse in ns. 0 turns the limit off.
 // env: PARSE_TIME_BUDGET_MS (a whole number of ms, default 50)

@@ -479,6 +479,86 @@ TEST_F(CustomMutatorTest, TrimFreesTheSkippedRecursionEdges) {
 
 }
 
+// Run the trim of the current entry with each step failed. Return the number
+// of steps.
+static size_t count_failed_trim_steps(my_mutator_t *data, int32_t stage_max) {
+
+  size_t   steps = 0;
+  int32_t  stage_cur = 0;
+  uint8_t *buf = nullptr;
+  while (stage_cur < stage_max) {
+
+    afl_custom_trim(data, &buf);
+    stage_cur = afl_custom_post_trim(data, 0);
+    ++steps;
+
+  }
+
+  return steps;
+
+}
+
+// The trim stops after TRIMMING_STEPS steps (default 100). 0 turns the trim
+// off, and a very large value gives no limit in practice.
+TEST_F(CustomMutatorTest, TrimmingStepsSetting) {
+
+  const size_t kDefaultTrimmingSteps = 100;
+
+  // The mutator keeps the last value that it read. So a value from the shell
+  // stays in effect, and the default cannot come back.
+  if (getenv("TRIMMING_STEPS"))
+    GTEST_SKIP() << "TRIMMING_STEPS is set in the environment";
+
+  // Take the first tree with more trim steps than the default
+  random_set_seed(1234);
+  tree_t *tree = nullptr;
+  string  fn;
+  int32_t total = 0;
+  for (int i = 0; i < 100 && (size_t)total <= kDefaultTrimmingSteps + 1; ++i) {
+
+    tree_free(tree);
+    tree = gen_init__(1000);
+    fn = queue_dir + "/trim_steps_" + to_string(i);
+    dump_tree_to_test_case(tree, fn.c_str());
+    ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
+              1);
+    total = afl_custom_init_trim(mutator->data, nullptr, 0);
+
+  }
+
+  ASSERT_GT((size_t)total, kDefaultTrimmingSteps + 1);
+
+  // The default
+  EXPECT_EQ(count_failed_trim_steps(mutator->data, total),
+            kDefaultTrimmingSteps);
+
+  // Read the setting again, and load the same entry (from its tree file)
+  auto reinit = [&](const char *value) {
+
+    setenv("TRIMMING_STEPS", value, 1);
+    afl_custom_deinit(mutator->data);
+    mutator->data = afl_custom_init(afl, 0);
+    ASSERT_NE(mutator->data, nullptr);
+    ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
+              1);
+
+  };
+
+  ASSERT_NO_FATAL_FAILURE(reinit("0"));
+  EXPECT_EQ(afl_custom_init_trim(mutator->data, nullptr, 0), 0);
+
+  ASSERT_NO_FATAL_FAILURE(reinit("1000000000"));
+  int32_t all = afl_custom_init_trim(mutator->data, nullptr, 0);
+  EXPECT_EQ(all, total);
+  EXPECT_EQ(count_failed_trim_steps(mutator->data, all), (size_t)all);
+
+  // Put the default back for the next tests
+  ASSERT_NO_FATAL_FAILURE(reinit(to_string(kDefaultTrimmingSteps).c_str()));
+  unsetenv("TRIMMING_STEPS");
+  tree_free(tree);
+
+}
+
 // A failed size walk sets the root sizes to 0. The fuzz stages compute the
 // sizes again, so the random and splicing stages find a node.
 TEST_F(CustomMutatorTest, FuzzingWithStaleRootSizes) {

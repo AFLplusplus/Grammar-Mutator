@@ -227,7 +227,7 @@ The mutator reads these environment variables:
 | `RANDOM_RECURSIVE_MUTATION_STEPS` | The number of random recursive mutations (default 1000) |
 | `SPLICING_MUTATION_STEPS` | The number of splicing mutations (default 1000) |
 | `RULES_MUTATION_STEPS` | The maximum number of rules mutations (default: no limit) |
-| `TRIMMING_STEPS` | The maximum number of trimming steps (default: no limit) |
+| `TRIMMING_STEPS` | The maximum number of trimming steps for each queue entry (default 100). `0` turns trimming off. |
 | `PARSE_TIME_BUDGET_MS` | The smallest time limit in ms for the parse of a test case (default 50). `0` removes the limit. See [Parse Time Limit and Ambiguous Grammars](doc/customizing-grammars.md#parse-time-limit-and-ambiguous-grammars). |
 | `GRAMMAR_MUTATOR_STATS_SECONDS` | Write a line of statistics every this many seconds (1 to 86400) to `grammar_mutator_stats` in the AFL++ output folder of the instance (default: no file). See [Statistics File](#statistics-file). |
 
@@ -235,8 +235,10 @@ By default, the rules mutation tries every other rule at every nonterminal node 
 With `RULES_MUTATION_STEPS`, it tries at most that many of these node and rule pairs.
 It samples them uniformly across the whole tree and tries them in tree order.
 
-The trimming of a new queue entry tries every nonterminal node and every recursion of its tree, from the root down.
-With `TRIMMING_STEPS`, it stops after that many tries and keeps what it has trimmed by then.
+The trimming of a new queue entry tries the nonterminal nodes and then the recursions of its tree, from the root down.
+It stops after `TRIMMING_STEPS` tries (default 100) and keeps what it has trimmed by then.
+Each try runs the target once, so a large tree can take a long time to trim.
+For no limit in practice, set a very large value, for example `1000000000`.
 
 For example:
 
