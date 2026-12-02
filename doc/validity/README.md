@@ -98,3 +98,8 @@ error message.
 is what `campaign/validity.py report` writes.
 
 ## Results
+
+- [2026-12-02](2026-12-02/README.md): the first result, on the Linux host
+  with an AMD Ryzen 5 3600X. JavaScript: 46.8% OK, 26.5% SyntaxError (76.5%
+  in the rules stage). Ruby: 10.4% OK, because most generated Ruby seeds
+  fail already. No signal in either target.
