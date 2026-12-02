@@ -74,6 +74,9 @@ JS_EXCEPTION = re.compile(r"Unhandled exception: (\w+)")
 JS_PREFIX = "Unhandled exception: "
 JS_POSITION = re.compile(r"\s*\[[^\]]*:\d+(?::\d+)?\]$")
 RUBY_CLASS = re.compile(r"\((\w+)\)$")
+# An mruby parse error without the words "syntax error", for example
+# "file:6:20: duplicated argument name". Ruby raises it as a SyntaxError.
+RUBY_PARSE = re.compile(r"^\S+:\d+:\d+: ")
 RUBY_POSITION = re.compile(r"^\S+?:\d+(?::\d+)?: ")
 
 
@@ -100,6 +103,9 @@ def ruby_error(lines: list) -> tuple | None:
         match = RUBY_CLASS.search(line.rstrip())
         if match:
             return match.group(1), line
+    for line in lines:
+        if RUBY_PARSE.match(line):
+            return "SyntaxError", line
     return None
 
 
@@ -156,8 +162,8 @@ def normalize(target: str, message: str) -> str:
     return TARGETS[target].normalize(message)
 
 
-def run_output(cmd: list, timeout_ms: int) -> tuple:
-    """Run one command in its own process group.
+def run_output(cmd: list, timeout_ms: int, cwd: Path | None = None) -> tuple:
+    """Run one command in its own process group, in the folder CWD.
 
     Return the exit code (negative for a signal, None after the time limit),
     whether the time limit stopped it, and the start of its output.
@@ -169,6 +175,7 @@ def run_output(cmd: list, timeout_ms: int) -> tuple:
             stdout=out,
             stderr=subprocess.STDOUT,
             start_new_session=True,
+            cwd=cwd,
         )
         timed_out = False
         try:
@@ -211,12 +218,17 @@ def classify_dir(
         for line in (out_dir / "outputs.tsv").read_text(encoding="utf-8").splitlines()
         if line
     ]
-    merged = {**DEFAULT_PATHS, **paths}
+    # The target runs in OUT_DIR with the relative path of the output, so
+    # that a message does not hold the folder. The tool paths must be
+    # absolute for that.
+    merged = {
+        name: os.path.abspath(path) for name, path in {**DEFAULT_PATHS, **paths}.items()
+    }
 
     def run_one(entry: list) -> str:
         stage, rel = entry[0], entry[1]
-        cmd = TARGETS[target].command(str(out_dir / rel), merged)
-        returncode, timed_out, text = run_output(cmd, timeout_ms)
+        cmd = TARGETS[target].command(rel, merged)
+        returncode, timed_out, text = run_output(cmd, timeout_ms, cwd=out_dir)
         cls, message = classify(target, returncode, timed_out, text)
         return f"{stage}\t{rel}\t{cls}\t{message}\n"
 

@@ -52,15 +52,17 @@ computer during the check, because the timeouts depend on the speed.
 | Class | Meaning |
 |---|---|
 | `ok` | The target ran the output with no error (exit code 0). |
-| an error name | The target stopped with an error (exit code 1). JerryScript names it in "Unhandled exception: <Name>". mruby names it in "(<Name>)" at the end of a line, and a "syntax error" is `SyntaxError`. |
+| an error name | The target stopped with an error (exit code 1). JerryScript names it in "Unhandled exception: <Name>". mruby names it in "(<Name>)" at the end of a line. For mruby, a "syntax error" and a parse error with a position (`file:line:column: message`, for example "duplicated argument name") are `SyntaxError`, as in Ruby. |
 | `error-other` | Exit code 1, but no error name in the output. |
 | `exit<E>` | Another exit code, for example `exit10` (JerryScript out of memory). |
 | `timeout` | The output ran for more than 1 s. The check stops the target and the processes that it started. |
 | `signal<N>` | The target stopped with signal N. This is a crash of the target. |
 
-The check keeps the first 64 KiB of what the target prints, and one line of
-it as the message: the line that holds the error, or else the first line
-that is not empty.
+The check runs each target in the folder of the outputs, with the relative
+path of the output, so a message holds the same path on each run. It keeps
+the first 64 KiB of what the target prints, and one line of it as the
+message: the line that holds the error, or else the first line that is not
+empty.
 
 ## What a result folder holds
 

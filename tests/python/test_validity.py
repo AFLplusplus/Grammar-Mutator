@@ -72,6 +72,7 @@ case "$(head -n 1 "$f")" in
   bytes) printf '\377\000Unhandled exception: SyntaxError: y\n'; exit 1 ;;
   big) head -c 1048576 /dev/zero | tr '\0' 'a'; echo
        echo "Unhandled exception: ReferenceError: z is not defined [f:2:2]"; exit 1 ;;
+  where) echo "Unhandled exception: Error: at [$f:1:1]"; exit 1 ;;
 esac
 exit 3
 """
@@ -128,6 +129,12 @@ class ClassifyTest(unittest.TestCase):
             v.normalize("ruby", "a:2:0: syntax error, unexpected end of file"),
             "syntax error, unexpected end of file",
         )
+        parse = "rules/s0000-00006:6:20: duplicated argument name\n"
+        self.assertEqual(v.classify("ruby", 1, False, parse), ("SyntaxError", parse.strip()))
+        self.assertEqual(v.normalize("ruby", parse.strip()), "duplicated argument name")
+        # A trace line of a runtime error is not a parse error
+        trace = "trace (most recent call last):\n\t[1] b:3:in foo\nb:1: x (NameError)\n"
+        self.assertEqual(v.classify("ruby", 1, False, trace)[0], "NameError")
 
     def test_message_is_one_field(self) -> None:
         text = "Unhandled exception: SyntaxError: a\tb\x00c" + "x" * 300 + "\n"
@@ -181,6 +188,7 @@ class ClassifyDirTest(TempDirTest):
             ("trim", "segv", "signal11"),
             ("trim", "bytes", "SyntaxError"),
             ("trim", "big", "error-other"),
+            ("trim", "where", "Error"),
         ]
         lines = []
         for i, (stage, action, _) in enumerate(cases):
@@ -203,6 +211,9 @@ class ClassifyDirTest(TempDirTest):
             self.assertLessEqual(len(row[3]), 200)
         self.assertEqual([r[1] for r in rows], [line.split("\t")[1] for line in lines])
         self.assertNotIn("\x00", rows[5][3])
+        # The target runs in OUT_DIR with the relative path, so a message
+        # does not hold the folder of the outputs
+        self.assertEqual(rows[7][3], "Unhandled exception: Error: at [trim/s0000-00007:1:1]")
 
     def test_classify_cli(self) -> None:
         fake = self.dir / "jerry"
