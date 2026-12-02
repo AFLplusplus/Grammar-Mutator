@@ -509,24 +509,33 @@ TEST_F(CustomMutatorTest, TrimmingStepsSetting) {
   if (getenv("TRIMMING_STEPS"))
     GTEST_SKIP() << "TRIMMING_STEPS is set in the environment";
 
-  // Take the first tree with more trim steps than the default
+  // Take the first tree with more trim steps than the default. Few trees are
+  // this large, so try many. The lists of the tree give its step count.
   random_set_seed(1234);
   tree_t *tree = nullptr;
-  string  fn;
-  int32_t total = 0;
-  for (int i = 0; i < 100 && (size_t)total <= kDefaultTrimmingSteps + 1; ++i) {
+  size_t  tree_steps = 0;
+  for (int i = 0; i < 5000 && tree_steps <= kDefaultTrimmingSteps; ++i) {
 
     tree_free(tree);
     tree = gen_init__(1000);
-    fn = queue_dir + "/trim_steps_" + to_string(i);
-    dump_tree_to_test_case(tree, fn.c_str());
-    ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
-              1);
-    total = afl_custom_init_trim(mutator->data, nullptr, 0);
+    tree_steps =
+        tree_get_non_terminal_nodes(tree) && tree_get_recursion_edges(tree)
+            ? tree->non_terminal_node_list->size +
+                  tree->recursion_edge_list->size
+            : 0;
 
   }
 
-  ASSERT_GT((size_t)total, kDefaultTrimmingSteps + 1);
+  ASSERT_GT(tree_steps, kDefaultTrimmingSteps);
+
+  // The tree file gives the entry this tree
+  const string fn = queue_dir + "/trim_steps_setting";
+  dump_tree_to_test_case(tree, fn.c_str());
+  write_tree_to_file(tree, (tree_out_dir + "/trim_steps_setting").c_str());
+  ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
+            1);
+  int32_t total = afl_custom_init_trim(mutator->data, nullptr, 0);
+  ASSERT_EQ((size_t)total, tree_steps);
 
   // The default
   EXPECT_EQ(count_failed_trim_steps(mutator->data, total),
