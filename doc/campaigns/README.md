@@ -319,3 +319,13 @@ The generated part has these tables:
   of 2026-12-01. `js-custom`, 1 hour, alone on one core. In 1 hour, it
   found more edges, queue entries, and crash files than the baseline
   `js-custom` of 2026-12-01 in 4 hours.
+- [2026-12-02](2026-12-02/README.md): the first of four campaigns that
+  choose the default of `TRIMMING_STEPS`. `js-custom` and `ruby-custom`,
+  1 hour, at most 100 trimming steps. Its README compares the four
+  results. The default became 100.
+- [2026-12-02-2](2026-12-02-2/README.md): as 2026-12-02, but at most 200
+  trimming steps. It ran at the same time as 2026-12-02.
+- [2026-12-02-3](2026-12-02-3/README.md): as 2026-12-02, and also at most
+  100 mutations of each kind for each queue entry.
+- [2026-12-02-4](2026-12-02-4/README.md): as 2026-12-02-3, but at most 200
+  trimming steps. It ran at the same time as 2026-12-02-3.
