@@ -1054,15 +1054,16 @@ uint8_t afl_custom_queue_new_entry(my_mutator_t  *data,
   if (tree) {
 
     if (data->new_tree_fn[0]) write_tree_to_file(tree, data->new_tree_fn);
-    if (unlikely(data->stats)) mutator_stats_count_own_tree(data->stats, source);
+    if (unlikely(data->stats))
+      mutator_stats_count_own_tree(data->stats, source);
 
   } else {
 
     /* Read the tree file (for example of a seed), or parse the entry. The
       trees folder can hold a file with this name from an old run in the same
       output folder, so check its bytes. */
-    tree = load_entry_tree(data, fn, data->new_tree_fn, true,
-                           MUTATOR_PARSE_NEW);
+    tree =
+        load_entry_tree(data, fn, data->new_tree_fn, true, MUTATOR_PARSE_NEW);
     if (unlikely(!tree)) return 0;
 
   }

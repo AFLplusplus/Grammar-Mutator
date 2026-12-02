@@ -214,9 +214,9 @@ TEST_F(MutatorStatsFile, CountsInLines) {
   EXPECT_EQ(fields[1], "3");
   EXPECT_EQ(fields[2], "2");
   EXPECT_EQ(fields[3], "1");
-  EXPECT_EQ(fields[7], "1");  // pick_parses
-  EXPECT_EQ(fields[8], "2");  // new_parses
-  EXPECT_EQ(fields[9], "1");  // fuzz_trees
+  EXPECT_EQ(fields[7], "1");   // pick_parses
+  EXPECT_EQ(fields[8], "2");   // new_parses
+  EXPECT_EQ(fields[9], "1");   // fuzz_trees
   EXPECT_EQ(fields[10], "2");  // trim_trees
 
   mutator_stats_free(stats);
@@ -675,8 +675,7 @@ TEST_F(MutatorStatsTrim, TrimKeepsOnlyTheLastFailedStep) {
   ASSERT_EQ(last.size(), 11u);
   EXPECT_EQ(last[8], "1");   // new_parses
   EXPECT_EQ(last[10], "0");  // trim_trees
-  EXPECT_EQ(tree_file_bytes(instance / "trees" / "t_old"),
-            parsed_bytes(first));
+  EXPECT_EQ(tree_file_bytes(instance / "trees" / "t_old"), parsed_bytes(first));
 
 }
 
