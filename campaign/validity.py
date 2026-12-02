@@ -73,6 +73,9 @@ class Target(NamedTuple):
 JS_EXCEPTION = re.compile(r"Unhandled exception: (\w+)")
 JS_PREFIX = "Unhandled exception: "
 JS_POSITION = re.compile(r"\s*\[[^\]]*:\d+(?::\d+)?\]$")
+# JerryScript cuts a message at 63 characters, so the position can end in
+# the middle: "... [recursive/s0"
+JS_CUT_POSITION = re.compile(r"\s+\[[\w./-]*(?::\d*)*$")
 RUBY_CLASS = re.compile(r"\((\w+)\)$")
 # An mruby parse error without the words "syntax error", for example
 # "file:6:20: duplicated argument name". Ruby raises it as a SyntaxError.
@@ -91,7 +94,7 @@ def js_error(lines: list) -> tuple | None:
 def js_normalize(message: str) -> str:
     if message.startswith(JS_PREFIX):
         message = message[len(JS_PREFIX) :]
-    return JS_POSITION.sub("", message)
+    return JS_CUT_POSITION.sub("", JS_POSITION.sub("", message))
 
 
 def ruby_error(lines: list) -> tuple | None:

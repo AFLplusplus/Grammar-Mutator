@@ -109,6 +109,13 @@ class ClassifyTest(unittest.TestCase):
         )
         self.assertEqual(v.classify("js", 1, False, text), ("TypeError", text.strip()))
         self.assertEqual(v.normalize("js", text.strip()), "TypeError: Expected a function")
+        # JerryScript cuts a message at 63 characters, also inside the position
+        cut = "Unhandled exception: SyntaxError: Invalid left-hand side in assignment [recursive/s0"
+        self.assertEqual(
+            v.normalize("js", cut), "SyntaxError: Invalid left-hand side in assignment"
+        )
+        self.assertEqual(v.normalize("js", "Unhandled exception: Error: a [b"), "Error: a")
+        self.assertEqual(v.normalize("js", "Unhandled exception: Error: a [1, 2"), "Error: a [1, 2")
 
     def test_classify_ruby(self) -> None:
         syn = "a:2:0: syntax error, unexpected end of file, expecting ')'\n"
