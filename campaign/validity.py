@@ -70,16 +70,22 @@ class Target(NamedTuple):
     normalize: Callable[[str], str]
 
 
-JS_EXCEPTION = re.compile(r"Unhandled exception: (\w+)")
+# An error object prints its name, then ":", a position, or the line end.
+# A thrown value of another kind (for example 42 or a string) has no name.
+JS_EXCEPTION = re.compile(r"Unhandled exception: ([A-Z]\w*)(?=:|\s*\[|\s*$)")
 JS_PREFIX = "Unhandled exception: "
 JS_POSITION = re.compile(r"\s*\[[^\]]*:\d+(?::\d+)?\]$")
 # JerryScript cuts a message at 63 characters, so the position can end in
 # the middle: "... [recursive/s0"
 JS_CUT_POSITION = re.compile(r"\s+\[[\w./-]*(?::\d*)*$")
+# A parse error of the file: "file:2:0: syntax error, ..."
+RUBY_SYNTAX = re.compile(r"^[^:\s]+:\d+:\d+: syntax error")
 RUBY_CLASS = re.compile(r"\((\w+)\)$")
+# An exception with no message: "file:3: RuntimeError"
+RUBY_BARE = re.compile(r"^[^:\s]+:\d+: ([A-Z]\w*)$")
 # An mruby parse error without the words "syntax error", for example
 # "file:6:20: duplicated argument name". Ruby raises it as a SyntaxError.
-RUBY_PARSE = re.compile(r"^\S+:\d+:\d+: ")
+RUBY_PARSE = re.compile(r"^[^:\s]+:\d+:\d+: ")
 RUBY_POSITION = re.compile(r"^\S+?:\d+(?::\d+)?: ")
 
 
@@ -100,10 +106,14 @@ def js_normalize(message: str) -> str:
 def ruby_error(lines: list) -> tuple | None:
     # mruby prints a syntax error without the class name
     for line in lines:
-        if "syntax error" in line:
+        if RUBY_SYNTAX.match(line):
             return "SyntaxError", line
     for line in reversed(lines):
         match = RUBY_CLASS.search(line.rstrip())
+        if match:
+            return match.group(1), line
+    for line in reversed(lines):
+        match = RUBY_BARE.match(line.rstrip())
         if match:
             return match.group(1), line
     for line in lines:

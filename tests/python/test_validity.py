@@ -67,7 +67,8 @@ case "$(head -n 1 "$f")" in
   ok) exit 0 ;;
   err) echo "Unhandled exception: ReferenceError: x is not defined [f:1:1]"; exit 1 ;;
   sleep) sleep 10 ;;
-  child) sleep 10 & sleep 10 ;;
+  child) (sleep 1; touch "$f.alive") & sleep 10 ;;
+  orphan) (sleep 1; touch "$f.alive") & exit 0 ;;
   segv) kill -SEGV $$ ;;
   bytes) printf '\377\000Unhandled exception: SyntaxError: y\n'; exit 1 ;;
   big) head -c 1048576 /dev/zero | tr '\0' 'a'; echo
@@ -117,6 +118,17 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(v.normalize("js", "Unhandled exception: Error: a [b"), "Error: a")
         self.assertEqual(v.normalize("js", "Unhandled exception: Error: a [1, 2"), "Error: a [1, 2")
 
+    def test_classify_js_thrown_values(self) -> None:
+        # A thrown value that is not an error object has no error name
+        for text in ("Unhandled exception: 42\n", "Unhandled exception: bad thing\n",
+                     "Unhandled exception: [object Object]\n"):
+            self.assertEqual(v.classify("js", 1, False, text)[0], "error-other", text)
+        self.assertEqual(v.classify("js", 1, False, "Unhandled exception: Error\n")[0], "Error")
+        self.assertEqual(
+            v.classify("js", 1, False, "Unhandled exception: RangeError [f:1:1]\n")[0],
+            "RangeError",
+        )
+
     def test_classify_ruby(self) -> None:
         syn = "a:2:0: syntax error, unexpected end of file, expecting ')'\n"
         self.assertEqual(v.classify("ruby", 1, False, syn), ("SyntaxError", syn.strip()))
@@ -139,6 +151,17 @@ class ClassifyTest(unittest.TestCase):
         parse = "rules/s0000-00006:6:20: duplicated argument name\n"
         self.assertEqual(v.classify("ruby", 1, False, parse), ("SyntaxError", parse.strip()))
         self.assertEqual(v.normalize("ruby", parse.strip()), "duplicated argument name")
+        # An exception with no message: mruby prints the class with no
+        # parentheses
+        bare = "trace (most recent call last):\nrandom/s0024-00032:3: RuntimeError\n"
+        self.assertEqual(
+            v.classify("ruby", 1, False, bare),
+            ("RuntimeError", "random/s0024-00032:3: RuntimeError"),
+        )
+        # Only a parse error of the file counts as a syntax error, not a
+        # program that prints the words
+        printed = "syntax error here\nb:1: bad (ArgumentError)\n"
+        self.assertEqual(v.classify("ruby", 1, False, printed)[0], "ArgumentError")
         # A trace line of a runtime error is not a parse error
         trace = "trace (most recent call last):\n\t[1] b:3:in foo\nb:1: x (NameError)\n"
         self.assertEqual(v.classify("ruby", 1, False, trace)[0], "NameError")
@@ -196,6 +219,7 @@ class ClassifyDirTest(TempDirTest):
             ("trim", "bytes", "SyntaxError"),
             ("trim", "big", "error-other"),
             ("trim", "where", "Error"),
+            ("trim", "orphan", "ok"),
         ]
         lines = []
         for i, (stage, action, _) in enumerate(cases):
@@ -221,6 +245,10 @@ class ClassifyDirTest(TempDirTest):
         # The target runs in OUT_DIR with the relative path, so a message
         # does not hold the folder of the outputs
         self.assertEqual(rows[7][3], "Unhandled exception: Error: at [trim/s0000-00007:1:1]")
+        # The children of the target die with it: after a timeout ("child")
+        # and after a normal end ("orphan")
+        time.sleep(1.5)
+        self.assertEqual(sorted(p.name for p in out.rglob("*.alive")), [])
 
     def test_classify_cli(self) -> None:
         fake = self.dir / "jerry"

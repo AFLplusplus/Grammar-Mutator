@@ -52,7 +52,7 @@ computer during the check, because the timeouts depend on the speed.
 | Class | Meaning |
 |---|---|
 | `ok` | The target ran the output with no error (exit code 0). |
-| an error name | The target stopped with an error (exit code 1). JerryScript names it in "Unhandled exception: <Name>". mruby names it in "(<Name>)" at the end of a line. For mruby, a "syntax error" and a parse error with a position (`file:line:column: message`, for example "duplicated argument name") are `SyntaxError`, as in Ruby. |
+| an error name | The target stopped with an error (exit code 1). JerryScript names it in "Unhandled exception: <Name>", where the name starts with a capital letter (a thrown value of another kind, such as `42`, is `error-other`). mruby names it in "(<Name>)" at the end of a line, or alone after the position (`file:line: RuntimeError`) for an error with no message. For mruby, a parse error of the file (`file:line:column: message`, for example "syntax error" or "duplicated argument name") is `SyntaxError`, as in Ruby. |
 | `error-other` | Exit code 1, but no error name in the output. |
 | `exit<E>` | Another exit code, for example `exit10` (JerryScript out of memory). |
 | `timeout` | The output ran for more than 1 s. The check stops the target and the processes that it started. |
@@ -89,9 +89,9 @@ error message.
   removes about 125 outputs, so the shares of all classes move.
 - With the same commit and settings, the outputs are the same. A change to
   the mutator can make other random choices and so other outputs. Each class
-  share of a stage comes from up to 1,250 outputs, so a difference of less
-  than about 3 percentage points can come from chance. For the "all" row
-  (up to 6,250 outputs), the limit is about 1.5 points.
+  share of a stage comes from up to 1,250 outputs, so a difference between
+  two results of less than about 4 percentage points can come from chance.
+  For the "all" row (up to 6,250 outputs), the limit is about 2 points.
 - The timeouts depend on the speed of the computer.
 
 `make test-python` checks that the generated part of each committed result
