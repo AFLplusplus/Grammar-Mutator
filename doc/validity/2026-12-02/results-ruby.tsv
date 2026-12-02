@@ -2698,7 +2698,7 @@ random	random/s0024-00028	NoMethodError	random/s0024-00028:6: undefined method '
 random	random/s0024-00029	NoMethodError	random/s0024-00029:6: undefined method 'arg2' for Object (NoMethodError)
 random	random/s0024-00030	NoMethodError	random/s0024-00030:6: undefined method 'utc' for Object (NoMethodError)
 random	random/s0024-00031	NoMethodError	random/s0024-00031:6: undefined method 'utc' for Object (NoMethodError)
-random	random/s0024-00032	error-other	trace (most recent call last):
+random	random/s0024-00032	RuntimeError	random/s0024-00032:6: RuntimeError
 random	random/s0024-00033	NoMethodError	random/s0024-00033:6: undefined method 'utc' for Object (NoMethodError)
 random	random/s0024-00034	NoMethodError	random/s0024-00034:6: undefined method 'utc' for Object (NoMethodError)
 random	random/s0024-00035	NoMethodError	random/s0024-00035:6: undefined method 'utc' for Object (NoMethodError)

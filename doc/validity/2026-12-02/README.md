@@ -3,7 +3,7 @@
 ## What it measured
 
 The first result of the validity check, on the Linux host with an AMD Ryzen
-5 3600X. The mutator is commit `68d5547` of the branch that added the check
+5 3600X. The mutator is commit `95aea6b` of the branch that added the check
 (see `versions.txt`). Its mutator code is the same as on `stable` after the
 default trim limit (#93). The settings are in the table below: 50 seeds for
 each target, 25 outputs of each stage for each seed, 25 trim steps for each
@@ -12,11 +12,13 @@ seed, random seed 1, and a limit of 1 s.
 ## Commands
 
 ```bash
-campaign/run-campaign.sh --validity
+campaign/run-campaign.sh --validity --out doc/validity/2026-12-02
 ```
 
-The check started at 08:18:51 UTC and stopped at 08:19:44 UTC, after the
-image build.
+The first run of this folder used no `--out`. This run made the folder
+again after a fix of the result classes, which changed one Ruby line. The
+check started at 08:41:44 UTC and stopped at 08:42:36 UTC, after the image
+build.
 
 ## Notes
 
@@ -47,10 +49,10 @@ image build.
   stage (0.7% against 2.5%). Splice takes subtrees from the other seeds of
   the sample, so its names depend on the sample.
 - The rules stage still gives the most SyntaxErrors (76.5%). The largest
-  messages: "Unexpected end of input" (194), "Super is not allowed to be
-  used here" (155), "Invalid left-hand side expression in prefix
-  operation" (141), "Identifier expected" (140), and "Invalid left-hand
-  side in assignment" (131). JerryScript cuts each message at 63
+  SyntaxError messages over all stages: "Unexpected end of input" (194),
+  "Super is not allowed to be used here" (155), "Invalid left-hand side
+  expression in prefix operation" (141), "Identifier expected" (140), and
+  "Invalid left-hand side in assignment" (131). JerryScript cuts each message at 63
   characters, so some messages in the tables end early.
 - "Expected ';' token" comes 99 times: 59 in rules, 15 in random, 19 in
   recursive, 4 in splice, and 2 in trim. After #91, the spike had 93, with
