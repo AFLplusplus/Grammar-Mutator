@@ -19,6 +19,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -734,6 +735,21 @@ class RunCampaignOptionsTest(TempDirTest):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
 
+    def test_validity_option_errors(self) -> None:
+        cases = [
+            (["--runs", "js-custom"], "--runs"),
+            (["--seconds", "60"], "--seconds"),
+            (["--parallel", "1"], "--parallel"),
+            (["--env", "TRIMMING_STEPS=1"], "--env"),
+            (["--new-seed-sets"], "--new-seed-sets"),
+        ]
+        for args, name in cases:
+            for argv in (["--validity", *args], [*args, "--validity"]):
+                with self.subTest(argv=argv):
+                    result = self.run_script(*argv)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(f"--validity cannot go with {name}", result.stderr)
+
     def test_parallel_option_errors(self) -> None:
         not_a_list = "--parallel needs CPU numbers separated by commas"
         cases = [
@@ -831,6 +847,123 @@ class RunCampaignOwnerTest(TempDirTest):
         # Rootless Docker writes the files as the user. A chown in the
         # container would give them to a subordinate user ID.
         self.assertEqual(self.chown_calls("[name=seccomp,profile=builtin name=rootless]"), [])
+
+
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and os.getuid() != 0,
+    "run-campaign.sh gives the files back only to a user other than root on Linux",
+)
+class RunCampaignValidityTest(TempDirTest):
+    """run-campaign.sh --validity with a fake docker."""
+
+    def test_validity_run(self) -> None:
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER)
+        (bin_dir / "docker").chmod(0o755)
+        out = self.dir / "check"
+        for name in ["README.md", "platform.txt", "settings.txt", "results-extra.tsv",
+                     "results-js.tsv", "results-ruby.tsv"]:
+            write(out / name, "x\n")
+        log = self.dir / "docker.log"
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--validity", "--out", str(out)],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = log.read_text().splitlines()
+        self.assertTrue(
+            any("in-container.sh --result /results/check --validity" in c for c in calls),
+            calls,
+        )
+        chowns = [c.split() for c in calls if " chown " in c]
+        self.assertEqual(len(chowns), 1, chowns)
+        words = chowns[0]
+        self.assertEqual(
+            words[words.index("chown"):],
+            ["chown", "-R", f"{os.getuid()}:{os.getgid()}", "/result/README.md",
+             "/result/platform.txt", "/result/versions.txt", "/result/settings.txt",
+             "/result/results-extra.tsv", "/result/results-js.tsv",
+             "/result/results-ruby.tsv"],
+        )
+        versions = (out / "versions.txt").read_text()
+        self.assertIn("run_mode: validity\n", versions)
+        command = [line for line in versions.splitlines() if line.startswith("command: ")]
+        self.assertEqual(len(command), 1)
+        self.assertTrue(command[0].endswith("--validity --ref HEAD"), command)
+        self.assertTrue(out.is_dir())
+
+    def default_folder_run(self, result_file: str) -> tuple:
+        """Run --validity with the default folder. The fake docker writes
+        RESULT_FILE (if not empty) into the result folder. Return the exit
+        code and whether the folder is still there."""
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER_RESULT)
+        (bin_dir / "docker").chmod(0o755)
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(self.dir / "docker.log"),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+            FAKE_RESULT_FILE=result_file,
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--validity"],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        prefix = "[*] Run the validity check; the result goes to "
+        lines = [l for l in result.stdout.splitlines() if l.startswith(prefix)]
+        self.assertEqual(len(lines), 1, result.stdout + result.stderr)
+        folder = Path(lines[0][len(prefix):])
+        kept = folder.exists()
+        if kept and folder.parent.name == "validity" and folder.name.startswith("20"):
+            shutil.rmtree(folder)
+        return result.returncode, kept
+
+    def test_default_folder_needs_settings(self) -> None:
+        # A check that stopped before its end leaves no folder, also if it
+        # wrote one results file
+        self.assertEqual(self.default_folder_run(""), (0, False))
+        self.assertEqual(self.default_folder_run("results-js.tsv"), (0, False))
+        self.assertEqual(self.default_folder_run("settings.txt"), (0, True))
+
+
+# A fake docker that also writes the file FAKE_RESULT_FILE into the host
+# folder of the result mount (-v HOST:/results/NAME) of "docker run"
+FAKE_DOCKER_RESULT = """#!/bin/sh
+echo "$*" >> "$FAKE_DOCKER_LOG"
+case "$1" in
+  info) echo "$FAKE_DOCKER_INFO" ;;
+  image) echo sha256:fake ;;
+  run)
+    prev=
+    for arg in "$@"; do
+      if [ "$prev" = -v ] && [ -n "$FAKE_RESULT_FILE" ]; then
+        case "$arg" in
+          *:/results/*) touch "${arg%%:*}/$FAKE_RESULT_FILE" ;;
+        esac
+      fi
+      prev=$arg
+    done
+    ;;
+esac
+exit 0
+"""
 
 
 if __name__ == "__main__":

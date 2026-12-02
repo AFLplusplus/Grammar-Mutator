@@ -11,7 +11,8 @@ Usage: campaign/run-campaign.sh [options]
 
 Build the smoke campaign image, run the fuzzing runs in a container (one
 after another, or at the same time with --parallel), and write a result
-folder.
+folder. With --validity, run the validity check of the mutator outputs in
+place of the fuzzing runs.
 
 Options:
   --seconds N      the time of each run in seconds (default: 14400)
@@ -26,7 +27,12 @@ Options:
   --volume NAME    the Docker volume of the work data
                    (default: grammar-mutator-campaign)
   --out DIR        the result folder (default: doc/campaigns/<UTC date>,
-                   then -2, -3, ... if it exists)
+                   or doc/validity/<UTC date> with --validity, then -2,
+                   -3, ... if it exists)
+  --validity       run the validity check: write the outputs of each stage
+                   for a fixed sample of seeds, run them in JerryScript and
+                   mruby, and count the results (not with --runs,
+                   --seconds, --parallel, --env, or --new-seed-sets)
   --env NAME=VALUE set a mutator setting for each run; NAME is one of
                    RULES_MUTATION_STEPS, RANDOM_MUTATION_STEPS,
                    RANDOM_RECURSIVE_MUTATION_STEPS, SPLICING_MUTATION_STEPS,
@@ -80,23 +86,33 @@ new_seed_sets=no
 build_only=no
 volume=grammar-mutator-campaign
 out=
+validity=no
+# The options that --validity cannot go with, as they were given
+run_options=
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --seconds) [ $# -ge 2 ] || die "--seconds needs a value"; seconds=$2; shift ;;
-    --runs) [ $# -ge 2 ] || die "--runs needs a value"; runs=$2; shift ;;
+    --seconds) [ $# -ge 2 ] || die "--seconds needs a value"; seconds=$2; run_options="$run_options --seconds"; shift ;;
+    --runs) [ $# -ge 2 ] || die "--runs needs a value"; runs=$2; run_options="$run_options --runs"; shift ;;
     --ref) [ $# -ge 2 ] || die "--ref needs a value"; ref=$2; shift ;;
-    --parallel) [ $# -ge 2 ] && [ -n "$2" ] || die "--parallel needs a value"; parallel=$2; shift ;;
-    --new-seed-sets) new_seed_sets=yes ;;
+    --parallel) [ $# -ge 2 ] && [ -n "$2" ] || die "--parallel needs a value"; parallel=$2; run_options="$run_options --parallel"; shift ;;
+    --new-seed-sets) new_seed_sets=yes; run_options="$run_options --new-seed-sets" ;;
+    --validity) validity=yes ;;
     --build-only) build_only=yes ;;
     --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; shift ;;
     --out) [ $# -ge 2 ] || die "--out needs a value"; out=$2; shift ;;
-    --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; shift ;;
+    --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; run_options="$run_options --env"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
   shift
 done
+
+if [ "$validity" = yes ]; then
+  for option in $run_options; do
+    die "--validity cannot go with $option"
+  done
+fi
 
 case "$seconds" in
   ''|*[!0-9]*|0*) die "--seconds must be a whole number of seconds without a leading 0" ;;
@@ -187,7 +203,7 @@ trap 'rm -rf "${context:?}"' EXIT
 git archive --format=tar -o "$context/mutator.tar" "$commit"
 mkdir "$context/tools"
 cp campaign/in-container.sh campaign/collect.py campaign/report.py \
-  src/benchmark/platform.sh "$context/tools/"
+  campaign/validity.py src/benchmark/platform.sh "$context/tools/"
 cp -R grammars/g4/javascript/seeds "$context/tools/js-seed-tool"
 if [ -d campaign/seeds ]; then
   cp -R campaign/seeds "$context/tools/seeds"
@@ -202,9 +218,14 @@ if [ "$build_only" = yes ]; then
 fi
 
 # The result folder: --out, or the next free doc/campaigns/<UTC date>[-N]
+# (doc/validity/<UTC date>[-N] with --validity)
 new_folder=no
 if [ -z "$out" ]; then
-  base=doc/campaigns/$(date -u +%Y-%m-%d)
+  if [ "$validity" = yes ]; then
+    base=doc/validity/$(date -u +%Y-%m-%d)
+  else
+    base=doc/campaigns/$(date -u +%Y-%m-%d)
+  fi
   out=$base
   n=2
   while [ -e "$out" ]; do
@@ -217,7 +238,12 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
 # The command without --out: a path can hold the user name
-command_line="campaign/run-campaign.sh --seconds $seconds --runs $runs --ref $ref"
+if [ "$validity" = yes ]; then
+  command_line="campaign/run-campaign.sh --validity --ref $ref"
+  run_mode=validity
+else
+  command_line="campaign/run-campaign.sh --seconds $seconds --runs $runs --ref $ref"
+fi
 if [ -n "$parallel" ]; then
   command_line="$command_line --parallel $parallel"
 fi
@@ -263,6 +289,9 @@ fi
 for pair in $envs; do
   set -- "$@" --env "$pair"
 done
+if [ "$validity" = yes ]; then
+  set -- --validity
+fi
 
 # The container cannot see the CPU model of the host on all machines
 if [ "$(uname -s)" = Darwin ]; then
@@ -274,7 +303,13 @@ else
 fi
 
 name=$(basename "$out")
-echo "[*] Run the campaign; the result goes to $out"
+if [ "$validity" = yes ]; then
+  echo "[*] Run the validity check; the result goes to $out"
+  result_files="README.md platform.txt versions.txt settings.txt"
+else
+  echo "[*] Run the campaign; the result goes to $out"
+  result_files="README.md platform.txt versions.txt seed-sets $selected"
+fi
 # A trap (not an ignored signal) lets Ctrl-C and a hangup reach "docker run",
 # which passes them to the container. The script then waits for the container
 # to stop.
@@ -298,11 +333,19 @@ if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ]; then
     *name=rootless*) ;;
     *)
       paths=
-      for path in README.md platform.txt versions.txt seed-sets $selected; do
+      for path in $result_files; do
         if [ -e "$out/$path" ]; then
           paths="$paths /result/$path"
         fi
       done
+      # One results file for each target of the validity check
+      if [ "$validity" = yes ]; then
+        for file in "$out"/results-*.tsv; do
+          if [ -e "$file" ]; then
+            paths="$paths /result/${file##*/}"
+          fi
+        done
+      fi
       # The paths are fixed names without spaces
       # shellcheck disable=SC2086
       docker run --rm -v "$out:/result" "$image" \
@@ -312,11 +355,18 @@ if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ]; then
   esac
 fi
 
-# A campaign that stopped before its first run leaves no result. Remove the
-# folder that this script made, so that the next campaign gets its name.
-if [ "$new_folder" = yes ] && ! ls "$out"/*/run.txt >/dev/null 2>&1; then
+# A campaign that stopped before its first run leaves no result. A validity
+# check leaves a result only at its end, when it writes settings.txt. Remove
+# the folder that this script made, so that the next campaign gets its name.
+# For a campaign: the first match of the glob, or the glob itself.
+if [ "$validity" = yes ]; then
+  set -- "$out/settings.txt"
+else
+  set -- "$out"/*/run.txt
+fi
+if [ "$new_folder" = yes ] && [ ! -e "$1" ]; then
   rm -rf "${out:?}"
-  echo "run-campaign.sh: the campaign stopped before its first run; no result" >&2
+  echo "run-campaign.sh: the campaign stopped before its first result; no result" >&2
   exit "$status"
 fi
 echo "[*] The result is in $out"

@@ -87,7 +87,7 @@ grep -q 'No such file or directory' "$work/errno.txt" ||
 echo "[+] parse reports an unreadable file and goes on"
 
 # usage errors
-for args in "" "bogus" "parse" "run" "digest"; do
+for args in "" "bogus" "parse" "run" "digest" "outputs" "outputs $work/seeds"; do
   status=0
   # shellcheck disable=SC2086
   "$bench" $args > /dev/null 2> "$work/err.txt" || status=$?
@@ -368,6 +368,74 @@ status=0
 [ -z "$(ls -A "$work/tmp")" ] && [ -z "$(ls -A "$work/tmp2")" ] ||
   fail "digest left a work folder behind"
 echo "[+] digest gives a stable hash and leaves no work folder"
+
+# outputs mode: one file for each output of each stage, and a list of them
+capture "$work/o1.txt" "$bench" outputs -s 1 -n 5 -t 3 "$work/seeds" "$work/out1"
+[ "$status" -eq 0 ] || fail "outputs: exit $status"
+for stage in seed rules random recursive splice trim; do
+  [ -d "$work/out1/$stage" ] || fail "outputs: no folder $stage"
+done
+files=$(find "$work/out1" -mindepth 2 -type f | wc -l)
+[ "$(wc -l < "$work/out1/outputs.tsv")" -eq "$files" ] ||
+  fail "outputs: outputs.tsv must have one line for each file"
+grep -Eq '^benchmark .* mode=outputs seed=1 steps=5 trims=3 parse_budget_ms=0 seeds=20 trees=20$' \
+  "$work/o1.txt" || fail "outputs: bad header"
+line=$(grep '^outputs ' "$work/o1.txt") || fail "outputs: no outputs record"
+echo "$line" | grep -Eq '^outputs seeds=20 trees=20 rules=[0-9]+ random=[0-9]+ recursive=[0-9]+ splice=[0-9]+ trim=[0-9]+ empty=[0-9]+$' ||
+  fail "outputs: bad outputs record: $line"
+for stage in rules random recursive splice trim; do
+  n=${line#*" $stage="}
+  n=${n%% *}
+  [ "$n" -eq "$(ls "$work/out1/$stage" | wc -l)" ] ||
+    fail "outputs: the count of $stage is not the number of its files"
+done
+[ "$(ls "$work/out1/seed" | wc -l)" -eq 20 ] || fail "outputs: expected 20 seed files"
+first=$(cd "$work/seeds" && for f in *; do [ -f "$f" ] && echo "$f"; done | LC_ALL=C sort | head -n 1)
+cmp -s "$work/seeds/$first" "$work/out1/seed/s0000-00000" ||
+  fail "outputs: seed/s0000-00000 must be the first seed by name"
+for stage in rules random recursive splice; do
+  [ "$(ls "$work/out1/$stage" | wc -l)" -le 100 ] || fail "outputs: too many $stage files"
+done
+n=$(ls "$work/out1/trim" | wc -l)
+[ "$n" -gt 0 ] && [ "$n" -le 60 ] || fail "outputs: expected 1 to 60 trim files, got $n"
+tab=$(printf '\t')
+if grep -Evq "^(seed|rules|random|recursive|splice|trim)$tab(seed|rules|random|recursive|splice|trim)/s[0-9]{4}-[0-9]{5}$tab[^$tab]+$tab[0-9]+\$" \
+    "$work/out1/outputs.tsv"; then
+  fail "outputs: bad outputs.tsv line"
+fi
+if awk -F"$tab" '{ split($2, a, "/"); if (a[1] != $1) bad = 1 } END { exit !bad }' "$work/out1/outputs.tsv"; then
+  fail "outputs: a file is not in the folder of its stage"
+fi
+tail -n 1 "$work/o1.txt" | grep -Eq '^elapsed wall_ms=[0-9]+\.[0-9]$' ||
+  fail "outputs: the last record must be elapsed"
+capture "$work/o2.txt" "$bench" outputs -s 1 -n 5 -t 3 "$work/seeds" "$work/out2"
+[ "$status" -eq 0 ] || fail "outputs into out2: exit $status"
+cmp -s "$work/out1/outputs.tsv" "$work/out2/outputs.tsv" ||
+  fail "outputs: the same options must give the same outputs.tsv"
+(cd "$work/out1" && find . -type f -exec cksum {} + | sort) > "$work/sum1.txt"
+(cd "$work/out2" && find . -type f -exec cksum {} + | sort) > "$work/sum2.txt"
+cmp -s "$work/sum1.txt" "$work/sum2.txt" ||
+  fail "outputs: the same options must give the same files"
+capture "$work/o3.txt" "$bench" outputs -s 1 -n 5 -t 3 "$work/seeds" "$work/out1"
+[ "$status" -eq 1 ] || fail "outputs into a folder that is not empty: expected exit 1, got $status"
+(cd "$work/out1" && find . -type f -exec cksum {} + | sort) > "$work/sum3.txt"
+cmp -s "$work/sum1.txt" "$work/sum3.txt" ||
+  fail "outputs: a run into a folder that is not empty must not change it"
+echo "[+] outputs writes each output once, the same for the same options"
+
+# outputs mode: a failed run leaves the output folder as it was, so the same
+# folder works for the next run
+capture "$work/o4.txt" "$bench" outputs -n 5 -t 3 "$work/no-such-seeds" "$work/out4"
+[ "$status" -eq 1 ] || fail "outputs with a missing seed folder: expected exit 1, got $status"
+[ ! -e "$work/out4" ] || fail "outputs: a failed run must not leave the output folder"
+mkdir "$work/out5"
+capture "$work/o5.txt" "$bench" outputs -n 5 -t 3 "$work/no-such-seeds" "$work/out5"
+[ "$status" -eq 1 ] || fail "outputs into an empty folder: expected exit 1, got $status"
+[ -d "$work/out5" ] && [ -z "$(ls -A "$work/out5")" ] ||
+  fail "outputs: a failed run must leave an empty folder empty"
+capture "$work/o6.txt" "$bench" outputs -n 5 -t 3 "$work/seeds" "$work/out5"
+[ "$status" -eq 0 ] || fail "outputs after a failed run: exit $status"
+echo "[+] a failed outputs run leaves the output folder as it was"
 
 # parse time limit: an empty value is the same as unset; a value shows safely
 PARSE_TIME_BUDGET_MS= "$bench" run -e 1 -n 5 -t 5 "$work/seeds" \

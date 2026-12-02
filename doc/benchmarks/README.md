@@ -96,6 +96,23 @@ in `<build>/src/benchmark/` after a CMake build.
    result with the markers. Do not edit the generated part by hand.
 7. Add a line for the folder to the list below.
 
+## The outputs mode
+
+The `outputs` mode does not measure time. It writes each output of the
+mutator to a file, so that a target can run it:
+
+```bash
+benchmark-<name> outputs -s 1 -n 25 -t 25 SEED_DIR OUT_DIR
+```
+
+For each seed with a tree, the mode writes the seed and its outputs in the
+folders `seed`, `rules`, `random`, `recursive`, `splice`, and `trim` of
+OUT_DIR. Each trim step fails, so each trim output is the seed with one
+change. `OUT_DIR/outputs.tsv` has one line for each file: the stage, the
+path, the seed name, and the size in bytes. OUT_DIR must be missing or
+empty. The same options give the same files. The validity check uses this
+mode (see [../validity/README.md](../validity/README.md)).
+
 ## Results
 
 - [2026-11-27](2026-11-27/README.md): the library of release 1.2.0, with the

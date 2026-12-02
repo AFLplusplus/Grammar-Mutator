@@ -7,6 +7,10 @@
 # Usage: in-container.sh [--seconds N] [--runs LIST] [--new-seed-sets]
 #                        [--result DIR] [--env NAME=VALUE]...
 #                        [--parallel MAP]
+#        in-container.sh --validity [--result DIR]
+#
+# With --validity, the script makes and checks the seeds as for a campaign,
+# and then runs the validity check in place of the fuzzing runs.
 #
 # Without --parallel, the runs go one after another, and AFL++ picks the CPU
 # of each run. With --parallel, the runs go at the same time. MAP holds
@@ -21,6 +25,7 @@ RESULT=/result
 # The mutator settings of --env. run-campaign.sh checks them.
 envs=()
 parallel=
+validity=no
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -35,6 +40,7 @@ while [ $# -gt 0 ]; do
     --result) RESULT=$2; shift ;;
     --env) envs+=("$2"); shift ;;
     --parallel) parallel=$2; shift ;;
+    --validity) validity=yes ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -257,6 +263,79 @@ fi
   cat "$WORK/hashes.txt"
   echo "seed_sets: $seed_sets"
 } >> "$RESULT/versions.txt"
+
+# The settings of the validity check: the seeds for each target, the random
+# seed of the sample and of the mutator, the outputs for each stage and seed,
+# the trim steps for each seed, and the time limit of one run in ms (the -t
+# of the campaign runs)
+VALIDITY_SAMPLE=50
+VALIDITY_RNG_SEED=1
+VALIDITY_STEPS=25
+VALIDITY_TRIMS=25
+VALIDITY_TIMEOUT_MS=1000
+
+# The validity check: for each target of validity.py, choose the seeds,
+# write the outputs of each stage, run each output in the target, and write
+# the results. The outputs stay in the volume, in validity/<stamp>. The
+# result folder gets the files only at the end, so a check that stops early
+# leaves no part of a result there.
+validity_check() {
+  local stamp target grammar seeds bench dir line entry
+  local -a targets=()
+  local -A outputs_line=()
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  mapfile -t targets < <(python3 "$TOOLS/validity.py" targets)
+  [ "${#targets[@]}" -gt 0 ] || die "validity.py names no target"
+  for entry in "${targets[@]}"; do
+    read -r target grammar <<< "$entry"
+    # The seed set and the mutator build of a target have its name
+    seeds=$SEEDS/$target
+    bench=/opt/gm-$target/src/benchmark/benchmark-$grammar
+    [ -d "$seeds" ] || die "$target: no seed set in $seeds"
+    [ -x "$bench" ] || die "$target: no benchmark program $bench"
+    dir=$WORK/validity/$stamp/$target
+    mkdir -p "$dir"
+    log "$target: choose $VALIDITY_SAMPLE seeds"
+    python3 "$TOOLS/validity.py" sample "$seeds" "$VALIDITY_SAMPLE" \
+      "$VALIDITY_RNG_SEED" "$dir/seeds" \
+      || die "$target: the seed sample failed"
+    log "$target: write the outputs of each stage"
+    step "$bench" outputs -s "$VALIDITY_RNG_SEED" -n "$VALIDITY_STEPS" \
+      -t "$VALIDITY_TRIMS" "$dir/seeds" "$dir/out" > "$dir/outputs.log" 2>&1 \
+      || { tail -20 "$dir/outputs.log"; die "$target: the outputs mode failed"; }
+    line=$(grep '^outputs ' "$dir/outputs.log") \
+      || die "$target: the outputs mode printed no outputs line"
+    outputs_line[$target]=$line
+    log "$target: run each output in the target"
+    step python3 "$TOOLS/validity.py" classify "$target" "$dir/out" \
+      "$dir/results.tsv" --timeout-ms "$VALIDITY_TIMEOUT_MS" \
+      --jerry "$JERRY" --shims "$SEEDS/shims.js" --mruby "$MRUBY" \
+      || die "$target: the classify step failed"
+  done
+  for entry in "${targets[@]}"; do
+    read -r target grammar <<< "$entry"
+    cp "$WORK/validity/$stamp/$target/results.tsv" "$RESULT/results-$target.tsv"
+  done
+  {
+    echo "sample: $VALIDITY_SAMPLE"
+    echo "rng_seed: $VALIDITY_RNG_SEED"
+    echo "steps: $VALIDITY_STEPS"
+    echo "trims: $VALIDITY_TRIMS"
+    echo "timeout_ms: $VALIDITY_TIMEOUT_MS"
+    for entry in "${targets[@]}"; do
+      read -r target grammar <<< "$entry"
+      echo "outputs_$target: ${outputs_line[$target]}"
+    done
+    echo "work_folder: validity/$stamp"
+  } > "$RESULT/settings.txt"
+  python3 "$TOOLS/validity.py" report "$RESULT" || die "the report failed"
+  log "the validity check is done"
+}
+
+if [ "$validity" = yes ]; then
+  validity_check
+  exit 0
+fi
 
 # The settings of every run. The mutator and AFL++ use their defaults for
 # everything else. start_run sets the settings that differ between runs.
