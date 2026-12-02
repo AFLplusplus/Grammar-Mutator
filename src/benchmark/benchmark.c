@@ -1308,9 +1308,30 @@ static bool outputs_trim_rule(void *ctx, size_t step, const uint8_t *out,
 
 }
 
+// Remove what the outputs mode wrote to OUT_DIR, after a failure. Remove
+// OUT_DIR too if the mode made it. So the folder is as it was before.
+static void outputs_clean(const char *out_dir, bool made) {
+
+  for (size_t i = 0; i < sizeof(output_dirs) / sizeof(output_dirs[0]); ++i) {
+
+    char *path = join_path(out_dir, output_dirs[i]);
+    if (!path) return;
+    remove_directory(path);
+    free(path);
+
+  }
+
+  char *list = join_path(out_dir, "outputs.tsv");
+  if (list) unlink(list);
+  free(list);
+  if (made) rmdir(out_dir);
+
+}
+
 // Make OUT_DIR and its stage folders. OUT_DIR must be missing or empty.
-// Return false (with a message) on an error.
-static bool outputs_prepare(const char *out_dir) {
+// MADE says if the mode made OUT_DIR. Return false (with a message) on an
+// error.
+static bool outputs_prepare(const char *out_dir, bool *made) {
 
   DIR *dp = opendir(out_dir);
   if (dp) {
@@ -1334,16 +1355,26 @@ static bool outputs_prepare(const char *out_dir) {
             strerror(errno));
     return false;
 
+  } else {
+
+    *made = true;
+
   }
 
+  // OUT_DIR is empty now, so a failure can remove all stage folders
   for (size_t i = 0; i < sizeof(output_dirs) / sizeof(output_dirs[0]); ++i) {
 
     char *path = join_path(out_dir, output_dirs[i]);
-    if (!path) return false;
-    bool ok = mkdir(path, 0755) == 0;
-    if (!ok) fprintf(stderr, "Cannot make %s: %s\n", path, strerror(errno));
+    bool  ok = path && mkdir(path, 0755) == 0;
+    if (path && !ok)
+      fprintf(stderr, "Cannot make %s: %s\n", path, strerror(errno));
     free(path);
-    if (!ok) return false;
+    if (!ok) {
+
+      outputs_clean(out_dir, *made);
+      return false;
+
+    }
 
   }
 
@@ -1417,13 +1448,15 @@ static int mode_outputs(const char *prog, int argc, char **argv) {
       !parse_options(argc - 1, argv, "snt", &check, &check_dir))
     return usage(prog);
   const char *out_dir = argv[argc - 1];
-  if (!outputs_prepare(out_dir)) return 1;
+  bool        made = false;
+  if (!outputs_prepare(out_dir, &made)) return 1;
 
   bench_ctx_t ctx = {0};
   int         status = bench_open(&ctx, prog, false, argc - 1, argv);
   if (status != 0) {
 
     bench_close(&ctx);
+    outputs_clean(out_dir, made);
     return status;
 
   }
@@ -1490,6 +1523,7 @@ static int mode_outputs(const char *prog, int argc, char **argv) {
 done:
   if (o.list) fclose(o.list);
   bench_close(&ctx);
+  if (status != 0) outputs_clean(out_dir, made);
   return status;
 
 }

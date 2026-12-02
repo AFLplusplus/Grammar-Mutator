@@ -418,7 +418,24 @@ cmp -s "$work/sum1.txt" "$work/sum2.txt" ||
   fail "outputs: the same options must give the same files"
 capture "$work/o3.txt" "$bench" outputs -s 1 -n 5 -t 3 "$work/seeds" "$work/out1"
 [ "$status" -eq 1 ] || fail "outputs into a folder that is not empty: expected exit 1, got $status"
+(cd "$work/out1" && find . -type f -exec cksum {} + | sort) > "$work/sum3.txt"
+cmp -s "$work/sum1.txt" "$work/sum3.txt" ||
+  fail "outputs: a run into a folder that is not empty must not change it"
 echo "[+] outputs writes each output once, the same for the same options"
+
+# outputs mode: a failed run leaves the output folder as it was, so the same
+# folder works for the next run
+capture "$work/o4.txt" "$bench" outputs -n 5 -t 3 "$work/no-such-seeds" "$work/out4"
+[ "$status" -eq 1 ] || fail "outputs with a missing seed folder: expected exit 1, got $status"
+[ ! -e "$work/out4" ] || fail "outputs: a failed run must not leave the output folder"
+mkdir "$work/out5"
+capture "$work/o5.txt" "$bench" outputs -n 5 -t 3 "$work/no-such-seeds" "$work/out5"
+[ "$status" -eq 1 ] || fail "outputs into an empty folder: expected exit 1, got $status"
+[ -d "$work/out5" ] && [ -z "$(ls -A "$work/out5")" ] ||
+  fail "outputs: a failed run must leave an empty folder empty"
+capture "$work/o6.txt" "$bench" outputs -n 5 -t 3 "$work/seeds" "$work/out5"
+[ "$status" -eq 0 ] || fail "outputs after a failed run: exit $status"
+echo "[+] a failed outputs run leaves the output folder as it was"
 
 # parse time limit: an empty value is the same as unset; a value shows safely
 PARSE_TIME_BUDGET_MS= "$bench" run -e 1 -n 5 -t 5 "$work/seeds" \
