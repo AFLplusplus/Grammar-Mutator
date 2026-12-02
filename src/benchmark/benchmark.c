@@ -185,8 +185,9 @@ static int usage(const char *prog) {
           "  %s parse FILE...\n"
           "  %s run    [-s SEED] [-e ENTRIES] [-n STEPS] [-t TRIMS] SEED_DIR\n"
           "  %s digest [-s SEED] [-n STEPS] [-t TRIMS] SEED_DIR\n"
-          "  %s cache  [-s SEED] [-m MUTANTS] [-i INTERVAL] SEED_DIR\n",
-          prog, prog, prog, prog);
+          "  %s cache  [-s SEED] [-m MUTANTS] [-i INTERVAL] SEED_DIR\n"
+          "  %s outputs [-s SEED] [-n STEPS] [-t TRIMS] SEED_DIR OUT_DIR\n",
+          prog, prog, prog, prog, prog);
   return 2;
 
 }
@@ -1246,6 +1247,253 @@ done:
 
 }
 
+// The output folder and the counts of the outputs mode
+typedef struct {
+
+  const char *out_dir;
+  FILE       *list;  // outputs.tsv
+  size_t      seed_index;
+  const char *seed_name;
+  size_t      counts[5];  // rules, random, recursive, splice, trim
+  size_t      empty;
+  bool        ok;
+
+} outputs_t;
+
+static const char *const output_dirs[] = {"seed",      "rules",  "random",
+                                          "recursive", "splice", "trim"};
+
+// Write one output to STAGE/s<seed index>-<index> and add its line to
+// outputs.tsv. Return false on an error.
+static bool write_output(outputs_t *o, const char *stage, size_t index,
+                         const uint8_t *buf, size_t len) {
+
+  char rel[64];
+  snprintf(rel, sizeof(rel), "%s/s%04zu-%05zu", stage, o->seed_index, index);
+  char *path = join_path(o->out_dir, rel);
+  if (!path) return false;
+  bool ok = write_file(path, buf, len);
+  if (!ok) fprintf(stderr, "Cannot write %s\n", path);
+  free(path);
+  if (ok && fprintf(o->list, "%s\t%s\t%s\t%zu\n", stage, rel, o->seed_name,
+                    len) < 0) {
+
+    fprintf(stderr, "Cannot write outputs.tsv\n");
+    ok = false;
+
+  }
+
+  return ok;
+
+}
+
+// The trim rule of the outputs mode: write the output, and fail the step. So
+// each output is the tree of the entry with one change.
+static bool outputs_trim_rule(void *ctx, size_t step, const uint8_t *out,
+                              size_t len) {
+
+  outputs_t *o = ctx;
+  if (len == 0) {
+
+    ++o->empty;
+    return false;
+
+  }
+
+  if (o->ok && write_output(o, "trim", step, out, len))
+    ++o->counts[4];
+  else
+    o->ok = false;
+  return false;
+
+}
+
+// Make OUT_DIR and its stage folders. OUT_DIR must be missing or empty.
+// Return false (with a message) on an error.
+static bool outputs_prepare(const char *out_dir) {
+
+  DIR *dp = opendir(out_dir);
+  if (dp) {
+
+    struct dirent *entry;
+    bool           empty = true;
+    while ((entry = readdir(dp)) != NULL)
+      if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0)
+        empty = false;
+    closedir(dp);
+    if (!empty) {
+
+      fprintf(stderr, "The output folder %s is not empty\n", out_dir);
+      return false;
+
+    }
+
+  } else if (mkdir(out_dir, 0755) != 0) {
+
+    fprintf(stderr, "Cannot make the output folder %s: %s\n", out_dir,
+            strerror(errno));
+    return false;
+
+  }
+
+  for (size_t i = 0; i < sizeof(output_dirs) / sizeof(output_dirs[0]); ++i) {
+
+    char *path = join_path(out_dir, output_dirs[i]);
+    if (!path) return false;
+    bool ok = mkdir(path, 0755) == 0;
+    if (!ok) fprintf(stderr, "Cannot make %s: %s\n", path, strerror(errno));
+    free(path);
+    if (!ok) return false;
+
+  }
+
+  return true;
+
+}
+
+// For a seed with a tree: write the seed copy, all fuzz outputs, and all
+// trim outputs. Return false on an error.
+static bool outputs_entry(my_mutator_t *data, const char *seed_dir,
+                          const char *queue, outputs_t *o) {
+
+  char *path = join_path(queue, o->seed_name);
+  if (!path) return false;
+  bool ok = queue_get(data, path) != 0;
+  if (!ok) fprintf(stderr, "Cannot get the entry %s\n", path);
+  free(path);
+  if (!ok || !data->tree_cur) return ok;
+
+  // The seed itself is the reference of the target
+  char *seed_path = join_path(seed_dir, o->seed_name);
+  if (!seed_path) return false;
+  size_t   len = 0;
+  uint8_t *buf = read_file(seed_path, &len);
+  if (!buf) fprintf(stderr, "Cannot read the seed %s\n", seed_path);
+  free(seed_path);
+  if (!buf) return false;
+  ok = write_output(o, "seed", 0, buf, len);
+  free(buf);
+  if (!ok) return false;
+
+  uint32_t planned = afl_custom_fuzz_count(data, NULL, 0);
+  for (uint32_t k = 0; k < planned; ++k) {
+
+    if (stopped()) return false;
+    // The stage before the call is the stage of the output. After the last
+    // stage, the output counts toward the last stage.
+    uint8_t stage = data->cur_fuzzing_stage;
+    if (stage > 3) stage = 3;
+    uint8_t *out = NULL;
+    size_t   out_len = afl_custom_fuzz(data, NULL, 0, &out, NULL, 0, 1 << 20);
+    if (!out || out_len == 0) {
+
+      ++o->empty;
+      continue;
+
+    }
+
+    if (!write_output(o, stage_names[stage], k, out, out_len)) return false;
+    ++o->counts[stage];
+
+  }
+
+  double elapsed;
+  size_t steps;
+  o->ok = true;
+  if (!trim_entry(data, outputs_trim_rule, o, &steps, &elapsed)) return false;
+  return o->ok;
+
+}
+
+// The outputs mode: write each output of each stage to a file, so that a
+// target can run it
+static int mode_outputs(const char *prog, int argc, char **argv) {
+
+  // The last operand is the output folder. The other arguments are those of
+  // the digest mode. Check them before the output folder changes.
+  options_t   check;
+  const char *check_dir;
+  if (argc < 2 || argv[argc - 1][0] == '-' ||
+      !parse_options(argc - 1, argv, "snt", &check, &check_dir))
+    return usage(prog);
+  const char *out_dir = argv[argc - 1];
+  if (!outputs_prepare(out_dir)) return 1;
+
+  bench_ctx_t ctx = {0};
+  int         status = bench_open(&ctx, prog, false, argc - 1, argv);
+  if (status != 0) {
+
+    bench_close(&ctx);
+    return status;
+
+  }
+
+  status = 1;
+  outputs_t o = {0};
+  o.out_dir = out_dir;
+  char *list_path = join_path(out_dir, "outputs.tsv");
+  if (list_path) o.list = fopen(list_path, "w");
+  if (list_path && !o.list) fprintf(stderr, "Cannot write %s\n", list_path);
+  free(list_path);
+  if (!o.list) goto done;
+
+  // Load every seed first, so that the chunk store holds all of them
+  size_t trees = 0;
+  for (size_t i = 0; i < ctx.seeds.count; ++i) {
+
+    if (stopped()) goto done;
+    char *path = join_path(ctx.queue, ctx.seeds.names[i]);
+    if (!path) goto done;
+    uint8_t got = queue_get(ctx.data, path);
+    if (!got) fprintf(stderr, "Cannot get the entry %s\n", path);
+    free(path);
+    if (!got) goto done;
+    if (ctx.data->tree_cur) ++trees;
+
+  }
+
+  if (trees == 0) {
+
+    fprintf(stderr, "No seed in %s gives a tree\n", ctx.seed_dir);
+    goto done;
+
+  }
+
+  for (size_t i = 0; i < ctx.seeds.count; ++i) {
+
+    o.seed_index = i;
+    o.seed_name = ctx.seeds.names[i];
+    if (!outputs_entry(ctx.data, ctx.seed_dir, ctx.queue, &o)) goto done;
+
+  }
+
+  if (fclose(o.list) != 0) {
+
+    o.list = NULL;
+    fprintf(stderr, "Cannot write outputs.tsv\n");
+    goto done;
+
+  }
+
+  o.list = NULL;
+  print_header(stdout, grammar_name(prog), "outputs", &ctx.opt, ctx.seeds.count,
+               trees);
+  printf(
+      "outputs seeds=%zu trees=%zu rules=%zu random=%zu recursive=%zu "
+      "splice=%zu trim=%zu empty=%zu\n",
+      ctx.seeds.count, trees, o.counts[0], o.counts[1], o.counts[2],
+      o.counts[3], o.counts[4], o.empty);
+  if (!stopped()) print_elapsed();
+  fflush(stdout);
+  status = 0;
+
+done:
+  if (o.list) fclose(o.list);
+  bench_close(&ctx);
+  return status;
+
+}
+
 // The counts and the time of the parses of the cache mode
 typedef struct {
 
@@ -1489,6 +1737,8 @@ static int run_mode(int argc, char **argv) {
     return mode_digest(argv[0], argc - 2, argv + 2);
   if (strcmp(mode, "cache") == 0)
     return mode_cache(argv[0], argc - 2, argv + 2);
+  if (strcmp(mode, "outputs") == 0)
+    return mode_outputs(argv[0], argc - 2, argv + 2);
   return usage(argv[0]);
 
 }
