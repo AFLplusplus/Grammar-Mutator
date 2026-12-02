@@ -33,6 +33,10 @@ defaults for all other settings. At the pinned AFL++ commit, the defaults
 include the deterministic stage of AFL++, so the mixed runs also have the
 `flip`, `arith`, and `int` stages. `AFL_CUSTOM_MUTATOR_ONLY` turns this
 stage off in the custom runs.
+The default of `TRIMMING_STEPS` changed from no limit to 100 with the
+results of [2026-12-02](2026-12-02/README.md). The baseline 2026-12-01 had
+no limit. So a campaign of a later commit also has this difference from the
+baseline.
 
 The targets are `jerry shims.js @@` (see
 [javascript-seeds.md](../javascript-seeds.md)) and `mruby @@` (see

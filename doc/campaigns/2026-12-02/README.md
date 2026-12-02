@@ -70,14 +70,15 @@ Mutation limits 100:
 | `ruby-custom` 2026-12-02-4 | 200 | 6,596 | 1,130 | 5,499 | 157.0 | 817 s (23%) | 0 |
 
 - Each setup has one run. A small difference can be noise.
-- With no mutation limits, both trim limits remove almost all of the trim
-  time: less than 1 minute in the hour. But AFL++ fuzzed about as many
-  JavaScript entries as the baseline (34 and 33, against 31). The custom
-  mutation stages use the free time. The edges are within 0.1% of the
-  baseline.
+- With no mutation limits, the trim took less than 1 minute of the hour
+  with both values. The baseline used 27% of its 4 hours for the trim of
+  `js-custom`, but `fuzzer_stats` does not give its trim time in the first
+  hour. AFL++ fuzzed about as many JavaScript entries as the baseline (34
+  and 33, against 31). The custom mutation stages use the time. The edges
+  are within about 0.1% of the baseline.
 - With no mutation limits, the Ruby run with 200 found 3% more edges than
   the run with 100. The trim time of the two runs is different by only
-  25 s, so the trim limit does not explain the difference. The run with 200
+  25 s, so the trim time does not explain the difference. The run with 200
   had fewer timeouts (201 against 746 in `total_tmout`), so it ran faster.
   This difference is probably noise.
 - With the mutation limits, the trim limit has an effect. With 200, the
@@ -91,8 +92,13 @@ Mutation limits 100:
   with the mutation limits. 100 had 3.1% more (the two targets together).
   The default became 100. Only the runs with the mutation limits show a
   difference with a clear cause.
-- Neither value found more than 0.3% fewer edges than the baseline in its
-  first hour.
+- The largest loss against the first hour of the baseline is 0.31%
+  (`ruby-custom` with 100: 6,206 against 6,225 edges).
+- In both slots, the runs with 100 used CPUs 1 and 2, and the runs with 200
+  used CPUs 4 and 5. Each pair shares one L3 cache. So a difference between
+  the two values can also come from the CPUs. The Ruby runs were faster on
+  CPUs 4 and 5 in the first slot, and on CPUs 1 and 2 in the second. So
+  the CPUs do not favor one value in both slots.
 - The `js-custom` run of 2026-12-02-3 has the settings of 2026-12-01-2, but
   it ran in a set of four runs, not alone. It was 26% slower (46.4 against
   63.0 executions/s), and it fuzzed 290 entries against 405.
