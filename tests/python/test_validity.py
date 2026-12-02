@@ -392,6 +392,32 @@ class ReportTest(TempDirTest):
         self.assertEqual(status, 0, err)
 
 
+class TargetTableTest(TempDirTest):
+    def test_targets_cli(self) -> None:
+        # The container script reads the target names and grammars from here
+        status, out, err = run_cli(["targets"])
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, "js javascript\nruby ruby\n")
+
+    def test_a_new_target_needs_only_a_table_entry(self) -> None:
+        extra = v.Target(
+            command=lambda file, paths: ["lua", file],
+            error=lambda lines: None,
+            normalize=lambda message: message,
+            title="Lua (Lua 5.4)",
+            grammar="lua",
+        )
+        result = self.dir / "r"
+        write(result / "settings.txt", "outputs_lua: outputs seeds=2 trees=2 empty=0\n")
+        write(result / "results-lua.tsv", "rules\trules/s0000-00000\tok\t\n")
+        with mock.patch.dict(v.TARGETS, {"lua": extra}):
+            text = v.render(result)
+            status, out, _ = run_cli(["targets"])
+        self.assertIn("## Lua (Lua 5.4)", text)
+        self.assertIn("Seeds: 2, with a tree: 2.", text)
+        self.assertEqual(out.splitlines()[-1], "lua lua")
+
+
 class CommittedResultsTest(unittest.TestCase):
     def test_committed_results_are_up_to_date(self) -> None:
         root = CAMPAIGN_DIR.parent / "doc" / "validity"

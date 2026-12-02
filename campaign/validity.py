@@ -15,6 +15,7 @@ Usage: validity.py sample SEED_DIR COUNT RNG_SEED DEST
        validity.py classify TARGET OUT_DIR RESULTS_TSV [--timeout-ms N]
                    [--jobs N] [--jerry PATH] [--shims PATH] [--mruby PATH]
        validity.py report RESULT_DIR [--check]
+       validity.py targets
        validity.py -h | --help
 
 sample    Copy COUNT seeds of SEED_DIR to DEST. The choice depends only on
@@ -27,6 +28,7 @@ report    Write the generated part of RESULT_DIR/README.md from the
           results-<target>.tsv files and settings.txt of the folder. With
           --check, write nothing, and exit with 1 if the README is missing
           or not up to date.
+targets   Print the name and the grammar of each target, one line each.
 
 The result classes: ok, the name of the error (for example SyntaxError),
 error-other (an error without a name), exit<E> (another exit code),
@@ -64,13 +66,22 @@ DEFAULT_PATHS = {
 
 
 class Target(NamedTuple):
-    """How to run one output in a target and how to read its error."""
+    """How to run one output in a target and how to read its error.
+
+    A new target needs one entry in TARGETS, and the campaign image must
+    have the target and the mutator of its grammar.
+    """
 
     command: Callable[[str, dict], list]
     # The class and the line of an error (exit code 1), or None
     error: Callable[[list], tuple | None]
     # The message without the file path and the position
     normalize: Callable[[str], str]
+    # The heading of the target in the report
+    title: str
+    # The grammar name of the mutator build in the image:
+    # /opt/gm-<target>/src/benchmark/benchmark-<grammar>
+    grammar: str
 
 
 # An error object prints its name, then ":", a position, or the line end.
@@ -134,11 +145,15 @@ TARGETS = {
         command=lambda file, paths: [paths["jerry"], paths["shims"], file],
         error=js_error,
         normalize=js_normalize,
+        title="JavaScript (JerryScript)",
+        grammar="javascript",
     ),
     "ruby": Target(
         command=lambda file, paths: [paths["mruby"], file],
         error=ruby_error,
         normalize=ruby_normalize,
+        title="Ruby (mruby)",
+        grammar="ruby",
     ),
 }
 
@@ -292,7 +307,6 @@ SKELETON = """\
 {block}
 """
 
-TARGET_TITLES = (("js", "JavaScript (JerryScript)"), ("ruby", "Ruby (mruby)"))
 STAGES = ("seed", "rules", "random", "recursive", "splice", "trim")
 # A named error class with at least this share of the outputs (not the
 # seeds) of a target gets its own column
@@ -431,11 +445,11 @@ def render(folder: Path) -> str:
     ]
     parts = ["## Settings", table(["Setting", "Value"], setting_rows)]
     found = False
-    for target, title in TARGET_TITLES:
+    for target, spec in TARGETS.items():
         path = folder / f"results-{target}.tsv"
         if path.exists():
             found = True
-            parts.append(render_target(target, title, read_results(path), settings))
+            parts.append(render_target(target, spec.title, read_results(path), settings))
     if not found:
         raise ReportError(f"{folder}: no results-<target>.tsv file")
     return "\n\n".join(parts) + "\n"
@@ -503,11 +517,17 @@ def main(argv: list) -> int:
     for name, path in DEFAULT_PATHS.items():
         run.add_argument(f"--{name}", default=path)
 
+    commands.add_parser("targets", help="print the name and grammar of each target")
+
     report = commands.add_parser("report", help="write the README of a result")
     report.add_argument("result_dir", type=Path)
     report.add_argument("--check", action="store_true")
 
     args = parser.parse_args(argv)
+    if args.command == "targets":
+        for name, spec in TARGETS.items():
+            print(f"{name} {spec.grammar}")
+        return 0
     if args.command == "report":
         return update_readme(args.result_dir, args.check)
     if args.command == "sample":
