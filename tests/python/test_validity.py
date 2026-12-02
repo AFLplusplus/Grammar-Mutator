@@ -362,6 +362,14 @@ class ReportTest(TempDirTest):
         self.assertIn("| 20 | SyntaxError: Expected ')' |", part)
         self.assertIn("| 20 | SyntaxError: Unexpected token \\| x |", part)
 
+    def test_markdown_characters_in_messages(self) -> None:
+        # A message shows as it is: no table cell break, code span, emphasis,
+        # link, or HTML tag
+        self.assertEqual(
+            v.md_escape("a|b`c*d_e<f>[g]\\h"),
+            "a\\|b\\`c\\*d\\_e&lt;f&gt;\\[g\\]\\\\h",
+        )
+
     def test_seed_and_tree_counts(self) -> None:
         text = v.render(self.result)
         self.assertIn("Seeds: 50, with a tree: 49.", text)

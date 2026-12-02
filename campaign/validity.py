@@ -360,7 +360,18 @@ def cell(part: int, total: int) -> str:
 
 
 def md_escape(text: str) -> str:
-    return text.replace("|", "\\|")
+    """Make a message show as it is in a Markdown table cell."""
+    out = []
+    for char in text:
+        if char in "\\|`*_[]":
+            out.append("\\" + char)
+        elif char == "<":
+            out.append("&lt;")
+        elif char == ">":
+            out.append("&gt;")
+        else:
+            out.append(char)
+    return "".join(out)
 
 
 def table(header: list, rows: list) -> str:
