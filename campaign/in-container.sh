@@ -274,24 +274,25 @@ VALIDITY_STEPS=25
 VALIDITY_TRIMS=25
 VALIDITY_TIMEOUT_MS=1000
 
-# The validity check: for each target, choose the seeds, write the outputs of
-# each stage, run each output in the target, and write the results. The
-# outputs stay in the volume, in validity/<stamp>.
+# The validity check: for each target of validity.py, choose the seeds,
+# write the outputs of each stage, run each output in the target, and write
+# the results. The outputs stay in the volume, in validity/<stamp>. The
+# result folder gets the files only at the end, so a check that stops early
+# leaves no part of a result there.
 validity_check() {
-  local stamp target seeds bench dir line
+  local stamp target grammar seeds bench dir line entry
+  local -a targets=()
   local -A outputs_line=()
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
-  for target in js ruby; do
-    case "$target" in
-      js)
-        seeds=$SEEDS/js
-        bench=/opt/gm-js/src/benchmark/benchmark-javascript
-        ;;
-      ruby)
-        seeds=$SEEDS/ruby
-        bench=/opt/gm-ruby/src/benchmark/benchmark-ruby
-        ;;
-    esac
+  mapfile -t targets < <(python3 "$TOOLS/validity.py" targets)
+  [ "${#targets[@]}" -gt 0 ] || die "validity.py names no target"
+  for entry in "${targets[@]}"; do
+    read -r target grammar <<< "$entry"
+    # The seed set and the mutator build of a target have its name
+    seeds=$SEEDS/$target
+    bench=/opt/gm-$target/src/benchmark/benchmark-$grammar
+    [ -d "$seeds" ] || die "$target: no seed set in $seeds"
+    [ -x "$bench" ] || die "$target: no benchmark program $bench"
     dir=$WORK/validity/$stamp/$target
     mkdir -p "$dir"
     log "$target: choose $VALIDITY_SAMPLE seeds"
@@ -307,9 +308,13 @@ validity_check() {
     outputs_line[$target]=$line
     log "$target: run each output in the target"
     step python3 "$TOOLS/validity.py" classify "$target" "$dir/out" \
-      "$RESULT/results-$target.tsv" --timeout-ms "$VALIDITY_TIMEOUT_MS" \
+      "$dir/results.tsv" --timeout-ms "$VALIDITY_TIMEOUT_MS" \
       --jerry "$JERRY" --shims "$SEEDS/shims.js" --mruby "$MRUBY" \
       || die "$target: the classify step failed"
+  done
+  for entry in "${targets[@]}"; do
+    read -r target grammar <<< "$entry"
+    cp "$WORK/validity/$stamp/$target/results.tsv" "$RESULT/results-$target.tsv"
   done
   {
     echo "sample: $VALIDITY_SAMPLE"
@@ -317,8 +322,10 @@ validity_check() {
     echo "steps: $VALIDITY_STEPS"
     echo "trims: $VALIDITY_TRIMS"
     echo "timeout_ms: $VALIDITY_TIMEOUT_MS"
-    echo "outputs_js: ${outputs_line[js]}"
-    echo "outputs_ruby: ${outputs_line[ruby]}"
+    for entry in "${targets[@]}"; do
+      read -r target grammar <<< "$entry"
+      echo "outputs_$target: ${outputs_line[$target]}"
+    done
     echo "work_folder: validity/$stamp"
   } > "$RESULT/settings.txt"
   python3 "$TOOLS/validity.py" report "$RESULT" || die "the report failed"

@@ -78,9 +78,21 @@ empty.
   mode for each target, and the folder of the outputs in the volume.
 - `platform.txt`, `versions.txt`: as for a campaign.
 
+The check writes the results files, `settings.txt`, and the README only at
+its end. A check that stops early leaves no result, and the campaign script
+removes the default folder that it made.
+
 The outputs stay in the Docker volume, in `validity/<stamp>/<target>/out/`
 (`work_folder` in `settings.txt`). Use them to look at a signal or at an
 error message.
+
+## How to add a target
+
+Add one entry to the target table (`TARGETS`) of `campaign/validity.py`: the
+command, the rule that reads an error name, the rule that removes the path
+from a message, the heading, and the grammar name. The campaign image must
+also have the target program, a seed set in `/work/seeds/<target>`, and the
+mutator of the grammar in `/opt/gm-<target>`.
 
 ## How to compare two results
 

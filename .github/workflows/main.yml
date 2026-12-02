@@ -25,8 +25,9 @@ on:
 
 jobs:
   # Always run. The unit tests of the benchmark report script, of the
-  # JavaScript seed tool, and of the smoke campaign scripts run here. They also
-  # check that the committed benchmark and campaign results match the scripts.
+  # JavaScript seed tool, of the smoke campaign scripts, and of the validity
+  # check script run here. They also check that the committed benchmark,
+  # campaign, and validity results match the scripts.
   # A pull request of only results skips the build jobs.
   benchmark-report:
     runs-on: ubuntu-24.04

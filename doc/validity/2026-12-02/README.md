@@ -30,8 +30,9 @@ build.
   so the JavaScript part has 49 trees.
 - JavaScript against the validity spike after #91 (the throwaway check that
   came before this tool: another sample of 50 seeds, release 1.3.0 with
-  #91, on an Apple M4). The shares of OK, SyntaxError, ReferenceError,
-  TypeError, and Timeout:
+  #91, on an Apple M4). The spike files are not in the repository. The
+  numbers below come from its summary. The shares of OK, SyntaxError,
+  ReferenceError, TypeError, and Timeout:
 
   | Stage | Spike after #91 | This result |
   |---|---|---|

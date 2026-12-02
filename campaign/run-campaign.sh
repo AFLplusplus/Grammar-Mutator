@@ -305,7 +305,7 @@ fi
 name=$(basename "$out")
 if [ "$validity" = yes ]; then
   echo "[*] Run the validity check; the result goes to $out"
-  result_files="README.md platform.txt versions.txt settings.txt results-js.tsv results-ruby.tsv"
+  result_files="README.md platform.txt versions.txt settings.txt"
 else
   echo "[*] Run the campaign; the result goes to $out"
   result_files="README.md platform.txt versions.txt seed-sets $selected"
@@ -338,6 +338,14 @@ if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ]; then
           paths="$paths /result/$path"
         fi
       done
+      # One results file for each target of the validity check
+      if [ "$validity" = yes ]; then
+        for file in "$out"/results-*.tsv; do
+          if [ -e "$file" ]; then
+            paths="$paths /result/${file##*/}"
+          fi
+        done
+      fi
       # The paths are fixed names without spaces
       # shellcheck disable=SC2086
       docker run --rm -v "$out:/result" "$image" \
@@ -347,12 +355,12 @@ if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ]; then
   esac
 fi
 
-# A campaign that stopped before its first run leaves no result, and a
-# validity check that stopped before its first results file too. Remove the
-# folder that this script made, so that the next campaign gets its name.
-# The first match of the glob, or the glob itself if nothing matches
+# A campaign that stopped before its first run leaves no result. A validity
+# check leaves a result only at its end, when it writes settings.txt. Remove
+# the folder that this script made, so that the next campaign gets its name.
+# For a campaign: the first match of the glob, or the glob itself.
 if [ "$validity" = yes ]; then
-  set -- "$out"/results-*.tsv
+  set -- "$out/settings.txt"
 else
   set -- "$out"/*/run.txt
 fi
