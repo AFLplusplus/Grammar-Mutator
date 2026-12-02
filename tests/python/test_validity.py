@@ -220,6 +220,125 @@ class ClassifyDirTest(TempDirTest):
         self.assertEqual(results.read_text(), "seed\tseed/s0000-00000\tok\t\n")
 
 
+SETTINGS = """\
+sample: 50
+rng_seed: 1
+steps: 25
+trims: 25
+timeout_ms: 1000
+outputs_js: outputs seeds=50 trees=49 rules=100 random=0 recursive=0 splice=0 trim=100 empty=3
+"""
+
+
+def results_lines() -> str:
+    """10 seed lines, 100 rules lines, and 100 trim lines."""
+    lines = [f"seed\tseed/s{i:04d}-00000\tok\t" for i in range(10)]
+    classes = (
+        ["ok"] * 50 + ["SyntaxError"] * 40 + ["ReferenceError"] * 9 + ["URIError"]
+    )
+    for k, cls in enumerate(classes):
+        if cls == "SyntaxError":
+            msg = (
+                "Unhandled exception: SyntaxError: Expected ')' [f:1:1]"
+                if k % 2
+                else "Unhandled exception: SyntaxError: Unexpected token | x [f:2:3]"
+            )
+        elif cls == "ok":
+            msg = ""
+        else:
+            msg = f"Unhandled exception: {cls}: z [f:1:1]"
+        lines.append(f"rules\trules/s0000-{k:05d}\t{cls}\t{msg}")
+    classes = ["ok"] * 90 + ["timeout"] * 5 + ["signal11"] * 5
+    for k, cls in enumerate(classes):
+        lines.append(f"trim\ttrim/s0001-{k:05d}\t{cls}\t")
+    return "\n".join(lines) + "\n"
+
+
+class ReportTest(TempDirTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.result = self.dir / "2026-12-02"
+        write(self.result / "settings.txt", SETTINGS)
+        write(self.result / "results-js.tsv", results_lines())
+
+    def js_table(self) -> list:
+        text = v.render(self.result)
+        part = text[text.index("## JavaScript (JerryScript)") :]
+        return [line for line in part.splitlines() if line.startswith("| ")][:8]
+
+    def test_table_rows_and_columns(self) -> None:
+        rows = [[c.strip() for c in line.strip("|").split("|")] for line in self.js_table()]
+        self.assertEqual(
+            rows[0],
+            ["Stage", "Outputs", "OK", "SyntaxError", "ReferenceError", "Other error",
+             "Timeout", "Signal"],
+        )
+        self.assertEqual(
+            [r[0] for r in rows[1:]],
+            ["seed", "rules", "random", "recursive", "splice", "trim", "all"],
+        )
+        by_stage = {r[0]: r for r in rows[1:]}
+        self.assertEqual(by_stage["all"][1], "200")
+        self.assertEqual(by_stage["all"][2], "70.0%")
+        self.assertEqual(by_stage["all"][5], "0.5%")  # URIError
+        self.assertEqual(by_stage["rules"][3], "40.0%")
+        self.assertEqual(by_stage["trim"][6], "5.0%")
+        self.assertEqual(by_stage["trim"][7], "5.0%")
+        self.assertEqual(by_stage["seed"][1], "10")
+        self.assertEqual(by_stage["seed"][2], "100.0%")
+        self.assertEqual(by_stage["random"][1], "0")
+        self.assertEqual(by_stage["random"][2:], ["—"] * 6)
+
+    def test_signals_are_listed(self) -> None:
+        text = v.render(self.result)
+        for k in range(95, 100):
+            self.assertIn(f"trim/s0001-{k:05d}", text)
+
+    def test_messages(self) -> None:
+        text = v.render(self.result)
+        part = text[text.index("SyntaxError", text.index("Common messages")) :]
+        self.assertIn("| 20 | SyntaxError: Expected ')' |", part)
+        self.assertIn("| 20 | SyntaxError: Unexpected token \\| x |", part)
+
+    def test_seed_and_tree_counts(self) -> None:
+        text = v.render(self.result)
+        self.assertIn("Seeds: 50, with a tree: 49.", text)
+        self.assertIn("(empty outputs not written: 3)", text)
+
+    def test_check(self) -> None:
+        self.assertEqual(v.update_readme(self.result, check=True), 1)
+        self.assertEqual(v.update_readme(self.result, check=False), 0)
+        self.assertEqual(v.update_readme(self.result, check=True), 0)
+        readme = self.result / "README.md"
+        text = readme.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# Validity check 2026-12-02\n"))
+        text = text.replace("Write this section by hand.", "My notes.", 1)
+        readme.write_text(text, encoding="utf-8")
+        self.assertEqual(v.update_readme(self.result, check=True), 0)
+        self.assertEqual(v.update_readme(self.result, check=False), 0)
+        self.assertIn("My notes.", readme.read_text(encoding="utf-8"))
+        text = readme.read_text(encoding="utf-8").replace("70.0%", "71.0%")
+        readme.write_text(text, encoding="utf-8")
+        self.assertEqual(v.update_readme(self.result, check=True), 1)
+
+    def test_report_cli(self) -> None:
+        status, _, err = run_cli(["report", str(self.result), "--check"])
+        self.assertEqual(status, 1)
+        status, _, err = run_cli(["report", str(self.result)])
+        self.assertEqual(status, 0, err)
+        status, _, err = run_cli(["report", str(self.result), "--check"])
+        self.assertEqual(status, 0, err)
+
+
+class CommittedResultsTest(unittest.TestCase):
+    def test_committed_results_are_up_to_date(self) -> None:
+        root = CAMPAIGN_DIR.parent / "doc" / "validity"
+        folders = sorted(p for p in root.glob("*") if (p / "README.md").is_file())
+        for folder in folders:
+            with self.subTest(folder=folder.name):
+                self.assertEqual(v.update_readme(folder, check=True), 0)
+
+
 class CliTest(unittest.TestCase):
     def test_cli_usage(self) -> None:
         status, _, _ = run_cli([])

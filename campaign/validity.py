@@ -14,6 +14,7 @@
 Usage: validity.py sample SEED_DIR COUNT RNG_SEED DEST
        validity.py classify TARGET OUT_DIR RESULTS_TSV [--timeout-ms N]
                    [--jobs N] [--jerry PATH] [--shims PATH] [--mruby PATH]
+       validity.py report RESULT_DIR [--check]
        validity.py -h | --help
 
 sample    Copy COUNT seeds of SEED_DIR to DEST. The choice depends only on
@@ -22,6 +23,10 @@ classify  Run each file of OUT_DIR/outputs.tsv (the list of the outputs mode
           of the benchmark program) in the target TARGET (js or ruby). Write
           one line for each file to RESULTS_TSV: the stage, the path, the
           result class, and the message.
+report    Write the generated part of RESULT_DIR/README.md from the
+          results-<target>.tsv files and settings.txt of the folder. With
+          --check, write nothing, and exit with 1 if the README is missing
+          or not up to date.
 
 The result classes: ok, the name of the error (for example SyntaxError),
 error-other (an error without a name), exit<E> (another exit code),
@@ -220,6 +225,219 @@ def classify_dir(
     results.write_text("".join(lines), encoding="utf-8")
 
 
+# The report
+
+START_MARKER = "<!-- validity.py: start of the generated part -->"
+END_MARKER = "<!-- validity.py: end of the generated part -->"
+PLACEHOLDER = "Write this section by hand."
+SKELETON = """\
+# Validity check {title}
+
+## What it measured
+
+{placeholder}
+
+## Commands
+
+{placeholder}
+
+## Notes
+
+{placeholder}
+
+{block}
+"""
+
+TARGET_TITLES = (("js", "JavaScript (JerryScript)"), ("ruby", "Ruby (mruby)"))
+STAGES = ("seed", "rules", "random", "recursive", "splice", "trim")
+# A named error class with at least this share of the outputs (not the
+# seeds) of a target gets its own column
+MIN_SHARE = 0.01
+MESSAGE_CLASSES = 3
+MESSAGES_PER_CLASS = 10
+NO_VALUE = "—"
+
+
+class ReportError(Exception):
+    pass
+
+
+def read_settings(folder: Path) -> dict:
+    settings = {}
+    path = folder / "settings.txt"
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.partition(":")
+            if sep:
+                settings[key.strip()] = value.strip()
+    return settings
+
+
+def read_results(path: Path) -> list:
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line:
+            fields = line.split("\t")
+            if len(fields) != 4:
+                raise ReportError(f"{path}: a line does not have 4 fields")
+            rows.append(fields)
+    return rows
+
+
+def outputs_counts(line: str) -> dict:
+    """The key=value pairs of the outputs line of the benchmark program."""
+    return dict(word.split("=", 1) for word in line.split() if "=" in word)
+
+
+def is_error(cls: str) -> bool:
+    return cls not in ("ok", "timeout") and not cls.startswith("signal")
+
+
+def is_named(cls: str) -> bool:
+    return is_error(cls) and cls != "error-other" and not cls.startswith("exit")
+
+
+def cell(part: int, total: int) -> str:
+    return f"{100 * part / total:.1f}%" if total else NO_VALUE
+
+
+def md_escape(text: str) -> str:
+    return text.replace("|", "\\|")
+
+
+def table(header: list, rows: list) -> str:
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    lines += ["| " + " | ".join(row) + " |" for row in rows]
+    return "\n".join(lines)
+
+
+def render_target(target: str, title: str, rows: list, settings: dict) -> str:
+    outputs = [r for r in rows if r[0] != "seed"]
+    total = len(outputs)
+    counts = {}
+    for row in outputs:
+        counts[row[2]] = counts.get(row[2], 0) + 1
+    named = sorted(
+        (c for c in counts if is_named(c) and counts[c] >= MIN_SHARE * total),
+        key=lambda c: (-counts[c], c),
+    )
+    header = ["Stage", "Outputs", "OK", *named, "Other error", "Timeout", "Signal"]
+
+    def row_cells(name: str, group: list) -> list:
+        n = len(group)
+        classes = [r[2] for r in group]
+        other = sum(1 for c in classes if is_error(c) and c not in named)
+        cells = [name, f"{n:,}", cell(classes.count("ok"), n)]
+        cells += [cell(classes.count(c), n) for c in named]
+        cells += [
+            cell(other, n),
+            cell(classes.count("timeout"), n),
+            cell(sum(1 for c in classes if c.startswith("signal")), n),
+        ]
+        return cells
+
+    table_rows = [row_cells(stage, [r for r in rows if r[0] == stage]) for stage in STAGES]
+    table_rows.append(row_cells("all", outputs))
+
+    made = outputs_counts(settings.get(f"outputs_{target}", ""))
+    parts = [
+        f"## {title}",
+        f"Seeds: {made.get('seeds', NO_VALUE)}, with a tree: {made.get('trees', NO_VALUE)}. "
+        f"Outputs: {total:,} (empty outputs not written: {made.get('empty', NO_VALUE)}).",
+        table(header, table_rows),
+    ]
+
+    signals = [r for r in rows if r[2].startswith("signal")]
+    if signals:
+        parts.append(
+            "Outputs that gave a signal (a crash of the target):\n\n"
+            + "\n".join(f"- `{r[0]}` `{r[1]}` ({r[2]})" for r in signals)
+        )
+    else:
+        parts.append("No output gave a signal.")
+
+    errors = sorted(
+        (c for c in counts if is_error(c)), key=lambda c: (-counts[c], c)
+    )[:MESSAGE_CLASSES]
+    for cls in errors:
+        messages = {}
+        for row in outputs:
+            if row[2] == cls:
+                text = normalize(target, row[3]) or NO_VALUE
+                messages[text] = messages.get(text, 0) + 1
+        top = sorted(messages.items(), key=lambda item: (-item[1], item[0]))
+        top = top[:MESSAGES_PER_CLASS]
+        parts.append(
+            f"### Common messages: {cls}\n\n"
+            + table(["Count", "Message"], [[f"{n:,}", md_escape(m)] for m, n in top])
+        )
+    return "\n\n".join(parts)
+
+
+def render(folder: Path) -> str:
+    """Return the generated part of the README of a result folder."""
+    folder = Path(folder)
+    settings = read_settings(folder)
+    setting_rows = [
+        ["Seeds for each target", settings.get("sample", NO_VALUE)],
+        ["Random seed", settings.get("rng_seed", NO_VALUE)],
+        ["Outputs for each stage and seed", settings.get("steps", NO_VALUE)],
+        ["Trim steps for each seed", settings.get("trims", NO_VALUE)],
+        ["Time limit (ms)", settings.get("timeout_ms", NO_VALUE)],
+    ]
+    parts = ["## Settings", table(["Setting", "Value"], setting_rows)]
+    found = False
+    for target, title in TARGET_TITLES:
+        path = folder / f"results-{target}.tsv"
+        if path.exists():
+            found = True
+            parts.append(render_target(target, title, read_results(path), settings))
+    if not found:
+        raise ReportError(f"{folder}: no results-<target>.tsv file")
+    return "\n\n".join(parts) + "\n"
+
+
+def expected_readme(folder: Path) -> str:
+    folder = Path(folder)
+    block = f"{START_MARKER}\n\n{render(folder)}\n{END_MARKER}"
+    path = folder / "README.md"
+    if not path.exists():
+        return SKELETON.format(
+            title=folder.resolve().name, placeholder=PLACEHOLDER, block=block
+        )
+    with open(path, encoding="utf-8", newline="") as handle:
+        text = handle.read()
+    if text.count(START_MARKER) != 1 or text.count(END_MARKER) != 1:
+        raise ReportError(f"{path}: need exactly one start marker and one end marker")
+    begin = text.index(START_MARKER)
+    end = text.index(END_MARKER)
+    if end < begin:
+        raise ReportError(f"{path}: the end marker is before the start marker")
+    return text[:begin] + block + text[end + len(END_MARKER) :]
+
+
+def update_readme(folder: Path, check: bool) -> int:
+    """Write README.md, or with CHECK, return 1 if it is not up to date."""
+    path = Path(folder) / "README.md"
+    try:
+        wanted = expected_readme(folder)
+    except (ReportError, OSError) as exc:
+        print(f"validity.py: {exc}", file=sys.stderr)
+        return 1
+    if check:
+        current = None
+        if path.exists():
+            with open(path, encoding="utf-8", newline="") as handle:
+                current = handle.read()
+        if current != wanted:
+            print(f"validity.py: {path} is not up to date", file=sys.stderr)
+            return 1
+        return 0
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(wanted)
+    return 0
+
+
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(
         prog="validity.py", description="The validity check of the mutator outputs."
@@ -241,7 +459,13 @@ def main(argv: list) -> int:
     for name, path in DEFAULT_PATHS.items():
         run.add_argument(f"--{name}", default=path)
 
+    report = commands.add_parser("report", help="write the README of a result")
+    report.add_argument("result_dir", type=Path)
+    report.add_argument("--check", action="store_true")
+
     args = parser.parse_args(argv)
+    if args.command == "report":
+        return update_readme(args.result_dir, args.check)
     if args.command == "sample":
         sample_seeds(args.seed_dir, args.count, args.rng_seed, args.dest)
         return 0
