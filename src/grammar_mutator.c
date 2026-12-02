@@ -164,14 +164,15 @@ void afl_custom_deinit(my_mutator_t *data) {
 
 }
 
-/* Parse the test case file "fn". Return NULL if the parser rejected the entry
-  before, or if the parse fails.
+/* Parse the test case file "fn" for the callback "source". Return NULL if the
+  parser rejected the entry before, or if the parse fails.
 
   The load function leaves the status as PARSE_OK when it cannot read the file.
   So NULL with PARSE_OK means "not read". The code does not remember such an
   entry. It does not remember PARSE_THREAD_ERROR either, because a retry can
   work. Any other failure goes into the rejected set for the rest of the run. */
-static tree_t *parse_entry(my_mutator_t *data, const char *fn) {
+static tree_t *parse_entry(my_mutator_t *data, const char *fn,
+                           mutator_parse_source_t source) {
 
   if (map_get(&data->rejected, fn)) return NULL;
 
@@ -179,7 +180,7 @@ static tree_t *parse_entry(my_mutator_t *data, const char *fn) {
   tree_t        *tree = load_tree_from_test_case_ex(fn, data->budget, &status);
   // NULL with PARSE_OK means that the file was not read, so no parse occurred
   if (unlikely(data->stats) && (tree || status != PARSE_OK))
-    mutator_stats_count_parse(data->stats, tree != NULL, status);
+    mutator_stats_count_parse(data->stats, source, tree != NULL, status);
   if (tree) return tree;
 
   // Print each warning once per run, not once per entry.
@@ -351,11 +352,12 @@ static void stats_open_from_tree_fn(my_mutator_t *data, const char *tree_fn) {
 
 /* Get the tree of the queue entry "fn". Read the tree file "tree_fn". With
   "check_bytes", use the tree file only if its tree gives the bytes of the
-  entry. Without a usable tree file, parse the entry and write its tree file.
-  An empty "tree_fn" means no tree file. Return NULL if the parser rejects the
-  entry. */
+  entry. Without a usable tree file, parse the entry for the callback "source"
+  and write its tree file. An empty "tree_fn" means no tree file. Return NULL
+  if the parser rejects the entry. */
 static tree_t *load_entry_tree(my_mutator_t *data, const char *fn,
-                               const char *tree_fn, bool check_bytes) {
+                               const char *tree_fn, bool check_bytes,
+                               mutator_parse_source_t source) {
 
   tree_t *tree = NULL;
   if (tree_fn[0]) tree = read_tree_from_file(tree_fn);
@@ -373,7 +375,7 @@ static tree_t *load_entry_tree(my_mutator_t *data, const char *fn,
 
   }
 
-  tree = parse_entry(data, fn);
+  tree = parse_entry(data, fn, source);
   if (!tree) return NULL;
 
   tree_get_size(tree);
@@ -405,7 +407,8 @@ uint8_t afl_custom_queue_get(my_mutator_t *data, const uint8_t *filename) {
   // Add the subtrees of the entry to the chunk store. If the parser rejected
   // the entry, keep it in the queue without a tree, so that the other AFL++
   // stages still fuzz it.
-  data->tree_cur = load_entry_tree(data, fn, data->tree_fn_cur, false);
+  data->tree_cur =
+      load_entry_tree(data, fn, data->tree_fn_cur, false, MUTATOR_PARSE_PICK);
   if (data->tree_cur) chunk_store_add_tree(data->tree_cur);
   return 1;
 
@@ -1036,13 +1039,16 @@ uint8_t afl_custom_queue_new_entry(my_mutator_t  *data,
   if (tree) {
 
     if (data->new_tree_fn[0]) write_tree_to_file(tree, data->new_tree_fn);
+    if (unlikely(data->stats))
+      mutator_stats_count_own_tree(data->stats, MUTATOR_TREE_FUZZ);
 
   } else {
 
     /* Read the tree file (for example of a seed), or parse the entry. The
       trees folder can hold a file with this name from an old run in the same
       output folder, so check its bytes. */
-    tree = load_entry_tree(data, fn, data->new_tree_fn, true);
+    tree = load_entry_tree(data, fn, data->new_tree_fn, true,
+                           MUTATOR_PARSE_NEW);
     if (unlikely(!tree)) return 0;
 
   }

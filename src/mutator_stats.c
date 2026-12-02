@@ -37,6 +37,8 @@ struct mutator_stats {
   FILE    *file;     // NULL if the open failed or did not occur
 
   uint64_t parses, failed_parses, limit_parses;
+  uint64_t pick_parses, new_parses;  // the parses by callback
+  uint64_t fuzz_trees, trim_trees;   // the new entries with an own tree
 
 };
 
@@ -77,14 +79,31 @@ mutator_stats_t *mutator_stats_create(uint32_t seconds) {
 
 }
 
-void mutator_stats_count_parse(mutator_stats_t *stats, bool got_tree,
+void mutator_stats_count_parse(mutator_stats_t       *stats,
+                               mutator_parse_source_t source, bool got_tree,
                                parse_status_t status) {
 
   if (!stats) return;
 
   ++stats->parses;
+  if (source == MUTATOR_PARSE_PICK)
+    ++stats->pick_parses;
+  else
+    ++stats->new_parses;
   if (!got_tree) ++stats->failed_parses;
   if (status == PARSE_LIMIT) ++stats->limit_parses;
+
+}
+
+void mutator_stats_count_own_tree(mutator_stats_t      *stats,
+                                  mutator_tree_source_t source) {
+
+  if (!stats) return;
+
+  if (source == MUTATOR_TREE_FUZZ)
+    ++stats->fuzz_trees;
+  else
+    ++stats->trim_trees;
 
 }
 
@@ -100,11 +119,15 @@ static void write_line(mutator_stats_t *stats) {
 
   }
 
-  fprintf(stats->file, "%lld, %llu, %llu, %llu, %lld, %lld, %ld\n",
+  fprintf(stats->file,
+          "%lld, %llu, %llu, %llu, %lld, %lld, %ld, %llu, %llu, %llu, %llu\n",
           (long long)time(NULL), (unsigned long long)stats->parses,
           (unsigned long long)stats->failed_parses,
           (unsigned long long)stats->limit_parses, parser_states, lexer_states,
-          heap_in_use_kb());
+          heap_in_use_kb(), (unsigned long long)stats->pick_parses,
+          (unsigned long long)stats->new_parses,
+          (unsigned long long)stats->fuzz_trees,
+          (unsigned long long)stats->trim_trees);
   fflush(stats->file);
 
 }
@@ -149,7 +172,8 @@ void mutator_stats_open(mutator_stats_t *stats, const char *instance_dir,
   if (fseek(stats->file, 0, SEEK_END) == 0 && ftell(stats->file) == 0)
     fputs(
         "# unix_time, parses, failed_parses, limit_parses, parser_states, "
-        "lexer_states, heap_kb\n",
+        "lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, "
+        "trim_trees\n",
         stats->file);
   write_line(stats);
   stats->next_ns = now_ns + stats->interval_ns;
