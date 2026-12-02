@@ -734,6 +734,21 @@ class RunCampaignOptionsTest(TempDirTest):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
 
+    def test_validity_option_errors(self) -> None:
+        cases = [
+            (["--runs", "js-custom"], "--runs"),
+            (["--seconds", "60"], "--seconds"),
+            (["--parallel", "1"], "--parallel"),
+            (["--env", "TRIMMING_STEPS=1"], "--env"),
+            (["--new-seed-sets"], "--new-seed-sets"),
+        ]
+        for args, name in cases:
+            for argv in (["--validity", *args], [*args, "--validity"]):
+                with self.subTest(argv=argv):
+                    result = self.run_script(*argv)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(f"--validity cannot go with {name}", result.stderr)
+
     def test_parallel_option_errors(self) -> None:
         not_a_list = "--parallel needs CPU numbers separated by commas"
         cases = [
@@ -831,6 +846,60 @@ class RunCampaignOwnerTest(TempDirTest):
         # Rootless Docker writes the files as the user. A chown in the
         # container would give them to a subordinate user ID.
         self.assertEqual(self.chown_calls("[name=seccomp,profile=builtin name=rootless]"), [])
+
+
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and os.getuid() != 0,
+    "run-campaign.sh gives the files back only to a user other than root on Linux",
+)
+class RunCampaignValidityTest(TempDirTest):
+    """run-campaign.sh --validity with a fake docker."""
+
+    def test_validity_run(self) -> None:
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER)
+        (bin_dir / "docker").chmod(0o755)
+        out = self.dir / "check"
+        for name in ["README.md", "platform.txt", "settings.txt", "results-js.tsv",
+                     "results-ruby.tsv"]:
+            write(out / name, "x\n")
+        log = self.dir / "docker.log"
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--validity", "--out", str(out)],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = log.read_text().splitlines()
+        self.assertTrue(
+            any("in-container.sh --result /results/check --validity" in c for c in calls),
+            calls,
+        )
+        chowns = [c.split() for c in calls if " chown " in c]
+        self.assertEqual(len(chowns), 1, chowns)
+        words = chowns[0]
+        self.assertEqual(
+            words[words.index("chown"):],
+            ["chown", "-R", f"{os.getuid()}:{os.getgid()}", "/result/README.md",
+             "/result/platform.txt", "/result/versions.txt", "/result/settings.txt",
+             "/result/results-js.tsv", "/result/results-ruby.tsv"],
+        )
+        versions = (out / "versions.txt").read_text()
+        self.assertIn("run_mode: validity\n", versions)
+        command = [line for line in versions.splitlines() if line.startswith("command: ")]
+        self.assertEqual(len(command), 1)
+        self.assertTrue(command[0].endswith("--validity --ref HEAD"), command)
+        self.assertTrue(out.is_dir())
 
 
 if __name__ == "__main__":

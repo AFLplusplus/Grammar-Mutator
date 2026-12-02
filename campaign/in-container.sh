@@ -7,6 +7,10 @@
 # Usage: in-container.sh [--seconds N] [--runs LIST] [--new-seed-sets]
 #                        [--result DIR] [--env NAME=VALUE]...
 #                        [--parallel MAP]
+#        in-container.sh --validity [--result DIR]
+#
+# With --validity, the script makes and checks the seeds as for a campaign,
+# and then runs the validity check in place of the fuzzing runs.
 #
 # Without --parallel, the runs go one after another, and AFL++ picks the CPU
 # of each run. With --parallel, the runs go at the same time. MAP holds
@@ -21,6 +25,7 @@ RESULT=/result
 # The mutator settings of --env. run-campaign.sh checks them.
 envs=()
 parallel=
+validity=no
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -35,6 +40,7 @@ while [ $# -gt 0 ]; do
     --result) RESULT=$2; shift ;;
     --env) envs+=("$2"); shift ;;
     --parallel) parallel=$2; shift ;;
+    --validity) validity=yes ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -257,6 +263,72 @@ fi
   cat "$WORK/hashes.txt"
   echo "seed_sets: $seed_sets"
 } >> "$RESULT/versions.txt"
+
+# The settings of the validity check: the seeds for each target, the random
+# seed of the sample and of the mutator, the outputs for each stage and seed,
+# the trim steps for each seed, and the time limit of one run in ms (the -t
+# of the campaign runs)
+VALIDITY_SAMPLE=50
+VALIDITY_RNG_SEED=1
+VALIDITY_STEPS=25
+VALIDITY_TRIMS=25
+VALIDITY_TIMEOUT_MS=1000
+
+# The validity check: for each target, choose the seeds, write the outputs of
+# each stage, run each output in the target, and write the results. The
+# outputs stay in the volume, in validity/<stamp>.
+validity_check() {
+  local stamp target seeds bench dir line
+  local -A outputs_line=()
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  for target in js ruby; do
+    case "$target" in
+      js)
+        seeds=$SEEDS/js
+        bench=/opt/gm-js/src/benchmark/benchmark-javascript
+        ;;
+      ruby)
+        seeds=$SEEDS/ruby
+        bench=/opt/gm-ruby/src/benchmark/benchmark-ruby
+        ;;
+    esac
+    dir=$WORK/validity/$stamp/$target
+    mkdir -p "$dir"
+    log "$target: choose $VALIDITY_SAMPLE seeds"
+    python3 "$TOOLS/validity.py" sample "$seeds" "$VALIDITY_SAMPLE" \
+      "$VALIDITY_RNG_SEED" "$dir/seeds" \
+      || die "$target: the seed sample failed"
+    log "$target: write the outputs of each stage"
+    step "$bench" outputs -s "$VALIDITY_RNG_SEED" -n "$VALIDITY_STEPS" \
+      -t "$VALIDITY_TRIMS" "$dir/seeds" "$dir/out" > "$dir/outputs.log" 2>&1 \
+      || { tail -20 "$dir/outputs.log"; die "$target: the outputs mode failed"; }
+    line=$(grep '^outputs ' "$dir/outputs.log") \
+      || die "$target: the outputs mode printed no outputs line"
+    outputs_line[$target]=$line
+    log "$target: run each output in the target"
+    step python3 "$TOOLS/validity.py" classify "$target" "$dir/out" \
+      "$RESULT/results-$target.tsv" --timeout-ms "$VALIDITY_TIMEOUT_MS" \
+      --jerry "$JERRY" --shims "$SEEDS/shims.js" --mruby "$MRUBY" \
+      || die "$target: the classify step failed"
+  done
+  {
+    echo "sample: $VALIDITY_SAMPLE"
+    echo "rng_seed: $VALIDITY_RNG_SEED"
+    echo "steps: $VALIDITY_STEPS"
+    echo "trims: $VALIDITY_TRIMS"
+    echo "timeout_ms: $VALIDITY_TIMEOUT_MS"
+    echo "outputs_js: ${outputs_line[js]}"
+    echo "outputs_ruby: ${outputs_line[ruby]}"
+    echo "work_folder: validity/$stamp"
+  } > "$RESULT/settings.txt"
+  python3 "$TOOLS/validity.py" report "$RESULT" || die "the report failed"
+  log "the validity check is done"
+}
+
+if [ "$validity" = yes ]; then
+  validity_check
+  exit 0
+fi
 
 # The settings of every run. The mutator and AFL++ use their defaults for
 # everything else. start_run sets the settings that differ between runs.
