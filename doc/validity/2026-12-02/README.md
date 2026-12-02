@@ -3,7 +3,7 @@
 ## What it measured
 
 The first result of the validity check, on the Linux host with an AMD Ryzen
-5 3600X. The mutator is commit `95aea6b` of the branch that added the check
+5 3600X. The mutator is commit `3fe4486` of the branch that added the check
 (see `versions.txt`). Its mutator code is the same as on `stable` after the
 default trim limit (#93). The settings are in the table below: 50 seeds for
 each target, 25 outputs of each stage for each seed, 25 trim steps for each
@@ -15,10 +15,11 @@ seed, random seed 1, and a limit of 1 s.
 campaign/run-campaign.sh --validity --out doc/validity/2026-12-02
 ```
 
-The first run of this folder used no `--out`. This run made the folder
-again after a fix of the result classes, which changed one Ruby line. The
-check started at 08:41:44 UTC and stopped at 08:42:36 UTC, after the image
-build.
+The first run of this folder used no `--out`. Later runs made the folder
+again after fixes of the tools. The fix of the result classes changed one
+Ruby line, and the other fixes changed no line of the results files. The
+last run started at 08:54:10 UTC and stopped at 08:55:04 UTC, after the
+image build.
 
 ## Notes
 
