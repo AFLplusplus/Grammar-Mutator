@@ -43,13 +43,16 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, NamedTuple
 
 # Keep at most this much of the text that a target prints
 OUTPUT_LIMIT = 64 * 1024
+# After the end of a target, wait at most this long for the end of its
+# output. A process that left the process group can keep the pipe open.
+READER_WAIT_S = 2
 # The largest length of a message in the results file
 MESSAGE_LIMIT = 200
 
@@ -181,30 +184,46 @@ def run_output(cmd: list, timeout_ms: int, cwd: Path | None = None) -> tuple:
     Return the exit code (negative for a signal, None after the time limit),
     whether the time limit stopped it, and the start of its output.
     """
-    with tempfile.TemporaryFile() as out:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-            cwd=cwd,
-        )
-        timed_out = False
-        try:
-            returncode = proc.wait(timeout=timeout_ms / 1000)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            returncode = None
-        # Stop the process and the children that it started
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        proc.wait()
-        out.seek(0)
-        data = out.read(OUTPUT_LIMIT)
-    return returncode, timed_out, data.decode("utf-8", errors="replace")
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+        cwd=cwd,
+    )
+    kept = bytearray()
+
+    # Read all output, so that the target never waits for the pipe, but
+    # keep only the first OUTPUT_LIMIT bytes. Nothing goes to a file.
+    def drain() -> None:
+        fd = proc.stdout.fileno()
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return
+            room = OUTPUT_LIMIT - len(kept)
+            if room > 0:
+                kept.extend(chunk[:room])
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
+    timed_out = False
+    try:
+        returncode = proc.wait(timeout=timeout_ms / 1000)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        returncode = None
+    # Stop the process and the children that it started
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+    reader.join(timeout=READER_WAIT_S)
+    if not reader.is_alive():
+        proc.stdout.close()
+    return returncode, timed_out, bytes(kept).decode("utf-8", errors="replace")
 
 
 def sample_seeds(seed_dir: Path, count: int, rng_seed: int, dest: Path) -> list:

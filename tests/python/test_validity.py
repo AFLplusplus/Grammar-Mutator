@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 CAMPAIGN_DIR = Path(__file__).resolve().parents[2] / "campaign"
@@ -249,6 +250,21 @@ class ClassifyDirTest(TempDirTest):
         # and after a normal end ("orphan")
         time.sleep(1.5)
         self.assertEqual(sorted(p.name for p in out.rglob("*.alive")), [])
+
+    def test_output_stays_in_memory(self) -> None:
+        # A target that prints until the limit stops it: the output must not
+        # go to a file on disk, and only the first part stays
+        flood = self.dir / "flood"
+        write(flood, "#!/bin/sh\nyes 'a long line of output'\n")
+        flood.chmod(0o755)
+        no_file = AssertionError("run_output must not write the output to a file")
+        with mock.patch("tempfile.TemporaryFile", side_effect=no_file), \
+                mock.patch("tempfile.NamedTemporaryFile", side_effect=no_file):
+            returncode, timed_out, text = v.run_output([str(flood)], 300)
+        self.assertTrue(timed_out)
+        self.assertIsNone(returncode)
+        self.assertEqual(len(text.encode("utf-8")), v.OUTPUT_LIMIT)
+        self.assertTrue(text.startswith("a long line of output\n"))
 
     def test_classify_cli(self) -> None:
         fake = self.dir / "jerry"
