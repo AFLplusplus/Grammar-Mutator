@@ -66,6 +66,18 @@ CACHE_COLUMNS = (
     "heap_kb",
 )
 
+# The columns of grammar_mutator_stats that a newer mutator also writes: the
+# parses by source and the new entries with an own tree. The report shows them
+# only if a file has them, so that older results stay the same.
+OWN_COLUMNS = ("pick_parses", "new_parses", "fuzz_trees", "trim_trees")
+OWN_HEADINGS = ["Pick parses", "New parses", "Fuzz trees", "Trim trees"]
+OWN_TEXT = (
+    "Pick parses: the parses of a picked entry that had no usable tree file. "
+    "New parses: the parses of a new entry that got no tree from the mutator. "
+    "Fuzz trees and trim trees: the new entries that got the tree of a fuzz "
+    "output or of a trim output, with no parse."
+)
+
 # The grammar of a run, from the prefix of its name
 GRAMMAR_PREFIXES = (("js-", "javascript"), ("ruby-", "ruby"))
 
@@ -162,6 +174,10 @@ class StatsLine:
     parser_states: int
     lexer_states: int
     heap_kb: int
+    pick_parses: int | None = None
+    new_parses: int | None = None
+    fuzz_trees: int | None = None
+    trim_trees: int | None = None
 
 
 @dataclass
@@ -226,6 +242,9 @@ def parse_cache(path: Path) -> list:
         columns = [names.index(name) for name in CACHE_COLUMNS]
     except ValueError:
         raise ReportError(f"{path}: a column is missing")
+    own = [names.index(name) for name in OWN_COLUMNS if name in names]
+    if len(own) != len(OWN_COLUMNS):
+        own = []
     lines = []
     for number, line in enumerate(text[1:], 2):
         if not line.strip():
@@ -234,7 +253,7 @@ def parse_cache(path: Path) -> list:
         if len(cells) != len(names):
             raise ReportError(f"{path}:{number}: bad line")
         try:
-            lines.append(StatsLine(*(int(cells[c]) for c in columns)))
+            lines.append(StatsLine(*(int(cells[c]) for c in columns + own)))
         except ValueError:
             raise ReportError(f"{path}:{number}: bad line")
     return lines
@@ -438,9 +457,19 @@ def utc(unix_time: int) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(unix_time))
 
 
-def cache_line_row(run: Run, which: str, line: StatsLine | None) -> list:
+def cache_line_row(
+    run: Run, which: str, line: StatsLine | None, show_own: bool = False
+) -> list:
     if line is None:
-        return [run.name, which] + [NA] * 7
+        return [run.name, which] + [NA] * (11 if show_own else 7)
+    own = []
+    if show_own:
+        own = [
+            count(line.pick_parses),
+            count(line.new_parses),
+            count(line.fuzz_trees),
+            count(line.trim_trees),
+        ]
     return [
         run.name,
         which,
@@ -448,6 +477,7 @@ def cache_line_row(run: Run, which: str, line: StatsLine | None) -> list:
         count(line.parses),
         count(line.failed),
         count(line.limit),
+        *own,
         count(known(line.parser_states)),
         count(known(line.lexer_states)),
         kb(known(line.heap_kb)),
@@ -489,26 +519,23 @@ def cache_growth_row(run: Run) -> list:
 
 
 def render_cache(runs: list) -> tuple:
+    show_own = any(
+        line.pick_parses is not None for run in runs for line in run.cache or []
+    )
     lines = []
     for run in runs:
         first = run.cache[0] if run.cache else None
         last = run.cache[-1] if run.cache else None
-        lines.append(cache_line_row(run, "first", first))
-        lines.append(cache_line_row(run, "last", last))
+        lines.append(cache_line_row(run, "first", first, show_own))
+        lines.append(cache_line_row(run, "last", last, show_own))
     line_table = table(
-        [
-            "Run",
-            "Line",
-            "Time (UTC)",
-            "Parses",
-            "Failed",
-            "Limit",
-            "Parser states",
-            "Lexer states",
-            "Heap",
-        ],
+        ["Run", "Line", "Time (UTC)", "Parses", "Failed", "Limit"]
+        + (OWN_HEADINGS if show_own else [])
+        + ["Parser states", "Lexer states", "Heap"],
         lines,
     )
+    if show_own:
+        line_table += "\n\n" + OWN_TEXT
     growth_table = table(
         [
             "Run",
