@@ -51,8 +51,12 @@ typedef struct my_mutator {
 
   const uint8_t *filename_cur;
   tree_t        *tree_cur;
-  tree_t        *mutated_tree;
-  tree_t        *trimmed_tree;
+  // The last output of `afl_custom_fuzz` or of a failed trim step. NULL if
+  // there is none, or if `afl_custom_queue_new_entry` took it.
+  tree_t *mutated_tree;
+  // True if `mutated_tree` is the output of a failed trim step
+  bool    mutated_tree_is_trim;
+  tree_t *trimmed_tree;
 
   // Trimming
   uint8_t cur_trimming_stage;  // 0: subtree trimming

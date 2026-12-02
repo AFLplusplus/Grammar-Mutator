@@ -419,10 +419,9 @@ int32_t afl_custom_init_trim(my_mutator_t                    *data,
                              __attribute__((unused)) uint8_t *buf,
                              __attribute__((unused)) size_t   buf_size) {
 
-  /* `data->mutated_tree` comes from the fuzzing stage of the previous queue
-    entry, so it is stale now. AFL++ 5.03c and later can call
-    `afl_custom_queue_new_entry` during trimming. That function must not save
-    the stale tree for a trimmed test case. */
+  /* `data->mutated_tree` comes from the previous queue entry, so it is stale
+    now. Free it here. `afl_custom_queue_new_entry` uses a tree only if it
+    gives the bytes of the new entry, so a stale tree is never saved. */
   if (data->mutated_tree) {
 
     tree_free(data->mutated_tree);
@@ -466,6 +465,14 @@ size_t afl_custom_trim(my_mutator_t *data, uint8_t **out_buf) {
 
   if (unlikely(data->stats))
     mutator_stats_tick(data->stats, parse_budget_now_ns());
+
+  // The tree of the previous failed step gave no new entry
+  if (data->mutated_tree) {
+
+    tree_free(data->mutated_tree);
+    data->mutated_tree = NULL;
+
+  }
 
   if (unlikely(!tree_cur)) {
 
@@ -625,8 +632,12 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
 
   } else {
 
-    // the trimmed tree will not be saved, so destroy it
-    tree_free(data->trimmed_tree);
+    /* AFL++ calls `afl_custom_queue_new_entry` after this call if the step
+      found new coverage. A failed step can be such a find, so keep its tree
+      for that call. The next trim step frees it. */
+    tree_free(data->mutated_tree);
+    data->mutated_tree = data->trimmed_tree;
+    data->mutated_tree_is_trim = true;
 
     // Even if the trim didn't work, still count the progress!
     if (data->cur_trimming_stage == 0) {
@@ -828,9 +839,9 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   if (data->mutated_tree) {
 
-    /* `data->mutated_tree` is not NULL, meaning that this is not an interesting
-      mutation (`afl_custom_queue_new_entry` is not invoked). Therefore, we
-      need to free the memory. */
+    /* `data->mutated_tree` is not NULL, so the last output (of this stage or
+      of a failed trim step) gave no new entry
+      (`afl_custom_queue_new_entry` did not take it). Free it. */
     tree_free(data->mutated_tree);
     data->mutated_tree = NULL;
 
@@ -979,6 +990,7 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
   // The output tree keeps the node sizes of `tree_cur`, which can be stale.
   // Nothing reads them: a tree gets new sizes when it becomes `tree_cur`.
   data->mutated_tree = tree;
+  data->mutated_tree_is_trim = false;
   mutated_size = tree->data_len <= max_size ? tree->data_len : max_size;
 
   // maybe_grow is optimized to be quick for reused buffers.
@@ -1013,12 +1025,15 @@ uint8_t afl_custom_queue_new_entry(my_mutator_t  *data,
   if (unlikely(data->stats))
     mutator_stats_tick(data->stats, parse_budget_now_ns());
 
-  /* `data->mutated_tree` is the last output of `afl_custom_fuzz`. It is the
-    tree of the new entry only if it gives the bytes of the queued file.
-    Another AFL++ stage (for example cmplog or havoc) can find the entry, and
-    `max_size` can cut the output. `afl_custom_fuzz` built the bytes of this
-    tree, and nothing changed the tree after that, so use them. */
-  tree_t *tree = data->mutated_tree;
+  /* `data->mutated_tree` is the last output of `afl_custom_fuzz` or of a
+    failed trim step. It is the tree of the new entry only if it gives the
+    bytes of the queued file. Another AFL++ stage (for example cmplog or
+    havoc) can find the entry, and `max_size` can cut the output. The output
+    function built the bytes of this tree, and nothing changed the tree after
+    that, so use them. */
+  tree_t               *tree = data->mutated_tree;
+  mutator_tree_source_t source =
+      data->mutated_tree_is_trim ? MUTATOR_TREE_TRIM : MUTATOR_TREE_FUZZ;
   data->mutated_tree = NULL;
   if (tree && !file_has_bytes(fn, tree->data_buf, tree->data_len)) {
 
@@ -1039,8 +1054,7 @@ uint8_t afl_custom_queue_new_entry(my_mutator_t  *data,
   if (tree) {
 
     if (data->new_tree_fn[0]) write_tree_to_file(tree, data->new_tree_fn);
-    if (unlikely(data->stats))
-      mutator_stats_count_own_tree(data->stats, MUTATOR_TREE_FUZZ);
+    if (unlikely(data->stats)) mutator_stats_count_own_tree(data->stats, source);
 
   } else {
 

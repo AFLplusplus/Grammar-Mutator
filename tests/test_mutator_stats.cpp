@@ -552,3 +552,149 @@ TEST_F(MutatorStatsMutator, FuzzOutputGetsItsTree) {
   EXPECT_EQ(tree_file_bytes(instance / "trees" / "a_new"), output);
 
 }
+
+// The bytes of the tree that a parse of "bytes" gives. A parse does not always
+// give the same bytes back.
+static string parsed_bytes(const string &bytes) {
+
+  tree_t *tree = tree_from_buf((const uint8_t *)bytes.data(), bytes.size());
+  if (!tree) return "<no tree file>";
+  tree_to_buf(tree);
+  string out((const char *)tree->data_buf, tree->data_len);
+  tree_free(tree);
+  return out;
+
+}
+
+// A random tree with at least 10 nonterminal nodes, so that its trim has
+// many steps. Most generated Ruby trees are small, so try several seeds.
+static tree_t *big_tree() {
+
+  for (uint64_t seed = 1; seed <= 1000; ++seed) {
+
+    random_set_seed(seed);
+    tree_t *tree = gen_init__(200);
+    if (tree && tree_get_non_terminal_nodes(tree) &&
+        tree->non_terminal_node_list->size >= 10)
+      return tree;
+    tree_free(tree);
+
+  }
+
+  return nullptr;
+
+}
+
+// The trim of a queue entry, for the tests of trim finds
+class MutatorStatsTrim : public MutatorStatsMutator {
+
+ protected:
+  fs::path instance;
+  string   entry;
+
+  // Start the mutator with the statistics file, pick a random entry, and
+  // start its trim. The trim has more than 2 steps.
+  void start_trim() {
+
+    instance = dir / "out" / "default";
+    ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+    tree_t *tree = big_tree();
+    ASSERT_NE(tree, nullptr);
+    entry = write_tree_entry(instance, "t", tree);
+    tree_free(tree);
+    ASSERT_EQ(queue_get(entry), 1);
+    ASSERT_GT(afl_custom_init_trim(data, nullptr, 0), 2);
+
+  }
+
+  // Run one trim step that fails, as a step with new coverage does. Return
+  // the bytes of the step.
+  string failed_step() {
+
+    uint8_t *buf = nullptr;
+    size_t   size = afl_custom_trim(data, &buf);
+    string   bytes = buf ? string((const char *)buf, size) : string();
+    afl_custom_post_trim(data, 0);
+    return bytes;
+
+  }
+
+  // AFL++ saves "bytes" as the new entry "name" after the trim step
+  void new_entry(const char *name, const string &bytes) {
+
+    string fn = write_entry(instance / "queue", name, bytes);
+    afl_custom_queue_new_entry(data, (const uint8_t *)fn.c_str(),
+                               (const uint8_t *)entry.c_str());
+
+  }
+
+  vector<string> last_line() {
+
+    return split_fields(read_lines(stats_file(instance)).back());
+
+  }
+
+};
+
+// AFL++ saves a failed trim step with new coverage after the post-trim call.
+// The new entry gets the trimmed tree, with no parse. The run then stops with
+// the tree of the next failed step still kept.
+TEST_F(MutatorStatsTrim, TrimFindGetsTheTrimmedTree) {
+
+  ASSERT_NO_FATAL_FAILURE(start_trim());
+  string bytes = failed_step();
+  ASSERT_FALSE(bytes.empty());
+  new_entry("t_new", bytes);
+  failed_step();
+  stop();
+
+  vector<string> last = last_line();
+  ASSERT_EQ(last.size(), 11u);
+  EXPECT_EQ(last[1], "0");   // parses
+  EXPECT_EQ(last[9], "0");   // fuzz_trees
+  EXPECT_EQ(last[10], "1");  // trim_trees
+  EXPECT_EQ(tree_file_bytes(instance / "trees" / "t_new"), bytes);
+
+}
+
+// Only the tree of the last failed step is kept. A new entry with the bytes
+// of an earlier step gets a parse. The first steps can give the same bytes,
+// so step until the bytes change.
+TEST_F(MutatorStatsTrim, TrimKeepsOnlyTheLastFailedStep) {
+
+  ASSERT_NO_FATAL_FAILURE(start_trim());
+  string first = failed_step();
+  string later = first;
+  for (int i = 0; i < 9 && later == first; ++i)
+    later = failed_step();
+  ASSERT_NE(later, first);
+  new_entry("t_old", first);
+  stop();
+
+  vector<string> last = last_line();
+  ASSERT_EQ(last.size(), 11u);
+  EXPECT_EQ(last[8], "1");   // new_parses
+  EXPECT_EQ(last[10], "0");  // trim_trees
+  EXPECT_EQ(tree_file_bytes(instance / "trees" / "t_old"),
+            parsed_bytes(first));
+
+}
+
+// A new entry with other bytes after a failed step (for example a find of an
+// AFL++ stage) gets a parse, not the kept tree
+TEST_F(MutatorStatsTrim, StaleTrimTreeIsNotSaved) {
+
+  ASSERT_NO_FATAL_FAILURE(start_trim());
+  string trimmed = failed_step();
+  ASSERT_NE(trimmed, kValid);
+  new_entry("t_other", kValid);
+  stop();
+
+  vector<string> last = last_line();
+  ASSERT_EQ(last.size(), 11u);
+  EXPECT_EQ(last[8], "1");   // new_parses
+  EXPECT_EQ(last[10], "0");  // trim_trees
+  EXPECT_EQ(tree_file_bytes(instance / "trees" / "t_other"),
+            parsed_bytes(kValid));
+
+}
