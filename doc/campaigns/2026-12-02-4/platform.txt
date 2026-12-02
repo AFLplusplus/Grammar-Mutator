@@ -1,0 +1,19 @@
+date: 2026-12-02
+system: Ubuntu 24.04.5 LTS
+kernel: Linux 7.0.0-44-generic
+machine: x86_64
+cpu: AMD Ryzen 5 3600X 6-Core Processor
+cores: 6 physical, 12 logical
+memory: 78.5 GiB
+cc: cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+c++: c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+cmake: cmake version 3.28.3
+host_system: Linux 7.0.0-44-generic
+host_cpu: AMD Ryzen 5 3600X 6-Core Processor
+docker_cpus: 12
+docker_memory: 84236312576
+core_pattern: core
+cpufreq_driver: amd-pstate-epp
+cpufreq_governor: powersave
+cpufreq_epp: balance_performance
+cpufreq_boost: 1

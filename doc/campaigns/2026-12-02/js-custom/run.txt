@@ -1,0 +1,20 @@
+run: js-custom
+start_utc: 2026-12-02T02:28:28Z
+planned_seconds: 3600
+seeds: 5574
+seed_trees: 5472
+run_mode: parallel js-custom@1,ruby-custom@2
+cpu: 1
+mutator_commit: 439db420eed34b7b72d690bb965bbfbb0e66dc56
+image_id: sha256:da9c67f7cf43beb6a9e2de42edef90fe3de0a6e370c1f4ff4ee084c9587c86d6
+exit_code: 0
+seed_timeouts: 16
+queue: 6753
+crashes: 0
+hangs: 139
+op.gm-random: 23
+op.gm-recursive: 182
+op.gm-rules: 657
+op.gm-splice: 303
+op.ptrim: 14
+op.seed: 5574
