@@ -39,6 +39,7 @@ struct mutator_stats {
   uint64_t parses, failed_parses, limit_parses;
   uint64_t pick_parses, new_parses;  // the parses by callback
   uint64_t fuzz_trees, trim_trees;   // the new entries with an own tree
+  uint64_t cache_clears;             // the clears of the parse cache
 
 };
 
@@ -107,6 +108,14 @@ void mutator_stats_count_own_tree(mutator_stats_t      *stats,
 
 }
 
+void mutator_stats_count_cache_clear(mutator_stats_t *stats) {
+
+  if (!stats) return;
+
+  ++stats->cache_clears;
+
+}
+
 // Write one line with the current values
 static void write_line(mutator_stats_t *stats) {
 
@@ -120,14 +129,16 @@ static void write_line(mutator_stats_t *stats) {
   }
 
   fprintf(stats->file,
-          "%lld, %llu, %llu, %llu, %lld, %lld, %ld, %llu, %llu, %llu, %llu\n",
+          "%lld, %llu, %llu, %llu, %lld, %lld, %ld, %llu, %llu, %llu, %llu, "
+          "%llu\n",
           (long long)time(NULL), (unsigned long long)stats->parses,
           (unsigned long long)stats->failed_parses,
           (unsigned long long)stats->limit_parses, parser_states, lexer_states,
           heap_in_use_kb(), (unsigned long long)stats->pick_parses,
           (unsigned long long)stats->new_parses,
           (unsigned long long)stats->fuzz_trees,
-          (unsigned long long)stats->trim_trees);
+          (unsigned long long)stats->trim_trees,
+          (unsigned long long)stats->cache_clears);
   fflush(stats->file);
 
 }
@@ -173,7 +184,7 @@ void mutator_stats_open(mutator_stats_t *stats, const char *instance_dir,
     fputs(
         "# unix_time, parses, failed_parses, limit_parses, parser_states, "
         "lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, "
-        "trim_trees\n",
+        "trim_trees, cache_clears\n",
         stats->file);
   write_line(stats);
   stats->next_ns = now_ns + stats->interval_ns;
