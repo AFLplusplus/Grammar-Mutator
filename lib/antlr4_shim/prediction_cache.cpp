@@ -12,13 +12,41 @@
 
 #include "prediction_cache.h"
 
+#include <map>
+#include <mutex>
+
 #include "tree.h"
 
 namespace prediction_cache {
 
+namespace {
+
+// The caches of one kind (the parsers or the lexers), one for each ATN. A map
+// does not move its values, so a reference to a cache stays valid.
+struct Caches {
+
+  std::mutex                                 lock;
+  std::map<const antlr4::atn::ATN *, Cache> by_atn;
+
+};
+
+Caches &parser_caches() {
+
+  static Caches caches;
+  return caches;
+
+}
+
+Caches &lexer_caches() {
+
+  static Caches caches;
+  return caches;
+
+}
+
 // Make a new DFA list and a new context cache for the ATN of "cache". The old
 // ones free their states.
-static void fill(Cache &cache) {
+void fill(Cache &cache) {
 
   const antlr4::atn::ATN &atn = *cache.atn;
   size_t                  count = atn.getNumberOfDecisions();
@@ -33,50 +61,85 @@ static void fill(Cache &cache) {
 
 }
 
-Cache &parser_cache() {
+Cache &find(Caches &caches, const antlr4::atn::ATN &atn) {
 
-  static Cache cache;
-  return cache;
+  std::lock_guard<std::mutex> guard(caches.lock);
+  auto [it, made] = caches.by_atn.try_emplace(&atn);
+  if (made) {
+
+    try {
+
+      it->second.atn = &atn;
+      fill(it->second);
+
+    } catch (...) {
+
+      caches.by_atn.erase(it);
+      throw;
+
+    }
+
+  }
+
+  return it->second;
 
 }
 
-Cache &lexer_cache() {
+size_t count_states(Caches &caches) {
 
-  static Cache cache;
-  return cache;
-
-}
-
-void prepare(Cache &cache, const antlr4::atn::ATN &atn) {
-
-  std::call_once(cache.once, [&cache, &atn] {
-
-    cache.atn = &atn;
-    fill(cache);
-
-  });
-
-}
-
-size_t states(const Cache &cache) {
-
-  size_t count = 0;
-  for (const auto &dfa : cache.dfa)
-    count += dfa.states.size();
+  std::lock_guard<std::mutex> guard(caches.lock);
+  size_t                      count = 0;
+  for (const auto &entry : caches.by_atn)
+    for (const auto &dfa : entry.second.dfa)
+      count += dfa.states.size();
   return count;
 
 }
 
-void reset(Cache &cache) {
+void refill_all(Caches &caches) {
 
-  if (cache.atn) fill(cache);
+  std::lock_guard<std::mutex> guard(caches.lock);
+  for (auto &entry : caches.by_atn)
+    fill(entry.second);
+
+}
+
+}  // namespace
+
+Cache &parser_cache(const antlr4::atn::ATN &atn) {
+
+  return find(parser_caches(), atn);
+
+}
+
+Cache &lexer_cache(const antlr4::atn::ATN &atn) {
+
+  return find(lexer_caches(), atn);
+
+}
+
+size_t parser_states() {
+
+  return count_states(parser_caches());
+
+}
+
+size_t lexer_states() {
+
+  return count_states(lexer_caches());
+
+}
+
+void reset() {
+
+  refill_all(parser_caches());
+  refill_all(lexer_caches());
 
 }
 
 void install_lexer_cache(antlr4::Lexer &lexer) {
 
-  Cache &cache = lexer_cache();
-  prepare(cache, lexer.getATN());
+  Cache &cache = lexer_cache(lexer.getATN());
   lexer.setInterpreter(new antlr4::atn::LexerATNSimulator(
       &lexer, lexer.getATN(), cache.dfa, *cache.contexts));
 
@@ -90,8 +153,8 @@ bool tree_parser_cache_states(size_t *parser_states, size_t *lexer_states) {
 
   try {
 
-    *parser_states = prediction_cache::states(prediction_cache::parser_cache());
-    *lexer_states = prediction_cache::states(prediction_cache::lexer_cache());
+    *parser_states = prediction_cache::parser_states();
+    *lexer_states = prediction_cache::lexer_states();
 
   } catch (...) {
 
@@ -108,8 +171,7 @@ bool tree_parser_cache_clear(void) {
 
   try {
 
-    prediction_cache::reset(prediction_cache::parser_cache());
-    prediction_cache::reset(prediction_cache::lexer_cache());
+    prediction_cache::reset();
 
   } catch (...) {
 

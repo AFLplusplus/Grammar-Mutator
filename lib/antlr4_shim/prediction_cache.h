@@ -21,6 +21,10 @@
    gives them to the simulators of each parse, and it replaces them at a clear.
    The shared caches of the generated code stay empty.
 
+   Each ATN (the parser or the lexer of one grammar) has its own cache. A
+   mutator has one grammar, but the matcher tests parse with many grammars in
+   one process.
+
    Many threads can parse at the same time (grammar_parser-<name> -j N). They
    share the caches, as they share the static caches of the generated code. A
    clear and a state count must run only when no parse runs.
@@ -31,17 +35,16 @@
 
 #include <cstddef>
 #include <memory>
-#include <mutex>
 #include <vector>
 
 #include "antlr4-runtime.h"
 
 namespace prediction_cache {
 
-// The prediction cache of one recognizer (the parser or the lexer)
+// The prediction cache of one ATN
 struct Cache {
 
-  // The ATN of the recognizer, or nullptr before the first parse
+  // The ATN of the cache
   const antlr4::atn::ATN *atn = nullptr;
 
   // One DFA for each decision state of the ATN
@@ -50,30 +53,28 @@ struct Cache {
   // The context cache
   std::unique_ptr<antlr4::atn::PredictionContextCache> contexts;
 
-  // Makes sure that only the first call of prepare() fills the cache
-  std::once_flag once;
-
 };
 
-// The cache of the parser
-Cache &parser_cache();
+// Return the cache of the parser ATN "atn". The first call for an ATN makes
+// the cache. Many threads can call this at the same time.
+Cache &parser_cache(const antlr4::atn::ATN &atn);
 
-// The cache of the lexer
-Cache &lexer_cache();
+// Return the cache of the lexer ATN "atn", as parser_cache() does
+Cache &lexer_cache(const antlr4::atn::ATN &atn);
 
-// Fill "cache" for "atn" on the first call. Later calls do nothing. Many
-// threads can call this at the same time.
-void prepare(Cache &cache, const antlr4::atn::ATN &atn);
+// Return the number of DFA states in all parser caches (0 before the first
+// parse)
+size_t parser_states();
 
-// Return the number of DFA states in "cache" (0 before the first parse)
-size_t states(const Cache &cache);
+// Return the number of DFA states in all lexer caches (0 before the first
+// parse)
+size_t lexer_states();
 
-// Replace the DFA list and the context cache of "cache" with empty ones. Do
-// nothing before the first parse.
-void reset(Cache &cache);
+// Replace the DFA list and the context cache of each cache with empty ones
+void reset();
 
-// Give "lexer" a new simulator that uses the lexer cache. The lexer deletes
-// its old simulator. Call this before the lexer reads a token.
+// Give "lexer" a new simulator that uses the lexer cache of its ATN. The lexer
+// deletes its old simulator. Call this before the lexer reads a token.
 void install_lexer_cache(antlr4::Lexer &lexer);
 
 }  // namespace prediction_cache

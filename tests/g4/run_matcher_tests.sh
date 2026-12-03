@@ -168,7 +168,8 @@ mkdir "$work/obj"
       echo "$f $work/obj/t_${name}_$(basename "$f" .cpp).o $work/t_$name"
     done
   done
-  for f in lib/antlr4_shim/g4_matcher*.cpp tests/g4/matcher_test.cpp; do
+  for f in lib/antlr4_shim/g4_matcher*.cpp lib/antlr4_shim/prediction_cache.cpp \
+    tests/g4/matcher_test.cpp; do
     echo "$root/$f $work/obj/$(basename "$f" .cpp).o"
   done
   for f in tree list utils parse_budget; do
