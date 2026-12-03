@@ -346,6 +346,13 @@ def own_stats_line(unix: int, parses: int, pick: int, new: int, fuzz: int, trim:
     return stats_line(unix, parses, 100, 1000).rstrip("\n") + f", {pick}, {new}, {fuzz}, {trim}\n"
 
 
+CLEARS_HEADER = OWN_HEADER.rstrip("\n") + ", cache_clears\n"
+
+
+def clears_stats_line(unix: int, parses: int, states: int, heap: int, clears: int) -> str:
+    return stats_line(unix, parses, states, heap).rstrip("\n") + f", 0, {parses}, 0, 0, {clears}\n"
+
+
 def run_text(name: str, **values) -> str:
     fields = {
         "run": name,
@@ -624,6 +631,67 @@ class ReportTest(TempDirTest):
             out,
         )
 
+    def test_cache_table_shows_clears_column(self) -> None:
+        self.make_run(
+            "js-custom",
+            run_text("js-custom"),
+            CLEARS_HEADER
+            + clears_stats_line(0, 0, 100, 1000, 0)
+            + clears_stats_line(100, 3000, 50, 900, 1),
+        )
+        out = self.render()  # ruby-mixed keeps the old file of setUp
+        self.assertIn("| Parser states | Lexer states | Heap | Cache clears |", out)
+        self.assertEqual(
+            self.row(out, "Parse cache", "js-custom", 1)[-4:],
+            ["50", "300", "900 KB", "1"],
+        )
+        self.assertEqual(self.row(out, "Parse cache", "ruby-mixed", 1)[-1], "n/a")
+        self.assertIn(
+            "Cache clears: the times that the mutator cleared the parse cache"
+            " (`PARSE_CACHE_STATES`). A growth value is n/a if the window has a"
+            " clear.",
+            self.section(out, "Parse cache"),
+        )
+
+    def test_cache_clears_without_own_columns(self) -> None:
+        header = STATS_HEADER.rstrip("\n") + ", cache_clears\n"
+        stats = (
+            header
+            + stats_line(0, 0, 100, 1000).rstrip("\n") + ", 0\n"
+            + stats_line(100, 3000, 500, 6000).rstrip("\n") + ", 2\n"
+        )
+        self.make_run("js-custom", run_text("js-custom"), stats)
+        out = self.render()
+        self.assertNotIn("Pick parses", out)
+        self.assertEqual(
+            self.row(out, "Parse cache", "js-custom", 1)[3:],
+            ["3,000", "0", "0", "500", "300", "6,000 KB", "2"],
+        )
+
+    def test_cache_growth_over_clear_is_na(self) -> None:
+        # a clear in the window (from 50 s to 100 s): no growth values
+        lines = ((0, 0, 100, 1000, 0), (50, 1000, 200, 2000, 0), (100, 3000, 50, 900, 1))
+        self.make_run(
+            "js-custom",
+            run_text("js-custom"),
+            CLEARS_HEADER + "".join(clears_stats_line(*v) for v in lines),
+        )
+        self.assertEqual(
+            self.row(self.render(), "Parse cache", "js-custom", 2)[1:4],
+            ["2,000", "n/a", "n/a"],
+        )
+        # a clear before the window: growth values
+        lines = ((0, 0, 100, 1000, 0), (50, 1000, 20, 200, 1), (100, 3000, 50, 600, 1))
+        self.make_run(
+            "js-custom",
+            run_text("js-custom"),
+            CLEARS_HEADER + "".join(clears_stats_line(*v) for v in lines),
+        )
+        self.assertEqual(
+            self.row(self.render(), "Parse cache", "js-custom", 2)[1:4],
+            ["2,000", "150", "2,000 KB"],
+        )
+
     def test_old_header_with_new_lines_is_bad(self) -> None:
         stats = STATS_HEADER + own_stats_line(0, 0, 0, 0, 0, 0)
         self.make_run("js-custom", run_text("js-custom"), stats)
@@ -802,6 +870,10 @@ class RunCampaignOptionsTest(TempDirTest):
                 result = self.run_script(*args)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
+
+    def test_env_accepts_parse_cache_states(self) -> None:
+        result = self.run_script("--env", "PARSE_CACHE_STATES=5000")
+        self.assertNotIn("is not a mutator setting", result.stderr)
 
     def test_validity_option_errors(self) -> None:
         cases = [

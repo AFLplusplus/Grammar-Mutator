@@ -54,8 +54,18 @@ NA = "n/a"
 # quarter of the mutants: parser states and heap KB per 10,000 parses
 CACHE_REFERENCE = {"javascript": (1340, 70588), "ruby": (0, 50)}
 
-# The columns of grammar_mutator_stats that the report reads, in the order of
-# StatsLine. The script finds them by the names in the header line.
+# The columns of grammar_mutator_stats that the report reads, and the fields of
+# StatsLine that get their values. The script finds the columns by the names in
+# the header line.
+CACHE_FIELDS = (
+    "unix_time",
+    "parses",
+    "failed",
+    "limit",
+    "parser_states",
+    "lexer_states",
+    "heap_kb",
+)
 CACHE_COLUMNS = (
     "unix_time",
     "parses",
@@ -77,6 +87,15 @@ OWN_TEXT = (
     "for example a seed with no tree file. "
     "Fuzz trees and trim trees: the new entries that got the tree of a fuzz "
     "output or of a trim output, with no parse."
+)
+
+# The column of grammar_mutator_stats with the clears of the parse cache. A
+# newer mutator writes it. The report shows it only if a file has it.
+CLEARS_COLUMN = "cache_clears"
+CLEARS_HEADING = "Cache clears"
+CLEARS_TEXT = (
+    "Cache clears: the times that the mutator cleared the parse cache "
+    "(`PARSE_CACHE_STATES`). A growth value is n/a if the window has a clear."
 )
 
 # The grammar of a run, from the prefix of its name
@@ -179,6 +198,7 @@ class StatsLine:
     new_parses: int | None = None
     fuzz_trees: int | None = None
     trim_trees: int | None = None
+    cache_clears: int | None = None
 
 
 @dataclass
@@ -243,9 +263,13 @@ def parse_cache(path: Path) -> list:
         columns = [names.index(name) for name in CACHE_COLUMNS]
     except ValueError:
         raise ReportError(f"{path}: a column is missing")
-    own = [names.index(name) for name in OWN_COLUMNS if name in names]
-    if len(own) != len(OWN_COLUMNS):
-        own = []
+    # The names of the StatsLine fields and their columns
+    pairs = list(zip(CACHE_FIELDS, columns))
+    own = [(name, names.index(name)) for name in OWN_COLUMNS if name in names]
+    if len(own) == len(OWN_COLUMNS):
+        pairs += own
+    if CLEARS_COLUMN in names:
+        pairs.append(("cache_clears", names.index(CLEARS_COLUMN)))
     lines = []
     for number, line in enumerate(text[1:], 2):
         if not line.strip():
@@ -254,7 +278,7 @@ def parse_cache(path: Path) -> list:
         if len(cells) != len(names):
             raise ReportError(f"{path}:{number}: bad line")
         try:
-            lines.append(StatsLine(*(int(cells[c]) for c in columns + own)))
+            lines.append(StatsLine(**{name: int(cells[c]) for name, c in pairs}))
         except ValueError:
             raise ReportError(f"{path}:{number}: bad line")
     return lines
@@ -459,10 +483,15 @@ def utc(unix_time: int) -> str:
 
 
 def cache_line_row(
-    run: Run, which: str, line: StatsLine | None, show_own: bool = False
+    run: Run,
+    which: str,
+    line: StatsLine | None,
+    show_own: bool = False,
+    show_clears: bool = False,
 ) -> list:
     if line is None:
-        return [run.name, which] + [NA] * (11 if show_own else 7)
+        return [run.name, which] + [NA] * (7 + 4 * show_own + show_clears)
+    clears = [count(line.cache_clears)] if show_clears else []
     own = []
     if show_own:
         own = [
@@ -482,6 +511,7 @@ def cache_line_row(
         count(known(line.parser_states)),
         count(known(line.lexer_states)),
         kb(known(line.heap_kb)),
+        *clears,
     ]
 
 
@@ -511,7 +541,9 @@ def cache_growth_row(run: Run) -> list:
     start = [line for line in run.cache if line.unix_time <= middle][-1]
     parses = last.parses - start.parses
     states = heap = NA
-    if parses >= MIN_WINDOW_PARSES:
+    # A clear makes the states and the heap drop
+    cleared = (start.cache_clears or 0) != (last.cache_clears or 0)
+    if parses >= MIN_WINDOW_PARSES and not cleared:
         states = count(
             per_10000(known(start.parser_states), known(last.parser_states), parses)
         )
@@ -523,20 +555,26 @@ def render_cache(runs: list) -> tuple:
     show_own = any(
         line.pick_parses is not None for run in runs for line in run.cache or []
     )
+    show_clears = any(
+        line.cache_clears is not None for run in runs for line in run.cache or []
+    )
     lines = []
     for run in runs:
         first = run.cache[0] if run.cache else None
         last = run.cache[-1] if run.cache else None
-        lines.append(cache_line_row(run, "first", first, show_own))
-        lines.append(cache_line_row(run, "last", last, show_own))
+        lines.append(cache_line_row(run, "first", first, show_own, show_clears))
+        lines.append(cache_line_row(run, "last", last, show_own, show_clears))
     line_table = table(
         ["Run", "Line", "Time (UTC)", "Parses", "Failed", "Limit"]
         + (OWN_HEADINGS if show_own else [])
-        + ["Parser states", "Lexer states", "Heap"],
+        + ["Parser states", "Lexer states", "Heap"]
+        + ([CLEARS_HEADING] if show_clears else []),
         lines,
     )
     if show_own:
         line_table += "\n\n" + OWN_TEXT
+    if show_clears:
+        line_table += "\n\n" + CLEARS_TEXT
     growth_table = table(
         [
             "Run",
