@@ -34,6 +34,7 @@
 #include "chunk_store_internal.h"
 #include "node_stack.h"
 #include "parse_budget.h"
+#include "parse_cache.h"
 #include "mutants.h"
 #include "tree.h"
 #include "tree_mutation.h"
@@ -270,7 +271,8 @@ static int mode_parse(int argc, char **argv) {
 typedef struct {
 
   uint64_t seed, entries, steps, trims, mutants, interval;
-  uint64_t budget_ms;  // cache mode: the parse limit, set by the mode
+  uint64_t budget_ms;     // cache mode: the parse limit, set by the mode
+  uint32_t cache_states;  // cache mode: the cache limit, set by the mode
 
 } options_t;
 
@@ -287,6 +289,7 @@ static bool parse_options(int argc, char **argv, const char *allowed,
   opt->mutants = 10000;
   opt->interval = 0;
   opt->budget_ms = 0;
+  opt->cache_states = 0;
   *dir = NULL;
   int i = 0;
   while (i < argc) {
@@ -572,10 +575,13 @@ static void print_header(FILE *out, const char *grammar, const char *mode,
   if (strcmp(mode, "cache") == 0) {
 
     // The cache mode has no steps and no trees. It reports the parse limit of
-    // its own budget.
-    fprintf(out, " mutants=%llu interval=%llu parse_budget_ms=%llu seeds=%zu\n",
+    // its own budget and the state limit of the cache.
+    fprintf(out,
+            " mutants=%llu interval=%llu parse_budget_ms=%llu cache_states=%u "
+            "seeds=%zu\n",
             (unsigned long long)opt->mutants, (unsigned long long)opt->interval,
-            (unsigned long long)opt->budget_ms, seeds);
+            (unsigned long long)opt->budget_ms, (unsigned)opt->cache_states,
+            seeds);
     return;
 
   }
@@ -1532,13 +1538,16 @@ done:
 typedef struct {
 
   uint64_t parses, trees, not_utf8, stopped;
-  uint64_t timed;     // parses since the last record that reached the lexer
-  double   timed_us;  // the time of these parses
+  uint64_t clears;        // the clears of the cache (PARSE_CACHE_STATES)
+  uint32_t cache_states;  // the state limit of the cache, or 0 for no limit
+  uint64_t timed;         // parses since the last record that reached the lexer
+  double   timed_us;      // the time of these parses
 
 } cache_stats_t;
 
 // Parse one input and free the tree. A failed parse is not an error: count it
-// by its status.
+// by its status. Then clear the cache if it passed the limit, as the mutator
+// does. The time of the parse does not include the clear.
 static void cache_parse(const uint8_t *buf, size_t len, parse_budget_t *budget,
                         cache_stats_t *stats) {
 
@@ -1571,6 +1580,8 @@ static void cache_parse(const uint8_t *buf, size_t len, parse_budget_t *budget,
 
   }
 
+  if (parse_cache_check(stats->cache_states)) ++stats->clears;
+
 }
 
 // Print one record of the cache mode and start a new time interval. Return
@@ -1588,12 +1599,12 @@ static bool cache_record(const char *phase, cache_stats_t *stats) {
   printf(
       "cache phase=%s parses=%llu parser_states=%zu lexer_states=%zu "
       "heap_kb=%ld rss_kb=%ld us_per_parse=%.1f trees=%llu not_utf8=%llu "
-      "stopped=%llu\n",
+      "stopped=%llu clears=%llu\n",
       phase, (unsigned long long)stats->parses, parser_states, lexer_states,
       heap_in_use_kb(), peak_rss_kb(),
       stats->timed ? stats->timed_us / (double)stats->timed : 0.0,
       (unsigned long long)stats->trees, (unsigned long long)stats->not_utf8,
-      (unsigned long long)stats->stopped);
+      (unsigned long long)stats->stopped, (unsigned long long)stats->clears);
   fflush(stdout);
   stats->timed = 0;
   stats->timed_us = 0;
@@ -1674,11 +1685,15 @@ static int mode_cache(const char *prog, int argc, char **argv) {
 
   }
 
+  // The state limit of the cache, as the mutator reads it
+  opt.cache_states = parse_cache_states_from_env();
+
   print_header(stdout, grammar_name(prog), "cache", &opt, names.count, 0);
   // A SIGKILL (for example from the out-of-memory killer) cannot be caught.
   // So flush each record at once.
   fflush(stdout);
   cache_stats_t stats = {0};
+  stats.cache_states = opt.cache_states;
   for (size_t i = 0; i < names.count; ++i) {
 
     if (stopped()) goto done;

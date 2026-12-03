@@ -85,6 +85,18 @@ HAND_TEXT = (
 )
 
 
+# A cache run with a state limit: the cache is cleared between the records of
+# 120 and 320 parses
+RUBY_CACHE_CLEARS = """\
+benchmark version=1.2.0 grammar=ruby system=Darwin machine=arm64 optimized=1 mode=cache seed=0 mutants=400 interval=100 parse_budget_ms=50 cache_states=100 seeds=20
+cache phase=seeds parses=20 parser_states=25 lexer_states=422 heap_kb=1000 rss_kb=6336 us_per_parse=105.1 trees=20 not_utf8=0 stopped=0 clears=0
+cache phase=mutants parses=120 parser_states=25 lexer_states=495 heap_kb=1200 rss_kb=7120 us_per_parse=234.6 trees=40 not_utf8=60 stopped=0 clears=0
+cache phase=mutants parses=320 parser_states=3 lexer_states=50 heap_kb=900 rss_kb=7248 us_per_parse=224.5 trees=94 not_utf8=226 stopped=0 clears=1
+cache phase=mutants parses=420 parser_states=4 lexer_states=60 heap_kb=1000 rss_kb=7344 us_per_parse=223.3 trees=130 not_utf8=290 stopped=0 clears=1
+elapsed wall_ms=135.7
+"""
+
+
 def write(folder: Path, name: str, text: str) -> None:
     (folder / name).write_text(text, encoding="utf-8")
 
@@ -572,6 +584,53 @@ class ReportTest(unittest.TestCase):
         )
         self.assertLess(out.index("## Parse time"), out.index("## Parse cache"))
         self.assertLess(out.index("## Parse cache"), out.index("## Time per output"))
+
+    def test_cache_clears_column(self) -> None:
+        # A file of an older benchmark has no clears: no column, no note
+        write(self.dir, "ruby-cache.txt", RUBY_CACHE)
+        out = self.render()
+        self.assertNotIn("Clears", out)
+        self.assertNotIn("PARSE_CACHE_STATES", out)
+        write(self.dir, "ruby-cache.txt", RUBY_CACHE_CLEARS)
+        out = self.render()
+        self.assertIn("| µs per parse | Trees | Not UTF-8 | Stopped | Clears |", out)
+        self.assertIn(
+            "| ruby | seeds | 20 | 25 | – | 422 | 1,000 KB | – | 6,336 KB"
+            " | 105 | 20 | 0 | 0 | 0 |",
+            out,
+        )
+        self.assertIn(
+            "With `PARSE_CACHE_STATES`, the cache is cleared when its states pass"
+            " the limit. A clear makes the states drop, so a value over a clear"
+            " is –.",
+            out,
+        )
+
+    def test_cache_growth_over_clear_is_unknown(self) -> None:
+        write(self.dir, "ruby-cache.txt", RUBY_CACHE_CLEARS)
+        out = self.render()
+        # the row after a clear: no new parser states and no heap growth
+        self.assertIn(
+            "| ruby | mutants | 320 | 3 | – | 50 | 900 KB | – | 7,248 KB"
+            " | 224 | 94 | 226 | 0 | 1 |",
+            out,
+        )
+        # no clear in the window [320, 420]: a growth number
+        self.assertIn(
+            "- ruby: heap growth over the last quarter of the mutants:"
+            " 10,000 KB per 10,000 parses.\n",
+            out,
+        )
+        # a clear in the window: no growth number
+        write(
+            self.dir,
+            "ruby-cache.txt",
+            RUBY_CACHE_CLEARS.replace("stopped=0 clears=1\nelapsed", "stopped=0 clears=2\nelapsed"),
+        )
+        self.assertIn(
+            "- ruby: heap growth over the last quarter of the mutants: –.\n",
+            self.render(),
+        )
 
     def test_cache_growth_line(self) -> None:
         write(self.dir, "ruby-cache.txt", RUBY_CACHE)
