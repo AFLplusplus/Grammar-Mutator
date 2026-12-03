@@ -35,6 +35,7 @@
 #include "g4_matcher.h"
 #include "g4_matcher_internal.h"
 #include "parse_clock.h"
+#include "prediction_cache.h"
 
 namespace g4 {
 
@@ -172,6 +173,7 @@ tree_t *parse_here(const Grammar &grammar, const uint8_t *buf, size_t len,
   CodePointStream                chars(std::move(*code_points));
   ErrorCounter                   lexer_errors;
   std::unique_ptr<antlr4::Lexer> lexer = grammar.make_lexer(&chars);
+  prediction_cache::install_lexer_cache(*lexer);
   lexer->removeErrorListeners();
   lexer->addErrorListener(&lexer_errors);
   parse_clock::TimedTokenStream tokens(lexer.get());

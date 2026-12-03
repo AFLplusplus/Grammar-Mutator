@@ -10,6 +10,7 @@ ANTLR4_SHIM_SRC_FILES = \
 	g4_shim.cpp \
 	g4_matcher.cpp \
 	g4_matcher_antlr.cpp \
+	prediction_cache.cpp \
 	$(ANTLR4_GENERATED_SRC_FILES)
 else
 ANTLR4_GENERATED_SRC_FILES = \
@@ -20,6 +21,7 @@ ANTLR4_GENERATED_SRC_FILES = \
 
 ANTLR4_SHIM_SRC_FILES = \
 	antlr4_shim.cpp \
+	prediction_cache.cpp \
 	$(ANTLR4_GENERATED_SRC_FILES)
 endif
 

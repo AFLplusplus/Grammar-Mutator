@@ -32,6 +32,7 @@
 #include "antlr4-runtime.h"
 
 #include "parse_budget.h"
+#include "prediction_cache.h"
 
 namespace parse_clock {
 
@@ -132,15 +133,12 @@ class TimedTokenStream : public antlr4::CommonTokenStream {
 class TimedSimulator : public antlr4::atn::ParserATNSimulator {
 
  public:
-  // Use the ATN, the DFA list, and the context cache of the current simulator
-  // of "parser", as Parser::setProfile does
-  TimedSimulator(antlr4::Parser *parser, const Clock &clock)
-      : antlr4::atn::ParserATNSimulator(
-            parser, parser->getATN(),
-            parser->getInterpreter<antlr4::atn::ParserATNSimulator>()
-                ->decisionToDFA,
-            parser->getInterpreter<antlr4::atn::ParserATNSimulator>()
-                ->getSharedContextCache()),
+  // Use the ATN of "parser", and the DFA list and the context cache of
+  // "cache". Prepare "cache" first.
+  TimedSimulator(antlr4::Parser *parser, prediction_cache::Cache &cache,
+                 const Clock &clock)
+      : antlr4::atn::ParserATNSimulator(parser, parser->getATN(), cache.dfa,
+                                        *cache.contexts),
         clock_(clock) {
 
   }
@@ -213,15 +211,18 @@ class TimedSimulator : public antlr4::atn::ParserATNSimulator {
 
 };
 
-// Give "parser" a TimedSimulator with the same prediction mode. The parser
-// deletes its old simulator.
+// Give "parser" a TimedSimulator with the same prediction mode. The simulator
+// uses the parser cache of prediction_cache.h. The parser deletes its old
+// simulator.
 inline void install_timed_simulator(antlr4::Parser &parser,
                                     const Clock    &clock) {
 
   antlr4::atn::PredictionMode mode =
       parser.getInterpreter<antlr4::atn::ParserATNSimulator>()
           ->getPredictionMode();
-  parser.setInterpreter(new TimedSimulator(&parser, clock));
+  prediction_cache::Cache &cache = prediction_cache::parser_cache();
+  prediction_cache::prepare(cache, parser.getATN());
+  parser.setInterpreter(new TimedSimulator(&parser, cache, clock));
   parser.getInterpreter<antlr4::atn::ParserATNSimulator>()->setPredictionMode(
       mode);
 

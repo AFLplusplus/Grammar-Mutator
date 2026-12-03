@@ -57,6 +57,7 @@ if (G4_BUILD)
     g4_shim.cpp
     g4_matcher.cpp
     g4_matcher_antlr.cpp
+    prediction_cache.cpp
     $<TARGET_OBJECTS:antlr4_shim_generated>)
   target_link_libraries(antlr4_shim
     PRIVATE ${ANTLR4_STATIC_LIB}
@@ -74,6 +75,7 @@ else ()
 
   add_library(antlr4_shim STATIC
     antlr4_shim.cpp
+    prediction_cache.cpp
     ${ANTLR4_GENERATED_SRC})
   target_link_libraries(antlr4_shim
     PRIVATE ${ANTLR4_STATIC_LIB})
