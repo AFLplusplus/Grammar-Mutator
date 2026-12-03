@@ -29,6 +29,7 @@
 
 #include "gtest/gtest.h"
 #include "custom_mutator.h"
+#include "f1_c_fuzz.h"
 #include "mutator_stats.h"
 #include "utils.h"
 
@@ -39,7 +40,7 @@ using std::vector;
 static const char *kVar = "GRAMMAR_MUTATOR_STATS_SECONDS";
 static const char *kHeader =
     "# unix_time, parses, failed_parses, limit_parses, parser_states, "
-    "lexer_states, heap_kb";
+    "lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees";
 static const uint64_t kSecond = 1000000000ull;
 
 // The lines of the file "path", without the line ends
@@ -159,7 +160,7 @@ TEST_F(MutatorStatsFile, FirstLineAtOpen) {
   EXPECT_EQ(lines[0], kHeader);
 
   vector<string> fields = split_fields(lines[1]);
-  ASSERT_EQ(fields.size(), 7u);
+  ASSERT_EQ(fields.size(), 11u);
   EXPECT_GT(std::stoll(fields[0]), 0);
   EXPECT_EQ(fields[1], "0");
   EXPECT_EQ(fields[2], "0");
@@ -197,18 +198,26 @@ TEST_F(MutatorStatsFile, CountsInLines) {
   ASSERT_NE(stats, nullptr);
   mutator_stats_open(stats, dir.c_str(), kSecond);
 
-  mutator_stats_count_parse(stats, true, PARSE_OK);
-  mutator_stats_count_parse(stats, false, PARSE_SYNTAX_ERROR);
-  mutator_stats_count_parse(stats, false, PARSE_LIMIT);
+  mutator_stats_count_parse(stats, MUTATOR_PARSE_PICK, true, PARSE_OK);
+  mutator_stats_count_parse(stats, MUTATOR_PARSE_NEW, false,
+                            PARSE_SYNTAX_ERROR);
+  mutator_stats_count_parse(stats, MUTATOR_PARSE_NEW, false, PARSE_LIMIT);
+  mutator_stats_count_own_tree(stats, MUTATOR_TREE_FUZZ);
+  mutator_stats_count_own_tree(stats, MUTATOR_TREE_TRIM);
+  mutator_stats_count_own_tree(stats, MUTATOR_TREE_TRIM);
   mutator_stats_tick(stats, 61 * kSecond);
 
   vector<string> lines = read_lines(stats_file(dir));
   ASSERT_EQ(lines.size(), 3u);
   vector<string> fields = split_fields(lines[2]);
-  ASSERT_EQ(fields.size(), 7u);
+  ASSERT_EQ(fields.size(), 11u);
   EXPECT_EQ(fields[1], "3");
   EXPECT_EQ(fields[2], "2");
   EXPECT_EQ(fields[3], "1");
+  EXPECT_EQ(fields[7], "1");   // pick_parses
+  EXPECT_EQ(fields[8], "2");   // new_parses
+  EXPECT_EQ(fields[9], "1");   // fuzz_trees
+  EXPECT_EQ(fields[10], "2");  // trim_trees
 
   mutator_stats_free(stats);
 
@@ -406,11 +415,11 @@ TEST_F(MutatorStatsMutator, CountsRealParses) {
   ASSERT_EQ(lines.size(), 3u);
   EXPECT_EQ(lines[0], kHeader);
   vector<string> first = split_fields(lines[1]);
-  ASSERT_EQ(first.size(), 7u);
+  ASSERT_EQ(first.size(), 11u);
   EXPECT_EQ(first[1], "0");
 
   vector<string> last = split_fields(lines[2]);
-  ASSERT_EQ(last.size(), 7u);
+  ASSERT_EQ(last.size(), 11u);
   EXPECT_EQ(last[1], "2");
   EXPECT_EQ(last[2], "1");
   EXPECT_EQ(last[3], "0");
@@ -418,6 +427,8 @@ TEST_F(MutatorStatsMutator, CountsRealParses) {
   EXPECT_EQ(last[5], std::to_string(lexer_states));
   EXPECT_GT(lexer_states, 0u);  // every parse uses the lexer cache
   EXPECT_NE(std::stoll(last[6]), 0);
+  EXPECT_EQ(last[7], "2");  // both parses come from afl_custom_queue_get
+  EXPECT_EQ(last[8], "0");
 
 }
 
@@ -435,6 +446,29 @@ TEST_F(MutatorStatsMutator, FirstOpenFromQueueNewEntry) {
   ASSERT_EQ(lines.size(), 3u);
   EXPECT_EQ(split_fields(lines[1])[1], "0");  // the line before the parse
   EXPECT_EQ(split_fields(lines[2])[1], "1");
+  EXPECT_EQ(split_fields(lines[2])[7], "0");  // pick_parses
+  EXPECT_EQ(split_fields(lines[2])[8], "1");  // new_parses
+
+}
+
+// AFL++ gives each seed to afl_custom_queue_new_entry before it picks the
+// seed. So the parse of a seed with no tree file counts as a new parse, and
+// the pick reads the tree file that the parse wrote.
+TEST_F(MutatorStatsMutator, SeedParseCountsAsNewParse) {
+
+  fs::path instance = dir / "out" / "default";
+  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+  string seed = write_entry(instance / "queue",
+                            "id:000000,time:0,execs:0,orig:s1", kValid);
+  afl_custom_queue_new_entry(data, (const uint8_t *)seed.c_str(), nullptr);
+  EXPECT_EQ(queue_get(seed), 1);
+  stop();
+
+  vector<string> last = split_fields(read_lines(stats_file(instance)).back());
+  ASSERT_EQ(last.size(), 11u);
+  EXPECT_EQ(last[1], "1");  // parses
+  EXPECT_EQ(last[7], "0");  // pick_parses
+  EXPECT_EQ(last[8], "1");  // new_parses
 
 }
 
@@ -482,5 +516,205 @@ TEST_F(MutatorStatsMutator, SameOutputsWithStats) {
   EXPECT_TRUE(fs::exists(stats_file(dir / "out1" / "default")));
   EXPECT_EQ(hashes[0].size(), hashes[1].size());
   EXPECT_EQ(hashes[0], hashes[1]);
+
+}
+
+// Write a random tree as the queue entry "name" of "instance", with its tree
+// file. Return the name of the queue entry.
+static string write_tree_entry(const fs::path &instance, const char *name,
+                               tree_t *tree) {
+
+  fs::create_directories(instance / "trees");
+  string fn = (instance / "queue" / name).string();
+  dump_tree_to_test_case(tree, fn.c_str());
+  write_tree_to_file(tree, (instance / "trees" / name).string().c_str());
+  return fn;
+
+}
+
+// The bytes that the tree file "path" gives
+static string tree_file_bytes(const fs::path &path) {
+
+  tree_t *tree = read_tree_from_file(path.string().c_str());
+  if (!tree) return "<no tree file>";
+  tree_to_buf(tree);
+  string bytes((const char *)tree->data_buf, tree->data_len);
+  tree_free(tree);
+  return bytes;
+
+}
+
+// A new entry from the last fuzz output gets the tree of that output, with no
+// parse
+TEST_F(MutatorStatsMutator, FuzzOutputGetsItsTree) {
+
+  fs::path instance = dir / "out" / "default";
+  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+  random_set_seed(1234);
+  tree_t *tree = gen_init__(20);
+  string  a = write_tree_entry(instance, "a", tree);
+  tree_free(tree);
+  ASSERT_EQ(queue_get(a), 1);
+  ASSERT_GT(afl_custom_fuzz_count(data, nullptr, 0), 0u);
+  uint8_t *buf = nullptr;
+  size_t   size = afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+  ASSERT_NE(buf, nullptr);
+  string output((const char *)buf, size);
+  string a_new = write_entry(instance / "queue", "a_new", output);
+  afl_custom_queue_new_entry(data, (const uint8_t *)a_new.c_str(),
+                             (const uint8_t *)a.c_str());
+  stop();
+
+  vector<string> last = split_fields(read_lines(stats_file(instance)).back());
+  ASSERT_EQ(last.size(), 11u);
+  EXPECT_EQ(last[1], "0");   // parses
+  EXPECT_EQ(last[9], "1");   // fuzz_trees
+  EXPECT_EQ(last[10], "0");  // trim_trees
+  EXPECT_EQ(tree_file_bytes(instance / "trees" / "a_new"), output);
+
+}
+
+// The bytes of the tree that a parse of "bytes" gives. A parse does not always
+// give the same bytes back.
+static string parsed_bytes(const string &bytes) {
+
+  tree_t *tree = tree_from_buf((const uint8_t *)bytes.data(), bytes.size());
+  if (!tree) return "<no tree file>";
+  tree_to_buf(tree);
+  string out((const char *)tree->data_buf, tree->data_len);
+  tree_free(tree);
+  return out;
+
+}
+
+// A random tree with at least 10 nonterminal nodes, so that its trim has
+// many steps. Most generated Ruby trees are small, so try several seeds.
+static tree_t *big_tree() {
+
+  for (uint64_t seed = 1; seed <= 1000; ++seed) {
+
+    random_set_seed(seed);
+    tree_t *tree = gen_init__(200);
+    if (tree && tree_get_non_terminal_nodes(tree) &&
+        tree->non_terminal_node_list->size >= 10)
+      return tree;
+    tree_free(tree);
+
+  }
+
+  return nullptr;
+
+}
+
+// The trim of a queue entry, for the tests of trim finds
+class MutatorStatsTrim : public MutatorStatsMutator {
+
+ protected:
+  fs::path instance;
+  string   entry;
+
+  // Start the mutator with the statistics file, pick a random entry, and
+  // start its trim. The trim has more than 2 steps.
+  void start_trim() {
+
+    instance = dir / "out" / "default";
+    ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+    tree_t *tree = big_tree();
+    ASSERT_NE(tree, nullptr);
+    entry = write_tree_entry(instance, "t", tree);
+    tree_free(tree);
+    ASSERT_EQ(queue_get(entry), 1);
+    ASSERT_GT(afl_custom_init_trim(data, nullptr, 0), 2);
+
+  }
+
+  // Run one trim step that fails, as a step with new coverage does. Return
+  // the bytes of the step.
+  string failed_step() {
+
+    uint8_t *buf = nullptr;
+    size_t   size = afl_custom_trim(data, &buf);
+    string   bytes = buf ? string((const char *)buf, size) : string();
+    afl_custom_post_trim(data, 0);
+    return bytes;
+
+  }
+
+  // AFL++ saves "bytes" as the new entry "name" after the trim step
+  void new_entry(const char *name, const string &bytes) {
+
+    string fn = write_entry(instance / "queue", name, bytes);
+    afl_custom_queue_new_entry(data, (const uint8_t *)fn.c_str(),
+                               (const uint8_t *)entry.c_str());
+
+  }
+
+  vector<string> last_line() {
+
+    return split_fields(read_lines(stats_file(instance)).back());
+
+  }
+
+};
+
+// AFL++ saves a failed trim step with new coverage after the post-trim call.
+// The new entry gets the trimmed tree, with no parse. The run then stops with
+// the tree of the next failed step still kept.
+TEST_F(MutatorStatsTrim, TrimFindGetsTheTrimmedTree) {
+
+  ASSERT_NO_FATAL_FAILURE(start_trim());
+  string bytes = failed_step();
+  ASSERT_FALSE(bytes.empty());
+  new_entry("t_new", bytes);
+  failed_step();
+  stop();
+
+  vector<string> last = last_line();
+  ASSERT_EQ(last.size(), 11u);
+  EXPECT_EQ(last[1], "0");   // parses
+  EXPECT_EQ(last[9], "0");   // fuzz_trees
+  EXPECT_EQ(last[10], "1");  // trim_trees
+  EXPECT_EQ(tree_file_bytes(instance / "trees" / "t_new"), bytes);
+
+}
+
+// Only the tree of the last failed step is kept. A new entry with the bytes
+// of an earlier step gets a parse. The first steps can give the same bytes,
+// so step until the bytes change.
+TEST_F(MutatorStatsTrim, TrimKeepsOnlyTheLastFailedStep) {
+
+  ASSERT_NO_FATAL_FAILURE(start_trim());
+  string first = failed_step();
+  string later = first;
+  for (int i = 0; i < 9 && later == first; ++i)
+    later = failed_step();
+  ASSERT_NE(later, first);
+  new_entry("t_old", first);
+  stop();
+
+  vector<string> last = last_line();
+  ASSERT_EQ(last.size(), 11u);
+  EXPECT_EQ(last[8], "1");   // new_parses
+  EXPECT_EQ(last[10], "0");  // trim_trees
+  EXPECT_EQ(tree_file_bytes(instance / "trees" / "t_old"), parsed_bytes(first));
+
+}
+
+// A new entry with other bytes after a failed step (for example a find of an
+// AFL++ stage) gets a parse, not the kept tree
+TEST_F(MutatorStatsTrim, StaleTrimTreeIsNotSaved) {
+
+  ASSERT_NO_FATAL_FAILURE(start_trim());
+  string trimmed = failed_step();
+  ASSERT_NE(trimmed, kValid);
+  new_entry("t_other", kValid);
+  stop();
+
+  vector<string> last = last_line();
+  ASSERT_EQ(last.size(), 11u);
+  EXPECT_EQ(last[8], "1");   // new_parses
+  EXPECT_EQ(last[10], "0");  // trim_trees
+  EXPECT_EQ(tree_file_bytes(instance / "trees" / "t_other"),
+            parsed_bytes(kValid));
 
 }

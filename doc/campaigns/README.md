@@ -302,7 +302,10 @@ The generated part has these tables:
   them.
 - Parse cache: the parse counts, the ANTLR prediction states, and the heap,
   next to the `cache` mode result in
-  [../benchmarks/2026-11-27-2/](../benchmarks/2026-11-27-2/README.md).
+  [../benchmarks/2026-11-27-2/](../benchmarks/2026-11-27-2/README.md). If
+  the statistics files have them, the table also shows the parses by source
+  and the new entries that got the tree of a fuzz or trim output (see the
+  Statistics File section of [../../README.md](../../README.md)).
 
 ## Results
 

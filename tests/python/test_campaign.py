@@ -337,6 +337,15 @@ def stats_line(unix: int, parses: int, states: int, heap: int) -> str:
     return f"{unix}, {parses}, 0, 0, {states}, 300, {heap}\n"
 
 
+OWN_HEADER = (
+    STATS_HEADER.rstrip("\n") + ", pick_parses, new_parses, fuzz_trees, trim_trees\n"
+)
+
+
+def own_stats_line(unix: int, parses: int, pick: int, new: int, fuzz: int, trim: int) -> str:
+    return stats_line(unix, parses, 100, 1000).rstrip("\n") + f", {pick}, {new}, {fuzz}, {trim}\n"
+
+
 def run_text(name: str, **values) -> str:
     fields = {
         "run": name,
@@ -563,6 +572,65 @@ class ReportTest(TempDirTest):
             self.row(self.render(), "Parse cache", "js-custom", 1)[3:9],
             ["3,000", "5", "1", "500", "300", "6,000 KB"],
         )
+
+    def test_cache_table_shows_own_columns(self) -> None:
+        zero = own_stats_line(0, 0, 0, 0, 0, 0)
+        self.make_run(
+            "js-custom",
+            run_text("js-custom"),
+            OWN_HEADER + zero + own_stats_line(100, 1102, 102, 1000, 2345, 678),
+        )
+        self.make_run(
+            "ruby-mixed",
+            run_text("ruby-mixed"),
+            OWN_HEADER + zero + own_stats_line(100, 5, 0, 5, 7, 1),
+        )
+        out = self.render()
+        self.assertIn(
+            "| Run | Line | Time (UTC) | Parses | Failed | Limit | Pick parses |"
+            " New parses | Fuzz trees | Trim trees | Parser states |"
+            " Lexer states | Heap |",
+            out,
+        )
+        self.assertEqual(
+            self.row(out, "Parse cache", "js-custom", 1)[3:10],
+            ["1,102", "0", "0", "102", "1,000", "2,345", "678"],
+        )
+        self.assertIn("Pick parses:", self.section(out, "Parse cache"))
+
+    def test_cache_table_mixes_old_and_new_files(self) -> None:
+        self.make_run(
+            "js-custom",
+            run_text("js-custom"),
+            OWN_HEADER
+            + own_stats_line(0, 0, 0, 0, 0, 0)
+            + own_stats_line(100, 3000, 1, 2999, 5, 6),
+        )
+        out = self.render()  # ruby-mixed keeps the old file of setUp
+        self.assertIn("| Pick parses | New parses | Fuzz trees | Trim trees |", out)
+        self.assertEqual(
+            self.row(out, "Parse cache", "js-custom", 1)[6:10], ["1", "2,999", "5", "6"]
+        )
+        self.assertEqual(
+            self.row(out, "Parse cache", "ruby-mixed", 1)[6:10], ["n/a"] * 4
+        )
+
+    def test_cache_table_without_own_columns_is_unchanged(self) -> None:
+        out = self.render()
+        self.assertNotIn("Pick parses", out)
+        self.assertIn(
+            "| Run | Line | Time (UTC) | Parses | Failed | Limit | Parser states |"
+            " Lexer states | Heap |",
+            out,
+        )
+
+    def test_old_header_with_new_lines_is_bad(self) -> None:
+        stats = STATS_HEADER + own_stats_line(0, 0, 0, 0, 0, 0)
+        self.make_run("js-custom", run_text("js-custom"), stats)
+        out = self.render()
+        runs_row = self.row(out, "Runs", "js-custom")
+        self.assertIn("bad grammar_mutator_stats", runs_row[-1])
+        self.assertEqual(runs_row[8], "5,678")  # fuzzer_stats still shows
 
     def test_bad_stats_file_is_noted(self) -> None:
         stats = STATS_HEADER + stats_line(0, 0, 1, 1) + "100, 50"

@@ -255,14 +255,14 @@ afl-fuzz -i seeds -o out -- /path/to/target @@
 
 ### Statistics File
 
-The statistics file shows the parse counts, the parse cache, and the heap during a run.
+The statistics file shows the parse counts, the parse cache, the heap, and the new entries that got a tree from the mutator during a run.
 Set `GRAMMAR_MUTATOR_STATS_SECONDS` to turn it on.
 Each AFL++ instance writes its own file, `grammar_mutator_stats`, in its output folder (for example `out/default/`), next to the AFL++ `plot_data` file.
 
 The file starts with this header line:
 
 ```
-# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb
+# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees
 ```
 
 Each line after it holds these values:
@@ -276,6 +276,12 @@ Each line after it holds these values:
 | `parser_states` | The number of states in the prediction cache of the ANTLR parser |
 | `lexer_states` | The number of states in the prediction cache of the ANTLR lexer |
 | `heap_kb` | The heap in use of the whole `afl-fuzz` process, in KB |
+| `pick_parses` | The parses of a queue entry that AFL++ picked, and that had no usable tree file. This value stays near 0, because AFL++ gives each entry to the mutator as a new entry first. For example, it counts an entry whose tree file was removed during the run |
+| `new_parses` | The parses of a new queue entry that got no tree from the mutator: a seed with no tree file, a find of an AFL++ stage, or a synced entry |
+| `fuzz_trees` | The new queue entries that got the tree of a fuzz output, with no parse |
+| `trim_trees` | The new queue entries that got the tree of a trim output, with no parse |
+
+`parses` is the sum of `pick_parses` and `new_parses`.
 
 The mutator writes the first line when it gets the first queue entry.
 Then it writes a line at the first mutator call after the interval, and a last line when AFL++ stops.
@@ -284,6 +290,7 @@ A long stage outside the mutator can make a line late, so use `unix_time`, not t
 
 A resumed run adds its lines to the same file.
 A new run in an old output folder also adds its lines to the file. AFL++ does not remove this file.
+A file from an older version of the mutator has a header with fewer columns. A resumed run then writes lines that do not match it. Use a new output folder, or remove the old file.
 Each run is a new process, so the counts and the states start again from 0 in its first line.
 
 ## Contact and Contributions

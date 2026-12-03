@@ -17,8 +17,9 @@ extern "C" {
 #define MUTATOR_STATS_FILE_NAME "grammar_mutator_stats"
 
 // The statistics file of one mutator: the parse counts, the prediction states
-// of the parse cache, and the heap in use. All functions accept NULL and then
-// do nothing. The functions draw no random numbers and change no cache.
+// of the parse cache, the heap in use, and the new entries that got a tree
+// from the mutator. All functions accept NULL and then do nothing. The
+// functions draw no random numbers and change no cache.
 typedef struct mutator_stats mutator_stats_t;
 
 // Return the interval in seconds from GRAMMAR_MUTATOR_STATS_SECONDS, or 0 for
@@ -30,9 +31,30 @@ uint32_t mutator_stats_seconds_from_env(void);
 // MUTATOR_STATS_MAX_SECONDS). Return NULL if the allocation fails.
 mutator_stats_t *mutator_stats_create(uint32_t seconds);
 
+// The callback that parses a test case
+typedef enum {
+
+  MUTATOR_PARSE_PICK,  // afl_custom_queue_get: a picked entry
+  MUTATOR_PARSE_NEW    // afl_custom_queue_new_entry: a new entry
+
+} mutator_parse_source_t;
+
+// The output of the mutator that gives a new entry its tree
+typedef enum {
+
+  MUTATOR_TREE_FUZZ,  // an output of afl_custom_fuzz
+  MUTATOR_TREE_TRIM   // an output of a failed trim step
+
+} mutator_tree_source_t;
+
 // Count one parse attempt that read the test case file
-void mutator_stats_count_parse(mutator_stats_t *stats, bool got_tree,
+void mutator_stats_count_parse(mutator_stats_t       *stats,
+                               mutator_parse_source_t source, bool got_tree,
                                parse_status_t status);
+
+// Count one new entry that got the tree of an output, with no parse
+void mutator_stats_count_own_tree(mutator_stats_t      *stats,
+                                  mutator_tree_source_t source);
 
 // Open the file in the folder "instance_dir", write the header if the file is
 // empty, and write the first line. "now_ns" is the monotonic time in ns. Only
