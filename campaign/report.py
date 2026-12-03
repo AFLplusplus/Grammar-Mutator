@@ -73,7 +73,8 @@ OWN_COLUMNS = ("pick_parses", "new_parses", "fuzz_trees", "trim_trees")
 OWN_HEADINGS = ["Pick parses", "New parses", "Fuzz trees", "Trim trees"]
 OWN_TEXT = (
     "Pick parses: the parses of a picked entry that had no usable tree file. "
-    "New parses: the parses of a new entry that got no tree from the mutator. "
+    "New parses: the parses of a new entry that got no tree from the mutator, "
+    "for example a seed with no tree file. "
     "Fuzz trees and trim trees: the new entries that got the tree of a fuzz "
     "output or of a trim output, with no parse."
 )

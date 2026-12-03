@@ -451,6 +451,27 @@ TEST_F(MutatorStatsMutator, FirstOpenFromQueueNewEntry) {
 
 }
 
+// AFL++ gives each seed to afl_custom_queue_new_entry before it picks the
+// seed. So the parse of a seed with no tree file counts as a new parse, and
+// the pick reads the tree file that the parse wrote.
+TEST_F(MutatorStatsMutator, SeedParseCountsAsNewParse) {
+
+  fs::path instance = dir / "out" / "default";
+  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+  string seed = write_entry(instance / "queue",
+                            "id:000000,time:0,execs:0,orig:s1", kValid);
+  afl_custom_queue_new_entry(data, (const uint8_t *)seed.c_str(), nullptr);
+  EXPECT_EQ(queue_get(seed), 1);
+  stop();
+
+  vector<string> last = split_fields(read_lines(stats_file(instance)).back());
+  ASSERT_EQ(last.size(), 11u);
+  EXPECT_EQ(last[1], "1");  // parses
+  EXPECT_EQ(last[7], "0");  // pick_parses
+  EXPECT_EQ(last[8], "1");  // new_parses
+
+}
+
 TEST_F(MutatorStatsMutator, TicksFromFuzz) {
 
   fs::path instance = dir / "out" / "default";

@@ -276,8 +276,8 @@ Each line after it holds these values:
 | `parser_states` | The number of states in the prediction cache of the ANTLR parser |
 | `lexer_states` | The number of states in the prediction cache of the ANTLR lexer |
 | `heap_kb` | The heap in use of the whole `afl-fuzz` process, in KB |
-| `pick_parses` | The parses of a queue entry that AFL++ picked, and that had no usable tree file (for example a seed with no tree file) |
-| `new_parses` | The parses of a new queue entry that got no tree from the mutator (for example a find of an AFL++ stage, or a synced entry) |
+| `pick_parses` | The parses of a queue entry that AFL++ picked, and that had no usable tree file. This value stays near 0, because AFL++ gives each entry to the mutator as a new entry first. For example, it counts an entry whose tree file was removed during the run |
+| `new_parses` | The parses of a new queue entry that got no tree from the mutator: a seed with no tree file, a find of an AFL++ stage, or a synced entry |
 | `fuzz_trees` | The new queue entries that got the tree of a fuzz output, with no parse |
 | `trim_trees` | The new queue entries that got the tree of a trim output, with no parse |
 
