@@ -134,9 +134,7 @@ NO_SEED = "No seed record in this result."
 NO_DIGEST = "No digest in this result."
 NO_CACHE = "No cache run in this result."
 
-# The parser states and the lexer states of a cache record only grow. The heap
-# and the peak memory can go down. The growth line feeds the decision on
-# clearing the cache.
+# The note of a file of an older benchmark, which never clears the cache
 CACHE_NOTE = (
     "The parser states and the lexer states only grow. "
     "The heap in use is the memory in use after each tree is freed. "
@@ -145,10 +143,12 @@ CACHE_NOTE = (
     "In other rows, – means that the value is not known."
 )
 
-# Only in a report of a file with clears
+# The note of a file with clears
 CACHE_CLEARS_NOTE = (
-    "With `PARSE_CACHE_STATES`, the cache is cleared when its states pass the "
-    "limit. A clear makes the states drop, so a value over a clear is –."
+    "The cache is cleared when its states pass the limit (`PARSE_CACHE_STATES`). "
+    "The heap in use is the memory in use after each tree is freed. "
+    "In the seeds row, – means that there is no row before it. "
+    "In other rows, – means that the value is not known, for example over a clear."
 )
 
 CACHE_WINDOW_QUARTER = "over the last quarter of the mutants"
@@ -266,6 +266,7 @@ class Cache:
     mutants: int
     records: list
     wall_ms: float | None
+    cache_states: int | None = None  # None: a file of an older benchmark
 
 
 @dataclass
@@ -474,6 +475,7 @@ def build_cache(path: Path, records: list) -> Cache:
         head.integer("mutants"),
         rows,
         wall,
+        head.integer("cache_states") if "cache_states" in head.fields else None,
     )
 
 
@@ -769,20 +771,21 @@ def render_cache(caches: list) -> str:
     header = ["Grammar", "Phase", "Parses", "Parser states", "New parser states"]
     header += ["Lexer states", "Heap in use", "Heap growth", "Peak memory"]
     header += ["µs per parse", "Trees", "Not UTF-8", "Stopped"]
-    notes = [CACHE_NOTE]
+    note = CACHE_NOTE
     if has_clears(caches):
         header.append("Clears")
-        notes.append(CACHE_CLEARS_NOTE)
+        note = CACHE_CLEARS_NOTE
     lines = []
     for cache in caches:
         growth = cache_growth(cache)
-        lines.append(
-            f"- {cache.grammar}: heap growth {cache_window(cache)[1]}: "
-            + ("–." if growth is None else f"{growth:,} KB per 10,000 parses.")
+        line = f"- {cache.grammar}: heap growth {cache_window(cache)[1]}: " + (
+            "–." if growth is None else f"{growth:,} KB per 10,000 parses."
         )
-    return "\n\n".join(
-        [table(header, cache_rows(caches)), "\n".join(lines), " ".join(notes)]
-    )
+        if cache.cache_states is not None:
+            limit = f"{cache.cache_states:,} states" if cache.cache_states else "none"
+            line += f" Cache limit: {limit}."
+        lines.append(line)
+    return "\n\n".join([table(header, cache_rows(caches)), "\n".join(lines), note])
 
 
 def digest_rows(digests: list) -> list:

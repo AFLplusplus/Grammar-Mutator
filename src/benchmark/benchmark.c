@@ -272,7 +272,7 @@ typedef struct {
 
   uint64_t seed, entries, steps, trims, mutants, interval;
   uint64_t budget_ms;     // cache mode: the parse limit, set by the mode
-  uint32_t cache_states;  // cache mode: the cache limit, set by the mode
+  uint32_t cache_states;  // the state limit of the parse cache, set by the mode
 
 } options_t;
 
@@ -575,7 +575,7 @@ static void print_header(FILE *out, const char *grammar, const char *mode,
   if (strcmp(mode, "cache") == 0) {
 
     // The cache mode has no steps and no trees. It reports the parse limit of
-    // its own budget and the state limit of the cache.
+    // its own budget.
     fprintf(out,
             " mutants=%llu interval=%llu parse_budget_ms=%llu cache_states=%u "
             "seeds=%zu\n",
@@ -592,7 +592,8 @@ static void print_header(FILE *out, const char *grammar, const char *mode,
   fprintf(out, " steps=%llu trims=%llu parse_budget_ms=",
           (unsigned long long)opt->steps, (unsigned long long)opt->trims);
   print_value(out, budget ? budget : "");
-  fprintf(out, " seeds=%zu trees=%zu\n", seeds, trees);
+  fprintf(out, " cache_states=%u seeds=%zu trees=%zu\n",
+          (unsigned)opt->cache_states, seeds, trees);
 
 }
 
@@ -903,8 +904,15 @@ static int bench_open(bench_ctx_t *ctx, const char *prog, bool with_entries,
   if (!ctx->queue) return 1;
   set_step_variables(ctx->opt.steps, ctx->opt.trims);
   ctx->data = afl_custom_init(NULL, (unsigned)ctx->opt.seed);
-  if (!ctx->data) fprintf(stderr, "Cannot start the mutator\n");
-  return ctx->data ? 0 : 1;
+  if (!ctx->data) {
+
+    fprintf(stderr, "Cannot start the mutator\n");
+    return 1;
+
+  }
+
+  ctx->opt.cache_states = ctx->data->parse_cache_states;
+  return 0;
 
 }
 
@@ -1538,16 +1546,16 @@ done:
 typedef struct {
 
   uint64_t parses, trees, not_utf8, stopped;
-  uint64_t clears;        // the clears of the cache (PARSE_CACHE_STATES)
-  uint32_t cache_states;  // the state limit of the cache, or 0 for no limit
+  uint64_t clears;        // the clears of the cache
+  uint32_t cache_states;  // the state limit of the cache, 0 for none
   uint64_t timed;         // parses since the last record that reached the lexer
   double   timed_us;      // the time of these parses
 
 } cache_stats_t;
 
 // Parse one input and free the tree. A failed parse is not an error: count it
-// by its status. Then clear the cache if it passed the limit, as the mutator
-// does. The time of the parse does not include the clear.
+// by its status. Then clear the cache above the limit, as the mutator does
+// (not timed).
 static void cache_parse(const uint8_t *buf, size_t len, parse_budget_t *budget,
                         cache_stats_t *stats) {
 

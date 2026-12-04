@@ -600,11 +600,37 @@ class ReportTest(unittest.TestCase):
             out,
         )
         self.assertIn(
-            "With `PARSE_CACHE_STATES`, the cache is cleared when its states pass"
-            " the limit. A clear makes the states drop, so a value over a clear"
-            " is –.",
+            "The cache is cleared when its states pass the limit"
+            " (`PARSE_CACHE_STATES`). The heap in use is the memory in use after"
+            " each tree is freed. In the seeds row, – means that there is no row"
+            " before it. In other rows, – means that the value is not known, for"
+            " example over a clear.",
             out,
         )
+        self.assertNotIn("only grow", out)
+
+    def test_cache_limit(self) -> None:
+        # A file of an older benchmark has no limit in its header
+        write(self.dir, "ruby-cache.txt", RUBY_CACHE)
+        self.assertNotIn("Cache limit", self.render())
+        write(self.dir, "ruby-cache.txt", RUBY_CACHE_CLEARS)
+        self.assertIn(
+            "- ruby: heap growth over the last quarter of the mutants:"
+            " 10,000 KB per 10,000 parses. Cache limit: 100 states.\n",
+            self.render(),
+        )
+        write(
+            self.dir,
+            "ruby-cache.txt",
+            RUBY_CACHE_CLEARS.replace("cache_states=100", "cache_states=25000"),
+        )
+        self.assertIn(" Cache limit: 25,000 states.\n", self.render())
+        write(
+            self.dir,
+            "ruby-cache.txt",
+            RUBY_CACHE_CLEARS.replace("cache_states=100", "cache_states=0"),
+        )
+        self.assertIn(" Cache limit: none.\n", self.render())
 
     def test_cache_growth_over_clear_is_unknown(self) -> None:
         write(self.dir, "ruby-cache.txt", RUBY_CACHE_CLEARS)
@@ -618,7 +644,7 @@ class ReportTest(unittest.TestCase):
         # no clear in the window [320, 420]: a growth number
         self.assertIn(
             "- ruby: heap growth over the last quarter of the mutants:"
-            " 10,000 KB per 10,000 parses.\n",
+            " 10,000 KB per 10,000 parses.",
             out,
         )
         # a clear in the window: no growth number
@@ -628,7 +654,7 @@ class ReportTest(unittest.TestCase):
             RUBY_CACHE_CLEARS.replace("stopped=0 clears=1\nelapsed", "stopped=0 clears=2\nelapsed"),
         )
         self.assertIn(
-            "- ruby: heap growth over the last quarter of the mutants: –.\n",
+            "- ruby: heap growth over the last quarter of the mutants: –.",
             self.render(),
         )
 
