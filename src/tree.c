@@ -306,6 +306,84 @@ bool node_equal(node_t *node_a, node_t *node_b) {
 
 }
 
+// A walk over the leaf bytes of one subtree, in output order
+typedef struct {
+
+  node_stack_t stack;
+  node_t      *leaf;    // the current leaf, NULL at the end
+  size_t       offset;  // the next byte of `leaf`
+  bool         failed;  // a push failed
+
+} text_cursor_t;
+
+// Move to the next leaf with bytes. Set `leaf` to NULL at the end.
+static void text_cursor_next(text_cursor_t *c) {
+
+  c->leaf = NULL;
+  c->offset = 0;
+  while (c->stack.len) {
+
+    node_t *node = node_stack_pop(&c->stack).node;
+    if (node->subnode_count == 0) {
+
+      if (node->val_len == 0) continue;
+      c->leaf = node;
+      return;
+
+    }
+
+    if (!node_stack_push_children(&c->stack, node, 0)) {
+
+      c->failed = true;
+      return;
+
+    }
+
+  }
+
+}
+
+bool node_text_equal(node_t *node_a, node_t *node_b) {
+
+  if (node_a == node_b) return true;
+
+  text_cursor_t a = {0}, b = {0};
+  bool          equal = false;
+  if ((node_a && !node_stack_push(&a.stack, node_a, 0, 0)) ||
+      (node_b && !node_stack_push(&b.stack, node_b, 0, 0)))
+    goto out;
+
+  text_cursor_next(&a);
+  text_cursor_next(&b);
+  while (!a.failed && !b.failed) {
+
+    if (!a.leaf || !b.leaf) {
+
+      equal = !a.leaf && !b.leaf;
+      break;
+
+    }
+
+    size_t n = a.leaf->val_len - a.offset;
+    if (b.leaf->val_len - b.offset < n) n = b.leaf->val_len - b.offset;
+    if (memcmp((const uint8_t *)a.leaf->val_buf + a.offset,
+               (const uint8_t *)b.leaf->val_buf + b.offset, n) != 0)
+      break;
+
+    a.offset += n;
+    b.offset += n;
+    if (a.offset == a.leaf->val_len) text_cursor_next(&a);
+    if (b.offset == b.leaf->val_len) text_cursor_next(&b);
+
+  }
+
+out:
+  node_stack_free(&a.stack);
+  node_stack_free(&b.stack);
+  return equal;
+
+}
+
 bool node_get_size(node_t *node) {
 
   if (node == NULL) return true;

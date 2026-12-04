@@ -925,6 +925,82 @@ TEST(TreeParserCache, ClearAfterTimeStop) {
 
 }
 
+// A non-terminal node with one leaf for each given text
+static node_t *text_node(std::initializer_list<const char *> texts) {
+
+  node_t *node = node_create(1);
+  node_init_subnodes(node, texts.size());
+  size_t i = 0;
+  for (const char *text : texts)
+    node_set_subnode(node, i++, node_create_with_val(0, text, strlen(text)));
+  return node;
+
+}
+
+TEST(TreeTextEqual, SameTextDifferentShape) {
+
+  node_t *a = text_node({"ab"});
+  node_t *b = text_node({"a", "b"});
+  EXPECT_TRUE(node_text_equal(a, b));
+  EXPECT_TRUE(node_text_equal(b, a));
+  EXPECT_TRUE(node_text_equal(a, a));
+  node_free(a);
+  node_free(b);
+
+}
+
+TEST(TreeTextEqual, DifferentText) {
+
+  node_t *ab = text_node({"ab"});
+  node_t *ac = text_node({"a", "c"});
+  node_t *abc = text_node({"a", "bc"});
+  EXPECT_FALSE(node_text_equal(ab, ac));
+  EXPECT_FALSE(node_text_equal(ab, abc));
+  EXPECT_FALSE(node_text_equal(abc, ab));
+  node_free(ab);
+  node_free(ac);
+  node_free(abc);
+
+}
+
+// Give each non-terminal node the unknown rule id, as the .g4 matcher does for
+// token nodes
+static void set_unknown_rule_ids(node_t *node) {
+
+  if (node->id == 0) return;
+  node->rule_id = RULE_ID_UNKNOWN;
+  for (uint32_t i = 0; i < node->subnode_count; ++i)
+    if (node->subnodes[i]) set_unknown_rule_ids(node->subnodes[i]);
+
+}
+
+TEST(TreeTextEqual, UnknownRuleIdToken) {
+
+  tree_t *gen = gen_init__(0);
+  ASSERT_NE(gen, nullptr);
+  node_t *copy = node_clone(gen->root);
+  ASSERT_NE(copy, nullptr);
+  set_unknown_rule_ids(copy);
+  EXPECT_FALSE(node_equal(gen->root, copy));
+  EXPECT_TRUE(node_text_equal(gen->root, copy));
+  node_free(copy);
+  tree_free(gen);
+
+}
+
+TEST(TreeTextEqual, NullSubnode) {
+
+  node_t *a = node_create(1);
+  node_init_subnodes(a, 2);
+  node_set_subnode(a, 1, node_create_with_val(0, "x", 1));
+  node_t *b = text_node({"x"});
+  EXPECT_TRUE(node_text_equal(a, b));
+  EXPECT_TRUE(node_text_equal(b, a));
+  node_free(a);
+  node_free(b);
+
+}
+
 int main(int argc, char **argv) {
 
   ::testing::InitGoogleTest(&argc, argv);
