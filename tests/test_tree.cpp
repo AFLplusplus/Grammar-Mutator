@@ -1001,6 +1001,40 @@ TEST(TreeTextEqual, NullSubnode) {
 
 }
 
+// A chain of "depth" non-terminal nodes. Each node has the next node first and
+// then a leaf "x", so that a walk keeps one leaf of each level on its stack.
+// The bottom node has the leaf "end".
+static node_t *deep_chain(size_t depth, const char *end) {
+
+  node_t *bottom = text_node({end});
+  for (size_t i = 0; i < depth; ++i) {
+
+    node_t *node = node_create(1);
+    node_init_subnodes(node, 2);
+    node_set_subnode(node, 0, bottom);
+    node_set_subnode(node, 1, node_create_with_val(0, "x", 1));
+    bottom = node;
+
+  }
+
+  return bottom;
+
+}
+
+// A walk deeper than the frames on the C stack moves its frames to the heap
+TEST(TreeTextEqual, DeepTree) {
+
+  node_t *a = deep_chain(1000, "end");
+  node_t *b = deep_chain(1000, "end");
+  node_t *c = deep_chain(1000, "eNd");
+  EXPECT_TRUE(node_text_equal(a, b));
+  EXPECT_FALSE(node_text_equal(a, c));
+  node_free(a);
+  node_free(b);
+  node_free(c);
+
+}
+
 int main(int argc, char **argv) {
 
   ::testing::InitGoogleTest(&argc, argv);

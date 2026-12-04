@@ -306,10 +306,14 @@ bool node_equal(node_t *node_a, node_t *node_b) {
 
 }
 
+// The frames of a text walk on the C stack. A deeper walk moves to the heap.
+#define TEXT_CURSOR_FRAMES 32
+
 // A walk over the leaf bytes of one subtree, in output order
 typedef struct {
 
   node_stack_t stack;
+  node_frame_t frames[TEXT_CURSOR_FRAMES];
   node_t      *leaf;    // the current leaf, NULL at the end
   size_t       offset;  // the next byte of `leaf`
   bool         failed;  // a push failed
@@ -347,8 +351,13 @@ bool node_text_equal(node_t *node_a, node_t *node_b) {
 
   if (node_a == node_b) return true;
 
-  text_cursor_t a = {0}, b = {0};
-  bool          equal = false;
+  text_cursor_t a, b;
+  a.leaf = b.leaf = NULL;
+  a.offset = b.offset = 0;
+  a.failed = b.failed = false;
+  node_stack_init_on(&a.stack, a.frames, TEXT_CURSOR_FRAMES);
+  node_stack_init_on(&b.stack, b.frames, TEXT_CURSOR_FRAMES);
+  bool equal = false;
   if ((node_a && !node_stack_push(&a.stack, node_a, 0, 0)) ||
       (node_b && !node_stack_push(&b.stack, node_b, 0, 0)))
     goto out;
