@@ -54,27 +54,17 @@ NA = "n/a"
 # quarter of the mutants: parser states and heap KB per 10,000 parses
 CACHE_REFERENCE = {"javascript": (1340, 70588), "ruby": (0, 50)}
 
-# The columns of grammar_mutator_stats that the report reads, and the fields of
-# StatsLine that get their values. The script finds the columns by the names in
-# the header line.
-CACHE_FIELDS = (
-    "unix_time",
-    "parses",
-    "failed",
-    "limit",
-    "parser_states",
-    "lexer_states",
-    "heap_kb",
-)
-CACHE_COLUMNS = (
-    "unix_time",
-    "parses",
-    "failed_parses",
-    "limit_parses",
-    "parser_states",
-    "lexer_states",
-    "heap_kb",
-)
+# The StatsLine fields and the grammar_mutator_stats columns that give them.
+# The script finds the columns by the names in the header line.
+CACHE_COLUMNS = {
+    "unix_time": "unix_time",
+    "parses": "parses",
+    "failed": "failed_parses",
+    "limit": "limit_parses",
+    "parser_states": "parser_states",
+    "lexer_states": "lexer_states",
+    "heap_kb": "heap_kb",
+}
 
 # The columns of grammar_mutator_stats that a newer mutator also writes: the
 # parses by source and the new entries with an own tree. The report shows them
@@ -89,8 +79,8 @@ OWN_TEXT = (
     "output or of a trim output, with no parse."
 )
 
-# The column of grammar_mutator_stats with the clears of the parse cache. A
-# newer mutator writes it. The report shows it only if a file has it.
+# A newer column of grammar_mutator_stats. The report shows it only if a file
+# has it.
 CLEARS_COLUMN = "cache_clears"
 CLEARS_HEADING = "Cache clears"
 CLEARS_TEXT = (
@@ -259,12 +249,11 @@ def parse_cache(path: Path) -> list:
     if not text or not text[0].startswith("#"):
         raise ReportError(f"{path}: no header line")
     names = [n.strip() for n in text[0].lstrip("#").split(",")]
+    # The StatsLine fields and the indexes of their columns
     try:
-        columns = [names.index(name) for name in CACHE_COLUMNS]
+        pairs = [(field, names.index(name)) for field, name in CACHE_COLUMNS.items()]
     except ValueError:
         raise ReportError(f"{path}: a column is missing")
-    # The names of the StatsLine fields and their columns
-    pairs = list(zip(CACHE_FIELDS, columns))
     own = [(name, names.index(name)) for name in OWN_COLUMNS if name in names]
     if len(own) == len(OWN_COLUMNS):
         pairs += own
