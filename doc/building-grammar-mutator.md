@@ -39,7 +39,8 @@ We support both GNU Makefile and CMake. For both building scripts, we have sever
 ENABLE_TESTING - compiles test cases
 ENABLE_DEBUG - compiles with '-g' option for debug purposes
 FIXED_FUZZ_COUNT - exports afl_custom_fuzz_count, so that each pick has a fixed
-                   number of fuzz steps and not the energy of AFL++
+                   number of fuzz steps and not the energy of AFL++. Run
+                   `make clean` before you change it on a make build.
 GRAMMAR_FILE - the path to the input grammar file
                (Default: grammars/json_grammar.json)
 GRAMMAR_FILENAME - name that will be used in the naming of the generated grammar

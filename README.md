@@ -237,9 +237,8 @@ The mutator reads these environment variables:
 For example:
 
 ```bash
-export RANDOM_MUTATION_STEPS=10000
-export RANDOM_RECURSIVE_MUTATION_STEPS=10000
-export SPLICING_MUTATION_STEPS=10000
+export RANDOM_MUTATION_STEPS=2000
+export SPLICING_MUTATION_STEPS=500
 export RULES_MUTATION_STEPS=10000
 export TRIMMING_STEPS=10000
 export AFL_CUSTOM_MUTATOR_LIBRARY=./libgrammarmutator-ruby.so
@@ -249,7 +248,7 @@ afl-fuzz -i seeds -o out -- /path/to/target @@
 
 ### Fuzz Steps
 
-AFL++ sets the number of fuzz steps of each pick from the energy of the entry, as for its own havoc stage.
+AFL++ sets the number of fuzz steps of each pick from the energy of the entry, as for its havoc stage (in custom-only mode, twice as many steps).
 An entry that is fast, new, or finds new coverage gets more steps.
 Each step picks its mutation.
 While the entry has rules pairs left for the pick, every second step is a rules mutation.
@@ -258,7 +257,8 @@ The three step variables are their weights, so equal values give equal shares.
 
 To give each pick the old fixed number of steps, build with `FIXED_FUZZ_COUNT=1` (CMake: `-DFIXED_FUZZ_COUNT=ON`).
 The library then exports `afl_custom_fuzz_count`.
-A pick then has the rules steps of the pick plus the three step variables, and the steps still mix the mutations.
+A pick then has the rules steps of the pick plus the step variables of the other mutations (the random recursive one only for a tree with a recursion), and the steps still mix the mutations.
+Run `make clean` before you change this option on a make build.
 
 ### Rules Mutation
 
@@ -266,8 +266,8 @@ The rules mutation tries every other rule at every nonterminal node of the tree,
 It tries each of these node and rule pairs once in a run, at most `RULES_MUTATION_STEPS` pairs in one pick of the entry.
 The next pick of the entry goes on from where the last pick stopped, so a large tree takes several picks.
 A successful trim starts the rules mutation of the entry again, because the trimmed tree has other pairs.
-With `RULES_MUTATION_ONCE=0`, each pick starts again at the first pair, so the pairs after the first `RULES_MUTATION_STEPS` never run.
-To try all pairs at each pick, as older versions did, also set `RULES_MUTATION_STEPS` to a very large value.
+With `RULES_MUTATION_ONCE=0`, each pick starts again at the first pair, so only the first pairs run: about half of the steps of a pick, and at most `RULES_MUTATION_STEPS`.
+To try all pairs at each pick, as older versions did, build with `FIXED_FUZZ_COUNT=1` and set `RULES_MUTATION_STEPS` to a very large value.
 
 ### Trimming
 

@@ -69,7 +69,8 @@ in `<build>/src/benchmark/` after a CMake build.
    Each call picks its stage, so the `steps` of a stage record are the calls
    that used the stage. The `run` and `digest` modes make the old number of
    calls for each entry: the rules steps of one pick plus `-n` for each of
-   the other three stages.
+   the other three stages (the random recursive stage only for a tree with a
+   recursion).
 
    The `cache` mode measures the ANTLR parse cache. It parses the seeds, and
    then it parses random mutants of them. At each interval it prints the
