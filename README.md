@@ -259,7 +259,7 @@ afl-fuzz -i seeds -o out -- /path/to/target @@
 
 The fuzz stage does not give AFL++ an output that brings nothing new:
 
-- An output that is equal to the entry, or to an earlier output of this run. The mutator keeps the hashes of the earlier outputs in a table of `OUTPUT_HASHES` slots. A new hash replaces the old hash in its slot, so the check forgets the oldest outputs first.
+- An output that is equal to the entry, or to an earlier output of this run. The mutator keeps the hashes of the earlier outputs in a table of `OUTPUT_HASHES` slots. A new hash replaces the old hash in its slot, so the check can forget an earlier output.
 - An output above the size limit of AFL++. The mutator does not cut it.
 
 AFL++ does no run for a dropped output, so each pick ends sooner.

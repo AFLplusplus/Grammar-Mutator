@@ -1013,8 +1013,8 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   }
 
-  /* Drop an output above `max_size`, which AFL++ would cut, and an output that
-    AFL++ ran before. For a size of 0, AFL++ does no run. */
+  /* Drop an output above `max_size` and an output that AFL++ ran before. For
+    a size of 0, AFL++ does no run. */
   mutator_output_t result = MUTATOR_OUTPUT_RUN;
   if (tree->data_len > max_size)
     result = MUTATOR_OUTPUT_BIG;
@@ -1071,10 +1071,9 @@ uint8_t afl_custom_queue_new_entry(my_mutator_t  *data,
 
   /* `data->mutated_tree` is the last output of `afl_custom_fuzz` or of a
     failed trim step. It is the tree of the new entry only if it gives the
-    bytes of the queued file. Another AFL++ stage (for example cmplog or
-    havoc) can find the entry, and `max_size` can cut the output. The output
-    function built the bytes of this tree, and nothing changed the tree after
-    that, so use them. */
+    bytes of the queued file, because another AFL++ stage (for example cmplog
+    or havoc) can find the entry. The output function built the bytes of this
+    tree, and nothing changed the tree after that, so use them. */
   tree_t               *tree = data->mutated_tree;
   mutator_tree_source_t source =
       data->mutated_tree_is_trim ? MUTATOR_TREE_TRIM : MUTATOR_TREE_FUZZ;

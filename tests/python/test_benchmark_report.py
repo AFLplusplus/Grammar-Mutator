@@ -606,7 +606,8 @@ class ReportTest(unittest.TestCase):
         self.assertIn(
             "Skip % is the share of calls that gave no output: a known output,"
             " or an output above the size limit. Dup % and same % count only"
-            " the other outputs.",
+            " the other outputs. The time per output is then the time per call,"
+            " with the calls that gave no output.",
             out,
         )
 

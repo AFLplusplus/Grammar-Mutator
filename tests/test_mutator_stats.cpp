@@ -93,6 +93,9 @@ class MutatorStatsFile : public ::testing::Test {
 
   void SetUp() override {
 
+    // A value in the shell must not change the tests
+    unsetenv("PARSE_CACHE_STATES");
+    unsetenv("OUTPUT_HASHES");
     string tmpl = (fs::temp_directory_path() / "gm_stats_XXXXXX").string();
     ASSERT_NE(mkdtemp(tmpl.data()), nullptr);
     dir = tmpl;
@@ -105,6 +108,7 @@ class MutatorStatsFile : public ::testing::Test {
     fs::remove_all(dir, ec);
     unsetenv(kVar);
     unsetenv("PARSE_CACHE_STATES");
+    unsetenv("OUTPUT_HASHES");
 
   }
 
@@ -542,6 +546,35 @@ TEST_F(MutatorStatsMutator, ParseCacheLimitClearsAfterParse) {
   EXPECT_EQ(last[4], "0");   // parser_states
   EXPECT_EQ(last[5], "0");   // lexer_states
   EXPECT_EQ(last[11], "1");  // cache_clears
+
+}
+
+// afl_custom_fuzz counts each output, and the dropped outputs by reason
+TEST_F(MutatorStatsMutator, FuzzCountsTheOutputs) {
+
+  fs::path instance = dir / "out" / "default";
+  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+  ASSERT_EQ(queue_get(write_entry(instance / "queue", "x", kValid)), 1);
+  uint32_t count = afl_custom_fuzz_count(data, nullptr, 0);
+  ASSERT_GT(count, 0u);
+  for (uint32_t i = 0; i < count; ++i) {
+
+    // A limit of 3 bytes drops most outputs of the 7-byte entry
+    uint8_t *buf = nullptr;
+    afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 3);
+
+  }
+
+  stop();
+
+  vector<string> last = split_fields(read_lines(stats_file(instance)).back());
+  ASSERT_EQ(last.size(), 15u);
+  uint64_t outputs = std::stoull(last[12]);
+  uint64_t dup = std::stoull(last[13]);
+  uint64_t big = std::stoull(last[14]);
+  EXPECT_EQ(outputs, count);
+  EXPECT_GT(big, 0u);
+  EXPECT_LE(dup + big, outputs);
 
 }
 

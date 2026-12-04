@@ -95,6 +95,8 @@ class CustomMutatorTest : public ::testing::Test {
 
   void SetUp() override {
 
+    // A value in the shell must not change the tests
+    unsetenv("OUTPUT_HASHES");
     mutator = (struct custom_mutator *)calloc(1, sizeof(struct custom_mutator));
     ASSERT_NE(mutator, nullptr);
 
@@ -1155,8 +1157,6 @@ TEST_F(CustomMutatorTest, QueueNewEntryFromAnotherStage) {
 
 }
 
-// AFL++ queues the custom fuzz output, which max_size can cut. The tree file
-// must be the parse result of the queued file, not the uncut mutated tree.
 // An output above max_size gives no output. AFL++ then runs no cut prefix, and
 // a new entry of another stage gets no tree of it.
 TEST_F(CustomMutatorTest, BigOutputIsDropped) {
@@ -1295,11 +1295,15 @@ TEST_F(CustomMutatorTest, EntryHashIsTheCurrentTree) {
           mutator->data, (const uint8_t *)"afl_test_fuzz_out/queue/entry_hash"),
       1);
 
-  // Swap in another tree, as a successful trim step does
+  // Swap in another tree, as a successful trim step does. Its bytes are not
+  // built yet, so the mutator must build them.
   tree_t *other = random_mutation(mutator->data->tree_cur);
   ASSERT_NE(other, nullptr);
-  tree_to_buf(other);
-  string after((const char *)other->data_buf, other->data_len);
+  tree_t *copy = tree_clone(other);
+  ASSERT_NE(copy, nullptr);
+  tree_to_buf(copy);
+  string after((const char *)copy->data_buf, copy->data_len);
+  tree_free(copy);
   ASSERT_NE(after, before);
   tree_free(mutator->data->tree_cur);
   mutator->data->tree_cur = other;
