@@ -164,7 +164,6 @@ void afl_custom_deinit(my_mutator_t *data) {
   if (data->trimmed_tree) tree_free(data->trimmed_tree);
 
   data->cur_fuzzing_stage = 0;
-  data->cur_fuzzing_step = 0;
   data->total_rules_mutation_steps = 0;
   data->total_random_mutation_steps = 0;
   data->total_random_recursive_mutation_steps = 0;
@@ -686,8 +685,10 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
     data->tree_cur = data->trimmed_tree;
 
     // The trimmed tree has other rules pairs. AFL++ can trim an entry again
-    // after its fuzz stage (value profiling), so start its rules stage again.
+    // after its fuzz stage (value profiling), so start its rules stage again,
+    // and set up the next fuzz step again.
     if (data->rules_done_cur) *data->rules_done_cur = 0;
+    data->pick_ready = false;
 
     // Update the lists. Without the full lists, stop the trimming.
     if (tree_get_non_terminal_nodes(data->tree_cur) &&
@@ -798,7 +799,14 @@ static bool next_rules_mutation_pair(my_mutator_t *data) {
 
 uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
 
+  // Without a tree or with an incomplete walk, the pick has no step
   data->pick_ready = true;
+  data->pick_step = 0;
+  data->rules_steps_pick = 0;
+  data->total_rules_mutation_steps = 0;
+  data->total_random_mutation_steps = 0;
+  data->total_random_recursive_mutation_steps = 0;
+  data->total_splicing_mutation_steps = 0;
   if (!data->tree_cur) return 0;
 
   /* Compute the sizes again: the random and splicing stages pick a node with
@@ -817,8 +825,6 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
         data->output_hashes,
         output_hash(data->tree_cur->data_buf, data->tree_cur->data_len));
 
-  data->cur_fuzzing_stage = 0;
-  data->cur_fuzzing_step = 0;
   // Go on from the pairs that the earlier picks of the entry did. A value at
   // or above the pair count means that the entry is done.
   data->rules_pairs_cur = rules_mutation_count(data->tree_cur);
@@ -851,18 +857,53 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
 
   }
 
-  if (data->total_rules_mutation_steps == 0) {
+  // The old step count. The sum stops at UINT32_MAX.
+  size_t   counts[4] = {data->total_rules_mutation_steps,
+                        data->total_random_mutation_steps,
+                        data->total_random_recursive_mutation_steps,
+                        data->total_splicing_mutation_steps};
+  uint64_t total = 0;
+  for (int i = 0; i < 4; ++i)
+    total += counts[i] < UINT32_MAX ? counts[i] : UINT32_MAX;
+  return total < UINT32_MAX ? (uint32_t)total : UINT32_MAX;
 
-    // no rules mutation stage
-    // move to next stage
-    ++data->cur_fuzzing_stage;
-    data->cur_fuzzing_step = 0;
+}
+
+// The largest weight of a stage. A larger step count counts as this value, so
+// that the sum of the three weights fits random_below.
+#define STAGE_WEIGHT_MAX (UINT32_MAX / 4)
+
+/* Pick the stage of the next fuzz step. While the pick has rules pairs left,
+  every second step is a rules step (0). The other steps pick the random (1),
+  random recursive (2), or splicing (3) mutation, with their step counts as
+  weights. If one side has no step, the other side takes the step. Return -1
+  if neither side has one. */
+static int pick_fuzz_stage(my_mutator_t *data) {
+
+  bool     rules = data->rules_steps_pick < data->total_rules_mutation_steps;
+  uint64_t weights[3] = {data->total_random_mutation_steps,
+                         data->total_random_recursive_mutation_steps,
+                         data->total_splicing_mutation_steps};
+  uint64_t sum = 0;
+  for (int i = 0; i < 3; ++i) {
+
+    if (weights[i] > STAGE_WEIGHT_MAX) weights[i] = STAGE_WEIGHT_MAX;
+    sum += weights[i];
 
   }
 
-  return data->total_rules_mutation_steps + data->total_random_mutation_steps +
-         data->total_random_recursive_mutation_steps +
-         data->total_splicing_mutation_steps;
+  if (rules && (sum == 0 || data->pick_step % 2 == 0)) return 0;
+  if (sum == 0) return -1;
+
+  uint64_t r = random_below((uint32_t)sum);
+  for (int i = 0; i < 3; ++i) {
+
+    if (r < weights[i]) return i + 1;
+    r -= weights[i];
+
+  }
+
+  return 3;
 
 }
 
@@ -946,7 +987,17 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   }
 
-  switch (data->cur_fuzzing_stage) {
+  int stage = pick_fuzz_stage(data);
+  if (stage < 0) {
+
+    *out_buf = NULL;
+    return 0;
+
+  }
+
+  data->cur_fuzzing_stage = (uint8_t)stage;
+  ++data->pick_step;
+  switch (stage) {
 
     case 0:
       // rules mutation
@@ -988,10 +1039,8 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
       tree = splicing_mutation(tree);
       break;
     default:
-      // All stages are done. AFL++ calls no more than the planned steps, so
-      // this occurs only if the rules mutation stage ended early.
+      // pick_fuzz_stage gives no other value
       *out_buf = NULL;
-      fprintf(stderr, "mutation error, invalid choice (afl_custom_fuzz)\n");
       return 0;
 
   }
@@ -1004,68 +1053,24 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   }
 
-  // Keep the stage of this output for `afl_custom_describe`. The code below
-  // can move to the next stage before AFL++ asks for the label.
+  // Keep the stage of this output for `afl_custom_describe`
   data->described_stage = data->cur_fuzzing_stage;
 
-  // update internal status
-  ++data->cur_fuzzing_step;
-  if (data->cur_fuzzing_stage == 0) {
+  // After a rules step, the entry has one more pair done. Move to the next
+  // pair. Without one, the rules steps of the entry are done.
+  if (stage == 0) {
 
-    // rules mutation. The entry has one more pair done.
+    ++data->rules_steps_pick;
     if (data->rules_done_cur) ++*data->rules_done_cur;
-    if (data->cur_fuzzing_step >= data->total_rules_mutation_steps) {
+    if (data->rules_steps_pick < data->total_rules_mutation_steps) {
 
-      ++data->cur_fuzzing_stage;
-      data->cur_fuzzing_step = 0;
-
-    } else {
-
-      // update node and rule id. Without a next pair, end the stage.
-      ++data->cur_rules_mutation_rule_id;  // next rule id
+      ++data->cur_rules_mutation_rule_id;
       if (!next_rules_mutation_pair(data)) {
 
         if (data->rules_done_cur) *data->rules_done_cur = data->rules_pairs_cur;
-        ++data->cur_fuzzing_stage;
-        data->cur_fuzzing_step = 0;
+        data->total_rules_mutation_steps = data->rules_steps_pick;
 
       }
-
-    }
-
-  }
-
-  if (data->cur_fuzzing_stage == 1) {
-
-    // random mutation
-    if (data->cur_fuzzing_step >= data->total_random_mutation_steps) {
-
-      ++data->cur_fuzzing_stage;
-      data->cur_fuzzing_step = 0;
-
-    }
-
-  }
-
-  if (data->cur_fuzzing_stage == 2) {
-
-    // random recursive mutation
-    if (data->cur_fuzzing_step >= data->total_random_recursive_mutation_steps) {
-
-      ++data->cur_fuzzing_stage;
-      data->cur_fuzzing_step = 0;
-
-    }
-
-  }
-
-  if (data->cur_fuzzing_stage == 3) {
-
-    // splicing mutation
-    if (data->cur_fuzzing_step >= data->total_splicing_mutation_steps) {
-
-      ++data->cur_fuzzing_stage;
-      data->cur_fuzzing_step = 0;
 
     }
 

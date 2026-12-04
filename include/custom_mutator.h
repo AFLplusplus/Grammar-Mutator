@@ -56,7 +56,9 @@ typedef struct my_mutator {
   bool       rules_mutation_once;
   map_size_t rules_done;
   // False until the fuzz stage of the current pick is set up
-  bool pick_ready;
+  bool   pick_ready;
+  size_t pick_step;         // the fuzz steps of this pick so far
+  size_t rules_steps_pick;  // the rules steps of this pick so far
   // The hashes of the earlier outputs and of the entries. NULL if
   // OUTPUT_HASHES=0 or if the allocation failed.
   output_hashes_t *output_hashes;
@@ -94,17 +96,16 @@ typedef struct my_mutator {
   size_t trimming_steps;  // the trimming steps run so far
 
   // Fuzzing
-  uint8_t cur_fuzzing_stage;  // 0: rules mutation
-                              // 1: random mutation (100 times)
-                              // 2: random recursive mutation (20 times)
-                              // 3: splicing mutation (100 times)
+  // The stage of the current fuzz step: 0 rules, 1 random, 2 random
+  // recursive, 3 splicing mutation
+  uint8_t cur_fuzzing_stage;
 
   // The stage of the last output, for `afl_custom_describe`. UINT8_MAX if the
   // current entry has no output yet.
   uint8_t described_stage;
   char    description[32];
 
-  size_t cur_fuzzing_step;
+  // The rules steps of this pick, and the weights of the other stages
   size_t total_rules_mutation_steps;
   size_t total_random_mutation_steps;
   size_t total_random_recursive_mutation_steps;
