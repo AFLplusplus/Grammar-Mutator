@@ -1027,6 +1027,13 @@ class RunCampaignEnvTest(TempDirTest):
     """run-campaign.sh --env with a fake docker."""
 
     def test_parse_cache_states_reaches_the_container(self) -> None:
+        self.check_env_reaches_the_container("PARSE_CACHE_STATES=5000")
+
+    def test_output_hashes_reaches_the_container(self) -> None:
+        self.check_env_reaches_the_container("OUTPUT_HASHES=0")
+
+    def check_env_reaches_the_container(self, setting: str) -> None:
+        name, value = setting.split("=", 1)
         bin_dir = self.dir / "bin"
         write(bin_dir / "docker", FAKE_DOCKER)
         (bin_dir / "docker").chmod(0o755)
@@ -1041,7 +1048,7 @@ class RunCampaignEnvTest(TempDirTest):
         )
         result = subprocess.run(
             ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", "ruby-custom",
-             "--seconds", "60", "--env", "PARSE_CACHE_STATES=5000", "--out", str(out)],
+             "--seconds", "60", "--env", setting, "--out", str(out)],
             cwd=CAMPAIGN_DIR.parent,
             env=env,
             capture_output=True,
@@ -1051,8 +1058,8 @@ class RunCampaignEnvTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [c for c in log.read_text().splitlines() if "in-container.sh" in c]
         self.assertEqual(len(calls), 1, calls)
-        self.assertIn(" --env PARSE_CACHE_STATES=5000", calls[0])
-        self.assertIn("env_PARSE_CACHE_STATES: 5000\n", (out / "versions.txt").read_text())
+        self.assertIn(f" --env {setting}", calls[0])
+        self.assertIn(f"env_{name}: {value}\n", (out / "versions.txt").read_text())
 
 
 @unittest.skipUnless(
