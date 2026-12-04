@@ -1612,7 +1612,12 @@ TEST(CustomMutatorEnv, FuzzStepsMax) {
   const string warning =
       "[grammar mutator] warning: FUZZ_STEPS_MAX must be a whole number from 0 "
       "to 4294967295. The mutator uses 0.\n";
-  for (const char *value : {"4294967296", "-1", " 7", "7 ", "1e3", "abc"}) {
+  EXPECT_EQ(fuzz_steps_max_from("007", &err), 7u);
+  EXPECT_EQ(err, "");
+
+  const char *too_long = "1000000000000000000000000";
+  for (const char *value :
+       {"4294967296", too_long, "-1", "+7", " 7", "7 ", "1e3", "abc"}) {
 
     EXPECT_EQ(fuzz_steps_max_from(value, &err), 0u) << value;
     EXPECT_EQ(err, warning) << value;
@@ -2006,33 +2011,54 @@ TEST_F(RulesStageTest, NoStageGivesNoOutput) {
 
 }
 
-// After FUZZ_STEPS_MAX steps of a pick, a fuzz call gives no output. The next
-// pick has the steps again.
+// After FUZZ_STEPS_MAX steps of a pick, a fuzz call gives no output and no
+// stage label. The next pick has the steps again, and goes on after the last
+// rules pair that ran.
 TEST_F(RulesStageTest, FuzzStepsMaxStopsThePick) {
 
   random_set_seed(1234);
   size_t pairs = 0;
   string a = write_entry("steps_max", &pairs);
+  ASSERT_GE(pairs, 7u);
+  default_rules_mutation_steps = 1000;
+  pairs_t all = all_pairs(a);
+  ASSERT_EQ(all.size(), pairs);
   mutator->data->fuzz_steps_max = 5;
-  for (int pick = 0; pick < 2; ++pick) {
+  for (size_t pick = 0; pick < 2; ++pick) {
 
     ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()),
               1);
-    for (int i = 0; i < 20; ++i) {
+    grammar_mutator_fuzz_steps(mutator->data);
+    pairs_t got;
+    for (size_t i = 0; i < 20; ++i) {
 
+      // The next rules pair, if this call is a rules step
+      std::pair<long, uint32_t> next = {
+
+          node_index(mutator->data->tree_cur->root,
+                     mutator->data->cur_rules_mutation_node),
+          mutator->data->cur_rules_mutation_rule_id};
       uint8_t *buf = nullptr;
-      size_t   len =
+      mutator->data->described_stage = UINT8_MAX;
+      size_t len =
           afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
-      EXPECT_EQ(mutator->data->pick_step, (size_t)(i < 5 ? i + 1 : 5)) << i;
+      if (mutator->data->described_stage == 0) got.push_back(next);
+      EXPECT_EQ(mutator->data->pick_step, i < 5 ? i + 1 : 5) << i;
       if (i >= 5) {
 
         EXPECT_EQ(len, 0u) << i;
         EXPECT_EQ(buf, nullptr) << i;
         EXPECT_EQ(mutator->data->mutated_tree, nullptr) << i;
+        EXPECT_EQ(mutator->data->described_stage, UINT8_MAX) << i;
 
       }
 
     }
+
+    // Steps 0, 2, and 4 of the pick are rules steps
+    EXPECT_EQ(got, slice(all, pick * 3, pick * 3 + 3)) << pick;
+    ASSERT_NE(mutator->data->rules_done_cur, nullptr);
+    EXPECT_EQ(*mutator->data->rules_done_cur, pick * 3 + 3) << pick;
 
   }
 
