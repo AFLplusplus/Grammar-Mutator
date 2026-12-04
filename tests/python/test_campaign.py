@@ -871,10 +871,6 @@ class RunCampaignOptionsTest(TempDirTest):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
 
-    def test_env_accepts_parse_cache_states(self) -> None:
-        result = self.run_script("--env", "PARSE_CACHE_STATES=5000")
-        self.assertNotIn("is not a mutator setting", result.stderr)
-
     def test_validity_option_errors(self) -> None:
         cases = [
             (["--runs", "js-custom"], "--runs"),
@@ -987,6 +983,39 @@ class RunCampaignOwnerTest(TempDirTest):
         # Rootless Docker writes the files as the user. A chown in the
         # container would give them to a subordinate user ID.
         self.assertEqual(self.chown_calls("[name=seccomp,profile=builtin name=rootless]"), [])
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "the fake docker runs on Linux")
+class RunCampaignEnvTest(TempDirTest):
+    """run-campaign.sh --env with a fake docker."""
+
+    def test_parse_cache_states_reaches_the_container(self) -> None:
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER)
+        (bin_dir / "docker").chmod(0o755)
+        out = self.dir / "result"
+        log = self.dir / "docker.log"
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", "ruby-custom",
+             "--seconds", "60", "--env", "PARSE_CACHE_STATES=5000", "--out", str(out)],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [c for c in log.read_text().splitlines() if "in-container.sh" in c]
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn(" --env PARSE_CACHE_STATES=5000", calls[0])
+        self.assertIn("env_PARSE_CACHE_STATES: 5000\n", (out / "versions.txt").read_text())
 
 
 @unittest.skipUnless(

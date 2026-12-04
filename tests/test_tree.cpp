@@ -894,6 +894,37 @@ TEST(TreeParserCache, ParseAfterBadInputAndClear) {
 
 }
 
+// A parse that the time limit stops can leave a part of a DFA. A clear after
+// it and the next parse still work, and give the same tree.
+TEST(TreeParserCache, ClearAfterTimeStop) {
+
+  std::string input = generated_input();
+  std::string before = parse_serialized(input);
+  ASSERT_FALSE(before.empty());
+  ASSERT_TRUE(tree_parser_cache_clear());
+
+  // After the warm-up, the limit is 1 ns, so the parse stops at the first check
+  parse_budget_t *budget = parse_budget_create();
+  ASSERT_NE(budget, nullptr);
+  parse_budget_set_min_ns(budget, 1);
+  for (int i = 0; i < PARSE_BUDGET_WARMUP; ++i)
+    parse_budget_record(budget, 1, 1000);
+  parse_status_t status = PARSE_OK;
+  tree_t        *t =
+      tree_parse((const uint8_t *)input.data(), input.size(), budget, &status);
+  parse_budget_free(budget);
+  EXPECT_EQ(t, nullptr);
+  EXPECT_EQ(status, PARSE_LIMIT);
+  tree_free(t);
+
+  ASSERT_TRUE(tree_parser_cache_clear());
+  size_t parser = 1, lexer = 1;
+  ASSERT_TRUE(tree_parser_cache_states(&parser, &lexer));
+  EXPECT_EQ(parser + lexer, 0u);
+  EXPECT_EQ(parse_serialized(input), before);
+
+}
+
 int main(int argc, char **argv) {
 
   ::testing::InitGoogleTest(&argc, argv);

@@ -106,6 +106,16 @@ static size_t count_states() {
 
 }
 
+// Keep this test before the other tests that parse: no cache exists yet
+TEST(ParseCacheFirst, ClearBeforeFirstParse) {
+
+  EXPECT_EQ(count_states(), 0u);
+  EXPECT_TRUE(tree_parser_cache_clear());
+  EXPECT_EQ(count_states(), 0u);
+  EXPECT_GT(parse_and_count(), 1u);
+
+}
+
 TEST(ParseCacheCheck, ZeroNeverClears) {
 
   size_t states = parse_and_count();
