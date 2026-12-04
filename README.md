@@ -226,16 +226,19 @@ The mutator reads these environment variables:
 | `RANDOM_MUTATION_STEPS` | The number of random mutations (default 1000) |
 | `RANDOM_RECURSIVE_MUTATION_STEPS` | The number of random recursive mutations (default 1000) |
 | `SPLICING_MUTATION_STEPS` | The number of splicing mutations (default 1000) |
-| `RULES_MUTATION_STEPS` | The maximum number of rules mutations (default: no limit) |
+| `RULES_MUTATION_STEPS` | The largest number of rules mutations in one pick of an entry (default 1000). `0` turns the rules mutation off. |
+| `RULES_MUTATION_ONCE` | `1` (default): the rules mutation of an entry goes on in its next pick. `0`: it starts again at each pick. |
 | `TRIMMING_STEPS` | The maximum number of trimming steps for each queue entry (default 100). `0` turns trimming off. |
 | `PARSE_TIME_BUDGET_MS` | The smallest time limit in ms for the parse of a test case (default 50). `0` removes the limit. See [Parse Time Limit and Ambiguous Grammars](doc/customizing-grammars.md#parse-time-limit-and-ambiguous-grammars). |
 | `PARSE_CACHE_STATES` | The largest number of states in the parse cache (default 25000). `0` removes the limit. See [Parse Cache](#parse-cache). |
 | `OUTPUT_HASHES` | The number of output hashes that the duplicate check keeps (default 1048576, 8 MiB). `0` turns the check off. See [Dropped Outputs](#dropped-outputs). |
 | `GRAMMAR_MUTATOR_STATS_SECONDS` | Write a line of statistics every this many seconds (1 to 86400) to `grammar_mutator_stats` in the AFL++ output folder of the instance (default: no file). See [Statistics File](#statistics-file). |
 
-By default, the rules mutation tries every other rule at every nonterminal node of the tree.
-With `RULES_MUTATION_STEPS`, it tries at most that many of these node and rule pairs.
-It samples them uniformly across the whole tree and tries them in tree order.
+The rules mutation tries every other rule at every nonterminal node of the tree, in tree order.
+It tries each of these node and rule pairs once in a run, at most `RULES_MUTATION_STEPS` pairs in one pick of the entry.
+The next pick of the entry goes on from where the last pick stopped, so a large tree takes several picks.
+A successful trim starts the rules mutation of the entry again, because the trimmed tree has other pairs.
+With `RULES_MUTATION_ONCE=0`, each pick starts again at the first pair.
 
 The trimming of a new queue entry tries the nonterminal nodes and then the recursions of its tree, from the root down.
 It stops after `TRIMMING_STEPS` tries (default 100) and keeps what it has trimmed by then.
