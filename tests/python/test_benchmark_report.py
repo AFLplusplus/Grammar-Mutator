@@ -585,6 +585,31 @@ class ReportTest(unittest.TestCase):
         self.assertLess(out.index("## Parse time"), out.index("## Parse cache"))
         self.assertLess(out.index("## Parse cache"), out.index("## Time per output"))
 
+    def test_rates_with_skip(self) -> None:
+        # Files of an older benchmark have no skip field: no column, no sentence
+        out = self.render()
+        self.assertNotIn("skip %", out)
+        self.assertNotIn("gave no output", out)
+        skip_run = "\n".join(
+            line + " skip_pct=1.5" if line.startswith("stage ") else line
+            for line in RUBY_RUN.split("\n")
+        )
+        write(self.dir, "ruby-run.txt", skip_run)
+        out = self.render()
+        self.assertIn("| Rules dup % | Rules same % | Rules skip % | Random dup %", out)
+        self.assertIn(
+            "| ruby | 0 | 0.0 | 0.0 | 1.5 | 66.5 | 25.0 | 1.5 | – | – | – | 46.2 | 22.9 | 1.5 |",
+            out,
+        )
+        # the javascript file has no skip field
+        self.assertIn("| javascript | a.js | 1.3 | 0.0 | – | 40.1 | 12.8 | – |", out)
+        self.assertIn(
+            "Skip % is the share of calls that gave no output: a known output,"
+            " or an output above the size limit. Dup % and same % count only"
+            " the other outputs.",
+            out,
+        )
+
     def test_cache_clears_column(self) -> None:
         # A file of an older benchmark has no clears: no column, no note
         write(self.dir, "ruby-cache.txt", RUBY_CACHE)

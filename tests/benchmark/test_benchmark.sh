@@ -13,7 +13,7 @@ name=$1
 # Do not let the shell of the developer change the results
 unset PARSE_TIME_BUDGET_MS RULES_MUTATION_STEPS RANDOM_MUTATION_STEPS \
   RANDOM_RECURSIVE_MUTATION_STEPS SPLICING_MUTATION_STEPS TRIMMING_STEPS \
-  GRAMMAR_MUTATOR_STATS_SECONDS PARSE_CACHE_STATES
+  GRAMMAR_MUTATOR_STATS_SECONDS PARSE_CACHE_STATES OUTPUT_HASHES
 
 bin=${BUILD_DIR:-.}/src
 bench=$bin/benchmark/benchmark-$name
@@ -103,7 +103,7 @@ echo x > "$work/seeds/.hidden"
 find "$work/seeds" -type f -exec cksum {} + | sort > "$work/before.txt"
 capture "$work/run.txt" "$bench" run -e 3 -n 50 -t 20 "$work/seeds"
 [ "$status" -eq 0 ] || fail "run: exit $status"
-grep -Eq '^benchmark version=[^ ]+ grammar='"$name"' system=[^ ]+ machine=[^ ]+ optimized=[01] mode=run seed=0 entries=3 steps=50 trims=20 parse_budget_ms=0 cache_states=25000 seeds=20 trees=20$' \
+grep -Eq '^benchmark version=[^ ]+ grammar='"$name"' system=[^ ]+ machine=[^ ]+ optimized=[01] mode=run seed=0 entries=3 steps=50 trims=20 parse_budget_ms=0 cache_states=25000 output_hashes=1048576 seeds=20 trees=20$' \
   "$work/run.txt" || fail "run: bad header"
 [ "$(grep -c '^seed ' "$work/run.txt")" -eq 20 ] || fail "run: seed records"
 [ "$(grep -c '^entry ' "$work/run.txt")" -eq 3 ] || fail "run: entry records"
@@ -132,7 +132,7 @@ grep '^entry ' "$work/run.txt" |
   grep -Evq "^entry name=[^ ]+ bytes=$num nodes=$num rules_pairs=$num repick_us=$tm count_us=$tm\$" &&
   fail "run: bad entry record"
 grep '^stage ' "$work/run.txt" |
-  grep -Evq "^stage entry=[^ ]+ stage=(rules|random|recursive|splice) steps=$num us_per_output=$tm avg_bytes=$num dup_pct=$tm same_pct=$tm\$" &&
+  grep -Evq "^stage entry=[^ ]+ stage=(rules|random|recursive|splice) steps=$num us_per_output=$tm avg_bytes=$num dup_pct=$tm same_pct=$tm skip_pct=$tm\$" &&
   fail "run: bad stage record"
 grep '^trim ' "$work/run.txt" |
   grep -Evq "^trim entry=[^ ]+ steps=$num us_per_step=$tm\$" &&
@@ -327,7 +327,7 @@ capture "$work/d1.txt" "$bench" digest -n 50 -t 10 "$work/seeds"
 mkdir "$work/tmp2"
 capture "$work/d2.txt" env TMPDIR="$work/tmp2" "$bench" digest -n 50 -t 10 "$work/seeds"
 [ "$status" -eq 0 ] || fail "digest in another work folder: exit $status"
-grep -Eq '^benchmark .* mode=digest seed=0 steps=50 trims=10 parse_budget_ms=0 cache_states=25000 seeds=20 trees=20$' \
+grep -Eq '^benchmark .* mode=digest seed=0 steps=50 trims=10 parse_budget_ms=0 cache_states=25000 output_hashes=1048576 seeds=20 trees=20$' \
   "$work/d1.txt" || fail "digest: bad header"
 grep -Eq '^digest outputs=[1-9][0-9]* new_entries=20 trims=[1-9][0-9]* hash=[0-9a-f]{16}$' \
   "$work/d1.txt" || fail "digest: bad record"
@@ -336,8 +336,13 @@ tail -n 1 "$work/d1.txt" | grep -Eq '^elapsed wall_ms=[0-9]+\.[0-9]$' ||
 # the header shows the cache limit of the mutator
 capture "$work/d4.txt" env PARSE_CACHE_STATES=7 "$bench" digest -n 5 -t 1 "$work/seeds"
 [ "$status" -eq 0 ] || fail "digest with a cache limit: exit $status"
-grep -Eq '^benchmark .* cache_states=7 seeds=' "$work/d4.txt" ||
+grep -Eq '^benchmark .* cache_states=7 output_hashes=[0-9]+ seeds=' "$work/d4.txt" ||
   fail "digest: the header must show PARSE_CACHE_STATES"
+# the header shows the size of the duplicate check of the mutator
+capture "$work/d5.txt" env OUTPUT_HASHES=7 "$bench" digest -n 5 -t 1 "$work/seeds"
+[ "$status" -eq 0 ] || fail "digest with a small duplicate check: exit $status"
+grep -Eq '^benchmark .* output_hashes=7 seeds=' "$work/d5.txt" ||
+  fail "digest: the header must show OUTPUT_HASHES"
 d1=$(grep '^digest ' "$work/d1.txt")
 [ "$d1" = "$(grep '^digest ' "$work/d2.txt")" ] ||
   fail "digest: the hash depends on the work folder"
@@ -383,7 +388,7 @@ done
 files=$(find "$work/out1" -mindepth 2 -type f | wc -l)
 [ "$(wc -l < "$work/out1/outputs.tsv")" -eq "$files" ] ||
   fail "outputs: outputs.tsv must have one line for each file"
-grep -Eq '^benchmark .* mode=outputs seed=1 steps=5 trims=3 parse_budget_ms=0 cache_states=25000 seeds=20 trees=20$' \
+grep -Eq '^benchmark .* mode=outputs seed=1 steps=5 trims=3 parse_budget_ms=0 cache_states=25000 output_hashes=1048576 seeds=20 trees=20$' \
   "$work/o1.txt" || fail "outputs: bad header"
 line=$(grep '^outputs ' "$work/o1.txt") || fail "outputs: no outputs record"
 echo "$line" | grep -Eq '^outputs seeds=20 trees=20 rules=[0-9]+ random=[0-9]+ recursive=[0-9]+ splice=[0-9]+ trim=[0-9]+ empty=[0-9]+$' ||

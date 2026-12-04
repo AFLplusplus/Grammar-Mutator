@@ -63,6 +63,10 @@ in `<build>/src/benchmark/` after a CMake build.
    benchmark-<name> digest -n 200 -t 20 jerry-seeds > <name>-digest.txt
    ```
 
+   The mutator drops a known output and an output above the size limit, as
+   in AFL++ (`OUTPUT_HASHES`). The `run` mode counts these calls in
+   `skip_pct`. Its `dup_pct` and `same_pct` count only the other outputs.
+
    The `cache` mode measures the ANTLR parse cache. It parses the seeds, and
    then it parses random mutants of them. At each interval it prints the
    number of cached prediction states, the heap in use, and the time of a

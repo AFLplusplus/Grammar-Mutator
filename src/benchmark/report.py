@@ -356,6 +356,8 @@ def build_run(path: Path, records: list) -> Run:
             rec.integer("steps")
             for key in ("us_per_output", "dup_pct", "same_pct"):
                 rec.number(key)
+            if "skip_pct" in rec.fields:
+                rec.number("skip_pct")
             entry.stages[stage] = rec
         elif rec.kind == "peak":
             once(peak, rec)
@@ -604,7 +606,24 @@ def time_rows(runs: list) -> list:
     return rows
 
 
-def rate_rows(runs: list) -> list:
+# A newer field of the stage record. The report shows it only if a file has it.
+SKIP_NOTE = (
+    "Skip % is the share of calls that gave no output: a known output,"
+    " or an output above the size limit. Dup % and same % count only"
+    " the other outputs."
+)
+
+
+def has_skip(runs: list) -> bool:
+    return any(
+        "skip_pct" in rec.fields
+        for run in runs
+        for e in run.entries
+        for rec in e.stages.values()
+    )
+
+
+def rate_rows(runs: list, skip: bool) -> list:
     rows = []
     for run in runs:
         for e in run.entries:
@@ -612,9 +631,13 @@ def rate_rows(runs: list) -> list:
             for s in STAGES:
                 rec = e.stages.get(s)
                 if rec is None:
-                    row += [MISSING, MISSING]
-                else:
-                    row += [rec.text("dup_pct"), rec.text("same_pct")]
+                    row += [MISSING] * (3 if skip else 2)
+                    continue
+                row += [rec.text("dup_pct"), rec.text("same_pct")]
+                if skip:
+                    row.append(
+                        rec.text("skip_pct") if "skip_pct" in rec.fields else MISSING
+                    )
             rows.append(row)
     return rows
 
@@ -808,9 +831,15 @@ def render(result: Result) -> str:
     digests = sorted(result.digests, key=lambda d: d.grammar)
     caches = sorted(result.caches, key=lambda c: c.grammar)
     stage_titles = [STAGE_TITLES[s] for s in STAGES]
+    skip = has_skip(runs)
     rate_titles = []
     for title in stage_titles:
         rate_titles += [f"{title} dup %", f"{title} same %"]
+        if skip:
+            rate_titles.append(f"{title} skip %")
+    rates = table(["Grammar", "Entry"] + rate_titles, rate_rows(runs, skip), NO_RUN)
+    if skip:
+        rates += "\n\n" + SKIP_NOTE
     warnings = "".join(
         f"Warning: {name} comes from a build without optimization.\n\n"
         for name in sorted(result.unoptimized)
@@ -829,7 +858,7 @@ def render(result: Result) -> str:
             time_rows(runs),
             NO_RUN,
         ),
-        rates=table(["Grammar", "Entry"] + rate_titles, rate_rows(runs), NO_RUN),
+        rates=rates,
         memory=table(
             ["Grammar", "Chunks", "Trees", "Fill time", "Peak memory"],
             memory_rows(runs),
