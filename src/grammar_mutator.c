@@ -490,6 +490,9 @@ int32_t afl_custom_init_trim(my_mutator_t                    *data,
 
   }
 
+  // The trim builds the node list of the tree again, which the rules walk of
+  // the fuzz stage uses. So a later fuzz call sets up the pick again.
+  data->pick_ready = false;
   if (!data->tree_cur || !default_trimming_steps) return 0;
 
   // Without the full lists, do no trimming

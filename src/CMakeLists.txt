@@ -32,8 +32,9 @@ add_library(grammarmutator SHARED
 # Export afl_custom_fuzz_count with the old step count, so that AFL++ does not
 # use the energy of the entry
 option(FIXED_FUZZ_COUNT "Export afl_custom_fuzz_count with the old step count" OFF)
+# PUBLIC, so that the tests of this build expect afl_custom_fuzz_count
 if (FIXED_FUZZ_COUNT)
-  target_compile_definitions(grammarmutator PRIVATE FIXED_FUZZ_COUNT)
+  target_compile_definitions(grammarmutator PUBLIC FIXED_FUZZ_COUNT)
 endif ()
 target_link_libraries(grammarmutator
   PRIVATE rxi_map

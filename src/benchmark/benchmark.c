@@ -686,11 +686,12 @@ typedef struct {
 static const char *const stage_names[] = {"rules", "random", "recursive",
                                           "splice"};
 
-// The stage that the last afl_custom_fuzz call used, or -1 if it used none.
-// The caller sets `described_stage` to UINT8_MAX before the call.
+// The stage that the last afl_custom_fuzz call picked, or -1 if it picked
+// none. The caller sets `cur_fuzzing_stage` to UINT8_MAX before the call. A
+// call whose mutation failed also counts toward its stage.
 static int call_stage(const my_mutator_t *data) {
 
-  return data->described_stage < 4 ? data->described_stage : -1;
+  return data->cur_fuzzing_stage < 4 ? data->cur_fuzzing_stage : -1;
 
 }
 
@@ -729,7 +730,7 @@ static bool measure_stages(my_mutator_t *data, const char *name,
     }
 
     uint8_t *out = NULL;
-    data->described_stage = UINT8_MAX;
+    data->cur_fuzzing_stage = UINT8_MAX;
     double begin = now_us();
     size_t out_len = afl_custom_fuzz(data, NULL, 0, &out, NULL, 0, 1 << 20);
     double elapsed = now_us() - begin;
@@ -1432,7 +1433,7 @@ static bool outputs_entry(my_mutator_t *data, const char *seed_dir,
     if (stopped()) return false;
     // Each call picks its stage
     uint8_t *out = NULL;
-    data->described_stage = UINT8_MAX;
+    data->cur_fuzzing_stage = UINT8_MAX;
     size_t out_len = afl_custom_fuzz(data, NULL, 0, &out, NULL, 0, 1 << 20);
     int    stage = call_stage(data);
     if (!out || stage < 0) {

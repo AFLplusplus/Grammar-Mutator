@@ -46,6 +46,11 @@ CXX_INCLUDES = -I../include -isystem $(GTEST_ROOT_DIR)/googletest/include -isyst
 LIBS = $(GTEST_LIBS) $(GRAMMAR_MUTATOR_LIB)
 LDFLAGS = $(LIBS) -lpthread
 
+# The tests of a FIXED_FUZZ_COUNT build expect afl_custom_fuzz_count
+ifdef FIXED_FUZZ_COUNT
+CXX_DEFINES += -DFIXED_FUZZ_COUNT
+endif
+
 ifdef ENABLE_DEBUG
 CXX_FLAGS += -g -O0
 CXX_DEFINES += -DDEBUG_BUILD
