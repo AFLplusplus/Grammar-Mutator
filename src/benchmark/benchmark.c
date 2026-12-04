@@ -686,16 +686,21 @@ typedef struct {
 static const char *const stage_names[] = {"rules", "random", "recursive",
                                           "splice"};
 
+// The stage that the last afl_custom_fuzz call used, or -1 if it used none.
+// The caller sets `described_stage` to UINT8_MAX before the call.
+static int call_stage(const my_mutator_t *data) {
+
+  return data->described_stage < 4 ? data->described_stage : -1;
+
+}
+
 // Run the planned fuzz calls of the current entry and print one stage record
-// for each stage with planned steps. Every call counts toward the stage that
-// the mutator has before the call. For an output that is not NULL, this is the
-// stage of afl_custom_describe. After the last stage (the rules stage ended
-// early), the call counts toward the last stage. A call without an output (the
+// for each stage that a call used. Each call picks its stage, and the record
+// counts the calls of the stage in `steps`. A call without an output (the
 // mutator dropped it) is a skip. The duplicate rates count only the outputs.
 // Return false on an error.
 static bool measure_stages(my_mutator_t *data, const char *name,
-                           uint32_t planned, const size_t steps[4],
-                           uint64_t same) {
+                           uint32_t planned, uint64_t same) {
 
   hash_set_t *sets[4] = {NULL};
   bool        ok = true;
@@ -723,12 +728,13 @@ static bool measure_stages(my_mutator_t *data, const char *name,
 
     }
 
-    uint8_t stage = data->cur_fuzzing_stage;
-    if (stage > 3) stage = 3;
     uint8_t *out = NULL;
-    double   begin = now_us();
-    size_t   out_len = afl_custom_fuzz(data, NULL, 0, &out, NULL, 0, 1 << 20);
-    double   elapsed = now_us() - begin;
+    data->described_stage = UINT8_MAX;
+    double begin = now_us();
+    size_t out_len = afl_custom_fuzz(data, NULL, 0, &out, NULL, 0, 1 << 20);
+    double elapsed = now_us() - begin;
+    int    stage = call_stage(data);
+    if (stage < 0) continue;
     ++calls[stage];
     us[stage] += elapsed;
     if (!out) continue;
@@ -742,15 +748,15 @@ static bool measure_stages(my_mutator_t *data, const char *name,
 
   for (int i = 0; ok && i < 4; ++i) {
 
-    if (steps[i] == 0) continue;
-    size_t c = calls[i] > 0 ? calls[i] : 1;
+    if (calls[i] == 0) continue;
+    size_t c = calls[i];
     size_t n = outputs[i] > 0 ? outputs[i] : 1;
     printf("stage entry=");
     print_value(stdout, name);
     printf(
         " stage=%s steps=%zu us_per_output=%.1f avg_bytes=%zu "
         "dup_pct=%.1f same_pct=%.1f skip_pct=%.1f\n",
-        stage_names[i], steps[i], us[i] / (double)c, total_bytes[i] / n,
+        stage_names[i], calls[i], us[i] / (double)c, total_bytes[i] / n,
         (double)dups[i] * 100.0 / (double)n,
         (double)sames[i] * 100.0 / (double)n,
         (double)(calls[i] - outputs[i]) * 100.0 / (double)c);
@@ -824,16 +830,6 @@ static bool measure_entry(my_mutator_t *data, const char *queue,
   begin = now_us();
   uint32_t planned = grammar_mutator_fuzz_steps(data);
   double   count_us = now_us() - begin;
-  // With no planned output, the counts of the previous entry are stale
-  size_t steps[4] = {0};
-  if (planned > 0) {
-
-    steps[0] = data->total_rules_mutation_steps;
-    steps[1] = data->total_random_mutation_steps;
-    steps[2] = data->total_random_recursive_mutation_steps;
-    steps[3] = data->total_splicing_mutation_steps;
-
-  }
 
   printf("entry name=");
   print_value(stdout, name);
@@ -843,7 +839,7 @@ static bool measure_entry(my_mutator_t *data, const char *queue,
   // Flush each part, so that a reader sees the progress and a closed pipe
   // shows early
   fflush(stdout);
-  if (!measure_stages(data, name, planned, steps, same)) return false;
+  if (!measure_stages(data, name, planned, same)) return false;
   fflush(stdout);
 
   size_t trim_steps;
@@ -1434,13 +1430,12 @@ static bool outputs_entry(my_mutator_t *data, const char *seed_dir,
   for (uint32_t k = 0; k < planned; ++k) {
 
     if (stopped()) return false;
-    // The stage before the call is the stage of the output. After the last
-    // stage, the output counts toward the last stage.
-    uint8_t stage = data->cur_fuzzing_stage;
-    if (stage > 3) stage = 3;
+    // Each call picks its stage
     uint8_t *out = NULL;
-    size_t   out_len = afl_custom_fuzz(data, NULL, 0, &out, NULL, 0, 1 << 20);
-    if (!out) {
+    data->described_stage = UINT8_MAX;
+    size_t out_len = afl_custom_fuzz(data, NULL, 0, &out, NULL, 0, 1 << 20);
+    int    stage = call_stage(data);
+    if (!out || stage < 0) {
 
       ++o->dropped;
       continue;
