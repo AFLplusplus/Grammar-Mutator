@@ -44,9 +44,9 @@ size_t default_random_mutation_steps = 1000;
 size_t default_random_recursive_mutation_steps = 1000;
 // env: SPLICING_MUTATION_STEPS
 size_t default_splicing_mutation_steps = 1000;
-// Maximum rules mutations per entry; unlimited by default.
+// The largest number of rules mutations in one pick (default 1000)
 // env: RULES_MUTATION_STEPS
-size_t default_rules_mutation_steps = SIZE_MAX;
+size_t default_rules_mutation_steps = 1000;
 // Maximum trimming steps per entry (default 100); 0 turns trimming off.
 // env: TRIMMING_STEPS
 size_t default_trimming_steps = 100;
@@ -83,6 +83,19 @@ static void load_env_configs() {
 
 }
 
+bool rules_mutation_once_from_env(void) {
+
+  const char *ptr = getenv("RULES_MUTATION_ONCE");
+  if (!ptr || !*ptr || strcmp(ptr, "1") == 0) return true;
+  if (strcmp(ptr, "0") == 0) return false;
+
+  fprintf(stderr,
+          "[grammar mutator] warning: RULES_MUTATION_ONCE must be 0 or 1. The "
+          "mutator uses 1.\n");
+  return true;
+
+}
+
 my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
   random_set_seed(seed);
@@ -115,6 +128,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   }
 
   data->parse_cache_states = parse_cache_states_from_env();
+  data->rules_mutation_once = rules_mutation_once_from_env();
 
   data->output_hashes_size = output_hashes_size_from_env();
   if (data->output_hashes_size) {

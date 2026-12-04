@@ -1477,3 +1477,52 @@ int main(int argc, char **argv) {
   return RUN_ALL_TESTS();
 
 }
+
+// Return rules_mutation_once_from_env() for RULES_MUTATION_ONCE=value, and the
+// text on stderr
+static bool rules_once_from(const char *value, string *err) {
+
+  setenv("RULES_MUTATION_ONCE", value, 1);
+  testing::internal::CaptureStderr();
+  bool once = rules_mutation_once_from_env();
+  *err = testing::internal::GetCapturedStderr();
+  unsetenv("RULES_MUTATION_ONCE");
+  return once;
+
+}
+
+TEST(CustomMutatorEnv, RulesMutationOnce) {
+
+  string err;
+  unsetenv("RULES_MUTATION_ONCE");
+  EXPECT_TRUE(rules_mutation_once_from_env());
+  EXPECT_TRUE(rules_once_from("", &err));
+  EXPECT_EQ(err, "");
+  EXPECT_TRUE(rules_once_from("1", &err));
+  EXPECT_EQ(err, "");
+  EXPECT_FALSE(rules_once_from("0", &err));
+  EXPECT_EQ(err, "");
+
+  const string warning =
+      "[grammar mutator] warning: RULES_MUTATION_ONCE must be 0 or 1. The "
+      "mutator uses 1.\n";
+  for (const char *value : {"2", "yes", " 1", "-1", "01"}) {
+
+    EXPECT_TRUE(rules_once_from(value, &err)) << value;
+    EXPECT_EQ(err, warning) << value;
+
+  }
+
+}
+
+TEST(CustomMutatorEnv, RulesMutationStepsDefault) {
+
+  unsetenv("RULES_MUTATION_STEPS");
+  unsetenv("RULES_MUTATION_ONCE");
+  my_mutator_t *data = afl_custom_init(nullptr, 0);
+  ASSERT_NE(data, nullptr);
+  EXPECT_EQ(default_rules_mutation_steps, 1000u);
+  EXPECT_TRUE(data->rules_mutation_once);
+  afl_custom_deinit(data);
+
+}

@@ -32,6 +32,8 @@ extern "C" {
 extern size_t default_random_mutation_steps;
 extern size_t default_random_recursive_mutation_steps;
 extern size_t default_splicing_mutation_steps;
+// The largest number of rules mutations in one pick (RULES_MUTATION_STEPS)
+extern size_t default_rules_mutation_steps;
 
 typedef struct afl {
 
@@ -46,6 +48,9 @@ typedef struct my_mutator {
 
   // The state limit of the parse cache, 0 for none (PARSE_CACHE_STATES)
   uint32_t parse_cache_states;
+  // True if the rules stage of an entry goes on in its next pick
+  // (RULES_MUTATION_ONCE)
+  bool rules_mutation_once;
   // The hashes of the earlier outputs and of the entries. NULL if
   // OUTPUT_HASHES=0 or if the allocation failed.
   output_hashes_t *output_hashes;
@@ -112,6 +117,10 @@ typedef struct my_mutator {
   char new_tree_fn[PATH_MAX];
 
 } my_mutator_t;
+
+// Read RULES_MUTATION_ONCE: 1 (also unset or empty) or 0. Any other value
+// gives a warning and 1.
+bool rules_mutation_once_from_env(void);
 
 my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed);
 void          afl_custom_deinit(my_mutator_t *data);
