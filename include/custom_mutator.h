@@ -59,6 +59,9 @@ typedef struct my_mutator {
   bool   pick_ready;
   size_t pick_step;         // the fuzz steps of this pick so far
   size_t rules_steps_pick;  // the rules steps of this pick so far
+  // No output after this many fuzz steps of a pick, 0 for no limit
+  // (FUZZ_STEPS_MAX)
+  size_t fuzz_steps_max;
   // The hashes of the earlier outputs and of the entries. NULL if
   // OUTPUT_HASHES=0 or if the allocation failed.
   output_hashes_t *output_hashes;
@@ -133,6 +136,10 @@ typedef struct my_mutator {
 // gives a warning and 1.
 bool rules_mutation_once_from_env(void);
 
+// Read FUZZ_STEPS_MAX: a whole number from 0 to UINT32_MAX (0, also unset or
+// empty, for no limit). Any other value gives a warning and 0.
+size_t fuzz_steps_max_from_env(void);
+
 my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed);
 void          afl_custom_deinit(my_mutator_t *data);
 
@@ -143,8 +150,8 @@ size_t  afl_custom_trim(my_mutator_t *data, uint8_t **out_buf);
 int32_t afl_custom_post_trim(my_mutator_t *data, int success);
 
 // Set up the fuzz stage of the current entry, and return the old step count:
-// the rules steps of the pick plus the three step counts. The first
-// afl_custom_fuzz call of a pick calls it.
+// the rules steps of the pick plus the three step counts, at most
+// FUZZ_STEPS_MAX. The first afl_custom_fuzz call of a pick calls it.
 uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data);
 #ifdef FIXED_FUZZ_COUNT
 uint32_t afl_custom_fuzz_count(my_mutator_t *data, const uint8_t *buf,

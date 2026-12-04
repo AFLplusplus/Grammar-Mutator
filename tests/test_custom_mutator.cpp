@@ -1582,6 +1582,45 @@ TEST(CustomMutatorEnv, RulesMutationOnce) {
 
 }
 
+// Return fuzz_steps_max_from_env() for FUZZ_STEPS_MAX=value, and the text on
+// stderr
+static size_t fuzz_steps_max_from(const char *value, string *err) {
+
+  setenv("FUZZ_STEPS_MAX", value, 1);
+  testing::internal::CaptureStderr();
+  size_t max = fuzz_steps_max_from_env();
+  *err = testing::internal::GetCapturedStderr();
+  unsetenv("FUZZ_STEPS_MAX");
+  return max;
+
+}
+
+TEST(CustomMutatorEnv, FuzzStepsMax) {
+
+  string err;
+  unsetenv("FUZZ_STEPS_MAX");
+  EXPECT_EQ(fuzz_steps_max_from_env(), 0u);
+  EXPECT_EQ(fuzz_steps_max_from("", &err), 0u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(fuzz_steps_max_from("0", &err), 0u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(fuzz_steps_max_from("700", &err), 700u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(fuzz_steps_max_from("4294967295", &err), 4294967295u);
+  EXPECT_EQ(err, "");
+
+  const string warning =
+      "[grammar mutator] warning: FUZZ_STEPS_MAX must be a whole number from 0 "
+      "to 4294967295. The mutator uses 0.\n";
+  for (const char *value : {"4294967296", "-1", " 7", "7 ", "1e3", "abc"}) {
+
+    EXPECT_EQ(fuzz_steps_max_from(value, &err), 0u) << value;
+    EXPECT_EQ(err, warning) << value;
+
+  }
+
+}
+
 TEST(CustomMutatorEnv, RulesMutationStepsDefault) {
 
   unsetenv("RULES_MUTATION_STEPS");
@@ -1964,6 +2003,55 @@ TEST_F(RulesStageTest, NoStageGivesNoOutput) {
     EXPECT_EQ(mutator->data->mutated_tree, nullptr);
 
   }
+
+}
+
+// After FUZZ_STEPS_MAX steps of a pick, a fuzz call gives no output. The next
+// pick has the steps again.
+TEST_F(RulesStageTest, FuzzStepsMaxStopsThePick) {
+
+  random_set_seed(1234);
+  size_t pairs = 0;
+  string a = write_entry("steps_max", &pairs);
+  mutator->data->fuzz_steps_max = 5;
+  for (int pick = 0; pick < 2; ++pick) {
+
+    ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()),
+              1);
+    for (int i = 0; i < 20; ++i) {
+
+      uint8_t *buf = nullptr;
+      size_t   len =
+          afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+      EXPECT_EQ(mutator->data->pick_step, (size_t)(i < 5 ? i + 1 : 5)) << i;
+      if (i >= 5) {
+
+        EXPECT_EQ(len, 0u) << i;
+        EXPECT_EQ(buf, nullptr) << i;
+        EXPECT_EQ(mutator->data->mutated_tree, nullptr) << i;
+
+      }
+
+    }
+
+  }
+
+}
+
+// With FUZZ_STEPS_MAX, the old step count (of the FIXED_FUZZ_COUNT build) is at
+// most FUZZ_STEPS_MAX
+TEST_F(RulesStageTest, FuzzStepsMaxLimitsTheOldCount) {
+
+  random_set_seed(1234);
+  size_t pairs = 0;
+  string a = write_entry("steps_max_count", &pairs);
+  ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()), 1);
+  uint32_t count = grammar_mutator_fuzz_steps(mutator->data);
+  ASSERT_GT(count, 2u);
+  mutator->data->fuzz_steps_max = 2;
+  EXPECT_EQ(grammar_mutator_fuzz_steps(mutator->data), 2u);
+  mutator->data->fuzz_steps_max = (size_t)count + 1;
+  EXPECT_EQ(grammar_mutator_fuzz_steps(mutator->data), count);
 
 }
 

@@ -96,6 +96,34 @@ bool rules_mutation_once_from_env(void) {
 
 }
 
+size_t fuzz_steps_max_from_env(void) {
+
+  const char *ptr = getenv("FUZZ_STEPS_MAX");
+  if (!ptr || !*ptr) return 0;
+
+  uint64_t max = 0;
+  for (const char *p = ptr; *p; ++p) {
+
+    if (*p < '0' || *p > '9' ||
+        max > (UINT32_MAX - (uint64_t)(*p - '0')) / 10) {
+
+      fprintf(
+          stderr,
+          "[grammar mutator] warning: FUZZ_STEPS_MAX must be a whole number "
+          "from 0 to %u. The mutator uses 0.\n",
+          (unsigned)UINT32_MAX);
+      return 0;
+
+    }
+
+    max = max * 10 + (uint64_t)(*p - '0');
+
+  }
+
+  return (size_t)max;
+
+}
+
 my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
   random_set_seed(seed);
@@ -130,6 +158,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
   data->parse_cache_states = parse_cache_states_from_env();
   data->rules_mutation_once = rules_mutation_once_from_env();
+  data->fuzz_steps_max = fuzz_steps_max_from_env();
 
   data->output_hashes_size = output_hashes_size_from_env();
   if (data->output_hashes_size) {
@@ -860,7 +889,7 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
 
   }
 
-  // The old step count. The sum stops at UINT32_MAX.
+  // The old step count. The sum stops at UINT32_MAX and at FUZZ_STEPS_MAX.
   size_t   counts[4] = {data->total_rules_mutation_steps,
                         data->total_random_mutation_steps,
                         data->total_random_recursive_mutation_steps,
@@ -868,6 +897,8 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
   uint64_t total = 0;
   for (int i = 0; i < 4; ++i)
     total += counts[i] < UINT32_MAX ? counts[i] : UINT32_MAX;
+  if (data->fuzz_steps_max && total > data->fuzz_steps_max)
+    total = data->fuzz_steps_max;
   return total < UINT32_MAX ? (uint32_t)total : UINT32_MAX;
 
 }
@@ -990,7 +1021,10 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   }
 
-  int stage = pick_fuzz_stage(data);
+  // After FUZZ_STEPS_MAX steps, the pick gives no output
+  int stage = data->fuzz_steps_max && data->pick_step >= data->fuzz_steps_max
+                  ? -1
+                  : pick_fuzz_stage(data);
   if (stage < 0) {
 
     *out_buf = NULL;

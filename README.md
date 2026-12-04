@@ -228,6 +228,7 @@ The mutator reads these environment variables:
 | `SPLICING_MUTATION_STEPS` | The weight of the splicing mutation (default 1000). `0` turns it off. |
 | `RULES_MUTATION_STEPS` | The largest number of rules mutations in one pick of an entry (default 1000). `0` turns the rules mutation off. |
 | `RULES_MUTATION_ONCE` | `1` (default): the rules mutation of an entry goes on in its next pick. `0`: it starts again at each pick. |
+| `FUZZ_STEPS_MAX` | The largest number of fuzz steps in one pick of an entry (default 0: no limit). See [Fuzz Steps](#fuzz-steps). |
 | `TRIMMING_STEPS` | The maximum number of trimming steps for each queue entry (default 100). `0` turns trimming off. |
 | `PARSE_TIME_BUDGET_MS` | The smallest time limit in ms for the parse of a test case (default 50). `0` removes the limit. See [Parse Time Limit and Ambiguous Grammars](doc/customizing-grammars.md#parse-time-limit-and-ambiguous-grammars). |
 | `PARSE_CACHE_STATES` | The largest number of states in the parse cache (default 25000). `0` removes the limit. See [Parse Cache](#parse-cache). |
@@ -254,6 +255,13 @@ Each step picks its mutation.
 While the entry has rules pairs left for the pick, every second step is a rules mutation.
 The other steps pick the random, random recursive, or splicing mutation.
 The three step variables are their weights, so equal values give equal shares.
+
+AFL++ doubles the steps of a pick at each new find in the pick, so a pick can have thousands of steps.
+`FUZZ_STEPS_MAX` limits the steps of a pick: after this many steps, the mutator gives no output, and AFL++ does no run for the rest of the pick.
+AFL++ then picks more entries in the same time.
+AFL++ trims each entry at its first pick, so more picked entries also give more trim time.
+To keep the trim time low, also set a lower `TRIMMING_STEPS`.
+A start point to try is `FUZZ_STEPS_MAX=700` with `TRIMMING_STEPS=30`.
 
 To give each pick the old fixed number of steps, build with `FIXED_FUZZ_COUNT=1` (CMake: `-DFIXED_FUZZ_COUNT=ON`).
 The library then exports `afl_custom_fuzz_count`.
