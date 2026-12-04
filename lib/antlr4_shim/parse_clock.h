@@ -133,8 +133,7 @@ class TimedTokenStream : public antlr4::CommonTokenStream {
 class TimedSimulator : public antlr4::atn::ParserATNSimulator {
 
  public:
-  // Use the ATN of "parser", and the DFA list and the context cache of
-  // "cache"
+  // Use the ATN of "parser" and the DFA list and context cache of "cache"
   TimedSimulator(antlr4::Parser *parser, prediction_cache::Cache &cache,
                  const Clock &clock)
       : antlr4::atn::ParserATNSimulator(parser, parser->getATN(), cache.dfa,
@@ -211,9 +210,8 @@ class TimedSimulator : public antlr4::atn::ParserATNSimulator {
 
 };
 
-// Give "parser" a TimedSimulator with the same prediction mode. The simulator
-// uses the cache of the parser ATN (prediction_cache.h). The parser deletes
-// its old simulator.
+// Give "parser" a TimedSimulator with the same prediction mode and the cache
+// of its ATN. The parser deletes its old simulator.
 inline void install_timed_simulator(antlr4::Parser &parser,
                                     const Clock    &clock) {
 

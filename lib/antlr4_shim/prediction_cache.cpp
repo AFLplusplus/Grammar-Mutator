@@ -21,11 +21,11 @@ namespace prediction_cache {
 
 namespace {
 
-// The caches of one kind (the parsers or the lexers), one for each ATN. A map
-// does not move its values, so a reference to a cache stays valid.
+// The caches of one kind, by ATN. A map does not move its values, so a
+// reference to a cache stays valid.
 struct Caches {
 
-  std::mutex                                 lock;
+  std::mutex                                lock;
   std::map<const antlr4::atn::ATN *, Cache> by_atn;
 
 };
@@ -44,8 +44,7 @@ Caches &lexer_caches() {
 
 }
 
-// Make a new DFA list and a new context cache for the ATN of "cache". The old
-// ones free their states.
+// Replace the DFA list and the context cache with empty ones
 void fill(Cache &cache) {
 
   const antlr4::atn::ATN &atn = *cache.atn;

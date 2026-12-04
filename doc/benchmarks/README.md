@@ -66,9 +66,8 @@ in `<build>/src/benchmark/` after a CMake build.
    The `cache` mode measures the ANTLR parse cache. It parses the seeds, and
    then it parses random mutants of them. At each interval it prints the
    number of cached prediction states, the heap in use, and the time of a
-   parse. It clears the cache as the mutator does (`PARSE_CACHE_STATES`), and
-   it counts the clears. Set `PARSE_CACHE_STATES=0` to measure the cache with
-   no limit. Name its files `<name>-cache.txt`:
+   parse. It clears the cache as the mutator does (`PARSE_CACHE_STATES`; `0`
+   for no limit). Name its files `<name>-cache.txt`:
 
    ```bash
    benchmark-<name> cache -m 100000 jerry-seeds > <name>-cache.txt

@@ -229,7 +229,7 @@ The mutator reads these environment variables:
 | `RULES_MUTATION_STEPS` | The maximum number of rules mutations (default: no limit) |
 | `TRIMMING_STEPS` | The maximum number of trimming steps for each queue entry (default 100). `0` turns trimming off. |
 | `PARSE_TIME_BUDGET_MS` | The smallest time limit in ms for the parse of a test case (default 50). `0` removes the limit. See [Parse Time Limit and Ambiguous Grammars](doc/customizing-grammars.md#parse-time-limit-and-ambiguous-grammars). |
-| `PARSE_CACHE_STATES` | The largest number of states in the parse cache (default 25000). Above it, the mutator clears the cache after a parse. `0` removes the limit. See [Parse Cache](#parse-cache). |
+| `PARSE_CACHE_STATES` | The largest number of states in the parse cache (default 25000). `0` removes the limit. See [Parse Cache](#parse-cache). |
 | `GRAMMAR_MUTATOR_STATS_SECONDS` | Write a line of statistics every this many seconds (1 to 86400) to `grammar_mutator_stats` in the AFL++ output folder of the instance (default: no file). See [Statistics File](#statistics-file). |
 
 By default, the rules mutation tries every other rule at every nonterminal node of the tree.
@@ -256,14 +256,13 @@ afl-fuzz -i seeds -o out -- /path/to/target @@
 
 ### Parse Cache
 
-The ANTLR parser and lexer keep a cache of their earlier prediction decisions.
-The cache makes the next parses faster, but it does not become smaller.
-After each parse, the mutator counts the states in the cache.
-If the count is more than `PARSE_CACHE_STATES`, the mutator clears the cache.
+The ANTLR parser keeps a cache of its earlier decisions. The cache makes parses faster, but it never becomes smaller.
+After a parse, the mutator clears the cache if it holds more than `PARSE_CACHE_STATES` states.
+The default limit keeps the JavaScript cache at about 1 GB.
 The parses after a clear are slower until the cache fills again.
-A clear does not change the trees.
-With the default limit, the JavaScript cache holds about 1 GB.
-The `cache_clears` value of the [Statistics File](#statistics-file) counts the clears.
+A clear does not change the trees, but a slower parse can pass the time limit and give no tree.
+`cache_clears` in the [Statistics File](#statistics-file) counts the clears. If it increases often, set a higher limit.
+`grammar_parser-<name>` never clears the cache.
 
 ### Statistics File
 
@@ -292,7 +291,7 @@ Each line after it holds these values:
 | `new_parses` | The parses of a new queue entry that got no tree from the mutator: a seed with no tree file, a find of an AFL++ stage, or a synced entry |
 | `fuzz_trees` | The new queue entries that got the tree of a fuzz output, with no parse |
 | `trim_trees` | The new queue entries that got the tree of a trim output, with no parse |
-| `cache_clears` | The number of times that the mutator cleared the parse cache (see [Parse Cache](#parse-cache)). The states drop at a clear. |
+| `cache_clears` | The number of clears of the parse cache. The states drop at each clear. See [Parse Cache](#parse-cache). |
 
 `parses` is the sum of `pick_parses` and `new_parses`.
 

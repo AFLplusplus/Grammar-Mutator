@@ -9,20 +9,16 @@ extern "C" {
 
 #endif
 
-// The default largest number of prediction states in the parse cache (the
-// parser states and the lexer states). At this number, the JavaScript cache
-// holds about 1 GB.
+// The default state limit. The JavaScript cache then holds about 1 GB.
 #define PARSE_CACHE_DEFAULT_STATES 25000
 
-// Return the limit from PARSE_CACHE_STATES. Unset and empty give
-// PARSE_CACHE_DEFAULT_STATES. "0" turns the limit off. Any value other than a
-// whole number from 0 to 4294967295 prints a warning and gives
-// PARSE_CACHE_DEFAULT_STATES.
+// Read PARSE_CACHE_STATES. Unset or empty gives the default, and 0 turns the
+// limit off. A value that is not a whole number up to 4294967295 gives a
+// warning and the default.
 uint32_t parse_cache_states_from_env(void);
 
-// Clear the parse cache if "max_states" is not 0 and the cache has more than
-// "max_states" states. Return true if the cache was cleared. Call it only
-// between two parses.
+// Clear the parse cache if it holds more than "max_states" parser and lexer
+// states (0: no limit). Return true after a clear. Call it only between parses.
 bool parse_cache_check(uint32_t max_states);
 
 #ifdef __cplusplus

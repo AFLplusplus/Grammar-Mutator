@@ -43,8 +43,7 @@ typedef struct my_mutator {
   // The parse time budget. NULL if PARSE_TIME_BUDGET_MS=0.
   parse_budget_t *budget;
 
-  // The largest number of states in the parse cache, or 0 for no limit
-  // (PARSE_CACHE_STATES)
+  // The state limit of the parse cache, 0 for none (PARSE_CACHE_STATES)
   uint32_t parse_cache_states;
   // The entries that the parser rejected in this run. The keys are the entry
   // file names.
