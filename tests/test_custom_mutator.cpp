@@ -16,6 +16,8 @@
 
  */
 
+#include <dlfcn.h>
+
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
@@ -128,7 +130,7 @@ class CustomMutatorTest : public ::testing::Test {
 
     std::vector<std::pair<long, uint32_t>> pairs;
     EXPECT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn), 1);
-    uint32_t count = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+    uint32_t count = grammar_mutator_fuzz_steps(mutator->data);
     for (uint32_t i = 0; i < count; ++i) {
 
       if (mutator->data->cur_fuzzing_stage == 0)
@@ -204,7 +206,7 @@ TEST_F(CustomMutatorTest, Fuzzing) {
   tree_get_size(tree);
   tree_to_buf(tree);
   tree_get_recursion_edges(tree);
-  int num = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  int num = grammar_mutator_fuzz_steps(mutator->data);
   int expected_num = rules_mutation_count(tree) +
                      default_random_mutation_steps +
                      default_splicing_mutation_steps;
@@ -269,7 +271,7 @@ TEST_F(CustomMutatorTest, FuzzingUnknownRuleIds) {
                 mutator->data,
                 (const uint8_t *)"afl_test_fuzz_out/queue/fuzz_unknown_0"),
             1);
-  ASSERT_GE(afl_custom_fuzz_count(mutator->data, nullptr, 0), pairs);
+  ASSERT_GE(grammar_mutator_fuzz_steps(mutator->data), pairs);
 
   // Each rules mutation step has a node and a rule to try, also the last one.
   tree_to_buf(tree);
@@ -313,7 +315,7 @@ TEST_F(CustomMutatorTest, FuzzingParsingError) {
   tree_get_size(tree);
   tree_to_buf(tree);
   tree_get_recursion_edges(tree);
-  int num = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  int num = grammar_mutator_fuzz_steps(mutator->data);
   int expected_num = rules_mutation_count(tree) +
                      default_random_mutation_steps +
                      default_splicing_mutation_steps;
@@ -368,7 +370,7 @@ TEST_F(CustomMutatorTest, FuzzingNoRulesMutation) {
   tree_get_size(tree);
   tree_to_buf(tree);
   tree_get_recursion_edges(tree);
-  int num = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  int num = grammar_mutator_fuzz_steps(mutator->data);
   int expected_num = rules_mutation_count(tree) +
                      default_random_mutation_steps +
                      default_splicing_mutation_steps;
@@ -654,7 +656,7 @@ TEST_F(CustomMutatorTest, FuzzingWithStaleRootSizes) {
   mutator->data->tree_cur->root->non_term_size = 0;
   mutator->data->tree_cur->root->recursion_edge_size = 0;
 
-  uint32_t num = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  uint32_t num = grammar_mutator_fuzz_steps(mutator->data);
   ASSERT_GT(num, 0u);
   for (uint32_t i = 0; i < num; ++i) {
 
@@ -682,7 +684,7 @@ TEST_F(CustomMutatorTest, TerminalRootHasNoFuzzOrTrimSteps) {
   ASSERT_NE(mutator->data->tree_cur, nullptr);
   ASSERT_EQ(mutator->data->tree_cur->root->id, 0u);
 
-  EXPECT_EQ(afl_custom_fuzz_count(mutator->data, nullptr, 0), 0u);
+  EXPECT_EQ(grammar_mutator_fuzz_steps(mutator->data), 0u);
   EXPECT_EQ(afl_custom_init_trim(mutator->data, nullptr, 0), 0);
 
   tree_free(tree);
@@ -718,7 +720,7 @@ TEST_F(CustomMutatorTest, DescribeNamesTheStageOfEachOutput) {
   const string fn = queue_random_tree(queue_dir, tree_out_dir, "describe");
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
             1);
-  uint32_t num = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  uint32_t num = grammar_mutator_fuzz_steps(mutator->data);
   ASSERT_GT(num, 0u);
 
   for (uint32_t i = 0; i < num; ++i) {
@@ -743,7 +745,7 @@ TEST_F(CustomMutatorTest, DescribeCutsToTheMaximumLength) {
   const string fn = queue_random_tree(queue_dir, tree_out_dir, "describe_len");
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
             1);
-  ASSERT_GT(afl_custom_fuzz_count(mutator->data, nullptr, 0), 0u);
+  ASSERT_GT(grammar_mutator_fuzz_steps(mutator->data), 0u);
   uint8_t *buf = nullptr;
   afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 4096);
   ASSERT_NE(buf, nullptr);
@@ -763,7 +765,7 @@ TEST_F(CustomMutatorTest, DescribeIsNullBeforeTheFirstOutput) {
             1);
   EXPECT_EQ(afl_custom_describe(mutator->data, 256), nullptr);
 
-  ASSERT_GT(afl_custom_fuzz_count(mutator->data, nullptr, 0), 0u);
+  ASSERT_GT(grammar_mutator_fuzz_steps(mutator->data), 0u);
   uint8_t *buf = nullptr;
   afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 4096);
   ASSERT_NE(buf, nullptr);
@@ -851,7 +853,7 @@ TEST_F(CustomMutatorTest, QueueNewEntryDuringTrimAfterFuzzing) {
       afl_custom_queue_get(mutator->data,
                            (const uint8_t *)"afl_test_fuzz_out/queue/stale_a"),
       1);
-  ASSERT_GT(afl_custom_fuzz_count(mutator->data, nullptr, 0), 0u);
+  ASSERT_GT(grammar_mutator_fuzz_steps(mutator->data), 0u);
   afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 4096);
   ASSERT_NE(buf, nullptr);
 
@@ -912,7 +914,7 @@ TEST_F(CustomMutatorTest, RejectedEntryReturnsOne) {
   EXPECT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
             1);
   EXPECT_EQ(mutator->data->tree_cur, nullptr);
-  EXPECT_EQ(afl_custom_fuzz_count(mutator->data, nullptr, 0), 0u);
+  EXPECT_EQ(grammar_mutator_fuzz_steps(mutator->data), 0u);
   EXPECT_EQ(afl_custom_init_trim(mutator->data, nullptr, 0), 0);
   expect_no_tree_file(tree_out_dir + "/rejected_0");
 
@@ -1129,7 +1131,7 @@ TEST_F(CustomMutatorTest, QueueNewEntryWithoutOriginalKeepsTheCurrentTree) {
             1);
   string tree_fn_cur = mutator->data->tree_fn_cur;
 
-  uint32_t count = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  uint32_t count = grammar_mutator_fuzz_steps(mutator->data);
   ASSERT_GT(count, 1u);
   uint8_t *buf = nullptr;
   size_t   buf_size =
@@ -1182,7 +1184,7 @@ TEST_F(CustomMutatorTest, QueueNewEntryFromAnotherStage) {
             1);
 
   // The last custom fuzz output is not interesting
-  ASSERT_GT(afl_custom_fuzz_count(mutator->data, nullptr, 0), 0u);
+  ASSERT_GT(grammar_mutator_fuzz_steps(mutator->data), 0u);
   buf_size = afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 4096);
   ASSERT_NE(buf, nullptr);
   string mutated((const char *)buf, buf_size);
@@ -1218,7 +1220,7 @@ TEST_F(CustomMutatorTest, BigOutputIsDropped) {
           mutator->data, (const uint8_t *)"afl_test_fuzz_out/queue/big_output"),
       1);
 
-  uint32_t count = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  uint32_t count = grammar_mutator_fuzz_steps(mutator->data);
   ASSERT_GT(count, 0u);
   size_t max_size = 1;
   size_t dropped = 0;
@@ -1264,7 +1266,7 @@ TEST_F(CustomMutatorTest, KnownOutputIsDropped) {
                 (const uint8_t *)"afl_test_fuzz_out/queue/known_output"),
             1);
 
-  uint32_t         count = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  uint32_t         count = grammar_mutator_fuzz_steps(mutator->data);
   std::set<string> seen;
   size_t           dropped = 0;
   for (uint32_t i = 0; i < count; ++i) {
@@ -1306,7 +1308,7 @@ TEST_F(CustomMutatorTest, OutputHashesZeroKeepsDuplicates) {
           mutator->data, (const uint8_t *)"afl_test_fuzz_out/queue/no_hashes"),
       1);
 
-  uint32_t         count = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  uint32_t         count = grammar_mutator_fuzz_steps(mutator->data);
   std::set<string> seen;
   size_t           repeated = 0;
   for (uint32_t i = 0; i < count; ++i) {
@@ -1325,7 +1327,7 @@ TEST_F(CustomMutatorTest, OutputHashesZeroKeepsDuplicates) {
 }
 
 // The hash of the entry is the hash of the bytes of `tree_cur` at the call of
-// `afl_custom_fuzz_count`. After a trim, these are the trimmed bytes.
+// `grammar_mutator_fuzz_steps`. After a trim, these are the trimmed bytes.
 TEST_F(CustomMutatorTest, EntryHashIsTheCurrentTree) {
 
   random_set_seed(1234);
@@ -1353,7 +1355,7 @@ TEST_F(CustomMutatorTest, EntryHashIsTheCurrentTree) {
   tree_free(mutator->data->tree_cur);
   mutator->data->tree_cur = other;
 
-  afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  grammar_mutator_fuzz_steps(mutator->data);
   ASSERT_NE(mutator->data->output_hashes, nullptr);
   EXPECT_FALSE(output_hashes_add(
       mutator->data->output_hashes,
@@ -1382,7 +1384,7 @@ TEST_F(CustomMutatorTest, QueueNewEntryOfTheFuzzOutput) {
                 (const uint8_t *)"afl_test_fuzz_out/queue/fuzz_output"),
             1);
 
-  ASSERT_GT(afl_custom_fuzz_count(mutator->data, nullptr, 0), 0u);
+  ASSERT_GT(grammar_mutator_fuzz_steps(mutator->data), 0u);
   buf_size = afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 4096);
   ASSERT_NE(buf, nullptr);
   string mutated((const char *)buf, buf_size);
@@ -1676,7 +1678,7 @@ TEST_F(RulesStageTest, RulesOnceGoesOnAfterAPartialPick) {
   ASSERT_GE(pairs, 7u);
   pairs_t all = all_pairs(a);
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()), 1);
-  ASSERT_GE(afl_custom_fuzz_count(mutator->data, nullptr, 0), 3u);
+  ASSERT_GE(grammar_mutator_fuzz_steps(mutator->data), 3u);
   for (int i = 0; i < 2; ++i) {
 
     ASSERT_EQ(mutator->data->cur_fuzzing_stage, 0);
@@ -1745,7 +1747,7 @@ TEST_F(RulesStageTest, RulesOnceStartsAgainAfterTrim) {
   }
 
   // The rules stage of the trimmed tree starts at its first pair
-  uint32_t count = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  uint32_t count = grammar_mutator_fuzz_steps(mutator->data);
   ASSERT_GT(count, 0u);
   ASSERT_EQ(mutator->data->cur_fuzzing_stage, 0);
   std::pair<long, uint32_t> first = {
@@ -1769,6 +1771,15 @@ TEST_F(RulesStageTest, RulesDoneAboveThePairsGivesNoRules) {
   ASSERT_NE(done, nullptr);
   *done = pairs + 5;
   EXPECT_TRUE(rules_pick(a.c_str()).empty());
+
+}
+
+// AFL++ uses its own step count (the energy of the entry) only if the library
+// has no afl_custom_fuzz_count
+TEST(CustomMutatorExports, NoFuzzCount) {
+
+  EXPECT_EQ(dlsym(RTLD_DEFAULT, "afl_custom_fuzz_count"), nullptr);
+  EXPECT_NE(dlsym(RTLD_DEFAULT, "afl_custom_fuzz"), nullptr);
 
 }
 

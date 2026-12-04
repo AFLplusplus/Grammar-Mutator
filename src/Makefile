@@ -80,6 +80,12 @@ ifdef G4_BUILD
 LDFLAGS += -pthread
 endif
 
+# Export afl_custom_fuzz_count with the old step count, so that AFL++ does not
+# use the energy of the entry
+ifdef FIXED_FUZZ_COUNT
+C_DEFINES += -DFIXED_FUZZ_COUNT
+endif
+
 ifdef ENABLE_DEBUG
 C_FLAGS += -g -O0
 C_DEFINES += -DDEBUG_BUILD

@@ -29,6 +29,12 @@ add_library(grammarmutator SHARED
   ${CMAKE_BINARY_DIR}/f1/src/f1_c_fuzz.c
   grammar_mutator.c
   utils.c)
+# Export afl_custom_fuzz_count with the old step count, so that AFL++ does not
+# use the energy of the entry
+option(FIXED_FUZZ_COUNT "Export afl_custom_fuzz_count with the old step count" OFF)
+if (FIXED_FUZZ_COUNT)
+  target_compile_definitions(grammarmutator PRIVATE FIXED_FUZZ_COUNT)
+endif ()
 target_link_libraries(grammarmutator
   PRIVATE rxi_map
   PRIVATE xxhash

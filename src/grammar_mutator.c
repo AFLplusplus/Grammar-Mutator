@@ -427,6 +427,7 @@ uint8_t afl_custom_queue_get(my_mutator_t *data, const uint8_t *filename) {
     mutator_stats_tick(data->stats, parse_budget_now_ns());
   data->filename_cur = filename;
   data->rules_done_cur = NULL;
+  data->pick_ready = false;
   if (data->tree_cur) {
 
     // Clear the previous tree
@@ -795,10 +796,9 @@ static bool next_rules_mutation_pair(my_mutator_t *data) {
 
 }
 
-uint32_t afl_custom_fuzz_count(my_mutator_t                          *data,
-                               __attribute__((unused)) const uint8_t *buf,
-                               __attribute__((unused)) size_t buf_size) {
+uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
 
+  data->pick_ready = true;
   if (!data->tree_cur) return 0;
 
   /* Compute the sizes again: the random and splicing stages pick a node with
@@ -866,6 +866,18 @@ uint32_t afl_custom_fuzz_count(my_mutator_t                          *data,
 
 }
 
+#ifdef FIXED_FUZZ_COUNT
+// AFL++ runs this many fuzz steps in the pick, not the energy of the entry
+uint32_t afl_custom_fuzz_count(my_mutator_t                          *data,
+                               __attribute__((unused)) const uint8_t *buf,
+                               __attribute__((unused)) size_t buf_size) {
+
+  return grammar_mutator_fuzz_steps(data);
+
+}
+
+#endif
+
 // AFL++ only checks that this symbol exists. It then does not load a second
 // test case (`add_buf`) for each `afl_custom_fuzz` call. The mutator does not
 // use `add_buf`, because the splicing mutation reads the chunk store.
@@ -920,6 +932,10 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
     data->mutated_tree = NULL;
 
   }
+
+  // AFL++ sets the number of steps of a pick, so the first step of a pick sets
+  // up the pick
+  if (!data->pick_ready) grammar_mutator_fuzz_steps(data);
 
   tree = data->tree_cur;
   if (unlikely(!tree)) {

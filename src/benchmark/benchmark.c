@@ -822,7 +822,7 @@ static bool measure_entry(my_mutator_t *data, const char *queue,
 
   size_t rules_pairs = rules_mutation_count(data->tree_cur);
   begin = now_us();
-  uint32_t planned = afl_custom_fuzz_count(data, NULL, 0);
+  uint32_t planned = grammar_mutator_fuzz_steps(data);
   double   count_us = now_us() - begin;
   // With no planned output, the counts of the previous entry are stale
   size_t steps[4] = {0};
@@ -1107,7 +1107,7 @@ static bool digest_entry(my_mutator_t *data, const char *work,
 
   }
 
-  uint32_t planned = afl_custom_fuzz_count(data, NULL, 0);
+  uint32_t planned = grammar_mutator_fuzz_steps(data);
   uint8_t *last = NULL;
   size_t   last_len = 0;
   bool     ok = true;
@@ -1430,7 +1430,7 @@ static bool outputs_entry(my_mutator_t *data, const char *seed_dir,
   free(buf);
   if (!ok) return false;
 
-  uint32_t planned = afl_custom_fuzz_count(data, NULL, 0);
+  uint32_t planned = grammar_mutator_fuzz_steps(data);
   for (uint32_t k = 0; k < planned; ++k) {
 
     if (stopped()) return false;
