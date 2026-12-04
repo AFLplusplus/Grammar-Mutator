@@ -256,8 +256,12 @@ While the entry has rules pairs left for the pick, every second step is a rules 
 The other steps pick the random, random recursive, or splicing mutation.
 The three step variables are their weights, so equal values give equal shares.
 
-AFL++ doubles the steps of a pick at each new find in the pick, so a pick can have thousands of steps.
-`FUZZ_STEPS_MAX` limits the steps of a pick: after this many steps, the mutator gives no output, and AFL++ does no run for the rest of the pick.
+AFL++ can double the steps of a pick at each new find in the pick, up to a limit.
+So a pick can have thousands of steps.
+`FUZZ_STEPS_MAX` limits the steps of a pick.
+After this many steps, the mutator gives no output, and AFL++ does no run for the rest of the pick.
+A [dropped output](#dropped-outputs) also counts as a step.
+AFL++ still calls the mutator for the rest of the pick, and counts these calls in the custom mutator stage of its statistics.
 AFL++ then picks more entries in the same time.
 AFL++ trims each entry at its first pick, so more picked entries also give more trim time.
 To keep the trim time low, also set a lower `TRIMMING_STEPS`.
@@ -266,6 +270,7 @@ A start point to try is `FUZZ_STEPS_MAX=700` with `TRIMMING_STEPS=30`.
 To give each pick the old fixed number of steps, build with `FIXED_FUZZ_COUNT=1` (CMake: `-DFIXED_FUZZ_COUNT=ON`).
 The library then exports `afl_custom_fuzz_count`.
 A pick then has the rules steps of the pick plus the step variables of the other mutations (the random recursive one only for a tree with a recursion), and the steps still mix the mutations.
+`FUZZ_STEPS_MAX` also limits this number.
 Run `make clean` before you change this option on a make build.
 
 ### Rules Mutation
@@ -273,6 +278,7 @@ Run `make clean` before you change this option on a make build.
 The rules mutation tries every other rule at every nonterminal node of the tree, in tree order.
 It tries each of these node and rule pairs once in a run, at most `RULES_MUTATION_STEPS` pairs in one pick of the entry.
 The next pick of the entry goes on from where the last pick stopped, so a large tree takes several picks.
+With `FUZZ_STEPS_MAX`, a pick has at most `FUZZ_STEPS_MAX / 2` rules mutations (rounded up), unless the weights of the other mutations are all 0.
 A successful trim starts the rules mutation of the entry again, because the trimmed tree has other pairs.
 With `RULES_MUTATION_ONCE=0`, each pick starts again at the first pair, so only the first pairs run: about half of the steps of a pick, and at most `RULES_MUTATION_STEPS`.
 To try all pairs at each pick, as older versions did, build with `FIXED_FUZZ_COUNT=1` and set `RULES_MUTATION_STEPS` to a very large value.
