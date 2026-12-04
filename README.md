@@ -230,6 +230,7 @@ The mutator reads these environment variables:
 | `TRIMMING_STEPS` | The maximum number of trimming steps for each queue entry (default 100). `0` turns trimming off. |
 | `PARSE_TIME_BUDGET_MS` | The smallest time limit in ms for the parse of a test case (default 50). `0` removes the limit. See [Parse Time Limit and Ambiguous Grammars](doc/customizing-grammars.md#parse-time-limit-and-ambiguous-grammars). |
 | `PARSE_CACHE_STATES` | The largest number of states in the parse cache (default 25000). `0` removes the limit. See [Parse Cache](#parse-cache). |
+| `OUTPUT_HASHES` | The number of output hashes that the duplicate check keeps (default 1048576, 8 MiB). `0` turns the check off. See [Dropped Outputs](#dropped-outputs). |
 | `GRAMMAR_MUTATOR_STATS_SECONDS` | Write a line of statistics every this many seconds (1 to 86400) to `grammar_mutator_stats` in the AFL++ output folder of the instance (default: no file). See [Statistics File](#statistics-file). |
 
 By default, the rules mutation tries every other rule at every nonterminal node of the tree.
@@ -254,6 +255,17 @@ export AFL_CUSTOM_MUTATOR_ONLY=1
 afl-fuzz -i seeds -o out -- /path/to/target @@
 ```
 
+### Dropped Outputs
+
+The fuzz stage does not give AFL++ an output that brings nothing new:
+
+- An output that is equal to the entry, or to an earlier output of this run. The mutator keeps the hashes of the earlier outputs in a table of `OUTPUT_HASHES` slots. A new hash replaces the old hash in its slot, so the check forgets the oldest outputs first.
+- An output above the size limit of AFL++. The mutator does not cut it.
+
+AFL++ does no run for a dropped output, so each pick ends sooner.
+The random and splicing mutations also pick again, up to 8 times, if the new subtree has the same text as the old one.
+`dup_outputs` and `big_outputs` in the [Statistics File](#statistics-file) count the dropped outputs.
+
 ### Parse Cache
 
 The ANTLR parser keeps a cache of its earlier decisions. The cache makes parses faster, but it never becomes smaller.
@@ -266,14 +278,14 @@ A clear does not change the trees, but a slower parse can pass the time limit an
 
 ### Statistics File
 
-The statistics file shows the parse counts, the parse cache, the heap, and the new entries that got a tree from the mutator during a run.
+The statistics file shows the parse counts, the parse cache, the heap, the new entries that got a tree from the mutator, and the dropped outputs during a run.
 Set `GRAMMAR_MUTATOR_STATS_SECONDS` to turn it on.
 Each AFL++ instance writes its own file, `grammar_mutator_stats`, in its output folder (for example `out/default/`), next to the AFL++ `plot_data` file.
 
 The file starts with this header line:
 
 ```
-# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears
+# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs
 ```
 
 Each line after it holds these values:
@@ -292,6 +304,9 @@ Each line after it holds these values:
 | `fuzz_trees` | The new queue entries that got the tree of a fuzz output, with no parse |
 | `trim_trees` | The new queue entries that got the tree of a trim output, with no parse |
 | `cache_clears` | The number of clears of the parse cache. The states drop at each clear. See [Parse Cache](#parse-cache). |
+| `fuzz_outputs` | The outputs of the fuzz stage, also the dropped ones |
+| `dup_outputs` | The outputs that the mutator dropped, because they were equal to the entry or to an earlier output. See [Dropped Outputs](#dropped-outputs). |
+| `big_outputs` | The outputs that the mutator dropped, because they were above the size limit of AFL++ |
 
 `parses` is the sum of `pick_parses` and `new_parses`.
 
