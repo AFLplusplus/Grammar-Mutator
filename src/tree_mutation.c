@@ -29,6 +29,11 @@ void tree_set_max_len(size_t max_len) {
 
 }
 
+// The tries of the random and splicing mutations. A try fails if the new
+// subtree has the same text as the node that it replaces, because the output
+// then has the bytes of the input.
+#define MUTATION_TRIES 8
+
 tree_t *random_mutation(tree_t *tree) {
 
   if (unlikely(!tree)) return NULL;
@@ -36,43 +41,56 @@ tree_t *random_mutation(tree_t *tree) {
   tree_t *mutated_tree = tree_clone(tree);
   if (unlikely(!mutated_tree)) return NULL;
 
-  // Randomly pick a node in the tree
-  node_t *node = node_pick_non_term_subnode(mutated_tree->root);
-  if (unlikely(node == NULL)) {
+  for (int i = 0; i < MUTATION_TRIES; ++i) {
 
-    // The sizes of the tree are 0, for example after a failed size walk
-    fprintf(stderr, "The tree has no node to pick (%s)\n", __func__);
-    tree_free(mutated_tree);
-    return NULL;
+    // Randomly pick a node in the tree
+    node_t *node = node_pick_non_term_subnode(mutated_tree->root);
+    if (unlikely(node == NULL)) {
 
-  }
+      // The sizes of the tree are 0, for example after a failed size walk
+      fprintf(stderr, "The tree has no node to pick (%s)\n", __func__);
+      tree_free(mutated_tree);
+      return NULL;
 
-  node_t *parent = node->parent;
+    }
 
-  // Generate a new node
-  gen_func_t gen_func = gen_funcs[node->id];
-  int        consumed = 0;
-  node_t    *replace_node = gen_func(max_tree_len, &consumed, -1);
+    // Generate a new node
+    gen_func_t gen_func = gen_funcs[node->id];
+    int        consumed = 0;
+    node_t    *replace_node = gen_func(max_tree_len, &consumed, -1);
+    if (node_text_equal(node, replace_node)) {
 
-  if (!parent) {  // no parent, meaning that the picked node is the root node
-    // Destroy the original root node
-    node_free(node);
-    // Simply set the new root node
-    mutated_tree->root = replace_node;
+      node_free(replace_node);
+      continue;
+
+    }
+
+    node_t *parent = node->parent;
+    if (!parent) {  // no parent, meaning that the picked node is the root node
+
+      // Destroy the original root node
+      node_free(node);
+      // Simply set the new root node
+      mutated_tree->root = replace_node;
+      return mutated_tree;
+
+    }
+
+    if (node_replace_subnode(parent, node, replace_node)) {
+
+      node_free(node);
+
+    } else {
+
+      node_free(replace_node);
+
+    }
+
     return mutated_tree;
 
   }
 
-  if (node_replace_subnode(parent, node, replace_node)) {
-
-    node_free(node);
-
-  } else {
-
-    node_free(replace_node);
-
-  }
-
+  // Each try gave the same text, so the copy has the bytes of the input
   return mutated_tree;
 
 }
@@ -329,48 +347,54 @@ tree_t *splicing_mutation(tree_t *tree) {
   tree_t *mutated_tree = tree_clone(tree);
   if (unlikely(!mutated_tree)) return NULL;
 
-  // randomly pick a node in the tree
-  node_t *node = node_pick_non_term_subnode(mutated_tree->root);
-  if (unlikely(node == NULL)) {
+  for (int i = 0; i < MUTATION_TRIES; ++i) {
 
-    // The sizes of the tree are 0, for example after a failed size walk
-    fprintf(stderr, "The tree has no node to pick (%s)\n", __func__);
-    tree_free(mutated_tree);
-    return NULL;
+    // randomly pick a node in the tree
+    node_t *node = node_pick_non_term_subnode(mutated_tree->root);
+    if (unlikely(node == NULL)) {
 
-  }
+      // The sizes of the tree are 0, for example after a failed size walk
+      fprintf(stderr, "The tree has no node to pick (%s)\n", __func__);
+      tree_free(mutated_tree);
+      return NULL;
 
-  node_t *parent = node->parent;
+    }
 
-  // pick a subtree, in which the root type is the same as the picked node, from
-  // the chunk store
-  node_t *replace_node = chunk_store_get_alternative_node(node);
-  if (!replace_node) {
+    // pick a subtree, in which the root type is the same as the picked node,
+    // from the chunk store. A try without a chunk also fails.
+    node_t *chunk = chunk_store_peek_alternative_node(node);
+    if (!chunk || node_text_equal(node, chunk)) continue;
 
-    // if there is no alternative node, return the cloned tree
+    node_t *replace_node = node_clone(chunk);
+    if (unlikely(!replace_node)) return mutated_tree;
+
+    node_t *parent = node->parent;
+    if (!parent) {  // no parent, meaning that the picked node is the root node
+
+      // Destroy the original root node
+      node_free(node);
+      // Simply set the new root node
+      mutated_tree->root = replace_node;
+      return mutated_tree;
+
+    }
+
+    if (node_replace_subnode(parent, node, replace_node)) {
+
+      node_free(node);
+
+    } else {
+
+      node_free(replace_node);
+
+    }
+
     return mutated_tree;
 
   }
 
-  if (!parent) {  // no parent, meaning that the picked node is the root node
-    // Destroy the original root node
-    node_free(node);
-    // Simply set the new root node
-    mutated_tree->root = replace_node;
-    return mutated_tree;
-
-  }
-
-  if (node_replace_subnode(parent, node, replace_node)) {
-
-    node_free(node);
-
-  } else {
-
-    node_free(replace_node);
-
-  }
-
+  // Each try gave the same text or no chunk, so the copy has the bytes of the
+  // input
   return mutated_tree;
 
 }
