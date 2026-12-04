@@ -409,10 +409,14 @@ def render_target(target: str, title: str, rows: list, settings: dict) -> str:
     table_rows.append(row_cells("all", outputs))
 
     made = outputs_counts(settings.get(f"outputs_{target}", ""))
+    not_written = f"empty outputs not written: {made.get('empty', NO_VALUE)}"
+    # A newer outputs record also counts the outputs that the mutator dropped
+    if "dropped" in made:
+        not_written += f"; outputs that the mutator dropped: {made['dropped']}"
     parts = [
         f"## {title}",
         f"Seeds: {made.get('seeds', NO_VALUE)}, with a tree: {made.get('trees', NO_VALUE)}. "
-        f"Outputs: {total:,} (empty outputs not written: {made.get('empty', NO_VALUE)}).",
+        f"Outputs: {total:,} ({not_written}).",
         table(header, table_rows),
     ]
 

@@ -1278,7 +1278,8 @@ typedef struct {
   size_t      seed_index;
   const char *seed_name;
   size_t      counts[5];  // rules, random, recursive, splice, trim
-  size_t      empty;
+  size_t      empty;      // outputs of 0 bytes
+  size_t      dropped;    // fuzz calls without an output (a dropped output)
   bool        ok;
 
 } outputs_t;
@@ -1439,7 +1440,14 @@ static bool outputs_entry(my_mutator_t *data, const char *seed_dir,
     if (stage > 3) stage = 3;
     uint8_t *out = NULL;
     size_t   out_len = afl_custom_fuzz(data, NULL, 0, &out, NULL, 0, 1 << 20);
-    if (!out || out_len == 0) {
+    if (!out) {
+
+      ++o->dropped;
+      continue;
+
+    }
+
+    if (out_len == 0) {
 
       ++o->empty;
       continue;
@@ -1536,9 +1544,9 @@ static int mode_outputs(const char *prog, int argc, char **argv) {
                trees);
   printf(
       "outputs seeds=%zu trees=%zu rules=%zu random=%zu recursive=%zu "
-      "splice=%zu trim=%zu empty=%zu\n",
+      "splice=%zu trim=%zu empty=%zu dropped=%zu\n",
       ctx.seeds.count, trees, o.counts[0], o.counts[1], o.counts[2],
-      o.counts[3], o.counts[4], o.empty);
+      o.counts[3], o.counts[4], o.empty, o.dropped);
   if (!stopped()) print_elapsed();
   fflush(stdout);
   status = 0;

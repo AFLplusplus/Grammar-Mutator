@@ -391,7 +391,7 @@ files=$(find "$work/out1" -mindepth 2 -type f | wc -l)
 grep -Eq '^benchmark .* mode=outputs seed=1 steps=5 trims=3 parse_budget_ms=0 cache_states=25000 output_hashes=1048576 seeds=20 trees=20$' \
   "$work/o1.txt" || fail "outputs: bad header"
 line=$(grep '^outputs ' "$work/o1.txt") || fail "outputs: no outputs record"
-echo "$line" | grep -Eq '^outputs seeds=20 trees=20 rules=[0-9]+ random=[0-9]+ recursive=[0-9]+ splice=[0-9]+ trim=[0-9]+ empty=[0-9]+$' ||
+echo "$line" | grep -Eq '^outputs seeds=20 trees=20 rules=[0-9]+ random=[0-9]+ recursive=[0-9]+ splice=[0-9]+ trim=[0-9]+ empty=[0-9]+ dropped=[0-9]+$' ||
   fail "outputs: bad outputs record: $line"
 for stage in rules random recursive splice trim; do
   n=${line#*" $stage="}
