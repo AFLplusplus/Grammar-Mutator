@@ -40,7 +40,8 @@ using std::vector;
 static const char *kVar = "GRAMMAR_MUTATOR_STATS_SECONDS";
 static const char *kHeader =
     "# unix_time, parses, failed_parses, limit_parses, parser_states, "
-    "lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees";
+    "lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, "
+    "cache_clears";
 static const uint64_t kSecond = 1000000000ull;
 
 // The lines of the file "path", without the line ends
@@ -103,6 +104,7 @@ class MutatorStatsFile : public ::testing::Test {
     std::error_code ec;
     fs::remove_all(dir, ec);
     unsetenv(kVar);
+    unsetenv("PARSE_CACHE_STATES");
 
   }
 
@@ -160,7 +162,7 @@ TEST_F(MutatorStatsFile, FirstLineAtOpen) {
   EXPECT_EQ(lines[0], kHeader);
 
   vector<string> fields = split_fields(lines[1]);
-  ASSERT_EQ(fields.size(), 11u);
+  ASSERT_EQ(fields.size(), 12u);
   EXPECT_GT(std::stoll(fields[0]), 0);
   EXPECT_EQ(fields[1], "0");
   EXPECT_EQ(fields[2], "0");
@@ -210,7 +212,7 @@ TEST_F(MutatorStatsFile, CountsInLines) {
   vector<string> lines = read_lines(stats_file(dir));
   ASSERT_EQ(lines.size(), 3u);
   vector<string> fields = split_fields(lines[2]);
-  ASSERT_EQ(fields.size(), 11u);
+  ASSERT_EQ(fields.size(), 12u);
   EXPECT_EQ(fields[1], "3");
   EXPECT_EQ(fields[2], "2");
   EXPECT_EQ(fields[3], "1");
@@ -218,6 +220,26 @@ TEST_F(MutatorStatsFile, CountsInLines) {
   EXPECT_EQ(fields[8], "2");   // new_parses
   EXPECT_EQ(fields[9], "1");   // fuzz_trees
   EXPECT_EQ(fields[10], "2");  // trim_trees
+
+  mutator_stats_free(stats);
+
+}
+
+TEST_F(MutatorStatsFile, CacheClearsColumn) {
+
+  mutator_stats_t *stats = mutator_stats_create(60);
+  ASSERT_NE(stats, nullptr);
+  mutator_stats_open(stats, dir.c_str(), kSecond);
+  mutator_stats_count_cache_clear(stats);
+  mutator_stats_count_cache_clear(stats);
+  mutator_stats_count_cache_clear(nullptr);  // does nothing
+  mutator_stats_tick(stats, 61 * kSecond);
+
+  vector<string> lines = read_lines(stats_file(dir));
+  ASSERT_EQ(lines.size(), 3u);
+  EXPECT_EQ(lines[0], kHeader);
+  EXPECT_EQ(split_fields(lines[1]).back(), "0");
+  EXPECT_EQ(split_fields(lines[2]).back(), "2");
 
   mutator_stats_free(stats);
 
@@ -415,11 +437,11 @@ TEST_F(MutatorStatsMutator, CountsRealParses) {
   ASSERT_EQ(lines.size(), 3u);
   EXPECT_EQ(lines[0], kHeader);
   vector<string> first = split_fields(lines[1]);
-  ASSERT_EQ(first.size(), 11u);
+  ASSERT_EQ(first.size(), 12u);
   EXPECT_EQ(first[1], "0");
 
   vector<string> last = split_fields(lines[2]);
-  ASSERT_EQ(last.size(), 11u);
+  ASSERT_EQ(last.size(), 12u);
   EXPECT_EQ(last[1], "2");
   EXPECT_EQ(last[2], "1");
   EXPECT_EQ(last[3], "0");
@@ -465,10 +487,55 @@ TEST_F(MutatorStatsMutator, SeedParseCountsAsNewParse) {
   stop();
 
   vector<string> last = split_fields(read_lines(stats_file(instance)).back());
-  ASSERT_EQ(last.size(), 11u);
+  ASSERT_EQ(last.size(), 12u);
   EXPECT_EQ(last[1], "1");  // parses
   EXPECT_EQ(last[7], "0");  // pick_parses
   EXPECT_EQ(last[8], "1");  // new_parses
+
+}
+
+// With a limit of 1 state, the parse of a new entry fills the cache above the
+// limit. So the mutator clears the cache after the parse.
+TEST_F(MutatorStatsMutator, ParseCacheLimitClearsAfterParse) {
+
+  setenv("PARSE_CACHE_STATES", "1", 1);
+  fs::path instance = dir / "out" / "default";
+  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+  string x = write_entry(instance / "queue", "x", kValid);
+  afl_custom_queue_new_entry(data, (const uint8_t *)x.c_str(), nullptr);
+  stop();
+
+  size_t parser_states = 1, lexer_states = 1;
+  ASSERT_TRUE(tree_parser_cache_states(&parser_states, &lexer_states));
+  EXPECT_EQ(parser_states, 0u);
+  EXPECT_EQ(lexer_states, 0u);
+
+  vector<string> last = split_fields(read_lines(stats_file(instance)).back());
+  ASSERT_EQ(last.size(), 12u);
+  EXPECT_EQ(last[1], "1");   // parses
+  EXPECT_EQ(last[4], "0");   // parser_states
+  EXPECT_EQ(last[5], "0");   // lexer_states
+  EXPECT_EQ(last[11], "1");  // cache_clears
+
+}
+
+TEST_F(MutatorStatsMutator, ParseCacheLimitZeroKeepsCache) {
+
+  setenv("PARSE_CACHE_STATES", "0", 1);
+  fs::path instance = dir / "out" / "default";
+  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+  string x = write_entry(instance / "queue", "x", kValid);
+  afl_custom_queue_new_entry(data, (const uint8_t *)x.c_str(), nullptr);
+  stop();
+
+  size_t parser_states = 0, lexer_states = 0;
+  ASSERT_TRUE(tree_parser_cache_states(&parser_states, &lexer_states));
+  EXPECT_GT(lexer_states, 0u);
+
+  vector<string> last = split_fields(read_lines(stats_file(instance)).back());
+  ASSERT_EQ(last.size(), 12u);
+  EXPECT_EQ(last[1], "1");   // parses
+  EXPECT_EQ(last[11], "0");  // cache_clears
 
 }
 
@@ -566,7 +633,7 @@ TEST_F(MutatorStatsMutator, FuzzOutputGetsItsTree) {
   stop();
 
   vector<string> last = split_fields(read_lines(stats_file(instance)).back());
-  ASSERT_EQ(last.size(), 11u);
+  ASSERT_EQ(last.size(), 12u);
   EXPECT_EQ(last[1], "0");   // parses
   EXPECT_EQ(last[9], "1");   // fuzz_trees
   EXPECT_EQ(last[10], "0");  // trim_trees
@@ -670,7 +737,7 @@ TEST_F(MutatorStatsTrim, TrimFindGetsTheTrimmedTree) {
   stop();
 
   vector<string> last = last_line();
-  ASSERT_EQ(last.size(), 11u);
+  ASSERT_EQ(last.size(), 12u);
   EXPECT_EQ(last[1], "0");   // parses
   EXPECT_EQ(last[9], "0");   // fuzz_trees
   EXPECT_EQ(last[10], "1");  // trim_trees
@@ -693,7 +760,7 @@ TEST_F(MutatorStatsTrim, TrimKeepsOnlyTheLastFailedStep) {
   stop();
 
   vector<string> last = last_line();
-  ASSERT_EQ(last.size(), 11u);
+  ASSERT_EQ(last.size(), 12u);
   EXPECT_EQ(last[8], "1");   // new_parses
   EXPECT_EQ(last[10], "0");  // trim_trees
   EXPECT_EQ(tree_file_bytes(instance / "trees" / "t_old"), parsed_bytes(first));
@@ -711,7 +778,7 @@ TEST_F(MutatorStatsTrim, StaleTrimTreeIsNotSaved) {
   stop();
 
   vector<string> last = last_line();
-  ASSERT_EQ(last.size(), 11u);
+  ASSERT_EQ(last.size(), 12u);
   EXPECT_EQ(last[8], "1");   // new_parses
   EXPECT_EQ(last[10], "0");  // trim_trees
   EXPECT_EQ(tree_file_bytes(instance / "trees" / "t_other"),

@@ -21,6 +21,7 @@ add_library(grammarmutator SHARED
   list.c
   mutator_stats.c
   parse_budget.c
+  parse_cache.c
   tree.c
   tree_mutation.c
   tree_trimming.c

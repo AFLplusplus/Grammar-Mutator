@@ -134,15 +134,21 @@ NO_SEED = "No seed record in this result."
 NO_DIGEST = "No digest in this result."
 NO_CACHE = "No cache run in this result."
 
-# The parser states and the lexer states of a cache record only grow. The heap
-# and the peak memory can go down. The growth line feeds the decision on
-# clearing the cache.
+# The note of a file of an older benchmark, which never clears the cache
 CACHE_NOTE = (
     "The parser states and the lexer states only grow. "
     "The heap in use is the memory in use after each tree is freed. "
     "The growth line feeds the decision on clearing the cache. "
     "In the seeds row, – means that there is no row before it. "
     "In other rows, – means that the value is not known."
+)
+
+# The note of a file with clears
+CACHE_CLEARS_NOTE = (
+    "The cache is cleared when its states pass the limit (`PARSE_CACHE_STATES`). "
+    "The heap in use is the memory in use after each tree is freed. "
+    "In the seeds row, – means that there is no row before it. "
+    "In other rows, – means that the value is not known, for example over a clear."
 )
 
 CACHE_WINDOW_QUARTER = "over the last quarter of the mutants"
@@ -248,6 +254,7 @@ class CacheRecord:
     trees: int
     not_utf8: int
     stopped: int
+    clears: int | None = None  # None: a file of an older benchmark
 
 
 @dataclass
@@ -259,6 +266,7 @@ class Cache:
     mutants: int
     records: list
     wall_ms: float | None
+    cache_states: int | None = None  # None: a file of an older benchmark
 
 
 @dataclass
@@ -443,6 +451,7 @@ def build_cache(path: Path, records: list) -> Cache:
                     rec.integer("trees"),
                     rec.integer("not_utf8"),
                     rec.integer("stopped"),
+                    rec.integer("clears") if "clears" in rec.fields else None,
                 )
             )
         elif rec.kind == "elapsed":
@@ -466,6 +475,7 @@ def build_cache(path: Path, records: list) -> Cache:
         head.integer("mutants"),
         rows,
         wall,
+        head.integer("cache_states") if "cache_states" in head.fields else None,
     )
 
 
@@ -688,32 +698,44 @@ def difference(now: int | None, before: int | None) -> int | None:
     return None if now is None or before is None else now - before
 
 
+def has_clears(caches: list) -> bool:
+    """True if a record of a cache run has the clears field."""
+    return any(r.clears is not None for c in caches for r in c.records)
+
+
+def cleared(first: CacheRecord, last: CacheRecord) -> bool:
+    """True if the cache was cleared after "first", up to "last"."""
+    return (first.clears or 0) != (last.clears or 0)
+
+
 def cache_rows(caches: list) -> list:
+    show_clears = has_clears(caches)
     rows = []
     for cache in caches:
         before = None
         for r in cache.records:
             states = growth = None
-            if before is not None:
+            if before is not None and not cleared(before, r):
                 states = r.parser_states - before.parser_states
                 growth = difference(r.heap_kb, before.heap_kb)
-            rows.append(
-                [
-                    cache.grammar,
-                    r.phase,
-                    count(r.parses),
-                    count(r.parser_states),
-                    MISSING if states is None else count(states),
-                    count(r.lexer_states),
-                    kb(r.heap_kb),
-                    MISSING if growth is None else kb(growth),
-                    kb(r.rss_kb),
-                    us(r.us_per_parse),
-                    count(r.trees),
-                    count(r.not_utf8),
-                    count(r.stopped),
-                ]
-            )
+            row = [
+                cache.grammar,
+                r.phase,
+                count(r.parses),
+                count(r.parser_states),
+                MISSING if states is None else count(states),
+                count(r.lexer_states),
+                kb(r.heap_kb),
+                MISSING if growth is None else kb(growth),
+                kb(r.rss_kb),
+                us(r.us_per_parse),
+                count(r.trees),
+                count(r.not_utf8),
+                count(r.stopped),
+            ]
+            if show_clears:
+                row.append(MISSING if r.clears is None else count(r.clears))
+            rows.append(row)
             before = r
     return rows
 
@@ -738,7 +760,7 @@ def cache_growth(cache: Cache) -> int | None:
     if len(window) < 2 or any(r.heap_kb is None for r in window):
         return None
     first, last = window[0], window[-1]
-    if last.parses <= first.parses:
+    if last.parses <= first.parses or cleared(first, last):
         return None
     return round((last.heap_kb - first.heap_kb) / (last.parses - first.parses) * 10000)
 
@@ -749,16 +771,21 @@ def render_cache(caches: list) -> str:
     header = ["Grammar", "Phase", "Parses", "Parser states", "New parser states"]
     header += ["Lexer states", "Heap in use", "Heap growth", "Peak memory"]
     header += ["µs per parse", "Trees", "Not UTF-8", "Stopped"]
+    note = CACHE_NOTE
+    if has_clears(caches):
+        header.append("Clears")
+        note = CACHE_CLEARS_NOTE
     lines = []
     for cache in caches:
         growth = cache_growth(cache)
-        lines.append(
-            f"- {cache.grammar}: heap growth {cache_window(cache)[1]}: "
-            + ("–." if growth is None else f"{growth:,} KB per 10,000 parses.")
+        line = f"- {cache.grammar}: heap growth {cache_window(cache)[1]}: " + (
+            "–." if growth is None else f"{growth:,} KB per 10,000 parses."
         )
-    return "\n\n".join(
-        [table(header, cache_rows(caches)), "\n".join(lines), CACHE_NOTE]
-    )
+        if cache.cache_states is not None:
+            limit = f"{cache.cache_states:,} states" if cache.cache_states else "none"
+            line += f" Cache limit: {limit}."
+        lines.append(line)
+    return "\n\n".join([table(header, cache_rows(caches)), "\n".join(lines), note])
 
 
 def digest_rows(digests: list) -> list:

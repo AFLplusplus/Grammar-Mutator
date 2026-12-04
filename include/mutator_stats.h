@@ -17,9 +17,9 @@ extern "C" {
 #define MUTATOR_STATS_FILE_NAME "grammar_mutator_stats"
 
 // The statistics file of one mutator: the parse counts, the prediction states
-// of the parse cache, the heap in use, and the new entries that got a tree
-// from the mutator. All functions accept NULL and then do nothing. The
-// functions draw no random numbers and change no cache.
+// of the parse cache, the heap in use, the new entries that got a tree from
+// the mutator, and the clears of the parse cache. All functions accept NULL and
+// then do nothing. The functions draw no random numbers and change no cache.
 typedef struct mutator_stats mutator_stats_t;
 
 // Return the interval in seconds from GRAMMAR_MUTATOR_STATS_SECONDS, or 0 for
@@ -55,6 +55,9 @@ void mutator_stats_count_parse(mutator_stats_t       *stats,
 // Count one new entry that got the tree of an output, with no parse
 void mutator_stats_count_own_tree(mutator_stats_t      *stats,
                                   mutator_tree_source_t source);
+
+// Count one clear of the parse cache (PARSE_CACHE_STATES)
+void mutator_stats_count_cache_clear(mutator_stats_t *stats);
 
 // Open the file in the folder "instance_dir", write the header if the file is
 // empty, and write the first line. "now_ns" is the monotonic time in ns. Only

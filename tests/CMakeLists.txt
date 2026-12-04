@@ -187,3 +187,13 @@ target_include_directories(test_mutator_stats
 add_test(
   NAME test_mutator_stats
   COMMAND test_mutator_stats)
+
+# Test suite 12:
+# test the state limit of the parse cache
+add_executable(test_parse_cache test_parse_cache.cpp)
+target_link_libraries(test_parse_cache
+  PRIVATE gtest_main
+  PRIVATE grammarmutator)
+add_test(
+  NAME test_parse_cache
+  COMMAND test_parse_cache)

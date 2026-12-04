@@ -24,6 +24,7 @@
 
 #include "antlr4_shim.h"
 #include "parse_clock.h"
+#include "prediction_cache.h"
 
 using namespace antlr4;
 
@@ -97,6 +98,7 @@ tree_t *tree_parse(const uint8_t *data_buf, size_t data_size,
   try {
     ANTLRInputStream input((const char *)data_buf, data_size);
     GrammarLexer     lexer(&input);
+    prediction_cache::install_lexer_cache(lexer);
     // Disable lexer error output
     lexer.removeErrorListener(&ConsoleErrorListener::INSTANCE);
 
@@ -165,34 +167,4 @@ tree_t *tree_parse(const uint8_t *data_buf, size_t data_size,
   tree->root = root;
   if (status) *status = PARSE_OK;
   return tree;
-}
-
-bool tree_parser_cache_states(size_t *parser_states, size_t *lexer_states) {
-  if (!parser_states || !lexer_states) return false;
-
-  try {
-    // Make a lexer and a parser on an empty input. Their simulators refer to
-    // the shared static caches. This changes no cache.
-    ANTLRInputStream  input("");
-    GrammarLexer      lexer(&input);
-    CommonTokenStream tokens(&lexer);
-    GrammarParser     parser(&tokens);
-
-    size_t count = 0;
-    for (auto &dfa : parser.getInterpreter<atn::ParserATNSimulator>()
-                         ->decisionToDFA)
-      count += dfa.states.size();
-    *parser_states = count;
-
-    count = 0;
-    for (auto &dfa : lexer.getInterpreter<atn::LexerATNSimulator>()
-                         ->_decisionToDFA)
-      count += dfa.states.size();
-    *lexer_states = count;
-  } catch (...) {
-    // No exception may cross the C frames of the caller
-    return false;
-  }
-
-  return true;
 }

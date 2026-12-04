@@ -34,6 +34,7 @@
 #include "tree_mutation.h"
 #include "tree_trimming.h"
 #include "chunk_store.h"
+#include "parse_cache.h"
 #include "utils.h"
 
 // default number of mutations of three mutation strategies
@@ -113,6 +114,8 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
   }
 
+  data->parse_cache_states = parse_cache_states_from_env();
+
   uint32_t stats_seconds = mutator_stats_seconds_from_env();
   if (stats_seconds) {
 
@@ -179,8 +182,12 @@ static tree_t *parse_entry(my_mutator_t *data, const char *fn,
   parse_status_t status = PARSE_OK;
   tree_t        *tree = load_tree_from_test_case_ex(fn, data->budget, &status);
   // NULL with PARSE_OK means that the file was not read, so no parse occurred
-  if (unlikely(data->stats) && (tree || status != PARSE_OK))
+  bool parsed = tree || status != PARSE_OK;
+  if (unlikely(data->stats) && parsed)
     mutator_stats_count_parse(data->stats, source, tree != NULL, status);
+  // Clear the parse cache if it passed the limit. No parse runs here.
+  if (parsed && parse_cache_check(data->parse_cache_states))
+    mutator_stats_count_cache_clear(data->stats);
   if (tree) return tree;
 
   // Print each warning once per run, not once per entry.

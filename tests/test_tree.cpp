@@ -810,6 +810,121 @@ TEST_F(TreeTest, NotUtf8InputDoesNotTouchTheCache) {
 
 }
 
+// Return the bytes of a generated tree. Such bytes are a valid test case for
+// any grammar.
+static std::string generated_input() {
+
+  tree_t *gen = gen_init__(0);
+  tree_to_buf(gen);
+  std::string input((const char *)gen->data_buf, gen->data_len);
+  tree_free(gen);
+  return input;
+
+}
+
+// Parse "input" with no time limit and return the serialized tree, or an
+// empty string if the parse gives no tree
+static std::string parse_serialized(const std::string &input) {
+
+  tree_t *t =
+      tree_parse((const uint8_t *)input.data(), input.size(), nullptr, nullptr);
+  if (!t) return std::string();
+  tree_serialize(t);
+  std::string bytes((const char *)t->ser_buf, t->ser_len);
+  tree_free(t);
+  return bytes;
+
+}
+
+// A clear empties both caches, and a parse after it gives the same tree
+TEST(TreeParserCache, ClearEmptiesCachesAndKeepsTrees) {
+
+  std::string input = generated_input();
+  std::string before = parse_serialized(input);
+  ASSERT_FALSE(before.empty());
+
+  size_t parser = 0, lexer = 0;
+  ASSERT_TRUE(tree_parser_cache_states(&parser, &lexer));
+  EXPECT_GT(parser + lexer, 0u);
+
+  ASSERT_TRUE(tree_parser_cache_clear());
+  ASSERT_TRUE(tree_parser_cache_states(&parser, &lexer));
+  EXPECT_EQ(parser, 0u);
+  EXPECT_EQ(lexer, 0u);
+
+  EXPECT_EQ(parse_serialized(input), before);
+  ASSERT_TRUE(tree_parser_cache_states(&parser, &lexer));
+  EXPECT_GT(parser + lexer, 0u);
+
+}
+
+// Two clears in a row work, and the states stay 0
+TEST(TreeParserCache, ClearOfEmptyCacheKeepsZero) {
+
+  size_t parser = 1, lexer = 1;
+  EXPECT_TRUE(tree_parser_cache_clear());
+  EXPECT_TRUE(tree_parser_cache_clear());
+  ASSERT_TRUE(tree_parser_cache_states(&parser, &lexer));
+  EXPECT_EQ(parser, 0u);
+  EXPECT_EQ(lexer, 0u);
+
+}
+
+// A parse that the grammar rejects or repairs can leave a part of a DFA. A
+// clear after it and the next parse still work, and give the same tree.
+TEST(TreeParserCache, ParseAfterBadInputAndClear) {
+
+  std::string input = generated_input();
+  std::string before = parse_serialized(input);
+  ASSERT_FALSE(before.empty());
+
+  const char *bad[] = {"def a.b(1", "a=[1,2", "{\"a\":", "((((", "}{"};
+  for (const char *b : bad)
+    parse_serialized(b);
+
+  ASSERT_TRUE(tree_parser_cache_clear());
+  for (const char *b : bad)
+    parse_serialized(b);
+  ASSERT_TRUE(tree_parser_cache_clear());
+
+  size_t parser = 1, lexer = 1;
+  ASSERT_TRUE(tree_parser_cache_states(&parser, &lexer));
+  EXPECT_EQ(parser + lexer, 0u);
+  EXPECT_EQ(parse_serialized(input), before);
+
+}
+
+// A parse that the time limit stops can leave a part of a DFA. A clear after
+// it and the next parse still work, and give the same tree.
+TEST(TreeParserCache, ClearAfterTimeStop) {
+
+  std::string input = generated_input();
+  std::string before = parse_serialized(input);
+  ASSERT_FALSE(before.empty());
+  ASSERT_TRUE(tree_parser_cache_clear());
+
+  // After the warm-up, the limit is 1 ns, so the parse stops at the first check
+  parse_budget_t *budget = parse_budget_create();
+  ASSERT_NE(budget, nullptr);
+  parse_budget_set_min_ns(budget, 1);
+  for (int i = 0; i < PARSE_BUDGET_WARMUP; ++i)
+    parse_budget_record(budget, 1, 1000);
+  parse_status_t status = PARSE_OK;
+  tree_t        *t =
+      tree_parse((const uint8_t *)input.data(), input.size(), budget, &status);
+  parse_budget_free(budget);
+  EXPECT_EQ(t, nullptr);
+  EXPECT_EQ(status, PARSE_LIMIT);
+  tree_free(t);
+
+  ASSERT_TRUE(tree_parser_cache_clear());
+  size_t parser = 1, lexer = 1;
+  ASSERT_TRUE(tree_parser_cache_states(&parser, &lexer));
+  EXPECT_EQ(parser + lexer, 0u);
+  EXPECT_EQ(parse_serialized(input), before);
+
+}
+
 int main(int argc, char **argv) {
 
   ::testing::InitGoogleTest(&argc, argv);

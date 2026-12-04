@@ -245,14 +245,22 @@ tree_t *tree_parse(const uint8_t *buf, size_t len, parse_budget_t *budget,
                    parse_status_t *status);
 
 /**
- * Count the prediction (DFA) states in the parser cache and in the lexer cache
- * of the ANTLR shim. Each shim defines this function. It changes no cache. Call
- * it only when no parse runs.
+ * Count the prediction (DFA) states in the parser and lexer caches
+ * (lib/antlr4_shim/prediction_cache.cpp). Both are 0 before the first parse.
+ * Call it only when no parse runs.
  * @param  parser_states Receives the number of states of the parser cache
  * @param  lexer_states  Receives the number of states of the lexer cache
  * @return               true on success, false on an error
  */
 bool tree_parser_cache_states(size_t *parser_states, size_t *lexer_states);
+
+/**
+ * Empty the parser and lexer caches. The next parses are slower and give the
+ * same trees, but a slower parse can pass its time limit. Call it only when no
+ * parse runs.
+ * @return true on success, false on an error
+ */
+bool tree_parser_cache_clear(void);
 
 /**
  * Parse the given buffer to construct a parsing tree
