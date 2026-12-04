@@ -99,6 +99,8 @@ class CustomMutatorTest : public ::testing::Test {
 
     // A value in the shell must not change the tests
     unsetenv("OUTPUT_HASHES");
+    unsetenv("RULES_MUTATION_STEPS");
+    unsetenv("RULES_MUTATION_ONCE");
     mutator = (struct custom_mutator *)calloc(1, sizeof(struct custom_mutator));
     ASSERT_NE(mutator, nullptr);
 
@@ -1514,13 +1516,6 @@ TEST(CustomMutatorEnv, LargestParseTimeBudgetKeepsTheParse) {
 
 }
 
-int main(int argc, char **argv) {
-
-  ::testing::InitGoogleTest(&argc, argv);
-  return RUN_ALL_TESTS();
-
-}
-
 // Return rules_mutation_once_from_env() for RULES_MUTATION_ONCE=value, and the
 // text on stderr
 static bool rules_once_from(const char *value, string *err) {
@@ -1587,6 +1582,7 @@ class RulesStageTest : public CustomMutatorTest {
     default_random_mutation_steps = 1;
     default_random_recursive_mutation_steps = 1;
     default_splicing_mutation_steps = 1;
+    mutator->data->rules_mutation_once = true;
 
   }
 
@@ -1670,6 +1666,29 @@ TEST_F(RulesStageTest, RulesStageSpreadsOverPicks) {
 
 }
 
+// AFL++ can stop a pick before its last step. The next pick goes on after the
+// last pair that ran.
+TEST_F(RulesStageTest, RulesOnceGoesOnAfterAPartialPick) {
+
+  random_set_seed(1234);
+  size_t pairs = 0;
+  string a = write_entry("partial", &pairs);
+  ASSERT_GE(pairs, 7u);
+  pairs_t all = all_pairs(a);
+  ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()), 1);
+  ASSERT_GE(afl_custom_fuzz_count(mutator->data, nullptr, 0), 3u);
+  for (int i = 0; i < 2; ++i) {
+
+    ASSERT_EQ(mutator->data->cur_fuzzing_stage, 0);
+    uint8_t *buf = nullptr;
+    afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+
+  }
+
+  EXPECT_EQ(rules_pick(a.c_str()), slice(all, 2, 5));
+
+}
+
 TEST_F(RulesStageTest, RulesOnceOffStartsAgain) {
 
   random_set_seed(1234);
@@ -1750,5 +1769,12 @@ TEST_F(RulesStageTest, RulesDoneAboveThePairsGivesNoRules) {
   ASSERT_NE(done, nullptr);
   *done = pairs + 5;
   EXPECT_TRUE(rules_pick(a.c_str()).empty());
+
+}
+
+int main(int argc, char **argv) {
+
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
 
 }

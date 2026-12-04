@@ -452,9 +452,19 @@ uint8_t afl_custom_queue_get(my_mutator_t *data, const uint8_t *filename) {
     // is valid only during this call, so look it up here.
     if (data->rules_mutation_once) {
 
-      size_t *done = map_get(&data->rules_done, fn);
+      static bool warned = false;
+      size_t     *done = map_get(&data->rules_done, fn);
       if (!done && map_set(&data->rules_done, fn, 0) == 0)
         done = map_get(&data->rules_done, fn);
+      if (!done && !warned) {
+
+        fprintf(stderr,
+                "[grammar mutator] warning: out of memory. The rules stage "
+                "of an entry can start again at each pick.\n");
+        warned = true;
+
+      }
+
       data->rules_done_cur = done;
 
     }

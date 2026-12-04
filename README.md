@@ -238,7 +238,8 @@ The rules mutation tries every other rule at every nonterminal node of the tree,
 It tries each of these node and rule pairs once in a run, at most `RULES_MUTATION_STEPS` pairs in one pick of the entry.
 The next pick of the entry goes on from where the last pick stopped, so a large tree takes several picks.
 A successful trim starts the rules mutation of the entry again, because the trimmed tree has other pairs.
-With `RULES_MUTATION_ONCE=0`, each pick starts again at the first pair.
+With `RULES_MUTATION_ONCE=0`, each pick starts again at the first pair, so the pairs after the first `RULES_MUTATION_STEPS` never run.
+To try all pairs at each pick, as older versions did, also set `RULES_MUTATION_STEPS` to a very large value.
 
 The trimming of a new queue entry tries the nonterminal nodes and then the recursions of its tree, from the root down.
 It stops after `TRIMMING_STEPS` tries (default 100) and keeps what it has trimmed by then.

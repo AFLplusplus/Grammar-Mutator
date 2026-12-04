@@ -37,7 +37,8 @@ Options:
                    RULES_MUTATION_STEPS, RANDOM_MUTATION_STEPS,
                    RANDOM_RECURSIVE_MUTATION_STEPS, SPLICING_MUTATION_STEPS,
                    TRIMMING_STEPS, PARSE_TIME_BUDGET_MS,
-                   PARSE_CACHE_STATES, OUTPUT_HASHES (once each)
+                   PARSE_CACHE_STATES, OUTPUT_HASHES, RULES_MUTATION_ONCE
+                   (once each)
   -h, --help       show this text
 EOF
 }
@@ -56,7 +57,7 @@ add_env() {
   case "$name" in
     RULES_MUTATION_STEPS|RANDOM_MUTATION_STEPS|RANDOM_RECURSIVE_MUTATION_STEPS|\
     SPLICING_MUTATION_STEPS|TRIMMING_STEPS|PARSE_TIME_BUDGET_MS|\
-    PARSE_CACHE_STATES|OUTPUT_HASHES) ;;
+    PARSE_CACHE_STATES|OUTPUT_HASHES|RULES_MUTATION_ONCE) ;;
     *) die "--env: $name is not a mutator setting" ;;
   esac
   case "$1" in
