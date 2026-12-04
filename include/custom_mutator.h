@@ -34,6 +34,8 @@ extern size_t default_random_recursive_mutation_steps;
 extern size_t default_splicing_mutation_steps;
 // The largest number of rules mutations in one pick (RULES_MUTATION_STEPS)
 extern size_t default_rules_mutation_steps;
+// The largest number of trim steps of an entry (TRIMMING_STEPS)
+extern size_t default_trimming_steps;
 
 typedef struct afl {
 
@@ -136,8 +138,12 @@ typedef struct my_mutator {
 // gives a warning and 1.
 bool rules_mutation_once_from_env(void);
 
-// Read FUZZ_STEPS_MAX: a whole number from 0 to UINT32_MAX (0, also unset or
-// empty, for no limit). Any other value gives a warning and 0.
+// The default of FUZZ_STEPS_MAX
+#define FUZZ_STEPS_MAX_DEFAULT 700
+
+// Read FUZZ_STEPS_MAX: a whole number from 0 to UINT32_MAX (0 for no limit).
+// Unset or empty gives the default. Any other value gives a warning and the
+// default.
 size_t fuzz_steps_max_from_env(void);
 
 my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed);

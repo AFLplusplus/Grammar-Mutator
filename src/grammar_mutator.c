@@ -49,7 +49,7 @@ size_t default_splicing_mutation_steps = 1000;
 size_t default_rules_mutation_steps = 1000;
 // Maximum trimming steps per entry (default 100); 0 turns trimming off.
 // env: TRIMMING_STEPS
-size_t default_trimming_steps = 100;
+size_t default_trimming_steps = 30;
 
 // The smallest time limit of a parse in ns. 0 turns the limit off.
 // env: PARSE_TIME_BUDGET_MS (a whole number of ms, default 50)
@@ -99,7 +99,7 @@ bool rules_mutation_once_from_env(void) {
 size_t fuzz_steps_max_from_env(void) {
 
   const char *ptr = getenv("FUZZ_STEPS_MAX");
-  if (!ptr || !*ptr) return 0;
+  if (!ptr || !*ptr) return FUZZ_STEPS_MAX_DEFAULT;
 
   uint64_t max = 0;
   for (const char *p = ptr; *p; ++p) {
@@ -110,9 +110,9 @@ size_t fuzz_steps_max_from_env(void) {
       fprintf(
           stderr,
           "[grammar mutator] warning: FUZZ_STEPS_MAX must be a whole number "
-          "from 0 to %u. The mutator uses 0.\n",
-          (unsigned)UINT32_MAX);
-      return 0;
+          "from 0 to %u. The mutator uses %u.\n",
+          (unsigned)UINT32_MAX, (unsigned)FUZZ_STEPS_MAX_DEFAULT);
+      return FUZZ_STEPS_MAX_DEFAULT;
 
     }
 

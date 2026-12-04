@@ -36,7 +36,8 @@ stage off in the custom runs.
 The default of `TRIMMING_STEPS` changed from no limit to 100 with the
 results of [2026-12-02](2026-12-02/README.md). The baseline 2026-12-01 had
 no limit. So a campaign of a later commit also has this difference from the
-baseline.
+baseline. Later, the default of `TRIMMING_STEPS` changed to 30, and the new
+setting `FUZZ_STEPS_MAX` got a default of 700.
 
 The targets are `jerry shims.js @@` (see
 [javascript-seeds.md](../javascript-seeds.md)) and `mruby @@` (see
