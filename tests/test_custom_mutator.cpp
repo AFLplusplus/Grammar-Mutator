@@ -20,9 +20,11 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include <set>
 #include <string>
 
 #include "custom_mutator.h"
+#include "output_hashes.h"
 #include "f1_c_fuzz.h"
 #include "tree.h"
 #include "tree_mutation.h"
@@ -102,6 +104,18 @@ class CustomMutatorTest : public ::testing::Test {
 
   }
 
+  // Start the mutator again with OUTPUT_HASHES=0, for a test that needs an
+  // output at each call. It sets the random seed to 0.
+  void restart_without_output_hashes() {
+
+    afl_custom_deinit(mutator->data);
+    setenv("OUTPUT_HASHES", "0", 1);
+    mutator->data = afl_custom_init(afl, 0);
+    unsetenv("OUTPUT_HASHES");
+    ASSERT_NE(mutator->data, nullptr);
+
+  }
+
   void TearDown() override {
 
     // Deinitialize the custom mutator
@@ -154,7 +168,14 @@ TEST_F(CustomMutatorTest, Fuzzing) {
 
     buf_size = afl_custom_fuzz(mutator->data, tree->data_buf, tree->data_len,
                                &buf, nullptr, 0, 4096);
-    EXPECT_NE(buf, nullptr);
+    // A dropped output (too big or known) gives no buffer
+    if (!buf) {
+
+      EXPECT_EQ(buf_size, 0u);
+      continue;
+
+    }
+
     string fn_new = "afl_test_fuzz_out/queue/fuzz_0_" + to_string(i);
     write_test_case(fn_new, buf, buf_size);
     afl_custom_queue_new_entry(
@@ -187,6 +208,7 @@ static size_t set_unknown_rule_ids(node_t *node) {
 
 TEST_F(CustomMutatorTest, FuzzingUnknownRuleIds) {
 
+  ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
   uint8_t *buf = nullptr;
 
   auto   tree = gen_init__(0);
@@ -220,6 +242,7 @@ TEST_F(CustomMutatorTest, FuzzingUnknownRuleIds) {
 
 TEST_F(CustomMutatorTest, FuzzingParsingError) {
 
+  ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
   uint8_t *buf = nullptr;
   size_t   buf_size;
 
@@ -275,6 +298,7 @@ TEST_F(CustomMutatorTest, FuzzingParsingError) {
 
 TEST_F(CustomMutatorTest, FuzzingNoRulesMutation) {
 
+  ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
   uint8_t *buf = nullptr;
   size_t   buf_size;
 
@@ -572,6 +596,7 @@ TEST_F(CustomMutatorTest, TrimmingStepsSetting) {
 // sizes again, so the random and splicing stages find a node.
 TEST_F(CustomMutatorTest, FuzzingWithStaleRootSizes) {
 
+  ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
   random_set_seed(1234);
   auto         tree = gen_init__(20);
   const string fn = queue_dir + "/fuzz_stale_sizes";
@@ -642,6 +667,7 @@ static string queue_random_tree(const string &queue_dir,
 // step, so it includes the last step of each stage.
 TEST_F(CustomMutatorTest, DescribeNamesTheStageOfEachOutput) {
 
+  ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
   const string fn = queue_random_tree(queue_dir, tree_out_dir, "describe");
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
             1);
@@ -1046,6 +1072,7 @@ TEST_F(CustomMutatorTest, QueueNewEntryReplacesAWrongTreeFile) {
 // callback must keep the tree that the stage uses.
 TEST_F(CustomMutatorTest, QueueNewEntryWithoutOriginalKeepsTheCurrentTree) {
 
+  ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
   random_set_seed(1234);
   auto         tree = gen_init__(20);
   const string fn = queue_dir + "/keep_cur";
@@ -1130,61 +1157,161 @@ TEST_F(CustomMutatorTest, QueueNewEntryFromAnotherStage) {
 
 // AFL++ queues the custom fuzz output, which max_size can cut. The tree file
 // must be the parse result of the queued file, not the uncut mutated tree.
-TEST_F(CustomMutatorTest, QueueNewEntryOfACutOutput) {
+// An output above max_size gives no output. AFL++ then runs no cut prefix, and
+// a new entry of another stage gets no tree of it.
+TEST_F(CustomMutatorTest, BigOutputIsDropped) {
 
   random_set_seed(1234);
-
-  uint8_t *buf = nullptr;
-  size_t   buf_size = 0;
 
   auto tree = gen_init__(20);
   tree_to_buf(tree);
   ASSERT_GT(tree->data_len, 2u);
-  dump_tree_to_test_case(tree, "afl_test_fuzz_out/queue/cut_output");
-  write_tree_to_file(tree, "afl_test_fuzz_out/trees/cut_output");
+  dump_tree_to_test_case(tree, "afl_test_fuzz_out/queue/big_output");
+  write_tree_to_file(tree, "afl_test_fuzz_out/trees/big_output");
   ASSERT_EQ(
       afl_custom_queue_get(
-          mutator->data, (const uint8_t *)"afl_test_fuzz_out/queue/cut_output"),
+          mutator->data, (const uint8_t *)"afl_test_fuzz_out/queue/big_output"),
       1);
 
-  // Find a mutation that max_size cuts
   uint32_t count = afl_custom_fuzz_count(mutator->data, nullptr, 0);
-  size_t   max_size = tree->data_len / 2;
-  bool     cut = false;
-  for (uint32_t i = 0; i < count && !cut; ++i) {
+  ASSERT_GT(count, 0u);
+  size_t max_size = 1;
+  size_t dropped = 0;
+  for (uint32_t i = 0; i < count; ++i) {
 
-    buf_size =
+    uint8_t  sentinel = 0;
+    uint8_t *buf = &sentinel;
+    size_t   buf_size =
         afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, max_size);
+    if (buf_size == 0) {
+
+      EXPECT_EQ(buf, nullptr);
+      EXPECT_EQ(mutator->data->mutated_tree, nullptr);
+      ++dropped;
+      continue;
+
+    }
+
+    // An output that AFL++ gets is the whole output, never a cut one
+    ASSERT_NE(mutator->data->mutated_tree, nullptr);
+    EXPECT_EQ(mutator->data->mutated_tree->data_len, buf_size);
+    EXPECT_LE(buf_size, max_size);
+
+  }
+
+  EXPECT_GT(dropped, 0u);
+  tree_free(tree);
+
+}
+
+// No output repeats an earlier output or the entry
+TEST_F(CustomMutatorTest, KnownOutputIsDropped) {
+
+  random_set_seed(1234);
+
+  auto tree = gen_init__(100);
+  tree_to_buf(tree);
+  string entry((const char *)tree->data_buf, tree->data_len);
+  dump_tree_to_test_case(tree, "afl_test_fuzz_out/queue/known_output");
+  write_tree_to_file(tree, "afl_test_fuzz_out/trees/known_output");
+  ASSERT_EQ(afl_custom_queue_get(
+                mutator->data,
+                (const uint8_t *)"afl_test_fuzz_out/queue/known_output"),
+            1);
+
+  uint32_t         count = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  std::set<string> seen;
+  size_t           dropped = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+
+    uint8_t *buf = nullptr;
+    size_t   buf_size =
+        afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+    if (!buf) {
+
+      EXPECT_EQ(buf_size, 0u);
+      EXPECT_EQ(mutator->data->mutated_tree, nullptr);
+      ++dropped;
+      continue;
+
+    }
+
+    string out((const char *)buf, buf_size);
+    EXPECT_NE(out, entry);
+    EXPECT_TRUE(seen.insert(out).second);
+
+  }
+
+  EXPECT_GT(dropped, 0u);
+  tree_free(tree);
+
+}
+
+// With OUTPUT_HASHES=0, each output goes to AFL++, also a repeated one
+TEST_F(CustomMutatorTest, OutputHashesZeroKeepsDuplicates) {
+
+  ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
+  random_set_seed(1234);
+
+  auto tree = gen_init__(100);
+  dump_tree_to_test_case(tree, "afl_test_fuzz_out/queue/no_hashes");
+  write_tree_to_file(tree, "afl_test_fuzz_out/trees/no_hashes");
+  ASSERT_EQ(
+      afl_custom_queue_get(
+          mutator->data, (const uint8_t *)"afl_test_fuzz_out/queue/no_hashes"),
+      1);
+
+  uint32_t         count = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  std::set<string> seen;
+  size_t           repeated = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+
+    uint8_t *buf = nullptr;
+    size_t   buf_size =
+        afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
     ASSERT_NE(buf, nullptr);
-    cut = mutator->data->mutated_tree->data_len > buf_size;
+    if (!seen.insert(string((const char *)buf, buf_size)).second) ++repeated;
 
   }
 
-  ASSERT_TRUE(cut);
-  tree_t *mutated_tree = mutator->data->mutated_tree;
-  string  uncut((const char *)mutated_tree->data_buf, mutated_tree->data_len);
-  string  queued((const char *)buf, buf_size);
+  EXPECT_GT(repeated, 0u);
+  tree_free(tree);
 
-  // The parse result of the queued bytes
-  string  expected = "<no tree file>";
-  tree_t *parsed = tree_from_buf((const uint8_t *)queued.data(), queued.size());
-  if (parsed) {
+}
 
-    tree_to_buf(parsed);
-    expected = string((const char *)parsed->data_buf, parsed->data_len);
-    tree_free(parsed);
+// The hash of the entry is the hash of the bytes of `tree_cur` at the call of
+// `afl_custom_fuzz_count`. After a trim, these are the trimmed bytes.
+TEST_F(CustomMutatorTest, EntryHashIsTheCurrentTree) {
 
-  }
+  random_set_seed(1234);
 
-  const string fn_new = queue_dir + "/cut_output_new";
-  write_test_case(fn_new, (const uint8_t *)queued.data(), queued.size());
-  afl_custom_queue_new_entry(
-      mutator->data, (const uint8_t *)fn_new.c_str(),
-      (const uint8_t *)"afl_test_fuzz_out/queue/cut_output");
+  auto tree = gen_init__(1000);
+  tree_to_buf(tree);
+  string before((const char *)tree->data_buf, tree->data_len);
+  dump_tree_to_test_case(tree, "afl_test_fuzz_out/queue/entry_hash");
+  write_tree_to_file(tree, "afl_test_fuzz_out/trees/entry_hash");
+  ASSERT_EQ(
+      afl_custom_queue_get(
+          mutator->data, (const uint8_t *)"afl_test_fuzz_out/queue/entry_hash"),
+      1);
 
-  string text = tree_file_text(tree_out_dir + "/cut_output_new");
-  EXPECT_NE(text, uncut);
-  EXPECT_EQ(text, expected);
+  // Swap in another tree, as a successful trim step does
+  tree_t *other = random_mutation(mutator->data->tree_cur);
+  ASSERT_NE(other, nullptr);
+  tree_to_buf(other);
+  string after((const char *)other->data_buf, other->data_len);
+  ASSERT_NE(after, before);
+  tree_free(mutator->data->tree_cur);
+  mutator->data->tree_cur = other;
+
+  afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  ASSERT_NE(mutator->data->output_hashes, nullptr);
+  EXPECT_FALSE(output_hashes_add(
+      mutator->data->output_hashes,
+      output_hash((const uint8_t *)after.data(), after.size())));
+  EXPECT_TRUE(output_hashes_add(
+      mutator->data->output_hashes,
+      output_hash((const uint8_t *)before.data(), before.size())));
 
   tree_free(tree);
 
