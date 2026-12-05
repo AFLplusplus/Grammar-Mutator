@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="622" viewBox="0 0 760 622" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">Time for each output, by mutation stage</title>
+<desc id="desc">JavaScript seeds, Rules: 4,145 µs and 12.5 µs; JavaScript seeds, Random: 2,483 µs and 9.54 µs; JavaScript seeds, Random recursive: 3,148 µs and 25.1 µs; JavaScript seeds, Splicing: 2,845 µs and 12.2 µs; Ruby campaign queue, Rules: 206 µs and 0.46 µs; Ruby campaign queue, Random: 201 µs and 5.61 µs; Ruby campaign queue, Random recursive: 305 µs and 19.1 µs; Ruby campaign queue, Splicing: 630 µs and 43.8 µs</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; }
+  .base { stroke: #b3b3b3; stroke-width: 1; }
+  .link { stroke: #b3b3b3; stroke-width: 2; }
+  .s1 { fill: #257de0; }
+  .s2 { fill: #f47230; }
+  .ring { stroke: #ffffff; stroke-width: 2; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .base { stroke: #5a5a5a; }
+    .link { stroke: #5a5a5a; }
+    .s1 { fill: #338ced; }
+    .s2 { fill: #e76624; }
+    .ring { stroke: #191919; }
+  }
+</style>
+<rect class="bg" width="760" height="622" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">Time for each output, by mutation stage</text>
+<circle cx="26" cy="50" r="6" class="s1"/>
+<text x="38.0" y="54.0" class="t2" font-size="13" text-anchor="start">Release 1.4.0</text>
+<circle cx="156" cy="50" r="6" class="s2"/>
+<text x="168.0" y="54.0" class="t2" font-size="13" text-anchor="start">Flat tree</text>
+<text x="20.0" y="86.0" class="t1" font-size="14" text-anchor="start" font-weight="600">JavaScript seeds</text>
+<line x1="210.0" y1="102" x2="210.0" y2="286" class="grid"/>
+<text x="210.0" y="304.0" class="t2" font-size="12" text-anchor="middle">0.1</text>
+<line x1="296.8" y1="102" x2="296.8" y2="286" class="grid"/>
+<text x="296.8" y="304.0" class="t2" font-size="12" text-anchor="middle">1</text>
+<line x1="383.6" y1="102" x2="383.6" y2="286" class="grid"/>
+<text x="383.6" y="304.0" class="t2" font-size="12" text-anchor="middle">10</text>
+<line x1="470.4" y1="102" x2="470.4" y2="286" class="grid"/>
+<text x="470.4" y="304.0" class="t2" font-size="12" text-anchor="middle">100</text>
+<line x1="557.2" y1="102" x2="557.2" y2="286" class="grid"/>
+<text x="557.2" y="304.0" class="t2" font-size="12" text-anchor="middle">1,000</text>
+<line x1="644.0" y1="102" x2="644.0" y2="286" class="grid"/>
+<text x="644.0" y="304.0" class="t2" font-size="12" text-anchor="middle">10,000</text>
+<text x="427.0" y="322.0" class="t2" font-size="12" text-anchor="middle">µs for each output (log scale; lower is better)</text>
+<text x="20.0" y="125.0" class="t1" font-size="13" text-anchor="start">Rules</text>
+<line x1="391.9" y1="121.0" x2="610.8" y2="121.0" class="link"/>
+<circle cx="610.8" cy="121.0" r="6" class="s1 ring"/>
+<circle cx="391.9" cy="121.0" r="6" class="s2 ring"/>
+<text x="610.8" y="143.0" class="t2" font-size="12" text-anchor="middle">4,145</text>
+<text x="391.9" y="143.0" class="t2" font-size="12" text-anchor="middle">12.5</text>
+<text x="740.0" y="125.0" class="t1" font-size="13" text-anchor="end" font-weight="600">332× faster</text>
+<text x="20.0" y="171.0" class="t1" font-size="13" text-anchor="start">Random</text>
+<line x1="381.8" y1="167.0" x2="591.5" y2="167.0" class="link"/>
+<circle cx="591.5" cy="167.0" r="6" class="s1 ring"/>
+<circle cx="381.8" cy="167.0" r="6" class="s2 ring"/>
+<text x="591.5" y="189.0" class="t2" font-size="12" text-anchor="middle">2,483</text>
+<text x="381.8" y="189.0" class="t2" font-size="12" text-anchor="middle">9.54</text>
+<text x="740.0" y="171.0" class="t1" font-size="13" text-anchor="end" font-weight="600">260× faster</text>
+<text x="20.0" y="217.0" class="t1" font-size="13" text-anchor="start">Random recursive</text>
+<line x1="418.3" y1="213.0" x2="600.4" y2="213.0" class="link"/>
+<circle cx="600.4" cy="213.0" r="6" class="s1 ring"/>
+<circle cx="418.3" cy="213.0" r="6" class="s2 ring"/>
+<text x="600.4" y="235.0" class="t2" font-size="12" text-anchor="middle">3,148</text>
+<text x="418.3" y="235.0" class="t2" font-size="12" text-anchor="middle">25.1</text>
+<text x="740.0" y="217.0" class="t1" font-size="13" text-anchor="end" font-weight="600">125× faster</text>
+<text x="20.0" y="263.0" class="t1" font-size="13" text-anchor="start">Splicing</text>
+<line x1="391.1" y1="259.0" x2="596.6" y2="259.0" class="link"/>
+<circle cx="596.6" cy="259.0" r="6" class="s1 ring"/>
+<circle cx="391.1" cy="259.0" r="6" class="s2 ring"/>
+<text x="596.6" y="281.0" class="t2" font-size="12" text-anchor="middle">2,845</text>
+<text x="391.1" y="281.0" class="t2" font-size="12" text-anchor="middle">12.2</text>
+<text x="740.0" y="263.0" class="t1" font-size="13" text-anchor="end" font-weight="600">233× faster</text>
+<text x="20.0" y="364.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Ruby campaign queue</text>
+<line x1="210.0" y1="380" x2="210.0" y2="564" class="grid"/>
+<text x="210.0" y="582.0" class="t2" font-size="12" text-anchor="middle">0.1</text>
+<line x1="296.8" y1="380" x2="296.8" y2="564" class="grid"/>
+<text x="296.8" y="582.0" class="t2" font-size="12" text-anchor="middle">1</text>
+<line x1="383.6" y1="380" x2="383.6" y2="564" class="grid"/>
+<text x="383.6" y="582.0" class="t2" font-size="12" text-anchor="middle">10</text>
+<line x1="470.4" y1="380" x2="470.4" y2="564" class="grid"/>
+<text x="470.4" y="582.0" class="t2" font-size="12" text-anchor="middle">100</text>
+<line x1="557.2" y1="380" x2="557.2" y2="564" class="grid"/>
+<text x="557.2" y="582.0" class="t2" font-size="12" text-anchor="middle">1,000</text>
+<line x1="644.0" y1="380" x2="644.0" y2="564" class="grid"/>
+<text x="644.0" y="582.0" class="t2" font-size="12" text-anchor="middle">10,000</text>
+<text x="427.0" y="600.0" class="t2" font-size="12" text-anchor="middle">µs for each output (log scale; lower is better)</text>
+<text x="20.0" y="403.0" class="t1" font-size="13" text-anchor="start">Rules</text>
+<line x1="267.1" y1="399.0" x2="497.6" y2="399.0" class="link"/>
+<circle cx="497.6" cy="399.0" r="6" class="s1 ring"/>
+<circle cx="267.1" cy="399.0" r="6" class="s2 ring"/>
+<text x="497.6" y="421.0" class="t2" font-size="12" text-anchor="middle">206</text>
+<text x="267.1" y="421.0" class="t2" font-size="12" text-anchor="middle">0.46</text>
+<text x="740.0" y="403.0" class="t1" font-size="13" text-anchor="end" font-weight="600">452× faster</text>
+<text x="20.0" y="449.0" class="t1" font-size="13" text-anchor="start">Random</text>
+<line x1="361.8" y1="445.0" x2="496.8" y2="445.0" class="link"/>
+<circle cx="496.8" cy="445.0" r="6" class="s1 ring"/>
+<circle cx="361.8" cy="445.0" r="6" class="s2 ring"/>
+<text x="496.8" y="467.0" class="t2" font-size="12" text-anchor="middle">201</text>
+<text x="361.8" y="467.0" class="t2" font-size="12" text-anchor="middle">5.61</text>
+<text x="740.0" y="449.0" class="t1" font-size="13" text-anchor="end" font-weight="600">36× faster</text>
+<text x="20.0" y="495.0" class="t1" font-size="13" text-anchor="start">Random recursive</text>
+<line x1="407.9" y1="491.0" x2="512.4" y2="491.0" class="link"/>
+<circle cx="512.4" cy="491.0" r="6" class="s1 ring"/>
+<circle cx="407.9" cy="491.0" r="6" class="s2 ring"/>
+<text x="512.4" y="513.0" class="t2" font-size="12" text-anchor="middle">305</text>
+<text x="407.9" y="513.0" class="t2" font-size="12" text-anchor="middle">19.1</text>
+<text x="740.0" y="495.0" class="t1" font-size="13" text-anchor="end" font-weight="600">16× faster</text>
+<text x="20.0" y="541.0" class="t1" font-size="13" text-anchor="start">Splicing</text>
+<line x1="439.2" y1="537.0" x2="539.8" y2="537.0" class="link"/>
+<circle cx="539.8" cy="537.0" r="6" class="s1 ring"/>
+<circle cx="439.2" cy="537.0" r="6" class="s2 ring"/>
+<text x="539.8" y="559.0" class="t2" font-size="12" text-anchor="middle">630</text>
+<text x="439.2" y="559.0" class="t2" font-size="12" text-anchor="middle">43.8</text>
+<text x="740.0" y="541.0" class="t1" font-size="13" text-anchor="end" font-weight="600">14× faster</text>
+</svg>

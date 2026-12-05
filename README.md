@@ -39,6 +39,8 @@ For more details about tree-based mutation, trimming, and grammar-based fuzzing,
 A fuzzing writeup on Apache that uses the AFL++ Grammar Mutator is at
 [https://securitylab.github.com/research/fuzzing-apache-1](https://securitylab.github.com/research/fuzzing-apache-1).
 
+[flat-tree-performance.md](doc/flat-tree-performance.md) compares the speed and the memory of the flat tree with release 1.4.0.
+
 ## Quick Start
 
 ```bash
