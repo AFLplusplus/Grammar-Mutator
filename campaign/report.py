@@ -88,6 +88,17 @@ CLEARS_TEXT = (
     "(`PARSE_CACHE_STATES`). A growth value is n/a if the window has a clear."
 )
 
+# The newer columns of the fuzz outputs. The report shows them only if a file
+# has them.
+OUTPUT_COLUMNS = ("fuzz_outputs", "dup_outputs", "big_outputs")
+OUTPUT_HEADINGS = ["Outputs", "Known", "Too big", "Dropped"]
+OUTPUT_TEXT = (
+    "Outputs: the outputs of the fuzz stage. Known and too big: the outputs "
+    "that the mutator dropped, because AFL++ ran the same bytes before "
+    "(`OUTPUT_HASHES`) or because they were above the size limit. AFL++ did "
+    "not run them. Dropped: the share of the outputs that the mutator dropped."
+)
+
 # The grammar of a run, from the prefix of its name
 GRAMMAR_PREFIXES = (("js-", "javascript"), ("ruby-", "ruby"))
 
@@ -189,6 +200,9 @@ class StatsLine:
     fuzz_trees: int | None = None
     trim_trees: int | None = None
     cache_clears: int | None = None
+    fuzz_outputs: int | None = None
+    dup_outputs: int | None = None
+    big_outputs: int | None = None
 
 
 @dataclass
@@ -259,6 +273,9 @@ def parse_cache(path: Path) -> list:
         pairs += own
     if CLEARS_COLUMN in names:
         pairs.append(("cache_clears", names.index(CLEARS_COLUMN)))
+    outputs = [(name, names.index(name)) for name in OUTPUT_COLUMNS if name in names]
+    if len(outputs) == len(OUTPUT_COLUMNS):
+        pairs += outputs
     lines = []
     for number, line in enumerate(text[1:], 2):
         if not line.strip():
@@ -477,10 +494,25 @@ def cache_line_row(
     line: StatsLine | None,
     show_own: bool = False,
     show_clears: bool = False,
+    show_outputs: bool = False,
 ) -> list:
     if line is None:
-        return [run.name, which] + [NA] * (7 + 4 * show_own + show_clears)
+        return [run.name, which] + [NA] * (
+            7 + 4 * show_own + show_clears + 4 * show_outputs
+        )
     clears = [count(line.cache_clears)] if show_clears else []
+    outputs = []
+    if show_outputs:
+        dropped = NA
+        if line.fuzz_outputs:
+            share = (line.dup_outputs + line.big_outputs) * 100 / line.fuzz_outputs
+            dropped = f"{share:.1f}%"
+        outputs = [
+            count(line.fuzz_outputs),
+            count(line.dup_outputs),
+            count(line.big_outputs),
+            dropped,
+        ]
     own = []
     if show_own:
         own = [
@@ -501,6 +533,7 @@ def cache_line_row(
         count(known(line.lexer_states)),
         kb(known(line.heap_kb)),
         *clears,
+        *outputs,
     ]
 
 
@@ -547,23 +580,30 @@ def render_cache(runs: list) -> tuple:
     show_clears = any(
         line.cache_clears is not None for run in runs for line in run.cache or []
     )
+    show_outputs = any(
+        line.fuzz_outputs is not None for run in runs for line in run.cache or []
+    )
+    flags = (show_own, show_clears, show_outputs)
     lines = []
     for run in runs:
         first = run.cache[0] if run.cache else None
         last = run.cache[-1] if run.cache else None
-        lines.append(cache_line_row(run, "first", first, show_own, show_clears))
-        lines.append(cache_line_row(run, "last", last, show_own, show_clears))
+        lines.append(cache_line_row(run, "first", first, *flags))
+        lines.append(cache_line_row(run, "last", last, *flags))
     line_table = table(
         ["Run", "Line", "Time (UTC)", "Parses", "Failed", "Limit"]
         + (OWN_HEADINGS if show_own else [])
         + ["Parser states", "Lexer states", "Heap"]
-        + ([CLEARS_HEADING] if show_clears else []),
+        + ([CLEARS_HEADING] if show_clears else [])
+        + (OUTPUT_HEADINGS if show_outputs else []),
         lines,
     )
     if show_own:
         line_table += "\n\n" + OWN_TEXT
     if show_clears:
         line_table += "\n\n" + CLEARS_TEXT
+    if show_outputs:
+        line_table += "\n\n" + OUTPUT_TEXT
     growth_table = table(
         [
             "Run",

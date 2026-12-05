@@ -20,6 +20,7 @@ add_library(grammarmutator SHARED
   chunk_store.c
   list.c
   mutator_stats.c
+  output_hashes.c
   parse_budget.c
   parse_cache.c
   tree.c

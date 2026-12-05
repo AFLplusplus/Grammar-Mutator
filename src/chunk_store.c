@@ -288,7 +288,7 @@ void chunk_store_add_tree(tree_t *tree) {
 
 }
 
-node_t *chunk_store_get_alternative_node(node_t *node) {
+node_t *chunk_store_peek_alternative_node(node_t *node) {
 
   if (!node) return NULL;
 
@@ -299,8 +299,15 @@ node_t *chunk_store_get_alternative_node(node_t *node) {
   list_t *node_list = *p_node_list;
   size_t  n = node_list->size;
   int     prob = random_below(n);
+  return (node_t *)list_get(node_list, prob);
+
+}
+
+node_t *chunk_store_get_alternative_node(node_t *node) {
+
+  node_t *chunk = chunk_store_peek_alternative_node(node);
   // must clone the node
-  return node_clone((node_t *)list_get(node_list, prob));
+  return chunk ? node_clone(chunk) : NULL;
 
 }
 

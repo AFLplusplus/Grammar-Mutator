@@ -20,6 +20,7 @@
 #include "list.h"
 #include "parse_budget.h"
 #include "mutator_stats.h"
+#include "output_hashes.h"
 #include "map.h"
 
 #ifdef __cplusplus
@@ -45,6 +46,10 @@ typedef struct my_mutator {
 
   // The state limit of the parse cache, 0 for none (PARSE_CACHE_STATES)
   uint32_t parse_cache_states;
+  // The hashes of the earlier outputs and of the entries. NULL if
+  // OUTPUT_HASHES=0 or if the allocation failed.
+  output_hashes_t *output_hashes;
+  uint32_t         output_hashes_size;  // the OUTPUT_HASHES value
   // The entries that the parser rejected in this run. The keys are the entry
   // file names.
   map_int_t rejected;

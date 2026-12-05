@@ -353,6 +353,16 @@ def clears_stats_line(unix: int, parses: int, states: int, heap: int, clears: in
     return stats_line(unix, parses, states, heap).rstrip("\n") + f", 0, {parses}, 0, 0, {clears}\n"
 
 
+OUTPUTS_HEADER = CLEARS_HEADER.rstrip("\n") + ", fuzz_outputs, dup_outputs, big_outputs\n"
+
+
+def outputs_stats_line(unix: int, parses: int, outputs: int, dup: int, big: int) -> str:
+    return (
+        clears_stats_line(unix, parses, 100, 1000, 0).rstrip("\n")
+        + f", {outputs}, {dup}, {big}\n"
+    )
+
+
 def run_text(name: str, **values) -> str:
     fields = {
         "run": name,
@@ -650,6 +660,33 @@ class ReportTest(TempDirTest):
             "Cache clears: the times that the mutator cleared the parse cache"
             " (`PARSE_CACHE_STATES`). A growth value is n/a if the window has a"
             " clear.",
+            self.section(out, "Parse cache"),
+        )
+
+    def test_cache_table_shows_output_columns(self) -> None:
+        # The files of setUp are older: no columns, no text
+        self.assertNotIn("Too big", self.render())
+        self.make_run(
+            "js-custom",
+            run_text("js-custom"),
+            OUTPUTS_HEADER
+            + outputs_stats_line(0, 0, 0, 0, 0)
+            + outputs_stats_line(100, 3000, 20000, 4000, 1000),
+        )
+        out = self.render()  # ruby-mixed keeps the old file of setUp
+        self.assertIn("| Cache clears | Outputs | Known | Too big | Dropped |", out)
+        self.assertEqual(
+            self.row(out, "Parse cache", "js-custom", 1)[-4:],
+            ["20,000", "4,000", "1,000", "25.0%"],
+        )
+        self.assertEqual(self.row(out, "Parse cache", "js-custom", 0)[-1], "n/a")
+        self.assertEqual(self.row(out, "Parse cache", "ruby-mixed", 1)[-1], "n/a")
+        self.assertIn(
+            "Outputs: the outputs of the fuzz stage. Known and too big: the"
+            " outputs that the mutator dropped, because AFL++ ran the same bytes"
+            " before (`OUTPUT_HASHES`) or because they were above the size limit."
+            " AFL++ did not run them. Dropped: the share of the outputs that the"
+            " mutator dropped.",
             self.section(out, "Parse cache"),
         )
 
@@ -990,6 +1027,13 @@ class RunCampaignEnvTest(TempDirTest):
     """run-campaign.sh --env with a fake docker."""
 
     def test_parse_cache_states_reaches_the_container(self) -> None:
+        self.check_env_reaches_the_container("PARSE_CACHE_STATES=5000")
+
+    def test_output_hashes_reaches_the_container(self) -> None:
+        self.check_env_reaches_the_container("OUTPUT_HASHES=0")
+
+    def check_env_reaches_the_container(self, setting: str) -> None:
+        name, value = setting.split("=", 1)
         bin_dir = self.dir / "bin"
         write(bin_dir / "docker", FAKE_DOCKER)
         (bin_dir / "docker").chmod(0o755)
@@ -1004,7 +1048,7 @@ class RunCampaignEnvTest(TempDirTest):
         )
         result = subprocess.run(
             ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", "ruby-custom",
-             "--seconds", "60", "--env", "PARSE_CACHE_STATES=5000", "--out", str(out)],
+             "--seconds", "60", "--env", setting, "--out", str(out)],
             cwd=CAMPAIGN_DIR.parent,
             env=env,
             capture_output=True,
@@ -1014,8 +1058,8 @@ class RunCampaignEnvTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [c for c in log.read_text().splitlines() if "in-container.sh" in c]
         self.assertEqual(len(calls), 1, calls)
-        self.assertIn(" --env PARSE_CACHE_STATES=5000", calls[0])
-        self.assertIn("env_PARSE_CACHE_STATES: 5000\n", (out / "versions.txt").read_text())
+        self.assertIn(f" --env {setting}", calls[0])
+        self.assertIn(f"env_{name}: {value}\n", (out / "versions.txt").read_text())
 
 
 @unittest.skipUnless(

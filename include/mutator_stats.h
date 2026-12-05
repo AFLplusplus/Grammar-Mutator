@@ -59,6 +59,19 @@ void mutator_stats_count_own_tree(mutator_stats_t      *stats,
 // Count one clear of the parse cache (PARSE_CACHE_STATES)
 void mutator_stats_count_cache_clear(mutator_stats_t *stats);
 
+// What afl_custom_fuzz did with one output
+typedef enum {
+
+  MUTATOR_OUTPUT_RUN,  // gave it to AFL++
+  MUTATOR_OUTPUT_DUP,  // dropped it: a known output (OUTPUT_HASHES)
+  MUTATOR_OUTPUT_BIG   // dropped it: above max_size
+
+} mutator_output_t;
+
+// Count one output of afl_custom_fuzz
+void mutator_stats_count_output(mutator_stats_t *stats,
+                                mutator_output_t result);
+
 // Open the file in the folder "instance_dir", write the header if the file is
 // empty, and write the first line. "now_ns" is the monotonic time in ns. Only
 // the first call does work, also if the open fails.

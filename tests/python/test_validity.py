@@ -375,6 +375,16 @@ class ReportTest(TempDirTest):
         self.assertIn("Seeds: 50, with a tree: 49.", text)
         self.assertIn("(empty outputs not written: 3)", text)
 
+    def test_dropped_count(self) -> None:
+        # A newer outputs record also counts the outputs that the mutator dropped
+        settings = (self.result / "settings.txt").read_text(encoding="utf-8")
+        write(self.result / "settings.txt", settings.replace("empty=3", "empty=3 dropped=7"))
+        text = v.render(self.result)
+        self.assertIn(
+            "(empty outputs not written: 3; outputs that the mutator dropped: 7)",
+            text,
+        )
+
     def test_check(self) -> None:
         self.assertEqual(v.update_readme(self.result, check=True), 1)
         self.assertEqual(v.update_readme(self.result, check=False), 0)

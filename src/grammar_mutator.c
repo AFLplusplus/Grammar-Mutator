@@ -116,6 +116,17 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
   data->parse_cache_states = parse_cache_states_from_env();
 
+  data->output_hashes_size = output_hashes_size_from_env();
+  if (data->output_hashes_size) {
+
+    data->output_hashes = output_hashes_create(data->output_hashes_size);
+    if (!data->output_hashes)
+      fprintf(stderr,
+              "[grammar mutator] warning: out of memory. The mutator does not "
+              "check for duplicate outputs.\n");
+
+  }
+
   uint32_t stats_seconds = mutator_stats_seconds_from_env();
   if (stats_seconds) {
 
@@ -157,6 +168,7 @@ void afl_custom_deinit(my_mutator_t *data) {
   data->total_recursive_trimming_steps = 0;
 
   parse_budget_free(data->budget);
+  output_hashes_free(data->output_hashes);
   map_deinit(&data->rejected);
   mutator_stats_free(data->stats);
 
@@ -758,6 +770,13 @@ uint32_t afl_custom_fuzz_count(my_mutator_t                          *data,
       !tree_get_recursion_edges(data->tree_cur))
     return 0;
 
+  // An output with the bytes of the entry is a known output. After a trim,
+  // these are the bytes of the trimmed tree.
+  if (data->output_hashes && tree_to_buf(data->tree_cur))
+    output_hashes_add(
+        data->output_hashes,
+        output_hash(data->tree_cur->data_buf, data->tree_cur->data_len));
+
   data->cur_fuzzing_stage = 0;
   data->cur_fuzzing_step = 0;
   data->total_rules_mutation_steps = rules_mutation_count(data->tree_cur);
@@ -994,11 +1013,29 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   }
 
+  /* Drop an output above `max_size` and an output that AFL++ ran before. For
+    a size of 0, AFL++ does no run. */
+  mutator_output_t result = MUTATOR_OUTPUT_RUN;
+  if (tree->data_len > max_size)
+    result = MUTATOR_OUTPUT_BIG;
+  else if (data->output_hashes &&
+           !output_hashes_add(data->output_hashes,
+                              output_hash(tree->data_buf, tree->data_len)))
+    result = MUTATOR_OUTPUT_DUP;
+  if (unlikely(data->stats)) mutator_stats_count_output(data->stats, result);
+  if (result != MUTATOR_OUTPUT_RUN) {
+
+    tree_free(tree);
+    *out_buf = NULL;
+    return 0;
+
+  }
+
   // The output tree keeps the node sizes of `tree_cur`, which can be stale.
   // Nothing reads them: a tree gets new sizes when it becomes `tree_cur`.
   data->mutated_tree = tree;
   data->mutated_tree_is_trim = false;
-  mutated_size = tree->data_len <= max_size ? tree->data_len : max_size;
+  mutated_size = tree->data_len;
 
   // maybe_grow is optimized to be quick for reused buffers.
   uint8_t *mutated_out =
@@ -1034,10 +1071,9 @@ uint8_t afl_custom_queue_new_entry(my_mutator_t  *data,
 
   /* `data->mutated_tree` is the last output of `afl_custom_fuzz` or of a
     failed trim step. It is the tree of the new entry only if it gives the
-    bytes of the queued file. Another AFL++ stage (for example cmplog or
-    havoc) can find the entry, and `max_size` can cut the output. The output
-    function built the bytes of this tree, and nothing changed the tree after
-    that, so use them. */
+    bytes of the queued file, because another AFL++ stage (for example cmplog
+    or havoc) can find the entry. The output function built the bytes of this
+    tree, and nothing changed the tree after that, so use them. */
   tree_t               *tree = data->mutated_tree;
   mutator_tree_source_t source =
       data->mutated_tree_is_trim ? MUTATOR_TREE_TRIM : MUTATOR_TREE_FUZZ;

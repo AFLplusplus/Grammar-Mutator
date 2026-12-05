@@ -131,6 +131,11 @@ node_t *node_clone(node_t *node);
  */
 bool node_equal(node_t *node_a, node_t *node_b);
 
+// Return true if the leaves of both subtrees give the same bytes. The rule ids
+// and the shapes can differ. A NULL node or subnode gives no bytes. If the walk
+// runs out of memory, return false.
+bool node_text_equal(node_t *node_a, node_t *node_b);
+
 /**
  * Calculate the total number of non-terminal subnodes and the total number of
  * recursive edges in the tree

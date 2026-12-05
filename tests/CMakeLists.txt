@@ -197,3 +197,13 @@ target_link_libraries(test_parse_cache
 add_test(
   NAME test_parse_cache
   COMMAND test_parse_cache)
+
+# Test suite 13:
+# test the table of output hashes
+add_executable(test_output_hashes test_output_hashes.cpp)
+target_link_libraries(test_output_hashes
+  PRIVATE gtest_main
+  PRIVATE grammarmutator)
+add_test(
+  NAME test_output_hashes
+  COMMAND test_output_hashes)

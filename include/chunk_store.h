@@ -27,6 +27,10 @@ void chunk_store_add_tree(tree_t *tree);
  */
 node_t *chunk_store_get_alternative_node(node_t *node);
 
+// Pick a chunk as `chunk_store_get_alternative_node` does, but return the
+// stored chunk, not a copy. Do not change or free it. NULL if there is none.
+node_t *chunk_store_peek_alternative_node(node_t *node);
+
 /**
  * Clear all stored chunks
  */

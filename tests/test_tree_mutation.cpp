@@ -17,6 +17,7 @@
  */
 
 #include <array>
+#include <functional>
 #include <set>
 
 #include "chunk_store.h"
@@ -348,6 +349,96 @@ TEST(TreeMutationTest, UnknownRuleIdCountsEveryRule) {
   tree->root->rule_id = RULE_ID_UNKNOWN;
   EXPECT_EQ(rules_mutation_count(tree), before + 1);
 
+  tree_free(tree);
+
+}
+
+// The share of "n" outputs of "func" that have the text of "tree"
+static double same_text_share(tree_t *tree, size_t n,
+                              const std::function<tree_t *(tree_t *)> &func) {
+
+  size_t same = 0;
+  for (size_t i = 0; i < n; ++i) {
+
+    tree_t *out = func(tree);
+    EXPECT_NE(out, nullptr);
+    if (out && node_text_equal(out->root, tree->root)) ++same;
+    tree_free(out);
+
+  }
+
+  return (double)same / (double)n;
+
+}
+
+// Give each non-terminal node the unknown rule id, as the .g4 matcher does for
+// token nodes
+static void set_unknown_rule_ids(node_t *node) {
+
+  if (node->id == 0) return;
+  node->rule_id = RULE_ID_UNKNOWN;
+  for (uint32_t i = 0; i < node->subnode_count; ++i)
+    if (node->subnodes[i]) set_unknown_rule_ids(node->subnodes[i]);
+
+}
+
+TEST(TreeMutationTest, RandomMutationAvoidsSameText) {
+
+  random_set_seed(0);
+  tree_t *tree = gen_init__(1000);
+  ASSERT_TRUE(tree_get_size(tree));
+  EXPECT_LT(same_text_share(tree, 2000, random_mutation), 0.02);
+  tree_free(tree);
+
+}
+
+TEST(TreeMutationTest, RandomMutationAvoidsSameTextOfUnknownRuleIds) {
+
+  random_set_seed(0);
+  tree_t *tree = gen_init__(1000);
+  set_unknown_rule_ids(tree->root);
+  ASSERT_TRUE(tree_get_size(tree));
+  EXPECT_LT(same_text_share(tree, 2000, random_mutation), 0.02);
+  tree_free(tree);
+
+}
+
+TEST(TreeMutationTest, SplicingAvoidsSameText) {
+
+  random_set_seed(0);
+  tree_t *tree = gen_init__(1000);
+  tree_t *other = gen_init__(1000);
+  ASSERT_TRUE(tree_get_size(tree));
+  chunk_store_init();
+  chunk_store_add_tree(tree);
+  chunk_store_add_tree(other);
+  EXPECT_LT(same_text_share(tree, 2000, splicing_mutation), 0.02);
+  chunk_store_clear();
+  tree_free(tree);
+  tree_free(other);
+
+}
+
+TEST(TreeMutationTest, SplicingWithOnlyItsOwnChunksGivesTheCopy) {
+
+  random_set_seed(0);
+  tree_t *tree = tree_create();  // "{" + "123" + "}"
+  node_t *root = node_create(1);
+  node_t *inner = node_create(2);
+  node_init_subnodes(root, 3);
+  node_set_subnode(root, 0, node_create_with_val(0, "{", 1));
+  node_set_subnode(root, 1, inner);
+  node_set_subnode(root, 2, node_create_with_val(0, "}", 1));
+  node_init_subnodes(inner, 1);
+  node_set_subnode(inner, 0, node_create_with_val(0, "123", 3));
+  tree->root = root;
+  ASSERT_TRUE(tree_get_size(tree));
+
+  // Each node type has one chunk, and it has the text of the node
+  chunk_store_init();
+  chunk_store_add_tree(tree);
+  EXPECT_EQ(same_text_share(tree, 100, splicing_mutation), 1.0);
+  chunk_store_clear();
   tree_free(tree);
 
 }

@@ -273,6 +273,7 @@ typedef struct {
   uint64_t seed, entries, steps, trims, mutants, interval;
   uint64_t budget_ms;     // cache mode: the parse limit, set by the mode
   uint32_t cache_states;  // the state limit of the parse cache, set by the mode
+  uint32_t output_hashes;  // the size of the duplicate check, set by the mode
 
 } options_t;
 
@@ -290,6 +291,7 @@ static bool parse_options(int argc, char **argv, const char *allowed,
   opt->interval = 0;
   opt->budget_ms = 0;
   opt->cache_states = 0;
+  opt->output_hashes = 0;
   *dir = NULL;
   int i = 0;
   while (i < argc) {
@@ -592,8 +594,9 @@ static void print_header(FILE *out, const char *grammar, const char *mode,
   fprintf(out, " steps=%llu trims=%llu parse_budget_ms=",
           (unsigned long long)opt->steps, (unsigned long long)opt->trims);
   print_value(out, budget ? budget : "");
-  fprintf(out, " cache_states=%u seeds=%zu trees=%zu\n",
-          (unsigned)opt->cache_states, seeds, trees);
+  fprintf(out, " cache_states=%u output_hashes=%u seeds=%zu trees=%zu\n",
+          (unsigned)opt->cache_states, (unsigned)opt->output_hashes, seeds,
+          trees);
 
 }
 
@@ -684,11 +687,12 @@ static const char *const stage_names[] = {"rules", "random", "recursive",
                                           "splice"};
 
 // Run the planned fuzz calls of the current entry and print one stage record
-// for each stage with planned steps. Every output counts toward the stage that
+// for each stage with planned steps. Every call counts toward the stage that
 // the mutator has before the call. For an output that is not NULL, this is the
-// stage of afl_custom_describe. A NULL output has no other stage to count
-// toward. After the last stage (the rules stage ended early), the output counts
-// toward the last stage. Return false on an error.
+// stage of afl_custom_describe. After the last stage (the rules stage ended
+// early), the call counts toward the last stage. A call without an output (the
+// mutator dropped it) is a skip. The duplicate rates count only the outputs.
+// Return false on an error.
 static bool measure_stages(my_mutator_t *data, const char *name,
                            uint32_t planned, const size_t steps[4],
                            uint64_t same) {
@@ -707,7 +711,8 @@ static bool measure_stages(my_mutator_t *data, const char *name,
 
   }
 
-  size_t outputs[4] = {0}, total_bytes[4] = {0}, dups[4] = {0}, sames[4] = {0};
+  size_t calls[4] = {0}, outputs[4] = {0}, total_bytes[4] = {0}, dups[4] = {0},
+         sames[4] = {0};
   double us[4] = {0};
   for (uint32_t k = 0; ok && k < planned; ++k) {
 
@@ -724,10 +729,11 @@ static bool measure_stages(my_mutator_t *data, const char *name,
     double   begin = now_us();
     size_t   out_len = afl_custom_fuzz(data, NULL, 0, &out, NULL, 0, 1 << 20);
     double   elapsed = now_us() - begin;
-    if (!out) out_len = 0;
-    uint64_t hash = hash_bytes(out ? (const void *)out : "", out_len);
-    ++outputs[stage];
+    ++calls[stage];
     us[stage] += elapsed;
+    if (!out) continue;
+    uint64_t hash = hash_bytes(out, out_len);
+    ++outputs[stage];
     total_bytes[stage] += out_len;
     if (!hash_set_add(sets[stage], hash)) ++dups[stage];
     if (hash == same) ++sames[stage];
@@ -737,15 +743,17 @@ static bool measure_stages(my_mutator_t *data, const char *name,
   for (int i = 0; ok && i < 4; ++i) {
 
     if (steps[i] == 0) continue;
+    size_t c = calls[i] > 0 ? calls[i] : 1;
     size_t n = outputs[i] > 0 ? outputs[i] : 1;
     printf("stage entry=");
     print_value(stdout, name);
     printf(
         " stage=%s steps=%zu us_per_output=%.1f avg_bytes=%zu "
-        "dup_pct=%.1f same_pct=%.1f\n",
-        stage_names[i], steps[i], us[i] / (double)n, total_bytes[i] / n,
+        "dup_pct=%.1f same_pct=%.1f skip_pct=%.1f\n",
+        stage_names[i], steps[i], us[i] / (double)c, total_bytes[i] / n,
         (double)dups[i] * 100.0 / (double)n,
-        (double)sames[i] * 100.0 / (double)n);
+        (double)sames[i] * 100.0 / (double)n,
+        (double)(calls[i] - outputs[i]) * 100.0 / (double)c);
 
   }
 
@@ -912,6 +920,7 @@ static int bench_open(bench_ctx_t *ctx, const char *prog, bool with_entries,
   }
 
   ctx->opt.cache_states = ctx->data->parse_cache_states;
+  ctx->opt.output_hashes = ctx->data->output_hashes_size;
   return 0;
 
 }
@@ -1269,7 +1278,8 @@ typedef struct {
   size_t      seed_index;
   const char *seed_name;
   size_t      counts[5];  // rules, random, recursive, splice, trim
-  size_t      empty;
+  size_t      empty;      // outputs of 0 bytes
+  size_t      dropped;    // fuzz calls without an output (a dropped output)
   bool        ok;
 
 } outputs_t;
@@ -1430,7 +1440,14 @@ static bool outputs_entry(my_mutator_t *data, const char *seed_dir,
     if (stage > 3) stage = 3;
     uint8_t *out = NULL;
     size_t   out_len = afl_custom_fuzz(data, NULL, 0, &out, NULL, 0, 1 << 20);
-    if (!out || out_len == 0) {
+    if (!out) {
+
+      ++o->dropped;
+      continue;
+
+    }
+
+    if (out_len == 0) {
 
       ++o->empty;
       continue;
@@ -1527,9 +1544,9 @@ static int mode_outputs(const char *prog, int argc, char **argv) {
                trees);
   printf(
       "outputs seeds=%zu trees=%zu rules=%zu random=%zu recursive=%zu "
-      "splice=%zu trim=%zu empty=%zu\n",
+      "splice=%zu trim=%zu empty=%zu dropped=%zu\n",
       ctx.seeds.count, trees, o.counts[0], o.counts[1], o.counts[2],
-      o.counts[3], o.counts[4], o.empty);
+      o.counts[3], o.counts[4], o.empty, o.dropped);
   if (!stopped()) print_elapsed();
   fflush(stdout);
   status = 0;

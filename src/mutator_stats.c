@@ -37,9 +37,11 @@ struct mutator_stats {
   FILE    *file;     // NULL if the open failed or did not occur
 
   uint64_t parses, failed_parses, limit_parses;
-  uint64_t pick_parses, new_parses;  // the parses by callback
-  uint64_t fuzz_trees, trim_trees;   // the new entries with an own tree
-  uint64_t cache_clears;             // the clears of the parse cache
+  uint64_t pick_parses, new_parses;   // the parses by callback
+  uint64_t fuzz_trees, trim_trees;    // the new entries with an own tree
+  uint64_t cache_clears;              // the clears of the parse cache
+  uint64_t fuzz_outputs;              // the outputs of afl_custom_fuzz
+  uint64_t dup_outputs, big_outputs;  // the dropped outputs, by reason
 
 };
 
@@ -116,6 +118,17 @@ void mutator_stats_count_cache_clear(mutator_stats_t *stats) {
 
 }
 
+void mutator_stats_count_output(mutator_stats_t *stats,
+                                mutator_output_t result) {
+
+  if (!stats) return;
+
+  ++stats->fuzz_outputs;
+  if (result == MUTATOR_OUTPUT_DUP) ++stats->dup_outputs;
+  if (result == MUTATOR_OUTPUT_BIG) ++stats->big_outputs;
+
+}
+
 // Write one line with the current values
 static void write_line(mutator_stats_t *stats) {
 
@@ -130,7 +143,7 @@ static void write_line(mutator_stats_t *stats) {
 
   fprintf(stats->file,
           "%lld, %llu, %llu, %llu, %lld, %lld, %ld, %llu, %llu, %llu, %llu, "
-          "%llu\n",
+          "%llu, %llu, %llu, %llu\n",
           (long long)time(NULL), (unsigned long long)stats->parses,
           (unsigned long long)stats->failed_parses,
           (unsigned long long)stats->limit_parses, parser_states, lexer_states,
@@ -138,7 +151,10 @@ static void write_line(mutator_stats_t *stats) {
           (unsigned long long)stats->new_parses,
           (unsigned long long)stats->fuzz_trees,
           (unsigned long long)stats->trim_trees,
-          (unsigned long long)stats->cache_clears);
+          (unsigned long long)stats->cache_clears,
+          (unsigned long long)stats->fuzz_outputs,
+          (unsigned long long)stats->dup_outputs,
+          (unsigned long long)stats->big_outputs);
   fflush(stats->file);
 
 }
@@ -184,7 +200,7 @@ void mutator_stats_open(mutator_stats_t *stats, const char *instance_dir,
     fputs(
         "# unix_time, parses, failed_parses, limit_parses, parser_states, "
         "lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, "
-        "trim_trees, cache_clears\n",
+        "trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs\n",
         stats->file);
   write_line(stats);
   stats->next_ns = now_ns + stats->interval_ns;
