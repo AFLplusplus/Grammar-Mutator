@@ -19,10 +19,12 @@ extern "C" {
  * smallest possible subtree at this position
  * @param  tree A tree
  * @param  node The index of the non-terminal node that needs to be trimmed
- * @return      A tree with smaller size, or NULL if `node` is not a
- *              non-terminal node of the tree, or if memory ran out
+ * @param  edit Receives the output: the node gets the minimal subtree, which
+ *              is in the scratch tree of the edit
+ * @return      True on success. False if `node` is not a non-terminal node of
+ *              the tree, or if memory ran out.
  */
-tree_t *subtree_trimming(tree_t *tree, uint32_t node);
+bool subtree_trimming(tree_t *tree, uint32_t node, tree_edit_t *edit);
 
 /**
  * Reduce the amount of recursions by identifying recursions and replacing them
@@ -30,11 +32,12 @@ tree_t *subtree_trimming(tree_t *tree, uint32_t node);
  * @param  tree  A tree
  * @param  child The child index of the recursion edge that needs to be
  *               trimmed. The edge is (parent of `child`, `child`).
- * @return       A tree with smaller size. A copy of the tree if `child` is
- *               FT_NONE (no edge) or the root. NULL if `child` is not in the
- *               tree, or if memory ran out.
+ * @param  edit  Receives the output: the parent gets the subtree of `child`
+ *               of the same tree. No change if `child` is FT_NONE (no edge)
+ *               or the root.
+ * @return       True on success. False if `child` is not in the tree.
  */
-tree_t *recursive_trimming(tree_t *tree, uint32_t child);
+bool recursive_trimming(tree_t *tree, uint32_t child, tree_edit_t *edit);
 
 #ifdef __cplusplus
 

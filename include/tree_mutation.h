@@ -19,14 +19,23 @@ void tree_set_max_len(size_t max_len);
  * Link:
  * https://www.syssec.ruhr-uni-bochum.de/media/emma/veroeffentlichungen/2018/12/17/NDSS19-Nautilus.pdf
  */
+/*
+  Each mutation gives its output as an edit of the input tree (see tree_edit_t
+  in tree.h), not as a new tree. A generated or picked donor goes into the
+  scratch tree of the edit. An edit that changes nothing gives an output with
+  the bytes of the input.
+*/
+
 /**
  * Pick a random node of a tree and replace it with a randomly-generated new
  * subtree rooted in the same type. The pick uses the counts of tree_get_size.
  * @param  tree A parsing tree
- * @return      A mutated parsing tree, or NULL if the tree has no node to pick
- *              (no counts, or counts of 0) or if there is not sufficient memory
+ * @param  edit Receives the output. No change if each try gave the text of
+ *              the picked node.
+ * @return      True on success. False if the tree has no node to pick (no
+ *              counts, or counts of 0) or if there is not sufficient memory.
  */
-tree_t *random_mutation(tree_t *tree);
+bool random_mutation(tree_t *tree, tree_edit_t *edit);
 
 /**
  * Sequentially replace each node of the input tree with one subtree generated
@@ -34,11 +43,13 @@ tree_t *random_mutation(tree_t *tree);
  * @param  tree    A parsing tree
  * @param  node    The index of a non-terminal node in the tree
  * @param  rule_id A possible rule index to replace the non-terminal node
- * @return         A mutated parsing tree. NULL if `node` is not a non-terminal
- *                 node of the tree, if `rule_id` is not a rule of the node
- *                 type or is the rule of the node, or if memory ran out.
+ * @param  edit    Receives the output
+ * @return         True on success. False if `node` is not a non-terminal node
+ *                 of the tree, if `rule_id` is not a rule of the node type or
+ *                 is the rule of the node, or if memory ran out.
  */
-tree_t *rules_mutation(tree_t *tree, uint32_t node, uint32_t rule_id);
+bool rules_mutation(tree_t *tree, uint32_t node, uint32_t rule_id,
+                    tree_edit_t *edit);
 
 /**
  * Calculate the total number of possible rules mutations.
@@ -54,12 +65,13 @@ size_t rules_mutation_count(tree_t *tree);
  * @param  tree       A parsing tree
  * @param  n          Recursion factor
  * @param  max_growth The most bytes that the repetition may add to the input
- * @return            A mutated parsing tree, or NULL if the repetition would
- *                    add more than `max_growth` bytes or if memory ran out. A
- *                    copy of the tree if it has no edge to pick (no counts,
- *                    or counts of 0).
+ * @param  edit       Receives the output. No change if the tree has no edge
+ *                    to pick (no counts, or counts of 0).
+ * @return            True on success. False if the repetition would add more
+ *                    than `max_growth` bytes or if memory ran out.
  */
-tree_t *random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth);
+bool random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth,
+                               tree_edit_t *edit);
 
 /**
  * Combine inputs that found different paths by taking a subtree from one
@@ -70,10 +82,13 @@ tree_t *random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth);
  * rooted in the same nonterminal to replace the old subtree. The pick uses
  * the counts of tree_get_size.
  * @param  tree A parsing tree
- * @return      A mutated parsing tree, or NULL if the tree has no node to pick
- *              (no counts, or counts of 0) or if there is not sufficient memory
+ * @param  edit Receives the output. No change if each try had no chunk or
+ *              gave the text of the picked node, or if the copy of a chunk
+ *              ran out of memory.
+ * @return      True on success. False if the tree has no node to pick (no
+ *              counts, or counts of 0).
  */
-tree_t *splicing_mutation(tree_t *tree);
+bool splicing_mutation(tree_t *tree, tree_edit_t *edit);
 
 #ifdef __cplusplus
 

@@ -35,6 +35,7 @@
 #include "utils.h"
 
 #include "gtest/gtest.h"
+#include "tree_edit_helpers.h"
 
 using namespace std;
 
@@ -609,9 +610,12 @@ TEST_F(CustomMutatorTest, TrimDropsTheTriedRecursionEdgeFromTheNewList) {
   // The next step succeeds. The trimmed tree still has recursion edges.
   afl_custom_trim(mutator->data, &buf);
   ASSERT_NE(buf, nullptr);
-  tree_t *trimmed = mutator->data->trimmed_tree;
+  tree_t *trimmed =
+      tree_edit_apply(mutator->data->tree_cur, &mutator->data->out_edit);
+  ASSERT_NE(trimmed, nullptr);
   ASSERT_TRUE(tree_get_recursion_edges(trimmed));
   size_t new_edges = tree_recursion_edges_left(trimmed);
+  tree_free(trimmed);
   ASSERT_GE(new_edges, 1u);
   afl_custom_post_trim(mutator->data, 1);
 
@@ -1106,7 +1110,7 @@ TEST_F(CustomMutatorTest, QueueNewEntryOfAnInvalidCaseWritesNoTree) {
                                  (const uint8_t *)orig.c_str()),
       0);
   expect_no_tree_file(tree_out_dir + "/new_bad");
-  EXPECT_EQ(mutator->data->mutated_tree, nullptr);
+  EXPECT_EQ(mutator->data->out_base, nullptr);
 
 }
 
@@ -1326,15 +1330,17 @@ TEST_F(CustomMutatorTest, BigOutputIsDropped) {
     if (buf_size == 0) {
 
       EXPECT_EQ(buf, nullptr);
-      EXPECT_EQ(mutator->data->mutated_tree, nullptr);
+      EXPECT_EQ(mutator->data->out_base, nullptr);
       ++dropped;
       continue;
 
     }
 
     // An output that AFL++ gets is the whole output, never a cut one
-    ASSERT_NE(mutator->data->mutated_tree, nullptr);
-    EXPECT_EQ(mutator->data->mutated_tree->data_len, buf_size);
+    ASSERT_NE(mutator->data->out_base, nullptr);
+    EXPECT_EQ(
+        applied_bytes(mutator->data->out_base, &mutator->data->out_edit).size(),
+        buf_size);
     EXPECT_LE(buf_size, max_size);
 
   }
@@ -1370,7 +1376,7 @@ TEST_F(CustomMutatorTest, KnownOutputIsDropped) {
     if (!buf) {
 
       EXPECT_EQ(buf_size, 0u);
-      EXPECT_EQ(mutator->data->mutated_tree, nullptr);
+      EXPECT_EQ(mutator->data->out_base, nullptr);
       ++dropped;
       continue;
 
@@ -1437,7 +1443,7 @@ TEST_F(CustomMutatorTest, EntryHashIsTheCurrentTree) {
 
   // Swap in another tree, as a successful trim step does. Its bytes are not
   // built yet, so the mutator must build them.
-  tree_t *other = random_mutation(mutator->data->tree_cur);
+  tree_t *other = random_mutation_tree(mutator->data->tree_cur);
   ASSERT_NE(other, nullptr);
   tree_t *copy = tree_clone(other);
   ASSERT_NE(copy, nullptr);
@@ -1489,9 +1495,257 @@ TEST_F(CustomMutatorTest, QueueNewEntryOfTheFuzzOutput) {
       (const uint8_t *)"afl_test_fuzz_out/queue/fuzz_output");
 
   EXPECT_EQ(tree_file_text(tree_out_dir + "/fuzz_output_new"), mutated);
-  EXPECT_EQ(mutator->data->mutated_tree, nullptr);
+  EXPECT_EQ(mutator->data->out_base, nullptr);
 
   tree_free(tree);
+
+}
+
+// Write `tree` as the queue entry and the tree file `name`, and pick it.
+// Return the path of the entry.
+static string pick_tree(my_mutator_t *data, const string &queue_dir,
+                        const string &tree_out_dir, tree_t *tree,
+                        const string &name) {
+
+  const string fn = queue_dir + "/" + name;
+  EXPECT_TRUE(dump_tree_to_test_case(tree, fn.c_str()));
+  EXPECT_TRUE(write_tree_to_file(tree, (tree_out_dir + "/" + name).c_str()));
+  EXPECT_EQ(afl_custom_queue_get(data, (const uint8_t *)fn.c_str()), 1);
+  return fn;
+
+}
+
+// Expect that the bytes and the byte offsets of `tree_cur` are the ones that
+// tree_to_buf gives for its nodes now
+static void expect_current_bytes(my_mutator_t *data) {
+
+  tree_t *cur = data->tree_cur;
+  ASSERT_NE(cur, nullptr);
+  ASSERT_TRUE(data->cur_bytes_ok);
+  tree_t *copy = tree_clone(cur);
+  ASSERT_NE(copy, nullptr);
+  ASSERT_TRUE(tree_to_buf(copy));
+  EXPECT_EQ(string((const char *)cur->data_buf, cur->data_len),
+            string((const char *)copy->data_buf, copy->data_len));
+  for (uint32_t i = 0; i < cur->ft.n; ++i)
+    EXPECT_EQ(cur->ft.nodes[i].byte_off, copy->ft.nodes[i].byte_off) << i;
+  tree_free(copy);
+
+}
+
+// Each fuzz output and each trim output is the bytes of the tree that its edit
+// builds. After a successful trim step, the trimmed tree is the current tree,
+// and its bytes and byte offsets are valid for the next steps.
+TEST_F(CustomMutatorTest, OutputsAreTheBytesOfTheirEditTrees) {
+
+  ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
+  random_set_seed(1234);
+  tree_t *tree = nullptr;
+  for (int i = 0; i < 100; ++i) {
+
+    tree_free(tree);
+    tree = gen_init__(1000);
+    if (tree_get_recursion_edges(tree) && tree_recursion_edges_left(tree) >= 2)
+      break;
+
+  }
+
+  ASSERT_GE(tree_recursion_edges_left(tree), 2u);
+  pick_tree(mutator->data, queue_dir, tree_out_dir, tree, "edit_outputs");
+  tree_free(tree);
+
+  my_mutator_t *data = mutator->data;
+  size_t        outputs = 0, successes = 0;
+  for (int round = 0; round < 2; ++round) {
+
+    // Fuzz steps. After a trim, the first call sets up the pick again.
+    for (int i = 0; i < 200; ++i) {
+
+      uint8_t *buf = nullptr;
+      size_t   len = afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 4096);
+      if (!buf) continue;
+      ASSERT_EQ(data->out_base, data->tree_cur);
+      EXPECT_FALSE(data->out_is_trim);
+      EXPECT_EQ(string((const char *)buf, len),
+                applied_bytes(data->out_base, &data->out_edit))
+          << round << " " << i;
+      ++outputs;
+
+    }
+
+    // Trim steps. Every third step is a success.
+    int32_t max = afl_custom_init_trim(data, nullptr, 0);
+    ASSERT_GT(max, 0);
+    int32_t cur = 0;
+    for (int step = 0; cur < max; ++step) {
+
+      uint8_t *buf = nullptr;
+      size_t   len = afl_custom_trim(data, &buf);
+      ASSERT_NE(buf, nullptr);
+      EXPECT_EQ(string((const char *)buf, len),
+                applied_bytes(data->tree_cur, &data->out_edit))
+          << round << " " << step;
+      bool success = step % 3 == 2;
+      cur = afl_custom_post_trim(data, success);
+      if (success) {
+
+        ++successes;
+        ASSERT_NO_FATAL_FAILURE(expect_current_bytes(data));
+        EXPECT_EQ(data->out_base, nullptr);
+
+      } else {
+
+        EXPECT_EQ(data->out_base, data->tree_cur);
+        EXPECT_TRUE(data->out_is_trim);
+
+      }
+
+    }
+
+  }
+
+  EXPECT_GT(outputs, 100u);
+  EXPECT_GT(successes, 2u);
+
+}
+
+// Pick an entry with unknown rule ids, and fuzz until an output replaces a
+// node below the root. A parse of its bytes gives known rule ids, so the tree
+// of the edit is not the parse tree. Return the output bytes.
+static string output_below_the_root(my_mutator_t *data, const string &queue_dir,
+                                    const string &tree_out_dir,
+                                    const string &name) {
+
+  random_set_seed(1234);
+  tree_t *tree = gen_init__(1000);
+  EXPECT_NE(tree, nullptr);
+  if (!tree) return "";
+  set_unknown_rule_ids(tree);
+  pick_tree(data, queue_dir, tree_out_dir, tree, name);
+  tree_free(tree);
+
+  for (int i = 0; i < 1000; ++i) {
+
+    uint8_t *buf = nullptr;
+    size_t   len = afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 4096);
+    if (buf && data->out_edit.node != FT_NONE && data->out_edit.node != 0)
+      return string((const char *)buf, len);
+
+  }
+
+  ADD_FAILURE() << "no output below the root";
+  return "";
+
+}
+
+// AFL++ keeps a fuzz output: the tree file of the new entry is the tree of the
+// edit of the output, not a parse tree of its bytes
+TEST_F(CustomMutatorTest, QueueNewEntryOfAFuzzOutputWritesItsEditTree) {
+
+  my_mutator_t *data = mutator->data;
+  string out = output_below_the_root(data, queue_dir, tree_out_dir, "kept");
+  ASSERT_FALSE(out.empty());
+  tree_t *want = tree_edit_apply(data->out_base, &data->out_edit);
+  ASSERT_NE(want, nullptr);
+  tree_t *parsed = tree_from_buf((const uint8_t *)out.data(), out.size());
+  ASSERT_NE(parsed, nullptr);
+  EXPECT_FALSE(tree_equal(parsed, want));
+  tree_free(parsed);
+
+  const string fn_new = queue_dir + "/kept_new";
+  write_test_case(fn_new, (const uint8_t *)out.data(), out.size());
+  afl_custom_queue_new_entry(data, (const uint8_t *)fn_new.c_str(), nullptr);
+  EXPECT_EQ(data->out_base, nullptr);
+  tree_t *saved = read_tree_from_file((tree_out_dir + "/kept_new").c_str());
+  ASSERT_NE(saved, nullptr);
+  EXPECT_TRUE(tree_equal(saved, want));
+  tree_free(saved);
+  tree_free(want);
+
+}
+
+// AFL++ keeps the output of a failed trim step: the tree file of the new
+// entry is the tree of the edit of the step
+TEST_F(CustomMutatorTest, QueueNewEntryOfAFailedTrimStepWritesItsEditTree) {
+
+  random_set_seed(1234);
+  tree_t *tree = gen_init__(1000);
+  ASSERT_NE(tree, nullptr);
+  set_unknown_rule_ids(tree);
+  pick_tree(mutator->data, queue_dir, tree_out_dir, tree, "trim_kept");
+  tree_free(tree);
+
+  my_mutator_t *data = mutator->data;
+  ASSERT_GT(afl_custom_init_trim(data, nullptr, 0), 1);
+  // Fail the first steps. The root trim gives the minimal tree, so take a
+  // step below the root.
+  string   out;
+  uint8_t *buf = nullptr;
+  for (int step = 0; step < 10 && out.empty(); ++step) {
+
+    size_t len = afl_custom_trim(data, &buf);
+    ASSERT_NE(buf, nullptr);
+    afl_custom_post_trim(data, 0);
+    if (data->out_edit.node != 0) out.assign((const char *)buf, len);
+
+  }
+
+  ASSERT_FALSE(out.empty());
+  ASSERT_EQ(data->out_base, data->tree_cur);
+  EXPECT_TRUE(data->out_is_trim);
+  tree_t *want = tree_edit_apply(data->out_base, &data->out_edit);
+  ASSERT_NE(want, nullptr);
+  tree_t *parsed = tree_from_buf((const uint8_t *)out.data(), out.size());
+  ASSERT_NE(parsed, nullptr);
+  EXPECT_FALSE(tree_equal(parsed, want));
+  tree_free(parsed);
+
+  const string fn_new = queue_dir + "/trim_kept_new";
+  write_test_case(fn_new, (const uint8_t *)out.data(), out.size());
+  afl_custom_queue_new_entry(data, (const uint8_t *)fn_new.c_str(), nullptr);
+  EXPECT_EQ(data->out_base, nullptr);
+  tree_t *saved =
+      read_tree_from_file((tree_out_dir + "/trim_kept_new").c_str());
+  ASSERT_NE(saved, nullptr);
+  EXPECT_TRUE(tree_equal(saved, want));
+  tree_free(saved);
+  tree_free(want);
+
+}
+
+// The pick of the next entry does not lose the last output. A new entry with
+// its bytes gets the tree of its edit, and the old current tree is freed after
+// that.
+TEST_F(CustomMutatorTest, QueueNewEntryAfterTheNextPickUsesTheLastOutput) {
+
+  my_mutator_t *data = mutator->data;
+  string out = output_below_the_root(data, queue_dir, tree_out_dir, "last_a");
+  ASSERT_FALSE(out.empty());
+  tree_t *want = tree_edit_apply(data->out_base, &data->out_edit);
+  ASSERT_NE(want, nullptr);
+
+  tree_t *tree_b = gen_init__(1000);
+  ASSERT_NE(tree_b, nullptr);
+  pick_tree(data, queue_dir, tree_out_dir, tree_b, "last_b");
+  tree_free(tree_b);
+  ASSERT_NE(data->out_base, nullptr);
+  EXPECT_NE(data->out_base, data->tree_cur);
+
+  const string fn_new = queue_dir + "/last_new";
+  write_test_case(fn_new, (const uint8_t *)out.data(), out.size());
+  afl_custom_queue_new_entry(data, (const uint8_t *)fn_new.c_str(), nullptr);
+  EXPECT_EQ(data->out_base, nullptr);
+  tree_t *saved = read_tree_from_file((tree_out_dir + "/last_new").c_str());
+  ASSERT_NE(saved, nullptr);
+  EXPECT_TRUE(tree_equal(saved, want));
+  tree_free(saved);
+  tree_free(want);
+
+  // The next entry still fuzzes
+  uint8_t *buf = nullptr;
+  for (int i = 0; i < 20 && !buf; ++i)
+    afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 4096);
+  EXPECT_NE(buf, nullptr);
 
 }
 
@@ -2070,7 +2324,7 @@ TEST_F(RulesStageTest, NoStageGivesNoOutput) {
         afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20),
         0u);
     EXPECT_EQ(buf, nullptr);
-    EXPECT_EQ(mutator->data->mutated_tree, nullptr);
+    EXPECT_EQ(mutator->data->out_base, nullptr);
 
   }
 
@@ -2112,7 +2366,7 @@ TEST_F(RulesStageTest, FuzzStepsMaxStopsThePick) {
 
         EXPECT_EQ(len, 0u) << i;
         EXPECT_EQ(buf, nullptr) << i;
-        EXPECT_EQ(mutator->data->mutated_tree, nullptr) << i;
+        EXPECT_EQ(mutator->data->out_base, nullptr) << i;
         EXPECT_EQ(mutator->data->described_stage, UINT8_MAX) << i;
 
       }

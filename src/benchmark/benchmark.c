@@ -1134,8 +1134,8 @@ static bool digest_entry(my_mutator_t *data, const char *work,
 
       // The return value says that the file changed (AFL++ API), not an
       // error, so it is not checked. The last output can be NULL or empty,
-      // so mutated_tree may not be the tree of these bytes. Then the mutator
-      // compares the bytes and parses the file.
+      // so the last output of the mutator may not give these bytes. Then the
+      // mutator compares the bytes and parses the file.
       afl_custom_queue_new_entry(data, (const uint8_t *)new_file,
                                  (const uint8_t *)entry_file);
       ++digest->new_entries;

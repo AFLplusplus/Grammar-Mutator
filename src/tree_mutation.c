@@ -33,8 +33,8 @@ void tree_set_max_len(size_t max_len) {
 // then has the bytes of the input.
 #define MUTATION_TRIES 8
 
-// Generate a subtree of the node type `type` into the empty tree `out`. Return
-// false if memory runs out.
+// Generate a subtree of the node type `type` into the tree `out`, which this
+// function clears first. Return false if memory runs out.
 static bool generate(ftree_t *out, uint32_t type, int rule_id) {
 
   ftree_clear(out);
@@ -45,14 +45,16 @@ static bool generate(ftree_t *out, uint32_t type, int rule_id) {
 
 }
 
-// Return the output of a try: `tree` with the node `node` replaced by the root
-// of `d`. Below the root, a donor root of another type does not replace the
-// node, and the output is a copy of `tree`.
-static tree_t *try_output(tree_t *tree, uint32_t node, const ftree_t *d) {
+// Set the edit of a try: the node `node` of `tree` gets the root of the
+// scratch donor. Below the root, a donor root of another type does not replace
+// the node, and the edit changes nothing.
+static void set_try_edit(tree_t *tree, uint32_t node, tree_edit_t *edit) {
 
-  if (node && d->nodes[0].type != tree->ft.nodes[node].type)
-    return tree_clone(tree);
-  return tree_replace(tree, node, d, 0);
+  edit->from_base = false;
+  edit->root = 0;
+  bool other_type =
+      node && edit->scratch.nodes[0].type != tree->ft.nodes[node].type;
+  edit->node = other_type ? FT_NONE : node;
 
 }
 
@@ -65,12 +67,11 @@ static uint32_t pick_node(tree_t *tree) {
 
 }
 
-tree_t *random_mutation(tree_t *tree) {
+bool random_mutation(tree_t *tree, tree_edit_t *edit) {
 
-  if (unlikely(!tree)) return NULL;
+  if (unlikely(!tree)) return false;
 
-  ftree_t gen;
-  ftree_init(&gen);
+  edit->node = FT_NONE;
   for (int i = 0; i < MUTATION_TRIES; ++i) {
 
     // Randomly pick a node in the tree
@@ -79,52 +80,44 @@ tree_t *random_mutation(tree_t *tree) {
 
       // The tree has no counts, or its counts are 0
       fprintf(stderr, "The tree has no node to pick (%s)\n", __func__);
-      ftree_free(&gen);
-      return NULL;
+      return false;
 
     }
 
     // Generate a new subtree
-    if (unlikely(!generate(&gen, tree->ft.nodes[node].type, -1))) {
+    if (unlikely(!generate(&edit->scratch, tree->ft.nodes[node].type, -1)))
+      return false;
 
-      ftree_free(&gen);
-      return NULL;
+    if (ftree_text_equal(&tree->ft, node, &edit->scratch, 0)) continue;
 
-    }
-
-    if (ftree_text_equal(&tree->ft, node, &gen, 0)) continue;
-
-    tree_t *mutated_tree = try_output(tree, node, &gen);
-    ftree_free(&gen);
-    return mutated_tree;
+    set_try_edit(tree, node, edit);
+    return true;
 
   }
 
   // Each try gave the same text, so the output has the bytes of the input
-  ftree_free(&gen);
-  return tree_clone(tree);
+  return true;
 
 }
 
-tree_t *rules_mutation(tree_t *tree, uint32_t node, uint32_t rule_id) {
+bool rules_mutation(tree_t *tree, uint32_t node, uint32_t rule_id,
+                    tree_edit_t *edit) {
 
-  if (unlikely(!tree)) return NULL;
-  if (unlikely(node >= tree->ft.n)) return NULL;
+  if (unlikely(!tree)) return false;
+  if (unlikely(node >= tree->ft.n)) return false;
   uint32_t type = tree->ft.nodes[node].type;
-  if (unlikely(type == 0)) return NULL;
-  if (unlikely(rule_id >= node_num_rules[type])) return NULL;
+  if (unlikely(type == 0)) return false;
+  if (unlikely(rule_id >= node_num_rules[type])) return false;
 
   // Note: this may not be an error case
-  if (unlikely(tree->ft.nodes[node].rule == rule_id)) return NULL;
+  if (unlikely(tree->ft.nodes[node].rule == rule_id)) return false;
 
   // Generate a new subtree
-  ftree_t gen;
-  ftree_init(&gen);
-  tree_t *mutated_tree = NULL;
-  if (generate(&gen, type, (int)rule_id))
-    mutated_tree = tree_replace(tree, node, &gen, 0);
-  ftree_free(&gen);
-  return mutated_tree;
+  if (!generate(&edit->scratch, type, (int)rule_id)) return false;
+  edit->node = node;
+  edit->root = 0;
+  edit->from_base = false;
+  return true;
 
 }
 
@@ -173,18 +166,20 @@ static size_t subtree_data_len(const ftree_t *t, uint32_t i) {
 
 }
 
-tree_t *random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth) {
+bool random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth,
+                               tree_edit_t *edit) {
 
-  if (unlikely(!tree)) return NULL;
+  if (unlikely(!tree)) return false;
 
   // Pick the edge and check the growth on the original tree. A failed check
-  // then costs no copy of the tree.
+  // then costs no repetition.
   uint32_t parent, child;
   if (!tree->re_size ||
       !ftree_pick_recursion_edge(&tree->ft, tree->re_size, &parent, &child)) {
 
-    // no recursion edge, return a copy of the original one
-    return tree_clone(tree);
+    // no recursion edge: the output has the bytes of the input
+    edit->node = FT_NONE;
+    return true;
 
   }
 
@@ -194,26 +189,23 @@ tree_t *random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth) {
   // before the repetitions are built, which may need much memory.
   size_t parent_len = subtree_data_len(&tree->ft, parent);
   size_t tail_len = subtree_data_len(&tree->ft, child);
-  if ((parent_len - tail_len) * num > max_growth) return NULL;
+  if ((parent_len - tail_len) * num > max_growth) return false;
 
   // The subtree of `num + 1` copies of the parent, each one in the place of
   // the tail of the one before, and the tail at the bottom
-  ftree_t repeated;
-  ftree_init(&repeated);
-  tree_t *mutated_tree = ftree_repeat(&repeated, &tree->ft, parent, child, n)
-                             ? tree_replace(tree, parent, &repeated, 0)
-                             : NULL;
-  ftree_free(&repeated);
-  return mutated_tree;
+  if (!ftree_repeat(&edit->scratch, &tree->ft, parent, child, n)) return false;
+  edit->node = parent;
+  edit->root = 0;
+  edit->from_base = false;
+  return true;
 
 }
 
-tree_t *splicing_mutation(tree_t *tree) {
+bool splicing_mutation(tree_t *tree, tree_edit_t *edit) {
 
-  if (unlikely(!tree)) return NULL;
+  if (unlikely(!tree)) return false;
 
-  ftree_t donor;
-  ftree_init(&donor);
+  edit->node = FT_NONE;
   for (int i = 0; i < MUTATION_TRIES; ++i) {
 
     // randomly pick a node in the tree
@@ -222,8 +214,7 @@ tree_t *splicing_mutation(tree_t *tree) {
 
       // The tree has no counts, or its counts are 0
       fprintf(stderr, "The tree has no node to pick (%s)\n", __func__);
-      ftree_free(&donor);
-      return NULL;
+      return false;
 
     }
 
@@ -233,26 +224,24 @@ tree_t *splicing_mutation(tree_t *tree) {
         chunk_store_peek_alternative_node(tree->ft.nodes[node].type);
     if (!chunk) continue;
 
-    ftree_clear(&donor);
-    if (unlikely(!ftree_from_node(&donor, chunk))) {
+    ftree_clear(&edit->scratch);
+    if (unlikely(!ftree_from_node(&edit->scratch, chunk))) {
 
       // Out of memory: the output has the bytes of the input
-      ftree_free(&donor);
-      return tree_clone(tree);
+      edit->node = FT_NONE;
+      return true;
 
     }
 
-    if (ftree_text_equal(&tree->ft, node, &donor, 0)) continue;
+    if (ftree_text_equal(&tree->ft, node, &edit->scratch, 0)) continue;
 
-    tree_t *mutated_tree = try_output(tree, node, &donor);
-    ftree_free(&donor);
-    return mutated_tree;
+    set_try_edit(tree, node, edit);
+    return true;
 
   }
 
   // Each try gave the same text or no chunk, so the output has the bytes of the
   // input
-  ftree_free(&donor);
-  return tree_clone(tree);
+  return true;
 
 }
