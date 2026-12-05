@@ -142,6 +142,13 @@ class TreeFileTest(unittest.TestCase):
         )
         self.assertEqual(vals, "aé".encode())
 
+    def test_flat_records_reject_a_shared_node(self) -> None:
+        # One node object twice in a tree would give wrong parent records.
+        shared = Node(0, 0, "a")
+        tree = Node(3, 1, "", [shared, Node(4, 0, "", [shared])])
+        with self.assertRaises(ValueError):
+            flat_records(tree)
+
     def test_f1_generator_emits_flat_minimal_trees(self) -> None:
         grammar = {"<start>": [["<a>", "<a>"]], "<a>": [["x"], ["y", "<a>"]]}
         fuzzer = CFuzzer(grammar)

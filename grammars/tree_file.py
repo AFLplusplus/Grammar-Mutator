@@ -231,10 +231,13 @@ def flat_records(root: Node) -> tuple[list[tuple[int, int, int, int, int, int]],
     rule, size (the nodes of the subtree, itself included), parent (an index
     relative to the first record; FT_NONE for the root), value offset, and
     value length. Only a node with no children has a value; the value of a
-    node with children is dropped, as in format 2.
+    node with children is dropped, as in format 2. A node object that appears
+    twice in the tree raises ValueError.
     """
     nodes = _pre_order(root)
     index = {id(node): i for i, node in enumerate(nodes)}
+    if len(index) != len(nodes):
+        raise ValueError("a node object appears twice in the tree")
     parent = [FT_NONE] * len(nodes)
     for node in nodes:
         for child in node.children:

@@ -1863,8 +1863,9 @@ TEST(FlatTreeTest, AppendRecordsUnderParent) {
 
 TEST(FlatTreeTest, GeneratorMinimalTreesAreValid) {
 
-  // A limit of 0 makes each generator function take one of its minimal trees,
-  // which the generated code keeps as static records
+  // A limit of -1 is below the minimal length of every type (even a length of
+  // 0), so each generator function takes one of its minimal trees, which the
+  // generated code keeps as static records
   const size_t types = sizeof(node_min_lens) / sizeof(node_min_lens[0]);
   ftree_t      t;
   ftree_init(&t);
@@ -1875,7 +1876,7 @@ TEST(FlatTreeTest, GeneratorMinimalTreesAreValid) {
       random_set_seed(seed);
       ftree_clear(&t);
       int consumed = 0;
-      ASSERT_EQ(gen_funcs[type](&t, FT_NONE, 0, &consumed, -1), 0u)
+      ASSERT_EQ(gen_funcs[type](&t, FT_NONE, -1, &consumed, -1), 0u)
           << type << " " << seed;
       ASSERT_FALSE(t.oom);
       ASSERT_TRUE(ftree_check(&t)) << type << " " << seed;
