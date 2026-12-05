@@ -266,6 +266,9 @@ AFL++ then picks more entries in the same time.
 AFL++ trims each entry at its first pick, so more picked entries also give more trim time.
 To keep the trim time low, also set a lower `TRIMMING_STEPS`.
 A start point to try is `FUZZ_STEPS_MAX=700` with `TRIMMING_STEPS=30`.
+A limit helps most when one pick takes a long time, for example with a slow target.
+With a fast target, a limit can give fewer edges in a long campaign.
+Compare both settings on your target.
 
 To give each pick the old fixed number of steps, build with `FIXED_FUZZ_COUNT=1` (CMake: `-DFIXED_FUZZ_COUNT=ON`).
 The library then exports `afl_custom_fuzz_count`.
