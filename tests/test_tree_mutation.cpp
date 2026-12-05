@@ -613,8 +613,9 @@ TEST(TreeMutationTest, RulesMutationReplacesTheNode) {
   // The same draws give the same subtree as a generator call
   random_set_seed(0);
   int     consumed = 0;
-  tree_t *want = tree_from_nodes(gen_funcs[id](1000, &consumed, 1));
+  tree_t *want = tree_create();
   ASSERT_NE(want, nullptr);
+  ASSERT_NE(gen_funcs[id](&want->ft, FT_NONE, 1000, &consumed, 1), FT_NONE);
   EXPECT_TRUE(tree_equal(out, want));
   tree_free(want);
   tree_free(out);

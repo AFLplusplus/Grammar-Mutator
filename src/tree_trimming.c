@@ -28,16 +28,14 @@ tree_t *subtree_trimming(tree_t *tree, uint32_t node) {
   if (unlikely(type == 0)) return NULL;
 
   // generate the minimal subtree
-  gen_func_t gen_func = gen_funcs[type];
-  int        consumed = 0;
-  node_t    *min_node = gen_func(0, &consumed, -1);
-  ftree_t    min;
+  ftree_t min;
   ftree_init(&min);
+  int      consumed = 0;
+  uint32_t root = gen_funcs[type](&min, FT_NONE, 0, &consumed, -1);
 
   tree_t *trimmed_tree = NULL;
-  if (min_node && ftree_from_node(&min, min_node))
+  if (root != FT_NONE && !min.oom)
     trimmed_tree = tree_replace(tree, node, &min, 0);
-  node_free(min_node);
   ftree_free(&min);
   return trimmed_tree;
 

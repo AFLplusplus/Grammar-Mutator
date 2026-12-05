@@ -878,6 +878,7 @@ typedef struct {
   ftree_t   *t;
   ft_open_t *open;
   size_t     len, cap;
+  uint32_t   base;  // the parent of the root
 
 } ft_sink_t;
 
@@ -885,7 +886,7 @@ static bool ft_sink_add(void *ctx, const tree_file_node_t *in) {
 
   ft_sink_t *s = ctx;
   ftree_t   *t = s->t;
-  uint32_t   parent = s->len ? s->open[s->len - 1].index : FT_NONE;
+  uint32_t   parent = s->len ? s->open[s->len - 1].index : s->base;
   uint32_t   i;
 
   // A node with children has no value in a flat tree. So drop it.
@@ -935,12 +936,37 @@ bool ftree_deserialize(ftree_t *t, const uint8_t *buf, size_t len) {
 
   ftree_clear(t);
 
-  ft_sink_t s = {t, NULL, 0, 0};
+  ft_sink_t s = {t, NULL, 0, 0, FT_NONE};
   bool      ok = tree_file_decode(buf, len, NULL, ft_sink_add, &s) && !t->oom &&
                  s.len == 0 && t->n != 0;
   free(s.open);
 
   if (!ok) ftree_clear(t);
   return ok;
+
+}
+
+uint32_t ftree_append_file(ftree_t *t, uint32_t parent, const uint8_t *buf,
+                           size_t len) {
+
+  if (t->oom) return FT_NONE;
+  if (parent == FT_NONE ? t->n != 0 : parent >= t->n) return FT_NONE;
+
+  const uint32_t root = t->n, vals = t->vals_len;
+  ft_sink_t      s = {t, NULL, 0, 0, parent};
+  bool ok = tree_file_decode(buf, len, NULL, ft_sink_add, &s) && !t->oom &&
+            s.len == 0 && t->n != root;
+  free(s.open);
+
+  if (!ok) {
+
+    // Remove the new records. A failed decode may leave open nodes.
+    t->n = root;
+    t->vals_len = vals;
+    return FT_NONE;
+
+  }
+
+  return root;
 
 }

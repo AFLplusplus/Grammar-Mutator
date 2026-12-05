@@ -70,8 +70,13 @@ static std::string node_bytes(const node_t *root) {
 // Generate a node_t tree with the same random draws as gen_init__
 static node_t *gen_node_tree(int max_len) {
 
-  int consumed = 0;
-  return gen_funcs[1](max_len, &consumed, -1);
+  ftree_t t;
+  ftree_init(&t);
+  int      consumed = 0;
+  uint32_t root = gen_funcs[1](&t, FT_NONE, max_len, &consumed, -1);
+  node_t  *g = root == FT_NONE ? NULL : ftree_to_node(&t, root);
+  ftree_free(&t);
+  return g;
 
 }
 
@@ -516,12 +521,18 @@ TEST(FlatTreeTest, ReplaceMatchesNodeReplace) {
       if (t.nodes[i].type == 0) continue;
 
       int     consumed = 0;
-      node_t *donor = gen_funcs[t.nodes[i].type](150, &consumed, -1);
-      if (!donor) continue;
-
       ftree_t d;
       ftree_init(&d);
-      ASSERT_TRUE(ftree_from_node(&d, donor));
+      if (gen_funcs[t.nodes[i].type](&d, FT_NONE, 150, &consumed, -1) ==
+          FT_NONE) {
+
+        ftree_free(&d);
+        continue;
+
+      }
+
+      node_t *donor = ftree_to_node(&d, 0);
+      ASSERT_NE(donor, nullptr);
       ASSERT_TRUE(ftree_replace(&out, &t, i, &d, 0));
       ++replaced;
       expect_same_as(&out, ref_replace(g, i, donor));
@@ -1682,5 +1693,60 @@ TEST(FlatTreeTest, SingleNodeTreesMatchTreeSerialize) {
     node_free(root);
 
   }
+
+}
+
+TEST(FlatTreeTest, AppendFileUnderParent) {
+
+  // A tree file of a generated subtree
+  random_set_seed(5);
+  ftree_t src;
+  ftree_init(&src);
+  int consumed = 0;
+  ASSERT_NE(gen_funcs[1](&src, FT_NONE, 200, &consumed, -1), FT_NONE);
+  uint8_t *buf = nullptr;
+  size_t   size = 0, len = 0;
+  ASSERT_TRUE(ftree_serialize(&src, &buf, &size, &len));
+  ASSERT_GT(len, 0u);
+
+  // Append the file under the root of a tree.
+  ftree_t t;
+  ftree_init(&t);
+  uint32_t r = ftree_open(&t, FT_NONE, 1, 0);
+  ASSERT_NE(r, FT_NONE);
+  ftree_leaf(&t, r, 0, 0, "x", 1);
+  uint32_t c = ftree_append_file(&t, r, buf, len);
+  ASSERT_EQ(c, 2u);
+  ftree_close(&t, r);
+  EXPECT_TRUE(ftree_check(&t));
+  EXPECT_EQ(t.n, src.n + 2);
+  EXPECT_EQ(t.nodes[c].parent, r);
+  EXPECT_TRUE(ftree_equal(&t, c, &src, 0));
+
+  // An empty tree gets the tree as its root
+  ftree_t e;
+  ftree_init(&e);
+  EXPECT_EQ(ftree_append_file(&e, FT_NONE, buf, len), 0u);
+  EXPECT_TRUE(ftree_check(&e));
+  EXPECT_TRUE(ftree_equal(&e, 0, &src, 0));
+
+  // Bad parent, bad data, and cut data change nothing
+  const uint32_t n = t.n, vals = t.vals_len;
+  EXPECT_EQ(ftree_append_file(&t, FT_NONE, buf, len), FT_NONE);
+  EXPECT_EQ(ftree_append_file(&t, t.n, buf, len), FT_NONE);
+  EXPECT_FALSE(t.oom);
+  for (size_t cut = 0; cut < len; ++cut) {
+
+    EXPECT_EQ(ftree_append_file(&t, r, buf, cut), FT_NONE) << cut;
+    EXPECT_EQ(t.n, n);
+    EXPECT_EQ(t.vals_len, vals);
+    EXPECT_FALSE(t.oom);
+
+  }
+
+  free(buf);
+  ftree_free(&e);
+  ftree_free(&t);
+  ftree_free(&src);
 
 }

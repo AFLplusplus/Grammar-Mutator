@@ -159,34 +159,24 @@ class CFuzzer(PyCompiledFuzzer):
 
     def gen_rule_src(self, rule, key, min_rule_cost):
         res = []
-        ntokens = len(rule)
         nkeys = len([token for token in rule if token in self.grammar])
         res.append('remaining_len = max_len - %d;' % min_rule_cost)
-        res.append(
-            'node->subnodes = (node_t**)malloc(%d * sizeof(node_t*));' % (
-                ntokens))
-        res.append('node->subnode_count = %d;' % ntokens)
         for i, token in enumerate(rule):
             if token in self.grammar:
                 res.append('subnode_max_len = get_random_len(%d, remaining_len);' % nkeys)
                 nkeys -= 1
                 res.append('subnode_max_len += %d;' % self.key_cost[token])
                 res.append('remaining_len += %d;' % self.key_cost[token])
-                res.append('subnode = gen_node_%s(subnode_max_len, &subnode_consumed, -1);' % self.k_to_s(token))
+                res.append('gen_node_%s(t, node, subnode_max_len, &subnode_consumed, -1);' % self.k_to_s(token))
                 res.append('remaining_len -= subnode_consumed;')
                 res.append('*consumed += subnode_consumed;')
-                res.append('node->non_term_size += 1;')
-                if key == token:
-                    res.append('node->recursion_edge_size += 1;')
             else:
                 esc_token_chars = [self.esc_char(c) for c in token]
                 esc_token = ''.join(esc_token_chars)
                 res.append(
-                    'subnode = node_create_with_val(NODE_TERM__, "%s", %d);' % (
+                    'ftree_leaf(t, node, NODE_TERM__, 0, "%s", %d);' % (
                         esc_token, len(esc_token_chars)))
                 res.append('*consumed += %d;' % (len(token)))
-            res.append('node->subnodes[%d] = subnode;' % i)
-            res.append('subnode->parent = node;')
         return '\n    '.join(res)
 
     def gen_num_candidate_rules(self, k):
@@ -225,17 +215,16 @@ class CFuzzer(PyCompiledFuzzer):
         num_min_rules = len(self.c_grammar[k])
         result = list()
         result.append('''
-node_t *gen_node_%(name)s(int max_len, int *consumed, int rule_index) {
-  node_t *node = NULL;
+uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
+                           int *consumed, int rule_index) {
+  uint32_t node = FT_NONE;
   int val;
 
   if (max_len < %(min_cost)d) {
     val = map_rand(%(num_cheap_trees)d);
-    size_t consumed = 0;
     const char* ser_data = pool_ser_%(name)s[val];
     const size_t ser_data_l = pool_l_ser_%(name)s[val];
-    node = _node_deserialize((const uint8_t*)ser_data, ser_data_l, &consumed);
-    return node;
+    return ftree_append_file(t, parent, (const uint8_t*)ser_data, ser_data_l);
   }
 
   if (rule_index < 0 || rule_index >= %(nrules)d) {
@@ -247,14 +236,14 @@ node_t *gen_node_%(name)s(int max_len, int *consumed, int rule_index) {
     val = rule_index;
   }
 
-  node = node_create_with_rule_id(NODE_%(node_type)s, val);
+  node = ftree_open(t, parent, NODE_%(node_type)s, val);
+  if (node == FT_NONE) return FT_NONE;
 
   *consumed = 0;
   int __attribute__((unused)) remaining_len = 0;
   int __attribute__((unused)) subnode_max_len = 0;
   int __attribute__((unused)) subnode_consumed = 0;
 
-  node_t *subnode = NULL;
   switch(val) {''' % {
             'node_type': self.k_to_s(k).upper(),
             'name': self.k_to_s(k),
@@ -273,6 +262,7 @@ node_t *gen_node_%(name)s(int max_len, int *consumed, int rule_index) {
         result.append('''
   }
 
+  ftree_close(t, node);
   return node;
 }''')
         return '\n'.join(result)
@@ -294,7 +284,8 @@ const size_t pool_l_ser_%(k)s[] = {%(ser_trees_len)s};''' % {
     def fuzz_fn_decs(self):
         result = []
         for k in self.grammar_keys:
-            result.append('''node_t *gen_node_%s(int max_len, int *consumed, int rule_index);''' % self.k_to_s(k))
+            result.append('''uint32_t gen_node_%s(ftree_t *t, uint32_t parent, int max_len,
+                           int *consumed, int rule_index);''' % self.k_to_s(k))
         return '\n'.join(result)
 
     def fuzz_fn_defs(self):
@@ -377,6 +368,7 @@ size_t node_num_rules[%d] = {
 
 #include <stdint.h>
 
+#include "flat_tree.h"
 #include "tree.h"
 
 #ifdef __cplusplus
@@ -390,7 +382,8 @@ tree_t *gen_init__(int max_len);
 %(node_type_decs)s
 const char *node_type_str(int node_type);
 
-typedef node_t *(*gen_func_t)(int max_len, int *consumed, int rule_index);
+typedef uint32_t (*gen_func_t)(ftree_t *t, uint32_t parent, int max_len,
+                               int *consumed, int rule_index);
 extern gen_func_t gen_funcs[%(num_nodes)d];
 extern size_t node_min_lens[%(num_nodes)d];
 extern size_t node_num_rules[%(num_nodes)d];
@@ -414,12 +407,10 @@ extern size_t node_num_rules[%(num_nodes)d];
 #include <stdlib.h>
 #include <string.h>
 
+#include "flat_tree.h"
 #include "tree.h"
 #include "f1_c_fuzz.h"
 #include "utils.h"
-
-extern node_t *_node_deserialize(const uint8_t *data_buf,
-                                 size_t data_size, size_t *consumed_size);
 
 static inline int map_rand(int v) {
   return random_below(v);
@@ -442,8 +433,15 @@ static int get_random_len(int num_subnodes, int total_remaining_len) {
 %(node_num_rules_array_defs)s
 
 tree_t *gen_init__(int max_len) {
+  tree_t *tree = tree_create();
+  if (!tree) return NULL;
   int consumed = 0;
-  return tree_from_nodes(gen_funcs[1](max_len, &consumed, -1));
+  if (gen_funcs[1](&tree->ft, FT_NONE, max_len, &consumed, -1) == FT_NONE ||
+      tree->ft.oom) {
+    tree_free(tree);
+    return NULL;
+  }
+  return tree;
 }'''
 
         params = {

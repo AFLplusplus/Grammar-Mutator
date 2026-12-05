@@ -33,14 +33,15 @@ void tree_set_max_len(size_t max_len) {
 // then has the bytes of the input.
 #define MUTATION_TRIES 8
 
-// Set `out` to the records of the generated node_t tree `root`, and free
-// `root`. Return false if `root` is NULL or if memory runs out.
-static bool take_generated(ftree_t *out, node_t *root) {
+// Generate a subtree of the node type `type` into the empty tree `out`. Return
+// false if memory runs out.
+static bool generate(ftree_t *out, uint32_t type, int rule_id) {
 
   ftree_clear(out);
-  bool ok = root && ftree_from_node(out, root);
-  node_free(root);
-  return ok;
+  int      consumed = 0;
+  uint32_t root =
+      gen_funcs[type](out, FT_NONE, (int)max_tree_len, &consumed, rule_id);
+  return root != FT_NONE && !out->oom;
 
 }
 
@@ -84,10 +85,7 @@ tree_t *random_mutation(tree_t *tree) {
     }
 
     // Generate a new subtree
-    gen_func_t gen_func = gen_funcs[tree->ft.nodes[node].type];
-    int        consumed = 0;
-    if (unlikely(
-            !take_generated(&gen, gen_func(max_tree_len, &consumed, -1)))) {
+    if (unlikely(!generate(&gen, tree->ft.nodes[node].type, -1))) {
 
       ftree_free(&gen);
       return NULL;
@@ -122,10 +120,8 @@ tree_t *rules_mutation(tree_t *tree, uint32_t node, uint32_t rule_id) {
   // Generate a new subtree
   ftree_t gen;
   ftree_init(&gen);
-  gen_func_t gen_func = gen_funcs[type];
-  int        consumed = 0;
-  tree_t    *mutated_tree = NULL;
-  if (take_generated(&gen, gen_func(max_tree_len, &consumed, rule_id)))
+  tree_t *mutated_tree = NULL;
+  if (generate(&gen, type, (int)rule_id))
     mutated_tree = tree_replace(tree, node, &gen, 0);
   ftree_free(&gen);
   return mutated_tree;

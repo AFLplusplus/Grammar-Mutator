@@ -170,8 +170,9 @@ TEST(TreeTrimmingTest, SubtreeTrimmingBelowTheRoot) {
   // The same draws give the minimal subtree of the generator
   random_set_seed(0);
   int     consumed = 0;
-  tree_t *min = tree_from_nodes(gen_funcs[1](0, &consumed, -1));
+  tree_t *min = tree_create();
   ASSERT_NE(min, nullptr);
+  ASSERT_NE(gen_funcs[1](&min->ft, FT_NONE, 0, &consumed, -1), FT_NONE);
   EXPECT_TRUE(ftree_equal(&trimmed_tree->ft, 2, &min->ft, 0));
   tree_free(min);
 
