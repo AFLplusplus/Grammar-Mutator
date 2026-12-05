@@ -936,6 +936,10 @@ void tree_edit_free(tree_edit_t *e) {
 // Set `*from` and `*to` to the output byte range of the subtree of node `i` of
 // `tree`. The range ends at the first byte of the next record after the
 // subtree, or at the end of the bytes. Return false if a value is not in range.
+// A tree whose byte offsets were never built has offsets of 0. Such offsets
+// are in range, so this check does not find them. The caller must check that
+// the offsets are valid (`cur_bytes_ok` in the mutator). A stronger check
+// needs a pass over the tree.
 static bool subtree_bytes(const tree_t *tree, uint32_t i, size_t *from,
                           size_t *to) {
 
@@ -970,9 +974,18 @@ bool tree_edit_bytes(const tree_t *base, const tree_edit_t *e, uint8_t **buf,
 
   } else if (e->node != FT_NONE) {
 
+    // Check the donor ranges here. The copy below trusts them.
     if (e->root >= d->n) return false;
-    for (uint32_t k = e->root; k < e->root + d->nodes[e->root].size; ++k)
-      if (d->nodes[k].size == 1) mid += d->nodes[k].val_len;
+    uint64_t end = (uint64_t)e->root + d->nodes[e->root].size;
+    if (end > d->n) return false;
+    for (uint32_t k = e->root; k < end; ++k) {
+
+      if (d->nodes[k].size != 1) continue;
+      if ((uint64_t)d->nodes[k].val_off + d->nodes[k].val_len > d->vals_len)
+        return false;
+      mid += d->nodes[k].val_len;
+
+    }
 
   }
 

@@ -1535,6 +1535,27 @@ TEST(TreeEdit, BadEditGivesNoBytes) {
   e.root = base->ft.n;
   EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
 
+  // A donor range that is not in range: a subtree past the end of the records,
+  // and a value past the end of the value bytes
+  e.from_base = false;
+  e.root = 0;
+  uint32_t size0 = e.scratch.nodes[0].size;
+  e.scratch.nodes[0].size = e.scratch.n + 1;
+  len = 1;
+  EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
+  EXPECT_EQ(len, 0u);
+  e.scratch.nodes[0].size = size0;
+  uint32_t leaf = 0;
+  while (e.scratch.nodes[leaf].size != 1)
+    ++leaf;
+  uint32_t val_len = e.scratch.nodes[leaf].val_len;
+  e.scratch.nodes[leaf].val_len = e.scratch.vals_len + 1;
+  len = 1;
+  EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
+  EXPECT_EQ(len, 0u);
+  e.scratch.nodes[leaf].val_len = val_len;
+  EXPECT_TRUE(tree_edit_bytes(base, &e, &buf, &size, &len));
+
   // The byte offsets are past the end of the bytes
   e.from_base = false;
   e.root = 0;

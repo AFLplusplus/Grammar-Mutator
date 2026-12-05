@@ -79,7 +79,10 @@ typedef struct my_mutator {
   tree_t        *tree_cur;
   // True if `data_buf` and the byte offsets of `tree_cur` are the ones that
   // tree_to_buf gives for its nodes now. The fuzz and trim steps write their
-  // outputs from them.
+  // outputs from them. Each place that sets `tree_cur` calls tree_to_buf and
+  // sets this flag from its result. The byte range check of tree_edit_bytes
+  // does not find offsets that tree_to_buf never built, so it depends on this
+  // flag. Check the flag before each call of tree_edit_bytes.
   bool cur_bytes_ok;
 
   // The last output of `afl_custom_fuzz` or of a trim step, as an edit of

@@ -739,6 +739,7 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
       tree_free(data->tree_cur);
       data->tree_cur = NULL;
       data->cur_bytes_ok = false;
+      if (data->rules_done_cur) *data->rules_done_cur = 0;
       data->pick_ready = false;
       if (data->tree_fn_cur[0]) unlink(data->tree_fn_cur);
       data->trim_was_effective = false;
@@ -1177,7 +1178,8 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
                                 &mutated_size))) {
 
     *out_buf = NULL;
-    perror("custom mutator, fuzzing buffer allocation error (afl_custom_fuzz)");
+    fprintf(stderr,
+            "custom mutator, cannot write the output (afl_custom_fuzz)\n");
     return 0;            /* afl-fuzz will very likely error out after this. */
 
   }
