@@ -18,6 +18,7 @@
 # Grammar mutator
 add_library(grammarmutator SHARED
   chunk_store.c
+  flat_tree.c
   list.c
   mutator_stats.c
   output_hashes.c
