@@ -24,7 +24,7 @@
      empty.
 
    So the leaves of the tree give the exact bytes of the input. All leaf text
-   comes from the input bytes. The matching and the node building use
+   comes from the input bytes. The matching and the tree building use
    explicit stacks, not recursion.
  */
 
@@ -214,7 +214,7 @@ struct Kid {
 
 };
 
-// The events of a match, which build_nodes changes into nodes
+// The events of a match, which build_tree changes into nodes
 enum class Tag : uint8_t {
 
   Open,   // start a node of key, with the alternative n (the rule_id)
@@ -510,196 +510,210 @@ class Matcher {
 
 };
 
-// -- node building -----------------------------------------------------------
+// -- tree building -----------------------------------------------------------
 
-struct NodeDeleter {
-
-  void operator()(node_t *node) const {
-
-    node_free(node);
-
-  }
-
-};
-
-using NodePtr = std::unique_ptr<node_t, NodeDeleter>;
-
-node_t *checked(node_t *node) {
-
-  if (!node) throw std::bad_alloc();
-  return node;
-
-}
-
-// A rule node to match: its key, its parse tree node, and its tree node
-struct Todo {
+// A rule node to match. Its events are in `ops`, from `begin` to `end`.
+struct Item {
 
   uint32_t                 key;
   antlr4::tree::ParseTree *ctx;
-  node_t                  *node;
+  size_t                   begin;
+  size_t                   end;
 
 };
 
-// A node of build_nodes that is not complete: the node and its children
-struct OpenNode {
+// The events of all matches, and the rule nodes. The parent of an item
+// gets its events first, but a flat tree needs the nodes of a subtree one
+// after the other. So the matches run first and keep their events. Then
+// build_tree walks the items in pre-order. A Token event keeps the span of
+// its token in `text` and `n`. A Ctx event keeps the id of the item of the
+// child in `n`.
+struct Plan {
 
-  node_t               *node;
-  std::vector<node_t *> children;
+  std::vector<Item>  items;
+  std::vector<Event> ops;
 
 };
 
-void set_children(OpenNode &open) {
+// Keep the events of a match for the item `id`. A Ctx event makes a new
+// item, and its id goes on the todo list.
+void record_events(const std::vector<Event> &events, uint32_t id,
+                   const std::vector<Kid> &kids, const uint8_t *buf,
+                   Plan &plan, std::vector<uint32_t> &todo) {
 
-  node_init_subnodes(open.node, open.children.size());
-  if (!open.children.empty() && !open.node->subnodes) throw std::bad_alloc();
-  for (size_t i = 0; i < open.children.size(); ++i) {
+  plan.items[id].begin = plan.ops.size();
+  for (const Event &event : events) {
 
-    node_set_subnode(open.node, i, open.children[i]);
+    Event op = event;
+    if (event.tag == Tag::Token) {
+
+      const Span &text = kids[event.n].text;
+      op.text = reinterpret_cast<const char *>(buf + text.begin);
+      op.n = text.end - text.begin;
+
+    } else if (event.tag == Tag::Ctx) {
+
+      const Kid &kid = kids[event.n];
+      op.n = plan.items.size();
+      op.key = static_cast<uint32_t>(kid.key);
+      plan.items.push_back(
+          Item{static_cast<uint32_t>(kid.key), kid.ctx, 0, 0});
+      todo.push_back(static_cast<uint32_t>(op.n));
+
+    }
+
+    plan.ops.push_back(op);
 
   }
 
-  open.children.clear();
+  plan.items[id].end = plan.ops.size();
 
 }
 
-// Add a child to an open node. If the add fails, the child is freed.
-node_t *add_child(OpenNode &open, NodePtr child) {
+// The position in the events of an item, and the number of its open nodes
+struct Cursor {
 
-  open.children.push_back(child.get());
-  return child.release();
+  uint32_t item;
+  size_t   pos;
+  size_t   depth;
+
+};
+
+// Return the rule id of an item: the alternative of its first Open event
+uint32_t item_rule(const Plan &plan, uint32_t id) {
+
+  const Item &item = plan.items[id];
+  if (item.begin < item.end && plan.ops[item.begin].tag == Tag::Open) {
+
+    return static_cast<uint32_t>(plan.ops[item.begin].n);
+
+  }
+
+  return 0;
 
 }
 
-void build_nodes(const std::vector<Event> &events, node_t *target,
-                 const std::vector<Kid> &kids, const uint8_t *buf,
-                 std::vector<Todo> &todo) {
+// Append a node to the flat tree. Throw std::bad_alloc if it fails.
+uint32_t open_node(ftree_t &ft, const std::vector<uint32_t> &opens,
+                   uint32_t type, uint32_t rule) {
 
-  std::vector<OpenNode> stack;
-  try {
+  uint32_t i = ftree_open(&ft, opens.empty() ? FT_NONE : opens.back(), type,
+                          rule);
+  if (i == FT_NONE) throw std::bad_alloc();
+  return i;
 
-    for (const Event &event : events) {
+}
 
-      switch (event.tag) {
+void leaf_node(ftree_t &ft, uint32_t parent, const void *text, size_t n) {
 
-        case Tag::Open: {
+  if (ftree_leaf(&ft, parent, 0, 0, text, static_cast<uint32_t>(n)) ==
+      FT_NONE) {
 
-          uint32_t rule_id = static_cast<uint32_t>(event.n);
-          node_t  *node = target;
-          if (stack.empty()) {
-
-            node->rule_id = rule_id;
-
-          } else {
-
-            node = add_child(stack.back(),
-                             NodePtr(checked(node_create_with_rule_id(
-                                 event.key + 1, rule_id))));
-
-          }
-
-          stack.push_back(OpenNode{node, {}});
-          break;
-
-        }
-
-        case Tag::Close:
-          for (size_t k = 0; k < event.n; ++k) {
-
-            set_children(stack.back());
-            stack.pop_back();
-
-          }
-
-          break;
-
-        case Tag::Leaf:
-          add_child(
-              stack.back(),
-              NodePtr(checked(node_create_with_val(0, event.text, event.n))));
-          break;
-
-        case Tag::Token: {
-
-          const Span &text = kids[event.n].text;
-          NodePtr     token(checked(
-              node_create_with_rule_id(event.key + 1, RULE_ID_UNKNOWN)));
-          NodePtr leaf(checked(node_create_with_val(0, buf + text.begin,
-                                                    text.end - text.begin)));
-          node_init_subnodes(token.get(), 1);
-          if (!token->subnodes) throw std::bad_alloc();
-          node_set_subnode(token.get(), 0, leaf.release());
-          add_child(stack.back(), std::move(token));
-          break;
-
-        }
-
-        case Tag::Ctx: {
-
-          const Kid &kid = kids[event.n];
-          node_t *node = add_child(stack.back(),
-                                   NodePtr(checked(node_create(
-                                       static_cast<uint32_t>(kid.key) + 1))));
-          todo.push_back(Todo{static_cast<uint32_t>(kid.key), kid.ctx, node});
-          break;
-
-        }
-
-      }
-
-    }
-
-  } catch (...) {
-
-    // Free the nodes that are not in the tree yet.
-    for (OpenNode &open : stack) {
-
-      for (node_t *child : open.children) {
-
-        node_free(child);
-
-      }
-
-    }
-
-    throw;
+    throw std::bad_alloc();
 
   }
 
 }
 
-// Return true if the leaves of root give buf exactly
-bool same_bytes(node_t *root, const uint8_t *buf, size_t len) {
+// Write the nodes of the plan to the flat tree in pre-order, with explicit
+// stacks. The first Open event of an item is its node, which the Ctx event
+// of its parent (or the root) has opened already.
+void build_tree(const Grammar &grammar, const Plan &plan, ftree_t &ft) {
 
-  size_t                pos = 0;
-  std::vector<node_t *> stack{root};
-  while (!stack.empty()) {
+  std::vector<uint32_t> opens;
+  std::vector<Cursor>   cursors;
+  opens.push_back(open_node(ft, opens, grammar.start_key + 1,
+                            item_rule(plan, 0)));
+  cursors.push_back(Cursor{0, plan.items[0].begin, 0});
+  while (!cursors.empty()) {
 
-    node_t *node = stack.back();
-    stack.pop_back();
-    if (node->val_len) {
+    Cursor &cursor = cursors.back();
+    if (cursor.pos == plan.items[cursor.item].end) {
 
-      if (node->val_len > len - pos ||
-          std::memcmp(node->val_buf, buf + pos, node->val_len) != 0) {
-
-        return false;
-
-      }
-
-      pos += node->val_len;
+      cursors.pop_back();
+      continue;
 
     }
 
-    for (uint32_t i = node->subnode_count; i > 0; --i) {
+    const Event &event = plan.ops[cursor.pos++];
+    switch (event.tag) {
 
-      stack.push_back(node->subnodes[i - 1]);
+      case Tag::Open:
+        if (cursor.depth > 0) {
+
+          opens.push_back(
+              open_node(ft, opens, event.key + 1,
+                        static_cast<uint32_t>(event.n)));
+
+        }
+
+        ++cursor.depth;
+        break;
+
+      case Tag::Close:
+        for (size_t k = 0; k < event.n; ++k) {
+
+          ftree_close(&ft, opens.back());
+          opens.pop_back();
+
+        }
+
+        cursor.depth -= event.n;
+        break;
+
+      case Tag::Leaf:
+        leaf_node(ft, opens.back(), event.text, event.n);
+        break;
+
+      case Tag::Token: {
+
+        uint32_t token = open_node(ft, opens, event.key + 1, RULE_ID_UNKNOWN);
+        leaf_node(ft, token, event.text, event.n);
+        ftree_close(&ft, token);
+        break;
+
+      }
+
+      case Tag::Ctx: {
+
+        uint32_t child = static_cast<uint32_t>(event.n);
+        opens.push_back(
+            open_node(ft, opens, event.key + 1, item_rule(plan, child)));
+        cursors.push_back(Cursor{child, plan.items[child].begin, 0});
+        break;
+
+      }
 
     }
 
   }
 
-  return pos == len;
+}
+
+// Return true if the leaves of the flat tree give buf exactly
+bool same_bytes(ftree_t &ft, const uint8_t *buf, size_t len) {
+
+  uint8_t *out = nullptr;
+  size_t   out_size = 0;
+  size_t   out_len = 0;
+  bool     ok = ftree_to_buf(&ft, &out, &out_size, &out_len);
+  bool     same = ok && out_len == len &&
+              (len == 0 || std::memcmp(out, buf, len) == 0);
+  free(out);
+  if (!ok) throw std::bad_alloc();
+  return same;
 
 }
+
+struct TreeDeleter {
+
+  void operator()(tree_t *tree) const {
+
+    tree_free(tree);
+
+  }
+
+};
 
 // Change the parse tree into a tree. Return nullptr if it does not match.
 tree_t *make_tree(const Grammar &grammar, const Names &names,
@@ -829,14 +843,16 @@ tree_t *make_tree(const Grammar &grammar, const Names &names,
 
   }
 
-  NodePtr           root(checked(node_create(grammar.start_key + 1)));
-  std::vector<Todo> todo{Todo{grammar.start_key, nullptr, root.get()}};
-  std::vector<Kid>  kids;
-  Matcher           matcher(grammar, names, buf, leading);
+  Plan                  plan;
+  std::vector<uint32_t> todo{0};
+  plan.items.push_back(Item{grammar.start_key, nullptr, 0, 0});
+  std::vector<Kid> kids;
+  Matcher          matcher(grammar, names, buf, leading);
   while (!todo.empty()) {
 
-    Todo item = todo.back();
+    uint32_t id = todo.back();
     todo.pop_back();
+    const Item item = plan.items[id];
     kids.clear();
     if (!item.ctx) {
 
@@ -872,17 +888,17 @@ tree_t *make_tree(const Grammar &grammar, const Names &names,
     auto found = break_span.find(item.ctx);
     if (found != break_span.end()) brk = found->second;
     if (!matcher.match(item.key, kids, brk)) return nullptr;
-    build_nodes(matcher.events, item.node, kids, buf, todo);
+    record_events(matcher.events, id, kids, buf, plan, todo);
 
   }
 
+  std::unique_ptr<tree_t, TreeDeleter> tree(tree_create());
+  if (!tree) throw std::bad_alloc();
+  build_tree(grammar, plan, tree->ft);
   // The leaves give the input bytes by construction. Check it, so that a
   // tree with other bytes never goes to the fuzzer.
-  if (!same_bytes(root.get(), buf, len)) return nullptr;
-  // The tree takes the nodes
-  tree_t *tree = tree_from_nodes(root.release());
-  if (!tree) throw std::bad_alloc();
-  return tree;
+  if (!same_bytes(tree->ft, buf, len)) return nullptr;
+  return tree.release();
 
 }
 
