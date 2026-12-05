@@ -190,8 +190,8 @@ TEST_F(ChunkStoreTest, GetAlternativeNode) {
 TEST_F(ChunkStoreTest, PickFollowsTheTakeOrder) {
 
   // A pick draws an index below the chunk count of the type. The index counts
-  // the chunks in the order that the store took them, so one seed gives the
-  // same chunks, and thus the same outputs, as before.
+  // the chunks in the order that the store took them. So one seed always gives
+  // the same chunks.
   const uint32_t   count = 1000;
   vector<node_t *> taken;
   for (uint32_t i = 0; i < count; ++i) {
@@ -202,6 +202,10 @@ TEST_F(ChunkStoreTest, PickFollowsTheTakeOrder) {
     chunk_store_take_node(node);
 
   }
+
+  chunk_list_t **chunks = map_get(&chunk_store, node_type_str(1));
+  ASSERT_NE(chunks, nullptr);
+  ASSERT_EQ((*chunks)->size, count);
 
   random_set_seed(7);
   vector<uint32_t> draws;

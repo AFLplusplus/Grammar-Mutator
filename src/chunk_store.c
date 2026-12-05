@@ -24,11 +24,12 @@
 #include "utils.h"
 #include "node_stack.h"
 
-// the list, in `chunk_store`, contains a collection of `node_t`
+// The array of each node type, in `chunk_store`, holds a collection of
+// `node_t`.
 chunk_list_map_t chunk_store;
 node_map_t       seen_chunks;
 
-// Instrumentation for tests: the number of nodes that the hash passes visit
+// Instrumentation for tests: the number of nodes that the hash passes visit.
 size_t chunk_store_hashed_nodes = 0;
 
 // Tiny implementation of fixed-length hash to text conversion
@@ -289,8 +290,11 @@ void chunk_store_take_node(node_t *node) {
     // skip creating a list for them here, because they aren't usable
     // for the splicing mutation (because they are not all interchangable).
     // But for simplicity we can just leave it as-is for now.
-    // If memory runs out, no pick can give the node. The node stays in the
-    // tree of its parent.
+    // If memory runs out, no pick can give the node. The seen-chunks set still
+    // points to the node, but the clear step frees only the nodes of the
+    // arrays. So the node leaks, as in the old code. A fix must also patch the
+    // parent and the children of the node, which costs more than this rare
+    // failure of a small realloc.
     chunk_list_t *chunks = chunk_list_of(node_type_str(cur->id));
     if (likely(chunks)) chunk_list_append(chunks, cur);
     ++i;
