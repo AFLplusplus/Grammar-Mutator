@@ -907,6 +907,7 @@ static bool ft_sink_add(void *ctx, const tree_file_node_t *in) {
       if (!p) {
 
         perror("flat tree file stack (realloc)");
+        t->oom = true;
         return false;
 
       }

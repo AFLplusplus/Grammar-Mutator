@@ -382,6 +382,8 @@ tree_t *gen_init__(int max_len);
 %(node_type_decs)s
 const char *node_type_str(int node_type);
 
+// A generated function ignores the index that a child call gives. The caller
+// of the root call checks `t->oom` once at the end.
 typedef uint32_t (*gen_func_t)(ftree_t *t, uint32_t parent, int max_len,
                                int *consumed, int rule_index);
 extern gen_func_t gen_funcs[%(num_nodes)d];
