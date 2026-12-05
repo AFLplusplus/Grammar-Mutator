@@ -16,6 +16,7 @@
 #
 
 export ENABLE_DEBUG
+export FIXED_FUZZ_COUNT
 export ENABLE_TESTING
 
 BUILD = yes

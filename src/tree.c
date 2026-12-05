@@ -417,8 +417,8 @@ bool node_get_size(node_t *node) {
   if (!ok) {
 
     // Set the sizes of the top node to 0. Then the picks find no node, and the
-    // random and splicing mutations return NULL. afl_custom_fuzz_count calls
-    // this function again and plans no mutation if it fails.
+    // random and splicing mutations return NULL. grammar_mutator_fuzz_steps
+    // calls this function again and plans no mutation if it fails.
     top->non_term_size = 0;
     top->recursion_edge_size = 0;
     node_stack_free(&stack);

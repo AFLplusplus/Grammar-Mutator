@@ -78,7 +78,7 @@ static double get_entry(my_mutator_t *data, const char *queue, const char *name,
   if (afl_custom_queue_get(data, (const uint8_t *)path) != 1)
     fail("afl_custom_queue_get did not return 1", name);
   double elapsed = now_s() - start;
-  *has_tree = afl_custom_fuzz_count(data, NULL, 0) > 0;
+  *has_tree = grammar_mutator_fuzz_steps(data) > 0;
   return elapsed;
 
 }

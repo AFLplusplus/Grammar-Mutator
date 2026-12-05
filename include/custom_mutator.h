@@ -55,6 +55,10 @@ typedef struct my_mutator {
   // (RULES_MUTATION_ONCE)
   bool       rules_mutation_once;
   map_size_t rules_done;
+  // False until the fuzz stage of the current pick is set up
+  bool   pick_ready;
+  size_t pick_step;         // the fuzz steps of this pick so far
+  size_t rules_steps_pick;  // the rules steps of this pick so far
   // The hashes of the earlier outputs and of the entries. NULL if
   // OUTPUT_HASHES=0 or if the allocation failed.
   output_hashes_t *output_hashes;
@@ -92,17 +96,16 @@ typedef struct my_mutator {
   size_t trimming_steps;  // the trimming steps run so far
 
   // Fuzzing
-  uint8_t cur_fuzzing_stage;  // 0: rules mutation
-                              // 1: random mutation (100 times)
-                              // 2: random recursive mutation (20 times)
-                              // 3: splicing mutation (100 times)
+  // The stage of the current fuzz step: 0 rules, 1 random, 2 random
+  // recursive, 3 splicing mutation
+  uint8_t cur_fuzzing_stage;
 
   // The stage of the last output, for `afl_custom_describe`. UINT8_MAX if the
   // current entry has no output yet.
   uint8_t described_stage;
   char    description[32];
 
-  size_t cur_fuzzing_step;
+  // The rules steps of this pick, and the weights of the other stages
   size_t total_rules_mutation_steps;
   size_t total_random_mutation_steps;
   size_t total_random_recursive_mutation_steps;
@@ -139,8 +142,14 @@ int32_t afl_custom_init_trim(my_mutator_t *data, uint8_t *buf, size_t buf_size);
 size_t  afl_custom_trim(my_mutator_t *data, uint8_t **out_buf);
 int32_t afl_custom_post_trim(my_mutator_t *data, int success);
 
-uint32_t    afl_custom_fuzz_count(my_mutator_t *data, const uint8_t *buf,
-                                  size_t buf_size);
+// Set up the fuzz stage of the current entry, and return the old step count:
+// the rules steps of the pick plus the three step counts. The first
+// afl_custom_fuzz call of a pick calls it.
+uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data);
+#ifdef FIXED_FUZZ_COUNT
+uint32_t afl_custom_fuzz_count(my_mutator_t *data, const uint8_t *buf,
+                               size_t buf_size);
+#endif
 size_t      afl_custom_fuzz(my_mutator_t *data, uint8_t *buf, size_t buf_size,
                             uint8_t **out_buf, uint8_t *add_buf,
                             size_t add_buf_size,  // add_buf can be NULL

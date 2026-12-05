@@ -555,7 +555,7 @@ TEST_F(MutatorStatsMutator, FuzzCountsTheOutputs) {
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("3600", instance));
   ASSERT_EQ(queue_get(write_entry(instance / "queue", "x", kValid)), 1);
-  uint32_t count = afl_custom_fuzz_count(data, nullptr, 0);
+  uint32_t count = grammar_mutator_fuzz_steps(data);
   ASSERT_GT(count, 0u);
   for (uint32_t i = 0; i < count; ++i) {
 
@@ -604,7 +604,7 @@ TEST_F(MutatorStatsMutator, TicksFromFuzz) {
   ASSERT_NO_FATAL_FAILURE(start("1", instance));
   string a = write_entry(instance / "queue", "a", kValid);
   ASSERT_EQ(queue_get(a), 1);
-  ASSERT_GT(afl_custom_fuzz_count(data, nullptr, 0), 0u);
+  ASSERT_GT(grammar_mutator_fuzz_steps(data), 0u);
   EXPECT_EQ(read_lines(stats_file(instance)).size(), 2u);
 
   usleep(1100000);
@@ -624,7 +624,7 @@ TEST_F(MutatorStatsMutator, SameOutputsWithStats) {
     ASSERT_NO_FATAL_FAILURE(start(run ? "3600" : nullptr, instance));
     string a = write_entry(instance / "queue", "a", kValid);
     ASSERT_EQ(queue_get(a), 1);
-    uint32_t num = afl_custom_fuzz_count(data, nullptr, 0);
+    uint32_t num = grammar_mutator_fuzz_steps(data);
     ASSERT_GT(num, 0u);
     for (uint32_t i = 0; i < num && i < 200; ++i) {
 
@@ -681,7 +681,7 @@ TEST_F(MutatorStatsMutator, FuzzOutputGetsItsTree) {
   string  a = write_tree_entry(instance, "a", tree);
   tree_free(tree);
   ASSERT_EQ(queue_get(a), 1);
-  ASSERT_GT(afl_custom_fuzz_count(data, nullptr, 0), 0u);
+  ASSERT_GT(grammar_mutator_fuzz_steps(data), 0u);
   uint8_t *buf = nullptr;
   size_t   size = afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
   ASSERT_NE(buf, nullptr);
