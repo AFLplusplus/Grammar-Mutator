@@ -364,7 +364,7 @@ TEST(FlatTreeTest, BuilderRejectsBadParent) {
   EXPECT_TRUE(t.oom);
   EXPECT_EQ(t.n, 1u);
 
-  // A parent that is not an open node drops the node. The flag then shows
+  // A parent index past the last node drops the node. The flag then shows
   // the error, and the builder writes nothing more.
   ftree_clear(&t);
   r = ftree_open(&t, FT_NONE, 1, 0);

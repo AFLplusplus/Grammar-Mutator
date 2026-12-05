@@ -44,8 +44,9 @@ typedef struct {
   uint32_t vals_len;  // the number of used value bytes
   uint32_t vals_cap;  // the number of allocated value bytes
 
-  // Set when a builder call failed: no memory, or a parent that is not valid.
-  // The builder then writes nothing. The caller checks it after the build.
+  // Set when a builder call failed: no memory, or a parent that is not valid
+  // (see ftree_open). The builder then writes nothing. The caller checks it
+  // after the build.
   bool oom;
 
 } ftree_t;
@@ -67,7 +68,9 @@ bool ftree_reserve(ftree_t *t, uint32_t nodes, uint32_t val_bytes);
 // ftree_close. `parent` is FT_NONE only for the root (n == 0). Return the
 // index of the node. Return FT_NONE, and write nothing, if `oom` is set, if
 // the parent is not valid, or if memory runs out. The last two cases set
-// `oom`, so that all later calls fail too.
+// `oom`, so that all later calls fail too. The check finds only a parent
+// index past the last node and a second root. It does not find a parent that
+// is a leaf or a closed node.
 uint32_t ftree_open(ftree_t *t, uint32_t parent, uint32_t type, uint32_t rule);
 
 // Add a node with no children and with the value `val`. The rules of
