@@ -638,7 +638,8 @@ size_t afl_custom_trim(my_mutator_t *data, uint8_t **out_buf) {
                                 &data->fuzz_size, &trimmed_size))) {
 
     *out_buf = NULL;
-    fprintf(stderr, "custom mutator allocation (afl_custom_trim)\n");
+    fprintf(stderr,
+            "custom mutator, cannot write the output (afl_custom_trim)\n");
     return 0;            /* afl-fuzz will very likely error out after this. */
 
   }

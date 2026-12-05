@@ -552,6 +552,52 @@ TEST_F(CustomMutatorTest, SuccessfulTrimKeepsNoDeadBytes) {
 
 }
 
+// A successful trim step whose tree cannot be built (on no memory, or here
+// for an edit out of range) drops the tree of the entry. It also starts the
+// rules stage of the entry again, as a successful trim does.
+TEST_F(CustomMutatorTest, TrimStepWithNoTreeResetsTheRulesState) {
+
+  node_t *inner = node_create(1);
+  node_init_subnodes(inner, 1);
+  node_set_subnode(inner, 0, node_create_with_val(0, "x", 1));
+  node_t *outer = node_create(1);
+  node_init_subnodes(outer, 3);
+  node_set_subnode(outer, 0, node_create_with_val(0, "{", 1));
+  node_set_subnode(outer, 1, inner);
+  node_set_subnode(outer, 2, node_create_with_val(0, "}", 1));
+  node_t *root = node_create(2);
+  node_init_subnodes(root, 3);
+  node_set_subnode(root, 0, node_create_with_val(0, "(", 1));
+  node_set_subnode(root, 1, outer);
+  node_set_subnode(root, 2, node_create_with_val(0, ")", 1));
+  tree_t *tree = tree_from_nodes(root);
+  ASSERT_NE(tree, nullptr);
+
+  const string fn = queue_dir + "/trim_no_tree";
+  dump_tree_to_test_case(tree, fn.c_str());
+  write_tree_to_file(tree, (tree_out_dir + "/trim_no_tree").c_str());
+  tree_free(tree);
+  ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
+            1);
+  size_t *done = mutator->data->rules_done_cur;
+  ASSERT_NE(done, nullptr);
+  *done = 5;
+
+  ASSERT_GT(afl_custom_init_trim(mutator->data, nullptr, 0), 0);
+  uint8_t *buf = nullptr;
+  afl_custom_trim(mutator->data, &buf);
+  ASSERT_TRUE(mutator->data->trim_step_ready);
+  // An edit node past the last node makes tree_edit_apply give no tree.
+  mutator->data->out_edit.node = mutator->data->tree_cur->ft.n;
+  afl_custom_post_trim(mutator->data, 1);
+
+  EXPECT_EQ(mutator->data->tree_cur, nullptr);
+  EXPECT_FALSE(mutator->data->cur_bytes_ok);
+  EXPECT_FALSE(mutator->data->pick_ready);
+  EXPECT_EQ(*done, 0u);
+
+}
+
 // A successful recursive trim step after a failed one leaves the tried edge
 // out of the new edge list.
 TEST_F(CustomMutatorTest, TrimDropsTheTriedRecursionEdgeFromTheNewList) {
