@@ -197,6 +197,7 @@ done
 The tree files have a compact format with a version mark.
 The mutator and the tools still read the tree files of older versions, so you do not have to make the trees again.
 The mutator writes each new tree file in the compact format.
+An older mutator cannot read these tree files. It parses the test case again.
 
 ## Fuzzing
 
