@@ -275,18 +275,55 @@ bool tree_parser_cache_clear(void);
  */
 tree_t *tree_from_buf(const uint8_t *data_buf, size_t data_size);
 
+// The version of the tree files that the code writes. A file of version 2 or
+// later starts with the bytes 0x89 'G' 'M' 'T' and the version byte. A file
+// with no mark is version 1.
+#define TREE_FILE_VERSION 2
+
+// One node of a tree file, in pre-order. A node with children has no value.
+typedef struct {
+
+  uint32_t       type;
+  uint32_t       rule_id;
+  uint32_t       child_count;
+  const uint8_t *val;
+  uint32_t       val_len;
+
+} tree_file_node_t;
+
+// Receives each node of a tree file. Return false to stop the decode.
+typedef bool (*tree_file_sink_t)(void *ctx, const tree_file_node_t *node);
+
 /**
- * Serialize a given tree into binary data
+ * Decode a tree file of version 1 or 2, and give each node to `sink` in
+ * pre-order
+ * @param  buf      The bytes of the tree file
+ * @param  len      The number of bytes
+ * @param  consumed Receives the number of bytes of the tree, or NULL. A
+ *                  version 2 tree uses all the bytes.
+ * @param  sink     Receives each node
+ * @param  ctx      Given to `sink`
+ * @return          True if the data holds a complete tree and the sink took
+ *                  each node. False for bad data, for another version, or if
+ *                  the sink stopped.
+ */
+bool tree_file_decode(const uint8_t *buf, size_t len, size_t *consumed,
+                      tree_file_sink_t sink, void *ctx);
+
+/**
+ * Serialize a given tree into binary data, in the tree file format of
+ * TREE_FILE_VERSION
  * @param tree    A given tree
  * @return        True on success. False if memory ran out. `ser_len` is then 0.
  */
 bool tree_serialize(tree_t *tree);
 
 /**
- * Deserialize the data to recover a tree
+ * Deserialize the data to recover a tree. The data can be of tree file
+ * version 1 or 2.
  * @param data_buf  The buffer of a serialized tree
  * @param data_size The size of the buffer
- * @return          A newly created tree
+ * @return          A newly created tree, or NULL if the data is bad
  */
 tree_t *tree_deserialize(const uint8_t *data_buf, size_t data_size);
 
