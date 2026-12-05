@@ -345,15 +345,36 @@ TEST(FlatTreeTest, OomWritesNothing) {
 
 TEST(FlatTreeTest, BuilderRejectsBadParent) {
 
+  // A bad parent for the root sets the flag. The next call cannot make a
+  // root out of its first child.
   ftree_t t;
   ftree_init(&t);
+  EXPECT_FALSE(t.oom);
   EXPECT_EQ(ftree_leaf(&t, 0, 0, 0, "a", 1), FT_NONE);  // root needs FT_NONE
+  EXPECT_TRUE(t.oom);
   EXPECT_EQ(t.n, 0u);
+  EXPECT_EQ(ftree_open(&t, FT_NONE, 1, 0), FT_NONE);
+  EXPECT_EQ(t.n, 0u);
+
+  // A second root sets the flag.
+  ftree_clear(&t);
   uint32_t r = ftree_open(&t, FT_NONE, 1, 0);
   EXPECT_EQ(r, 0u);
   EXPECT_EQ(ftree_leaf(&t, FT_NONE, 0, 0, "a", 1), FT_NONE);  // second root
-  EXPECT_EQ(ftree_leaf(&t, 5, 0, 0, "a", 1), FT_NONE);
+  EXPECT_TRUE(t.oom);
   EXPECT_EQ(t.n, 1u);
+
+  // A parent that is not an open node drops the node. The flag then shows
+  // the error, and the builder writes nothing more.
+  ftree_clear(&t);
+  r = ftree_open(&t, FT_NONE, 1, 0);
+  EXPECT_NE(ftree_leaf(&t, r, 0, 0, "a", 1), FT_NONE);
+  EXPECT_FALSE(t.oom);
+  EXPECT_EQ(ftree_leaf(&t, 5, 0, 0, "b", 1), FT_NONE);
+  EXPECT_TRUE(t.oom);
+  EXPECT_EQ(ftree_leaf(&t, r, 0, 0, "c", 1), FT_NONE);
+  EXPECT_EQ(t.n, 2u);
+  EXPECT_EQ(t.vals_len, 1u);
   ftree_free(&t);
 
 }
@@ -541,6 +562,106 @@ TEST(FlatTreeTest, ReplaceAtRootAndWithPartOfDonor) {
 
 }
 
+TEST(FlatTreeTest, ReplaceAtLeaf) {
+
+  ftree_t t, d, out;
+  ftree_init(&t);
+  ftree_init(&d);
+  ftree_init(&out);
+  build_fixture(&t);  // record 5 is the leaf "123"
+  build_fixture(&d);
+  node_t *root = ftree_to_node(&t, 0);
+  ASSERT_NE(root, nullptr);
+
+  // A leaf replaced by a donor subtree, and by the whole donor. node_t needs
+  // the same node type for a replace, so check these results by hand.
+  const struct {
+
+    uint32_t    j;
+    const char *text;
+
+  } subtrees[] = {{2, "{{{123}}}"}, {4, "{{123}}"}, {0, "{{{{123}}}}"}};
+
+  for (auto &c : subtrees) {
+
+    ASSERT_TRUE(ftree_replace(&out, &t, 5, &d, c.j));
+    EXPECT_TRUE(ftree_check(&out));
+    EXPECT_EQ(out.n, t.n - 1 + d.nodes[c.j].size);
+    EXPECT_EQ(out.nodes[5].parent, 4u);
+    EXPECT_TRUE(ftree_equal(&out, 5, &d, c.j));
+    EXPECT_EQ(to_string(&out), c.text);
+    EXPECT_TRUE(ftree_check(&t));
+
+  }
+
+  // A donor leaf (a terminal, so node_t can do the same replace). Use the
+  // first, a middle, and the last leaf of the tree.
+  const uint32_t leaves[] = {1, 5, 7};
+  for (uint32_t i : leaves) {
+
+    node_t *donor = ftree_to_node(&d, 6);
+    ASSERT_NE(donor, nullptr);
+    ASSERT_TRUE(ftree_replace(&out, &t, i, &d, 6));
+    expect_same_as(&out, ref_replace(root, i, donor));
+    EXPECT_TRUE(ftree_check(&t));
+
+  }
+
+  // a root that is a leaf
+  ftree_t l;
+  ftree_init(&l);
+  ftree_leaf(&l, FT_NONE, 0, 0, "x", 1);
+  ASSERT_TRUE(ftree_replace(&out, &l, 0, &d, 5));
+  EXPECT_EQ(to_string(&out), "123");
+  ASSERT_TRUE(ftree_replace(&out, &l, 0, &d, 2));
+  EXPECT_EQ(to_string(&out), "{123}");
+
+  node_free(root);
+  ftree_free(&t);
+  ftree_free(&d);
+  ftree_free(&l);
+  ftree_free(&out);
+
+}
+
+TEST(FlatTreeTest, ReplaceAndCloneRejectAnAliasedOutput) {
+
+  ftree_t t, d, out;
+  ftree_init(&t);
+  ftree_init(&d);
+  ftree_init(&out);
+  build_fixture(&t);
+  build_fixture(&d);
+  ftree_t before;
+  ftree_init(&before);
+  ASSERT_TRUE(ftree_clone(&before, &t));
+
+  EXPECT_FALSE(ftree_replace(&t, &t, 2, &d, 4));
+  EXPECT_FALSE(ftree_replace(&d, &t, 2, &d, 4));
+  EXPECT_FALSE(ftree_replace(&t, &t, 2, &t, 4));
+  EXPECT_EQ(t.n, before.n);
+  EXPECT_TRUE(ftree_check(&t));
+  EXPECT_TRUE(ftree_equal(&t, 0, &before, 0));
+  EXPECT_EQ(to_string(&t), "{{123}}");
+  EXPECT_TRUE(ftree_check(&d));
+  EXPECT_EQ(to_string(&d), "{{123}}");
+
+  EXPECT_FALSE(ftree_clone(&t, &t));
+  EXPECT_EQ(t.n, before.n);
+  EXPECT_TRUE(ftree_equal(&t, 0, &before, 0));
+  EXPECT_EQ(to_string(&t), "{{123}}");
+
+  // the same calls work with another output
+  EXPECT_TRUE(ftree_replace(&out, &t, 2, &d, 4));
+  EXPECT_TRUE(ftree_check(&out));
+
+  ftree_free(&t);
+  ftree_free(&d);
+  ftree_free(&out);
+  ftree_free(&before);
+
+}
+
 TEST(FlatTreeTest, ReplaceWithDescendantOfSameTree) {
 
   srand(4);
@@ -674,11 +795,17 @@ TEST(FlatTreeTest, AppendRejectsBadArguments) {
 
   EXPECT_EQ(ftree_append(&t, 0, &d, 0), FT_NONE);  // empty t needs FT_NONE
   EXPECT_EQ(t.n, 0u);
+  EXPECT_TRUE(t.oom);
+  ftree_clear(&t);
   ASSERT_EQ(ftree_append(&t, FT_NONE, &d, 2), 0u);
-  EXPECT_EQ(ftree_append(&t, FT_NONE, &d, 2), FT_NONE);  // a second root
-  EXPECT_EQ(ftree_append(&t, 99, &d, 2), FT_NONE);
-  EXPECT_EQ(t.n, 5u);
   EXPECT_FALSE(t.oom);
+  EXPECT_EQ(ftree_append(&t, FT_NONE, &d, 2), FT_NONE);  // a second root
+  EXPECT_TRUE(t.oom);
+  ftree_clear(&t);
+  ASSERT_EQ(ftree_append(&t, FT_NONE, &d, 2), 0u);
+  EXPECT_EQ(ftree_append(&t, 99, &d, 2), FT_NONE);
+  EXPECT_TRUE(t.oom);
+  EXPECT_EQ(t.n, 5u);
   EXPECT_TRUE(ftree_check(&t));
 
   t.oom = true;
@@ -833,6 +960,109 @@ TEST(FlatTreeTest, PicksMakeTheSameDrawsAsNodePicks) {
 
 }
 
+// A chain of `depth` nodes of one type, with a leaf at the end.
+static void build_chain(ftree_t *t, uint32_t depth) {
+
+  uint32_t parent = FT_NONE;
+  for (uint32_t d = 0; d < depth; ++d)
+    parent = ftree_open(t, parent, 1, 0);
+  ASSERT_FALSE(t->oom);
+  ASSERT_NE(ftree_leaf(t, parent, 0, 0, "x", 1), FT_NONE);
+  for (uint32_t i = depth; i-- > 0;)
+    ftree_close(t, i);
+
+}
+
+TEST(FlatTreeTest, PicksOnChainMatchNodePicks) {
+
+  // The node_t walk is recursive, so compare on a shorter chain.
+  const uint32_t depth = 2000;
+  ftree_t        t;
+  ftree_init(&t);
+  build_chain(&t, depth);
+  node_t *root = ftree_to_node(&t, 0);
+  ASSERT_NE(root, nullptr);
+  ASSERT_TRUE(node_get_size(root));
+  std::vector<node_t *> pre = preorder(root);
+  ASSERT_EQ(pre.size(), t.n);
+  std::unordered_map<node_t *, uint32_t> index;
+  for (uint32_t i = 0; i < pre.size(); ++i)
+    index[pre[i]] = i;
+
+  std::vector<uint32_t> nt(t.n), re(t.n);
+  ftree_count(&t, nt.data(), re.data());
+  EXPECT_EQ(nt[0], depth);
+  EXPECT_EQ(re[0], depth - 1);
+
+  random_set_seed(31);
+  std::vector<uint32_t> flat, fp, fc;
+  for (int k = 0; k < 500; ++k) {
+
+    flat.push_back(ftree_pick_non_term(&t, nt.data()));
+    uint32_t p = 0, c = 0;
+    ASSERT_TRUE(ftree_pick_recursion_edge(&t, re.data(), &p, &c));
+    fp.push_back(p);
+    fc.push_back(c);
+
+  }
+
+  random_set_seed(31);
+  for (int k = 0; k < 500; ++k) {
+
+    node_t *n = node_pick_non_term_subnode(root);
+    ASSERT_NE(n, nullptr);
+    ASSERT_EQ(flat[k], index[n]) << k;
+    edge_t e = node_pick_recursion_edge(root);
+    ASSERT_NE(e.parent, nullptr);
+    ASSERT_EQ(fp[k], index[e.parent]) << k;
+    ASSERT_EQ(fc[k], index[e.subnode]) << k;
+
+  }
+
+  node_free(root);
+  ftree_free(&t);
+
+}
+
+TEST(FlatTreeTest, PicksOnDeepChain) {
+
+  // The flat picks use a loop, so a long chain needs no stack.
+  const uint32_t depth = 100000;
+  ftree_t        t;
+  ftree_init(&t);
+  build_chain(&t, depth);
+
+  std::vector<uint32_t> nt(t.n), re(t.n);
+  ftree_count(&t, nt.data(), re.data());
+  EXPECT_EQ(nt[0], depth);
+  EXPECT_EQ(re[0], depth - 1);
+
+  random_set_seed(32);
+  uint32_t deepest = 0;
+  for (int k = 0; k < 200; ++k) {
+
+    uint32_t i = ftree_pick_non_term(&t, nt.data());
+    ASSERT_LT(i, depth);  // every node but the leaf
+    ASSERT_NE(t.nodes[i].type, 0u);
+    if (i > deepest) deepest = i;
+
+    uint32_t p = 0, c = 0;
+    ASSERT_TRUE(ftree_pick_recursion_edge(&t, re.data(), &p, &c));
+    ASSERT_LT(c, depth);  // the leaf is not of the same type
+    ASSERT_EQ(t.nodes[c].parent, p);
+    ASSERT_EQ(p + 1, c);
+
+  }
+
+  EXPECT_GT(deepest, depth / 2);  // the picks reach deep nodes
+
+  std::vector<uint32_t> list(t.n);
+  EXPECT_EQ(ftree_non_terminals(&t, list.data()), depth);
+  EXPECT_EQ(ftree_recursion_edges(&t, list.data()), depth - 1);
+  ftree_free(&t);
+
+}
+
 TEST(FlatTreeTest, PicksOnTreesWithoutChoice) {
 
   ftree_t t;
@@ -851,6 +1081,74 @@ TEST(FlatTreeTest, PicksOnTreesWithoutChoice) {
   EXPECT_EQ(ftree_non_terminals(&t, &p), 0u);
   EXPECT_EQ(ftree_recursion_edges(&t, &p), 0u);
   ftree_free(&t);
+
+}
+
+TEST(FlatTreeTest, TextEqualOnUnequalPairsMatchesNodeTextEqual) {
+
+  srand(9);
+  random_set_seed(9);
+  int equal = 0, unequal = 0;
+
+  for (int k = 0; k < 40; ++k) {
+
+    ftree_t               t;
+    tree_t               *g = make_tree(&t, 500);
+    std::vector<node_t *> pre = preorder(g->root);
+    ASSERT_EQ(pre.size(), t.n);
+
+    for (int r = 0; r < 200; ++r) {
+
+      uint32_t i = random_below(t.n), j = random_below(t.n);
+      bool     want = node_text_equal(pre[i], pre[j]);
+      ASSERT_EQ(ftree_text_equal(&t, i, &t, j), want)
+          << k << " " << i << " " << j;
+      want ? ++equal : ++unequal;
+
+    }
+
+    ftree_free(&t);
+    tree_free(g);
+
+  }
+
+  EXPECT_GT(equal, 50);
+  EXPECT_GT(unequal, 500);
+
+  // Hand-made pairs: a value change, a prefix, and other split points.
+  ftree_t a, b;
+  ftree_init(&a);
+  ftree_init(&b);
+  uint32_t r = ftree_open(&a, FT_NONE, 1, 0);
+  ftree_leaf(&a, r, 0, 0, "ab", 2);
+  ftree_leaf(&a, r, 0, 0, "cd", 2);
+  ftree_close(&a, r);
+  const char *texts[][3] = {
+
+      {"abcd", "", ""}, {"abce", "", ""}, {"abc", "", ""},  {"abcde", "", ""},
+      {"a", "bc", "d"}, {"a", "bc", "x"}, {"", "abcd", ""}, {"", "", ""}};
+  for (auto &tx : texts) {
+
+    ftree_clear(&b);
+    uint32_t s = ftree_open(&b, FT_NONE, 1, 0);
+    for (const char *v : tx)
+      ftree_leaf(&b, s, 0, 0, v, (uint32_t)strlen(v));
+    ftree_close(&b, s);
+    node_t *na = ftree_to_node(&a, 0);
+    node_t *nb = ftree_to_node(&b, 0);
+    ASSERT_NE(na, nullptr);
+    ASSERT_NE(nb, nullptr);
+    EXPECT_EQ(ftree_text_equal(&a, 0, &b, 0), node_text_equal(na, nb))
+        << tx[0] << "|" << tx[1] << "|" << tx[2];
+    EXPECT_EQ(ftree_text_equal(&b, 0, &a, 0), node_text_equal(nb, na));
+    node_free(na);
+    node_free(nb);
+
+  }
+
+  EXPECT_FALSE(ftree_text_equal(&a, 0, &b, 0));  // the last text is empty
+  ftree_free(&a);
+  ftree_free(&b);
 
 }
 

@@ -44,6 +44,8 @@ static bool ftree_grow(ftree_t *t, uint64_t nodes, uint64_t vals) {
     if (cap < nodes) cap = nodes;
     if (cap < 16) cap = 16;
     if (cap > FT_MAX_NODES) cap = FT_MAX_NODES;
+    // On a 32-bit host, the byte size can be larger than SIZE_MAX.
+    if (cap > SIZE_MAX / sizeof(fnode_t)) return false;
     fnode_t *p = realloc(t->nodes, (size_t)cap * sizeof(fnode_t));
     if (!p) {
 
@@ -92,7 +94,12 @@ static uint32_t ftree_add(ftree_t *t, uint32_t parent, uint32_t type,
                           uint32_t rule, const void *val, uint32_t len) {
 
   if (t->oom) return FT_NONE;
-  if (parent == FT_NONE ? t->n != 0 : parent >= t->n) return FT_NONE;
+  if (parent == FT_NONE ? t->n != 0 : parent >= t->n) {
+
+    t->oom = true;
+    return FT_NONE;
+
+  }
 
   if (!ftree_grow(t, (uint64_t)t->n + 1, (uint64_t)t->vals_len + len)) {
 
@@ -140,6 +147,8 @@ bool ftree_clone(ftree_t *dst, const ftree_t *src) {
 
   fnode_t *nodes = NULL;
   uint8_t *vals = NULL;
+
+  if (dst == src) return false;
 
   if (src->n) {
 
@@ -452,6 +461,8 @@ bool ftree_text_equal(const ftree_t *a, uint32_t i, const ftree_t *b,
 bool ftree_replace(ftree_t *out, const ftree_t *t, uint32_t i, const ftree_t *d,
                    uint32_t j) {
 
+  if (out == t || out == d) return false;
+
   ftree_clear(out);
 
   const uint32_t old_size = t->nodes[i].size;
@@ -511,7 +522,12 @@ uint32_t ftree_append(ftree_t *t, uint32_t parent, const ftree_t *d,
                       uint32_t j) {
 
   if (t->oom || t == d) return FT_NONE;
-  if (parent == FT_NONE ? t->n != 0 : parent >= t->n) return FT_NONE;
+  if (parent == FT_NONE ? t->n != 0 : parent >= t->n) {
+
+    t->oom = true;
+    return FT_NONE;
+
+  }
 
   const uint32_t size = d->nodes[j].size;
   uint64_t       vals = 0;

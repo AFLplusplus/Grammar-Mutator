@@ -29,7 +29,8 @@ typedef struct {
   uint32_t parent;    // index of the parent, or FT_NONE for the root
   uint32_t val_off;   // offset of the value in `vals`
   uint32_t val_len;   // length of the value
-  uint32_t byte_off;  // output offset of the first byte, set by ftree_to_buf
+  uint32_t byte_off;  // output offset of the first byte. It is valid only
+                      // after ftree_to_buf. ftree_replace leaves it stale.
 
 } fnode_t;
 
@@ -43,7 +44,9 @@ typedef struct {
   uint32_t vals_len;  // the number of used value bytes
   uint32_t vals_cap;  // the number of allocated value bytes
 
-  bool oom;  // set when an allocation failed. The builder then writes nothing.
+  // Set when a builder call failed: no memory, or a parent that is not valid.
+  // The builder then writes nothing. The caller checks it after the build.
+  bool oom;
 
 } ftree_t;
 
@@ -63,7 +66,8 @@ bool ftree_reserve(ftree_t *t, uint32_t nodes, uint32_t val_bytes);
 // Add a node that gets children. Add the children next. Then call
 // ftree_close. `parent` is FT_NONE only for the root (n == 0). Return the
 // index of the node. Return FT_NONE, and write nothing, if `oom` is set, if
-// the parent is not valid, or if memory runs out. The last case sets `oom`.
+// the parent is not valid, or if memory runs out. The last two cases set
+// `oom`, so that all later calls fail too.
 uint32_t ftree_open(ftree_t *t, uint32_t parent, uint32_t type, uint32_t rule);
 
 // Add a node with no children and with the value `val`. The rules of
@@ -76,8 +80,8 @@ uint32_t ftree_leaf(ftree_t *t, uint32_t parent, uint32_t type, uint32_t rule,
 void ftree_close(ftree_t *t, uint32_t i);
 
 // Copy `src` into `dst`. `dst` must be a valid tree. Its old arrays are freed
-// on success. The copy has one array of records and one array of values. On
-// failure, return false and leave `dst` as it was.
+// on success. The copy has one array of records and one array of values. `dst`
+// must not be `src`. On failure, return false and leave `dst` as it was.
 bool ftree_clone(ftree_t *dst, const ftree_t *src);
 
 // Write the leaf values in order to the buffer `*buf` (a maybe_grow buffer
@@ -109,10 +113,12 @@ bool ftree_text_equal(const ftree_t *a, uint32_t i, const ftree_t *b,
                       uint32_t j);
 
 // Set `out` to `t` with the subtree at `i` replaced by the subtree at `j` of
-// `d`. `d` may be `t`. `out` must not be `t` or `d`. The old arrays of `out`
-// are reused. Only the value bytes of `t` and of the donor leaves are copied;
-// the old bytes of the replaced subtree stay in `out->vals`. On failure,
-// return false and leave `out` empty.
+// `d`. `d` may be `t`. `out` must not be `t` or `d`: for such an output, return
+// false and change nothing. The old arrays of `out` are reused. The field
+// `byte_off` of the result is stale. Call ftree_to_buf to set it. Only the
+// value bytes of `t` and of the donor leaves are copied; the old bytes of the
+// replaced subtree stay in `out->vals`. On failure, return false and leave
+// `out` empty.
 bool ftree_replace(ftree_t *out, const ftree_t *t, uint32_t i, const ftree_t *d,
                    uint32_t j);
 
@@ -120,7 +126,7 @@ bool ftree_replace(ftree_t *out, const ftree_t *t, uint32_t i, const ftree_t *d,
 // is FT_NONE only if `t` is empty. `d` must not be `t`. Do not change the size
 // of `parent`; the caller calls ftree_close later. Return the index of the
 // copy. Return FT_NONE if `oom` is set, if `parent` is not valid, or if memory
-// runs out. The last case sets `oom`.
+// runs out. The last two cases set `oom`.
 uint32_t ftree_append(ftree_t *t, uint32_t parent, const ftree_t *d,
                       uint32_t j);
 
