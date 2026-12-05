@@ -4,6 +4,7 @@
 
 #include "flat_tree.h"
 #include "node_stack.h"
+#include "utils.h"
 
 // The largest number of records. The index FT_NONE is not a record.
 #define FT_MAX_NODES ((uint64_t)FT_NONE - 1)
@@ -444,5 +445,228 @@ bool ftree_text_equal(const ftree_t *a, uint32_t i, const ftree_t *b,
     y.left -= n;
 
   }
+
+}
+
+bool ftree_replace(ftree_t *out, const ftree_t *t, uint32_t i, const ftree_t *d,
+                   uint32_t j) {
+
+  ftree_clear(out);
+
+  const uint32_t old_size = t->nodes[i].size;
+  const uint32_t new_size = d->nodes[j].size;
+  const uint32_t suffix = i + old_size;  // the first record after the subtree
+
+  // The value bytes of the donor leaves
+  uint64_t donor_vals = 0;
+  for (uint32_t k = j; k < j + new_size; ++k)
+    if (d->nodes[k].size == 1) donor_vals += d->nodes[k].val_len;
+
+  uint64_t total = (uint64_t)t->n - old_size + new_size;
+  if (total > FT_MAX_NODES || donor_vals > UINT32_MAX) return false;
+  if (!ftree_grow(out, total, (uint64_t)t->vals_len + donor_vals)) return false;
+
+  fnode_t *o = out->nodes;
+
+  // Prefix, then the donor copy, then the suffix.
+  memcpy(o, t->nodes, (size_t)i * sizeof(fnode_t));
+  if (t->vals_len) memcpy(out->vals, t->vals, t->vals_len);
+  out->vals_len = t->vals_len;
+
+  for (uint32_t k = 0; k < new_size; ++k) {
+
+    const fnode_t *src = &d->nodes[j + k];
+    fnode_t       *dst = &o[i + k];
+    *dst = *src;
+    dst->parent = k == 0 ? t->nodes[i].parent : src->parent - j + i;
+    if (src->size == 1) {
+
+      dst->val_off = out->vals_len;
+      if (src->val_len)
+        memcpy(out->vals + out->vals_len, d->vals + src->val_off, src->val_len);
+      out->vals_len += src->val_len;
+
+    }
+
+  }
+
+  const uint32_t new_suffix = i + new_size;
+  memcpy(o + new_suffix, t->nodes + suffix,
+         (size_t)(t->n - suffix) * sizeof(fnode_t));
+  for (uint32_t k = new_suffix; k < total; ++k)
+    if (o[k].parent != FT_NONE && o[k].parent >= suffix)
+      o[k].parent = o[k].parent - suffix + new_suffix;
+
+  // The ancestors of the replaced subtree change their sizes.
+  for (uint32_t a = t->nodes[i].parent; a != FT_NONE; a = o[a].parent)
+    o[a].size = o[a].size - old_size + new_size;
+
+  out->n = (uint32_t)total;
+  return true;
+
+}
+
+uint32_t ftree_append(ftree_t *t, uint32_t parent, const ftree_t *d,
+                      uint32_t j) {
+
+  if (t->oom || t == d) return FT_NONE;
+  if (parent == FT_NONE ? t->n != 0 : parent >= t->n) return FT_NONE;
+
+  const uint32_t size = d->nodes[j].size;
+  uint64_t       vals = 0;
+  for (uint32_t k = j; k < j + size; ++k)
+    if (d->nodes[k].size == 1) vals += d->nodes[k].val_len;
+
+  if (!ftree_grow(t, (uint64_t)t->n + size, (uint64_t)t->vals_len + vals)) {
+
+    t->oom = true;
+    return FT_NONE;
+
+  }
+
+  const uint32_t base = t->n;
+  for (uint32_t k = 0; k < size; ++k) {
+
+    const fnode_t *src = &d->nodes[j + k];
+    fnode_t       *dst = &t->nodes[base + k];
+    *dst = *src;
+    dst->byte_off = 0;
+    dst->parent = k == 0 ? parent : src->parent - j + base;
+    if (src->size == 1) {
+
+      dst->val_off = t->vals_len;
+      if (src->val_len)
+        memcpy(t->vals + t->vals_len, d->vals + src->val_off, src->val_len);
+      t->vals_len += src->val_len;
+
+    }
+
+  }
+
+  t->n += size;
+  return base;
+
+}
+
+void ftree_count(const ftree_t *t, uint32_t *nt, uint32_t *re) {
+
+  for (uint32_t i = 0; i < t->n; ++i) {
+
+    nt[i] = t->nodes[i].type != 0;
+    re[i] = 0;
+
+  }
+
+  // A child has a larger index than its parent. So the children are final
+  // when the loop reaches the parent.
+  for (uint32_t i = t->n; i-- > 1;) {
+
+    uint32_t p = t->nodes[i].parent;
+    nt[p] += nt[i];
+    re[p] += re[i] + (t->nodes[p].type == t->nodes[i].type);
+
+  }
+
+}
+
+uint32_t ftree_pick_non_term(const ftree_t *t, const uint32_t *nt) {
+
+  if (t->n == 0) return FT_NONE;
+
+  uint32_t node = 0;
+  while (1) {
+
+    if (nt[node] == 0) return FT_NONE;
+
+    uint32_t prob = random_below(nt[node]);
+    if (prob < 1) return node;
+    prob -= 1;
+
+    uint32_t       next = FT_NONE;
+    const uint32_t end = node + t->nodes[node].size;
+    for (uint32_t c = node + 1; c < end; c += t->nodes[c].size) {
+
+      if (t->nodes[c].type == 0) continue;
+      if (prob < nt[c]) {
+
+        next = c;
+        break;
+
+      }
+
+      prob -= nt[c];
+
+    }
+
+    if (next == FT_NONE) return FT_NONE;
+    node = next;
+
+  }
+
+}
+
+bool ftree_pick_recursion_edge(const ftree_t *t, const uint32_t *re,
+                               uint32_t *parent, uint32_t *child) {
+
+  if (t->n == 0) return false;
+
+  uint32_t node = 0;
+  while (1) {
+
+    if (re[node] == 0) return false;
+
+    uint32_t       prob = random_below(re[node]);
+    uint32_t       next = FT_NONE;
+    const uint32_t end = node + t->nodes[node].size;
+
+    for (uint32_t c = node + 1; c < end; c += t->nodes[c].size) {
+
+      if (t->nodes[node].type == t->nodes[c].type) {
+
+        if (prob < 1) {
+
+          *parent = node;
+          *child = c;
+          return true;
+
+        }
+
+        prob -= 1;
+
+      }
+
+      if (prob < re[c]) {
+
+        next = c;
+        break;
+
+      }
+
+      prob -= re[c];
+
+    }
+
+    if (next == FT_NONE) return false;
+    node = next;
+
+  }
+
+}
+
+uint32_t ftree_non_terminals(const ftree_t *t, uint32_t *out) {
+
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < t->n; ++i)
+    if (t->nodes[i].type != 0) out[n++] = i;
+  return n;
+
+}
+
+uint32_t ftree_recursion_edges(const ftree_t *t, uint32_t *child) {
+
+  uint32_t n = 0;
+  for (uint32_t i = 1; i < t->n; ++i)
+    if (t->nodes[t->nodes[i].parent].type == t->nodes[i].type) child[n++] = i;
+  return n;
 
 }

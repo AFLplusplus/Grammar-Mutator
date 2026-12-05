@@ -108,6 +108,49 @@ bool ftree_equal(const ftree_t *a, uint32_t i, const ftree_t *b, uint32_t j);
 bool ftree_text_equal(const ftree_t *a, uint32_t i, const ftree_t *b,
                       uint32_t j);
 
+// Set `out` to `t` with the subtree at `i` replaced by the subtree at `j` of
+// `d`. `d` may be `t`. `out` must not be `t` or `d`. The old arrays of `out`
+// are reused. Only the value bytes of `t` and of the donor leaves are copied;
+// the old bytes of the replaced subtree stay in `out->vals`. On failure,
+// return false and leave `out` empty.
+bool ftree_replace(ftree_t *out, const ftree_t *t, uint32_t i, const ftree_t *d,
+                   uint32_t j);
+
+// Copy the subtree at `j` of `d` to the end of `t`, under `parent`. `parent`
+// is FT_NONE only if `t` is empty. `d` must not be `t`. Do not change the size
+// of `parent`; the caller calls ftree_close later. Return the index of the
+// copy. Return FT_NONE if `oom` is set, if `parent` is not valid, or if memory
+// runs out. The last case sets `oom`.
+uint32_t ftree_append(ftree_t *t, uint32_t parent, const ftree_t *d,
+                      uint32_t j);
+
+// Set nt[i] to the number of non-terminal nodes in the subtree of `i` (0 for a
+// terminal). Set re[i] to the number of recursion edges in it (a parent and a
+// child of the same type). These are the values of node_get_size. Both arrays
+// have t->n entries.
+void ftree_count(const ftree_t *t, uint32_t *nt, uint32_t *re);
+
+// Pick a non-terminal node. Make the same random draws as
+// node_pick_non_term_subnode. `nt` comes from ftree_count. Return FT_NONE if
+// there is no such node.
+uint32_t ftree_pick_non_term(const ftree_t *t, const uint32_t *nt);
+
+// Pick a recursion edge. Make the same random draws as
+// node_pick_recursion_edge. `re` comes from ftree_count. Return false, and set
+// nothing, if there is no edge.
+bool ftree_pick_recursion_edge(const ftree_t *t, const uint32_t *re,
+                               uint32_t *parent, uint32_t *child);
+
+// Write the indices of the non-terminal nodes in pre-order to `out` (t->n
+// entries). Return the count. The order is the one of
+// tree_get_non_terminal_nodes.
+uint32_t ftree_non_terminals(const ftree_t *t, uint32_t *out);
+
+// Write the child index of each recursion edge in pre-order to `child` (t->n
+// entries). Return the count. The parent is nodes[child].parent. The order is
+// the one of tree_get_recursion_edges.
+uint32_t ftree_recursion_edges(const ftree_t *t, uint32_t *child);
+
 #ifdef __cplusplus
 
 }
