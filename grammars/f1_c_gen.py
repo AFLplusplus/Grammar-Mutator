@@ -273,12 +273,14 @@ uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
         # Each minimal tree as static flat records and value bytes. The
         # generated function appends one with ftree_append_records. The names
         # use the number of the key, because two key names can give the same
-        # C name (for example "<a>" tree 1 and "<a-1>").
+        # C name (for example "<a>" tree 1 and "<a-1>"). Trees with the same
+        # records share one array; the value bytes stay apart for each tree.
         result = []
+        shared = {}
         for k in self.grammar_keys:
             kid = self.k_to_id(k)
             cheap_trees = self.pool_of_trees[k]
-            counts, vals_c, vals_len = [], [], []
+            counts, vals_c, vals_len, names = [], [], [], []
             for i, tree in enumerate(cheap_trees):
                 records, vals = flat_records(tree)
                 inits = ', '.join(
@@ -287,13 +289,16 @@ uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
                         'FT_NONE' if rec[3] == FT_NONE else '%du' % rec[3],
                         rec[4], rec[5])
                     for rec in records)
-                result.append('static const fnode_t pool_k%d_t%d[] = {%s};' % (kid, i, inits))
+                if inits not in shared:
+                    shared[inits] = 'pool_r%d' % len(shared)
+                    result.append('static const fnode_t %s[] = {%s};' % (shared[inits], inits))
+                names.append(shared[inits])
                 counts.append('%du' % len(records))
                 vals_c.append('"%s"' % bytes_to_c_str(vals))
                 vals_len.append('%du' % len(vals))
             result.append(
                 'static const fnode_t *const pool_nodes_k%d[] = {%s};' % (
-                    kid, ', '.join('pool_k%d_t%d' % (kid, i) for i in range(len(cheap_trees)))))
+                    kid, ', '.join(names)))
             result.append('static const uint32_t pool_n_k%d[] = {%s};' % (kid, ', '.join(counts)))
             result.append('static const char *const pool_vals_k%d[] = {%s};' % (kid, ', '.join(vals_c)))
             result.append('static const uint32_t pool_vals_len_k%d[] = {%s};' % (kid, ', '.join(vals_len)))
