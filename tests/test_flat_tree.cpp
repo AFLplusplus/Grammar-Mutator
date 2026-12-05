@@ -843,6 +843,138 @@ TEST(FlatTreeTest, AppendRejectsBadArguments) {
 
 }
 
+// The tree "(" + P + ")" with P = "{" + T + "}" and T = <1> over one leaf of
+// `big` bytes. Records: 0 root, 1 "(", 2 P, 3 "{", 4 T, 5 the big leaf, 6 "}",
+// 7 ")".
+static void build_big_tail(ftree_t *t, const std::string &big) {
+
+  uint32_t r = ftree_open(t, FT_NONE, 2, 0);
+  ftree_leaf(t, r, 0, 0, "(", 1);
+  uint32_t p = ftree_open(t, r, 1, 0);
+  ftree_leaf(t, p, 0, 0, "{", 1);
+  uint32_t c = ftree_open(t, p, 1, 1);
+  ftree_leaf(t, c, 0, 0, big.data(), (uint32_t)big.size());
+  ftree_close(t, c);
+  ftree_leaf(t, p, 0, 0, "}", 1);
+  ftree_close(t, p);
+  ftree_leaf(t, r, 0, 0, ")", 1);
+  ftree_close(t, r);
+
+}
+
+// The repeat copies the tail once. So the result keeps no dead value bytes:
+// its value buffer holds only the bytes of its leaves, for any count.
+TEST(FlatTreeTest, RepeatKeepsNoDeadBytes) {
+
+  const std::string big(100000, 'x');
+  ftree_t           t, out;
+  ftree_init(&t);
+  ftree_init(&out);
+  build_big_tail(&t, big);
+  ASSERT_TRUE(ftree_check(&t));
+
+  for (uint32_t n : {0u, 1u, 4u, 10u}) {
+
+    ASSERT_TRUE(ftree_repeat(&out, &t, 2, 4, n)) << n;
+    EXPECT_TRUE(ftree_check(&out)) << n;
+    const uint32_t copies = (1u << n) + 1;
+    // Each copy of P has P, "{", and "}". The tail has T and its leaf.
+    EXPECT_EQ(out.n, copies * 3 + 2) << n;
+    EXPECT_EQ(out.vals_len, copies * 2 + big.size()) << n;
+    EXPECT_EQ(to_string(&out),
+              std::string(copies, '{') + big + std::string(copies, '}'))
+        << n;
+
+  }
+
+  ftree_free(&out);
+  ftree_free(&t);
+
+}
+
+TEST(FlatTreeTest, RepeatRejectsBadArguments) {
+
+  ftree_t t, out;
+  ftree_init(&t);
+  ftree_init(&out);
+  build_fixture(&t);  // record 2 has the subtree [2, 7)
+  ASSERT_TRUE(ftree_repeat(&out, &t, 2, 4, 1));
+  EXPECT_FALSE(ftree_repeat(&out, &t, 2, 2, 1));  // c is p
+  EXPECT_EQ(out.n, 0u);
+  EXPECT_FALSE(ftree_repeat(&out, &t, 2, 7, 1));  // c is after the subtree
+  EXPECT_FALSE(ftree_repeat(&out, &t, 2, 1, 1));  // c is before p
+  EXPECT_FALSE(ftree_repeat(&out, &t, 8, 9, 1));  // p is not in the tree
+  EXPECT_FALSE(ftree_repeat(&out, &t, 2, 4, 32));
+  EXPECT_FALSE(ftree_repeat(&t, &t, 2, 4, 1));  // out is t
+  EXPECT_EQ(t.n, 8u);
+  ftree_free(&out);
+  ftree_free(&t);
+
+}
+
+// The node_t reference of ftree_repeat for a child at `offset` of `p`:
+// `copies` copies of `p` without that child, each in the place of the child in
+// the copy before, and a copy of the child at the bottom.
+static node_t *ref_repeat(node_t *p, uint32_t offset, size_t copies) {
+
+  node_t *bottom = node_clone(p->subnodes[offset]);
+  for (size_t k = 0; k < copies; ++k) {
+
+    node_t *copy = node_clone(p);
+    node_free(copy->subnodes[offset]);
+    node_set_subnode(copy, offset, bottom);
+    bottom = copy;
+
+  }
+
+  return bottom;
+
+}
+
+TEST(FlatTreeTest, RepeatMatchesNodeRepeat) {
+
+  srand(9);
+  random_set_seed(9);
+  ftree_t out;
+  ftree_init(&out);
+  int repeats = 0;
+
+  for (int k = 0; k < 30; ++k) {
+
+    ftree_t               t;
+    node_t               *g = make_tree(&t, 500);
+    std::vector<node_t *> pre = preorder(g);
+    ASSERT_EQ(pre.size(), t.n);
+
+    for (int r = 0; r < 5; ++r) {
+
+      // A random node with children, and a random child of it
+      uint32_t p = random_below(t.n);
+      if (t.nodes[p].size == 1) continue;
+      uint32_t offset = random_below(pre[p]->subnode_count);
+      if (!pre[p]->subnodes[offset]) continue;
+      uint32_t c = p + 1;
+      for (uint32_t i = 0; i < offset; ++i)
+        c += t.nodes[c].size;
+      ASSERT_EQ(pre[c], pre[p]->subnodes[offset]);
+
+      uint32_t n = random_below(4);
+      ASSERT_TRUE(ftree_repeat(&out, &t, p, c, n));
+      ++repeats;
+      expect_same_as(&out, ref_repeat(pre[p], offset, (1u << n) + 1));
+
+    }
+
+    ftree_free(&t);
+    node_free(g);
+
+  }
+
+  EXPECT_GT(repeats, 30);
+  ftree_free(&out);
+
+}
+
 TEST(FlatTreeTest, CountOfFixture) {
 
   // types: records 0, 2, 4 have type 1; the others are terminals

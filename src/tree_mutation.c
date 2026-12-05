@@ -200,37 +200,14 @@ tree_t *random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth) {
   size_t tail_len = subtree_data_len(&tree->ft, child);
   if ((parent_len - tail_len) * num > max_growth) return NULL;
 
-  // Build the subtree of `num + 1` copies of the parent, each one in the place
-  // of the tail of the one before, and the tail at the bottom. `layer` is the
-  // subtree of the parent. `chain` holds `copies` copies of the parent. Its
-  // tail is at `copies * tail`, because each copy puts the same number of
-  // records before its tail. A chain with its tail replaced by a copy of
-  // itself has twice the copies.
-  const uint32_t tail = child - parent;
-  ftree_t        layer, chain, next;
-  ftree_init(&layer);
-  ftree_init(&chain);
-  ftree_init(&next);
-  bool     ok = ftree_append(&layer, FT_NONE, &tree->ft, parent) != FT_NONE &&
-                ftree_clone(&chain, &layer);
-  uint32_t copies = 1;
-  for (uint8_t k = 0; ok && k < n; ++k) {
-
-    ok = ftree_replace(&next, &chain, copies * tail, &chain, 0);
-    ftree_t swap = chain;
-    chain = next;
-    next = swap;
-    copies *= 2;
-
-  }
-
-  // The last copy goes on top: the parent with the chain in place of its tail
-  ok = ok && ftree_replace(&next, &layer, tail, &chain, 0);
-
-  tree_t *mutated_tree = ok ? tree_replace(tree, parent, &next, 0) : NULL;
-  ftree_free(&layer);
-  ftree_free(&chain);
-  ftree_free(&next);
+  // The subtree of `num + 1` copies of the parent, each one in the place of
+  // the tail of the one before, and the tail at the bottom
+  ftree_t repeated;
+  ftree_init(&repeated);
+  tree_t *mutated_tree = ftree_repeat(&repeated, &tree->ft, parent, child, n)
+                             ? tree_replace(tree, parent, &repeated, 0)
+                             : NULL;
+  ftree_free(&repeated);
   return mutated_tree;
 
 }

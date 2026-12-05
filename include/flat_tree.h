@@ -135,6 +135,15 @@ bool ftree_replace(ftree_t *out, const ftree_t *t, uint32_t i, const ftree_t *d,
 uint32_t ftree_append(ftree_t *t, uint32_t parent, const ftree_t *d,
                       uint32_t j);
 
+// Set `out` to the subtree at `p` of `t` with the subtree of its descendant
+// `c` repeated: 2^n + 1 copies of the part of the subtree at `p` outside the
+// subtree at `c`, each copy in the place of `c` in the copy above it, and the
+// subtree at `c` at the bottom. `out` must not be `t`. The old arrays of `out`
+// are reused. On failure (bad arguments, a result that is too large, or no
+// memory), return false and leave `out` empty.
+bool ftree_repeat(ftree_t *out, const ftree_t *t, uint32_t p, uint32_t c,
+                  uint32_t n);
+
 // Set nt[i] to the number of non-terminal nodes in the subtree of `i` (0 for a
 // terminal). Set re[i] to the number of recursion edges in it (a parent and a
 // child of the same type). These are the values of node_get_size. Both arrays
