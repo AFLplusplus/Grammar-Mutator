@@ -19,6 +19,10 @@
 #include "f1_c_fuzz.h"
 #include "chunk_store.h"
 #include "../src/chunk_store_internal.h"
+#include "utils.h"
+
+#include <string>
+#include <vector>
 
 #include "gtest/gtest.h"
 
@@ -93,9 +97,9 @@ TEST_F(ChunkStoreTest, AddNode) {
   chunk_store_take_node(node_clone(node2));
   EXPECT_EQ(num_seen_chunks(), 2);
 
-  list_t **p_node_list = map_get(&chunk_store, node_type_str(node1->id));
-  EXPECT_NE(p_node_list, nullptr);
-  list_t *node_list = *p_node_list;
+  chunk_list_t **p_node_list = map_get(&chunk_store, node_type_str(node1->id));
+  ASSERT_NE(p_node_list, nullptr);
+  chunk_list_t *node_list = *p_node_list;
 
   // We expect only 1 node added to the node1->id matching list:
   EXPECT_EQ(node_list->size, 1);
@@ -123,14 +127,14 @@ TEST_F(ChunkStoreTest, AddTree) {
 
   chunk_store_add_tree(tree);
   EXPECT_EQ(num_seen_chunks(), 4);
-  list_t **p_node_list = map_get(&chunk_store, node_type_str(1));
+  chunk_list_t **p_node_list = map_get(&chunk_store, node_type_str(1));
   ASSERT_NE(p_node_list, nullptr);
-  list_t *node_list = *p_node_list;
+  chunk_list_t *node_list = *p_node_list;
   EXPECT_EQ(node_list->size, 2);
 
   // The chunks in pre-order: the root, then the leaf of type 1
-  node_t *first = (node_t *)list_get(node_list, 0);
-  node_t *second = (node_t *)list_get(node_list, 1);
+  node_t *first = node_list->nodes[0];
+  node_t *second = node_list->nodes[1];
   ASSERT_NE(first, nullptr);
   ASSERT_NE(second, nullptr);
   EXPECT_EQ(first->subnode_count, 3u);
@@ -180,6 +184,33 @@ TEST_F(ChunkStoreTest, GetAlternativeNode) {
 
   node_free(node);
   node_free(_node);
+
+}
+
+TEST_F(ChunkStoreTest, PickFollowsTheTakeOrder) {
+
+  // A pick draws an index below the chunk count of the type. The index counts
+  // the chunks in the order that the store took them, so one seed gives the
+  // same chunks, and thus the same outputs, as before.
+  const uint32_t   count = 1000;
+  vector<node_t *> taken;
+  for (uint32_t i = 0; i < count; ++i) {
+
+    string  val = to_string(i);
+    node_t *node = node_create_with_val(1, val.c_str(), val.size());
+    taken.push_back(node);
+    chunk_store_take_node(node);
+
+  }
+
+  random_set_seed(7);
+  vector<uint32_t> draws;
+  for (int i = 0; i < 200; ++i)
+    draws.push_back(random_below(count));
+
+  random_set_seed(7);
+  for (uint32_t draw : draws)
+    EXPECT_EQ(chunk_store_peek_alternative_node(1), taken[draw]);
 
 }
 
