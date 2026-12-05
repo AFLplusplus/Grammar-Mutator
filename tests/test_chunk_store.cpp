@@ -106,7 +106,7 @@ TEST_F(ChunkStoreTest, AddNode) {
 
 TEST_F(ChunkStoreTest, AddTree) {
 
-  auto tree = tree_create();  // "{" + "123" + "}"
+  // "{" + "123" + "}"
   auto node1 = node_create(1);
   auto node2 = node_create_with_val(0, "{", 1);
   auto node3 = node_create_with_val(1, "123", 3);
@@ -116,16 +116,42 @@ TEST_F(ChunkStoreTest, AddTree) {
   node_set_subnode(node1, 0, node2);
   node_set_subnode(node1, 1, node3);
   node_set_subnode(node1, 2, node4);
-  tree->root = node1;
+  auto tree = tree_from_nodes(node1);
+  ASSERT_NE(tree, nullptr);
 
   tree_get_size(tree);
 
   chunk_store_add_tree(tree);
   EXPECT_EQ(num_seen_chunks(), 4);
-  list_t **p_node_list = map_get(&chunk_store, node_type_str(node1->id));
-  EXPECT_NE(p_node_list, nullptr);
+  list_t **p_node_list = map_get(&chunk_store, node_type_str(1));
+  ASSERT_NE(p_node_list, nullptr);
   list_t *node_list = *p_node_list;
   EXPECT_EQ(node_list->size, 2);
+
+  // The chunks in pre-order: the root, then the leaf of type 1
+  node_t *first = (node_t *)list_get(node_list, 0);
+  node_t *second = (node_t *)list_get(node_list, 1);
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  EXPECT_EQ(first->subnode_count, 3u);
+  EXPECT_EQ(second->subnode_count, 0u);
+  EXPECT_EQ(second->val_len, 3u);
+
+  // A known tree adds nothing
+  chunk_store_hashed_nodes = 0;
+  chunk_store_add_tree(tree);
+  EXPECT_EQ(num_seen_chunks(), 4);
+  EXPECT_EQ(node_list->size, 2);
+  EXPECT_EQ(chunk_store_hashed_nodes, 4u);
+
+  // A tree with one new node adds only that node
+  tree_t *other = tree_clone(tree);
+  ASSERT_NE(other, nullptr);
+  other->ft.nodes[0].rule = 5;
+  chunk_store_add_tree(other);
+  EXPECT_EQ(num_seen_chunks(), 5);
+  EXPECT_EQ(node_list->size, 3);
+  tree_free(other);
 
   tree_free(tree);
 
@@ -144,6 +170,13 @@ TEST_F(ChunkStoreTest, GetAlternativeNode) {
   // input: a node that has been saved in the chunk store, output: the same node
   auto _node = chunk_store_get_alternative_node(node);
   EXPECT_TRUE(node_equal(_node, node));
+
+  // A peek gives the stored chunk of the type, not a copy
+  node_t *peek = chunk_store_peek_alternative_node(1);
+  ASSERT_NE(peek, nullptr);
+  EXPECT_NE(peek, _node);
+  EXPECT_TRUE(node_equal(peek, node));
+  EXPECT_EQ(chunk_store_peek_alternative_node(2), nullptr);
 
   node_free(node);
   node_free(_node);
@@ -164,8 +197,8 @@ TEST_F(ChunkStoreTest, DeepChainIsLinear) {
 
   }
 
-  tree_t *tree = tree_create();
-  tree->root = cur;
+  tree_t *tree = tree_from_nodes(cur);
+  ASSERT_NE(tree, nullptr);
 
   const size_t node_count = depth + 1;
   chunk_store_hashed_nodes = 0;

@@ -19,6 +19,7 @@
 #include <array>
 #include <functional>
 #include <set>
+#include <string>
 
 #include "chunk_store.h"
 #include "custom_mutator.h"
@@ -31,13 +32,20 @@
 #include "gtest/gtest.h"
 #include "gtest_ext.h"
 
+// The bytes of a tree
+static std::string bytes_of(tree_t *tree) {
+
+  EXPECT_TRUE(tree_to_buf(tree));
+  return std::string((const char *)tree->data_buf, tree->data_len);
+
+}
+
 TEST(TreeMutationTest, RandomMutation) {
 
   random_set_seed(0);  // Fix the random seed
 
-  auto tree = tree_create();
-  auto node1 = node_create(1);
-  tree->root = node1;
+  auto tree = tree_from_nodes(node_create(1));
+  ASSERT_NE(tree, nullptr);
   tree_get_size(tree);
 
   tree_t *mutated_tree = random_mutation(tree);
@@ -49,17 +57,40 @@ TEST(TreeMutationTest, RandomMutation) {
 
 }
 
-// A failed size walk sets the root sizes to 0. Then the picks find no node.
-// The random and splicing mutations return NULL and do not stop the program.
+// A tree without the counts of tree_get_size (for example after a failed
+// count), or with a count of 0 at the root, has no node to pick. The random
+// and splicing mutations return NULL and do not stop the program.
 TEST(TreeMutationTest, MutationOfATreeWithoutSizesReturnsNull) {
 
-  auto tree = tree_create();
-  tree->root = node_create(1);
-  tree->root->non_term_size = 0;
+  auto tree = tree_from_nodes(node_create(1));
+  ASSERT_NE(tree, nullptr);
+  ASSERT_EQ(tree->nt_size, nullptr);
 
   EXPECT_EQ(random_mutation(tree), nullptr);
   EXPECT_EQ(splicing_mutation(tree), nullptr);
 
+  ASSERT_EQ(tree_get_size(tree), 1u);
+  tree->nt_size[0] = 0;
+  EXPECT_EQ(random_mutation(tree), nullptr);
+  EXPECT_EQ(splicing_mutation(tree), nullptr);
+
+  tree_free(tree);
+
+}
+
+// A terminal root has no node to pick and no edge
+TEST(TreeMutationTest, MutationOfATerminalRoot) {
+
+  auto tree = tree_from_nodes(node_create_with_val(0, "x", 1));
+  ASSERT_NE(tree, nullptr);
+  EXPECT_EQ(tree_get_size(tree), 0u);
+  EXPECT_EQ(random_mutation(tree), nullptr);
+  EXPECT_EQ(splicing_mutation(tree), nullptr);
+  EXPECT_EQ(rules_mutation(tree, 0, 0), nullptr);
+  tree_t *copy = random_recursive_mutation(tree, 1, SIZE_MAX);
+  ASSERT_NE(copy, nullptr);
+  EXPECT_TRUE(tree_equal(copy, tree));
+  tree_free(copy);
   tree_free(tree);
 
 }
@@ -68,7 +99,6 @@ TEST(TreeMutationTest, RandomRecursiveMutation) {
 
   random_set_seed(0);  // Fix the random seed
 
-  auto tree = tree_create();
   auto node1 = node_create(1);
   auto node2 = node_create_with_val(0, "{", 1);
   auto node3 = node_create_with_val(1, "123", 3);
@@ -78,7 +108,8 @@ TEST(TreeMutationTest, RandomRecursiveMutation) {
   node_set_subnode(node1, 0, node2);
   node_set_subnode(node1, 1, node3);
   node_set_subnode(node1, 2, node4);
-  tree->root = node1;
+  auto tree = tree_from_nodes(node1);
+  ASSERT_NE(tree, nullptr);
 
   tree_get_size(tree);
 
@@ -102,7 +133,6 @@ TEST(TreeMutationTest, RandomRecursiveMutationBelowTheRoot) {
 
   random_set_seed(0);
 
-  auto tree = tree_create();
   auto root = node_create(2);
   auto node1 = node_create(1);
   node_init_subnodes(node1, 3);
@@ -113,7 +143,8 @@ TEST(TreeMutationTest, RandomRecursiveMutationBelowTheRoot) {
   node_set_subnode(root, 0, node_create_with_val(0, "(", 1));
   node_set_subnode(root, 2, node1);
   node_set_subnode(root, 3, node_create_with_val(0, ")", 1));
-  tree->root = root;
+  auto tree = tree_from_nodes(root);
+  ASSERT_NE(tree, nullptr);
   tree_get_size(tree);
 
   tree_t *mutated_tree = random_recursive_mutation(tree, 1, SIZE_MAX);
@@ -128,22 +159,30 @@ TEST(TreeMutationTest, RandomRecursiveMutationBelowTheRoot) {
 
 }
 
-// A tree without sizes has no edge to pick. The mutation gives a copy.
+// A tree without counts, or with a count of 0 at the root, has no edge to
+// pick. The mutation gives a copy.
 TEST(TreeMutationTest, RecursiveMutationOfATreeWithoutSizesGivesACopy) {
 
-  auto tree = tree_create();
   auto node1 = node_create(1);
   node_init_subnodes(node1, 3);
   node_set_subnode(node1, 0, node_create_with_val(0, "{", 1));
   node_set_subnode(node1, 1, node_create_with_val(1, "123", 3));
   node_set_subnode(node1, 2, node_create_with_val(0, "}", 1));
-  tree->root = node1;
-  node1->non_term_size = 0;
-  node1->recursion_edge_size = 0;
+  auto tree = tree_from_nodes(node1);
+  ASSERT_NE(tree, nullptr);
+  ASSERT_EQ(tree->re_size, nullptr);
 
   tree_t *mutated_tree = random_recursive_mutation(tree, 1, SIZE_MAX);
   ASSERT_NE(mutated_tree, nullptr);
   EXPECT_NE(mutated_tree, tree);
+  EXPECT_TRUE(tree_equal(mutated_tree, tree));
+  tree_free(mutated_tree);
+
+  tree_get_size(tree);
+  ASSERT_EQ(tree->re_size[0], 1u);
+  tree->re_size[0] = 0;
+  mutated_tree = random_recursive_mutation(tree, 1, SIZE_MAX);
+  ASSERT_NE(mutated_tree, nullptr);
   EXPECT_TRUE(tree_equal(mutated_tree, tree));
 
   tree_free(tree);
@@ -151,18 +190,78 @@ TEST(TreeMutationTest, RecursiveMutationOfATreeWithoutSizesGivesACopy) {
 
 }
 
+// Each repetition adds the bytes of the parent without the tail. A growth of
+// exactly `max_growth` bytes passes; one byte less fails.
+TEST(TreeMutationTest, RandomRecursiveMutationGrowthLimit) {
+
+  random_set_seed(0);
+  auto node1 = node_create(1);
+  node_init_subnodes(node1, 3);
+  node_set_subnode(node1, 0, node_create_with_val(0, "{", 1));
+  node_set_subnode(node1, 1, node_create_with_val(1, "123", 3));
+  node_set_subnode(node1, 2, node_create_with_val(0, "}", 1));
+  auto tree = tree_from_nodes(node1);
+  ASSERT_NE(tree, nullptr);
+  tree_get_size(tree);
+
+  // n = 3: 8 repetitions of 2 bytes
+  EXPECT_EQ(random_recursive_mutation(tree, 3, 15), nullptr);
+  tree_t *mutated_tree = random_recursive_mutation(tree, 3, 16);
+  ASSERT_NE(mutated_tree, nullptr);
+  EXPECT_TRUE(ftree_check(&mutated_tree->ft));
+  EXPECT_EQ(bytes_of(mutated_tree), "{{{{{{{{{123}}}}}}}}}");
+  // 9 copies of the parent and the tail, each with its two braces
+  EXPECT_EQ(mutated_tree->ft.n, 9u * 3 + 1);
+  EXPECT_EQ(bytes_of(tree), "{123}");
+
+  tree_free(mutated_tree);
+  tree_free(tree);
+
+}
+
+// The repetition of an edge whose parent adds no bytes. The growth check
+// passes for any count, and the chain has 2^n + 1 copies of the parent.
+TEST(TreeMutationTest, RandomRecursiveMutationLongChain) {
+
+  random_set_seed(0);
+  auto root = node_create(2);
+  auto node1 = node_create(1);
+  node_init_subnodes(node1, 2);
+  node_set_subnode(node1, 0, node_create(3));
+  node_set_subnode(node1, 1, node_create_with_val(1, "x", 1));
+  node_init_subnodes(root, 2);
+  node_set_subnode(root, 0, node1);
+  node_set_subnode(root, 1, node_create_with_val(0, "!", 1));
+  auto tree = tree_from_nodes(root);
+  ASSERT_NE(tree, nullptr);
+  tree_get_size(tree);
+
+  tree_t *mutated_tree = random_recursive_mutation(tree, 15, 0);
+  ASSERT_NE(mutated_tree, nullptr);
+  EXPECT_TRUE(ftree_check(&mutated_tree->ft));
+  EXPECT_EQ(bytes_of(mutated_tree), "x!");
+  // The root, the "!" leaf, 2^15 + 1 copies of node1 with its empty child,
+  // and the tail
+  EXPECT_EQ(mutated_tree->ft.n, 2 + ((1u << 15) + 1) * 2 + 1);
+  EXPECT_EQ(mutated_tree->ft.nodes[1].size, ((1u << 15) + 1) * 2 + 1);
+
+  tree_free(mutated_tree);
+  tree_free(tree);
+
+}
+
 TEST(TreeMutationTest, SplicingMutation) {
 
   random_set_seed(0);  // Fix the random seed
 
-  auto tree1 = tree_create();   // "{" + "123" + "}"
+  // tree1: "{" + "123" + "}"
   auto node1 = node_create(1);  // <1> -> "{" + <2> + "}"
   auto node2 = node_create_with_val(0, "{", 1);
   auto node3 = node_create(2);  // <2> -> "123"
   auto node4 = node_create_with_val(0, "}", 1);
   auto node5 = node_create_with_val(0, "123", 3);
 
-  auto tree2 = tree_create();   // "321"
+  // tree2: "321"
   auto node6 = node_create(2);  // <2> -> "321"
   auto node7 = node_create_with_val(0, "321", 3);
 
@@ -177,8 +276,11 @@ TEST(TreeMutationTest, SplicingMutation) {
   node_init_subnodes(node6, 1);
   node_set_subnode(node6, 0, node7);
 
-  tree1->root = node1;
-  tree2->root = node6;
+  auto tree1 = tree_from_nodes(node1);
+  auto tree2 = tree_from_nodes(node6);
+  ASSERT_NE(tree1, nullptr);
+  ASSERT_NE(tree2, nullptr);
+  tree_get_size(tree2);
 
   chunk_store_init();
 
@@ -241,7 +343,10 @@ class TreeMutationUniquenessTest : public ::testing::Test {
       tree = func(tmp_tree);
 
       // calculate hash
-      hash_node(tree->root, tree_root_hash.data());
+      node_t *root = ftree_to_node(&tree->ft, 0);
+      ASSERT_NE(root, nullptr);
+      hash_node(root, tree_root_hash.data());
+      node_free(root);
 
       // insert to the set
       tree_hash_set.insert(tree_root_hash);
@@ -331,8 +436,8 @@ TEST(TreeMutationTest, DeepTreeRulesMutationCount) {
 
   }
 
-  tree_t *tree = tree_create();
-  tree->root = cur;
+  tree_t *tree = tree_from_nodes(cur);
+  ASSERT_NE(tree, nullptr);
 
   EXPECT_EQ(rules_mutation_count(tree), depth * (node_num_rules[id] - 1));
 
@@ -344,9 +449,9 @@ TEST(TreeMutationTest, UnknownRuleIdCountsEveryRule) {
 
   tree_t *tree = gen_init__(100);
   size_t  before = rules_mutation_count(tree);
-  ASSERT_GT(node_num_rules[tree->root->id], 0);
+  ASSERT_GT(node_num_rules[tree->ft.nodes[0].type], 0);
 
-  tree->root->rule_id = RULE_ID_UNKNOWN;
+  tree->ft.nodes[0].rule = RULE_ID_UNKNOWN;
   EXPECT_EQ(rules_mutation_count(tree), before + 1);
 
   tree_free(tree);
@@ -362,7 +467,7 @@ static double same_text_share(tree_t *tree, size_t n,
 
     tree_t *out = func(tree);
     EXPECT_NE(out, nullptr);
-    if (out && node_text_equal(out->root, tree->root)) ++same;
+    if (out && ftree_text_equal(&out->ft, 0, &tree->ft, 0)) ++same;
     tree_free(out);
 
   }
@@ -373,12 +478,10 @@ static double same_text_share(tree_t *tree, size_t n,
 
 // Give each non-terminal node the unknown rule id, as the .g4 matcher does for
 // token nodes
-static void set_unknown_rule_ids(node_t *node) {
+static void set_unknown_rule_ids(tree_t *tree) {
 
-  if (node->id == 0) return;
-  node->rule_id = RULE_ID_UNKNOWN;
-  for (uint32_t i = 0; i < node->subnode_count; ++i)
-    if (node->subnodes[i]) set_unknown_rule_ids(node->subnodes[i]);
+  for (uint32_t i = 0; i < tree->ft.n; ++i)
+    if (tree->ft.nodes[i].type != 0) tree->ft.nodes[i].rule = RULE_ID_UNKNOWN;
 
 }
 
@@ -396,7 +499,7 @@ TEST(TreeMutationTest, RandomMutationAvoidsSameTextOfUnknownRuleIds) {
 
   random_set_seed(0);
   tree_t *tree = gen_init__(1000);
-  set_unknown_rule_ids(tree->root);
+  set_unknown_rule_ids(tree);
   ASSERT_TRUE(tree_get_size(tree));
   EXPECT_LT(same_text_share(tree, 2000, random_mutation), 0.02);
   tree_free(tree);
@@ -422,7 +525,7 @@ TEST(TreeMutationTest, SplicingAvoidsSameText) {
 TEST(TreeMutationTest, SplicingWithOnlyItsOwnChunksGivesTheCopy) {
 
   random_set_seed(0);
-  tree_t *tree = tree_create();  // "{" + "123" + "}"
+  // "{" + "123" + "}"
   node_t *root = node_create(1);
   node_t *inner = node_create(2);
   node_init_subnodes(root, 3);
@@ -431,7 +534,8 @@ TEST(TreeMutationTest, SplicingWithOnlyItsOwnChunksGivesTheCopy) {
   node_set_subnode(root, 2, node_create_with_val(0, "}", 1));
   node_init_subnodes(inner, 1);
   node_set_subnode(inner, 0, node_create_with_val(0, "123", 3));
-  tree->root = root;
+  tree_t *tree = tree_from_nodes(root);
+  ASSERT_NE(tree, nullptr);
   ASSERT_TRUE(tree_get_size(tree));
 
   // Each node type has one chunk, and it has the text of the node
@@ -439,6 +543,82 @@ TEST(TreeMutationTest, SplicingWithOnlyItsOwnChunksGivesTheCopy) {
   chunk_store_add_tree(tree);
   EXPECT_EQ(same_text_share(tree, 100, splicing_mutation), 1.0);
   chunk_store_clear();
+  tree_free(tree);
+
+}
+
+// The rules mutation replaces the node with a new subtree of the rule. At the
+// root, the new subtree is the whole tree.
+TEST(TreeMutationTest, RulesMutationReplacesTheNode) {
+
+  // A node type with at least two rules
+  uint32_t id = 0;
+  for (uint32_t i = 1; i < sizeof(node_num_rules) / sizeof(node_num_rules[0]);
+       ++i) {
+
+    if (node_num_rules[i] >= 2) {
+
+      id = i;
+      break;
+
+    }
+
+  }
+
+  ASSERT_NE(id, 0u);
+
+  // "(" + <id> + ")" under a root of another type
+  node_t *root = node_create_with_rule_id(id == 1 ? 2 : 1, 0);
+  node_t *node = node_create_with_rule_id(id, 0);
+  node_init_subnodes(node, 1);
+  node_set_subnode(node, 0, node_create_with_val(0, "v", 1));
+  node_init_subnodes(root, 3);
+  node_set_subnode(root, 0, node_create_with_val(0, "(", 1));
+  node_set_subnode(root, 1, node);
+  node_set_subnode(root, 2, node_create_with_val(0, ")", 1));
+  tree_t *tree = tree_from_nodes(root);
+  ASSERT_NE(tree, nullptr);
+
+  // Bad arguments
+  EXPECT_EQ(rules_mutation(nullptr, 1, 1), nullptr);
+  EXPECT_EQ(rules_mutation(tree, FT_NONE, 1), nullptr);
+  EXPECT_EQ(rules_mutation(tree, tree->ft.n, 1), nullptr);
+  EXPECT_EQ(rules_mutation(tree, 2, (uint32_t)node_num_rules[id]), nullptr);
+  // Records: 0 root, 1 "(", 2 the node, 3 "v", 4 ")"
+  EXPECT_EQ(rules_mutation(tree, 1, 0), nullptr);  // a terminal node
+  EXPECT_EQ(rules_mutation(tree, 2, 0), nullptr);  // the same rule
+
+  // An inner node: the prefix and the suffix stay
+  random_set_seed(0);
+  tree_t *out = rules_mutation(tree, 2, 1);
+  ASSERT_NE(out, nullptr);
+  EXPECT_TRUE(ftree_check(&out->ft));
+  EXPECT_EQ(out->ft.nodes[2].type, id);
+  EXPECT_EQ(out->ft.nodes[2].rule, 1u);
+  EXPECT_EQ(out->ft.nodes[2].parent, 0u);
+  std::string text = bytes_of(out);
+  ASSERT_GE(text.size(), 2u);
+  EXPECT_EQ(text.front(), '(');
+  EXPECT_EQ(text.back(), ')');
+  tree_free(out);
+
+  // The root: the result is the new subtree
+  tree->ft.nodes[0].type = id;
+  random_set_seed(0);
+  out = rules_mutation(tree, 0, 1);
+  ASSERT_NE(out, nullptr);
+  EXPECT_TRUE(ftree_check(&out->ft));
+  EXPECT_EQ(out->ft.nodes[0].type, id);
+  EXPECT_EQ(out->ft.nodes[0].rule, 1u);
+  // The same draws give the same subtree as a generator call
+  random_set_seed(0);
+  int     consumed = 0;
+  tree_t *want = tree_from_nodes(gen_funcs[id](1000, &consumed, 1));
+  ASSERT_NE(want, nullptr);
+  EXPECT_TRUE(tree_equal(out, want));
+  tree_free(want);
+  tree_free(out);
+
   tree_free(tree);
 
 }

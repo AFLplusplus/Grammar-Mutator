@@ -442,10 +442,8 @@ static int get_random_len(int num_subnodes, int total_remaining_len) {
 %(node_num_rules_array_defs)s
 
 tree_t *gen_init__(int max_len) {
-  tree_t *tree = tree_create();
   int consumed = 0;
-  tree->root = gen_funcs[1](max_len, &consumed, -1);
-  return tree;
+  return tree_from_nodes(gen_funcs[1](max_len, &consumed, -1));
 }'''
 
         params = {

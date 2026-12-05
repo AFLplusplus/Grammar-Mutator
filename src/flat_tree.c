@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "flat_tree.h"
+#include "tree.h"
 #include "node_stack.h"
 #include "tree_file_format.h"
 #include "utils.h"

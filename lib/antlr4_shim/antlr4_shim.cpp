@@ -160,11 +160,13 @@ tree_t *tree_parse(const uint8_t *data_buf, size_t data_size,
     return nullptr;
   }
 
+  // The tree takes the nodes. Without memory, the parse gives no tree.
+  tree_t *tree = tree_from_nodes(root);
+  if (!tree) return nullptr;
+
   // Record the speed of a successful parse
   if (budget) parse_budget_record(budget, elapsed, token_count);
 
-  tree_t *tree = tree_create();
-  tree->root = root;
   if (status) *status = PARSE_OK;
   return tree;
 }

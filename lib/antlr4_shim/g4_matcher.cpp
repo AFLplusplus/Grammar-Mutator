@@ -879,9 +879,9 @@ tree_t *make_tree(const Grammar &grammar, const Names &names,
   // The leaves give the input bytes by construction. Check it, so that a
   // tree with other bytes never goes to the fuzzer.
   if (!same_bytes(root.get(), buf, len)) return nullptr;
-  tree_t *tree = tree_create();
+  // The tree takes the nodes
+  tree_t *tree = tree_from_nodes(root.release());
   if (!tree) throw std::bad_alloc();
-  tree->root = root.release();
   return tree;
 
 }

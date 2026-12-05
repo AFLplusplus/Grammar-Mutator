@@ -26,14 +26,33 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 #include "tree.h"
+#include "tree_mutation.h"
 #include "f1_c_fuzz.h"
 #include "utils.h"
 
 #include "gtest/gtest.h"
 #include "gtest_ext.h"
 
+// The bytes of a node_t tree, from a tree_t copy of it
+static std::string node_bytes(node_t *root) {
+
+  tree_t *t = tree_from_nodes(node_clone(root));
+  EXPECT_NE(t, nullptr);
+  if (!t) return std::string();
+  EXPECT_TRUE(tree_to_buf(t));
+  std::string bytes((const char *)t->data_buf, t->data_len);
+  tree_free(t);
+  return bytes;
+
+}
+
+// The fixture keeps the node_t tree (node1 is its root) for the tests of the
+// node functions, and `tree`, a tree_t copy of it. The records of `tree` in
+// pre-order: 0 node1, 1 "{", 2 copy of node1, 3 "{", 4 node3, 5 node5, 6 "}",
+// 7 node4.
 class TreeTest : public ::testing::Test {
 
  protected:
@@ -59,7 +78,6 @@ class TreeTest : public ::testing::Test {
 
   void SetUp() override {
 
-    tree = tree_create();
     node1 = node_create_with_rule_id(1, 1);
     node2 = node_create_with_val(0, "{", 1);
     node3 = node_create_with_rule_id(1, 0);
@@ -76,7 +94,8 @@ class TreeTest : public ::testing::Test {
     auto _node = node_clone(node1);
     node_set_subnode(node1, 1, _node);
     node_set_subnode(_node, 1, node3);
-    tree->root = node1;
+    tree = tree_from_nodes(node_clone(node1));
+    ASSERT_NE(tree, nullptr);
 
   }
 
@@ -84,6 +103,7 @@ class TreeTest : public ::testing::Test {
 
     tree_free(tree);
     tree = nullptr;
+    node_free(node1);
     node1 = nullptr;
     node2 = nullptr;
     node3 = nullptr;
@@ -289,10 +309,23 @@ TEST_F(TreeTest, ClonedTreeHaveIdenticalDataBuffer) {
 TEST_F(TreeTest, TreeEqualIsNodeEqual) {
 
   tree_t *new_tree = tree_clone(tree);
+  tree_t *other = tree_from_nodes(node_clone(node3));
+  ASSERT_NE(other, nullptr);
+  node_t *a = ftree_to_node(&tree->ft, 0);
+  node_t *b = ftree_to_node(&new_tree->ft, 0);
+  node_t *c = ftree_to_node(&other->ft, 0);
 
   EXPECT_EQ(tree_equal(nullptr, nullptr), node_equal(nullptr, nullptr));
-  EXPECT_EQ(tree_equal(tree, new_tree), node_equal(tree->root, new_tree->root));
+  EXPECT_TRUE(tree_equal(tree, new_tree));
+  EXPECT_EQ(tree_equal(tree, new_tree), node_equal(a, b));
+  EXPECT_FALSE(tree_equal(tree, other));
+  EXPECT_EQ(tree_equal(tree, other), node_equal(a, c));
+  EXPECT_FALSE(tree_equal(tree, nullptr));
 
+  node_free(a);
+  node_free(b);
+  node_free(c);
+  tree_free(other);
   tree_free(new_tree);
 
 }
@@ -317,17 +350,15 @@ TEST_F(TreeTest, NullNodeEqual) {
 
 TEST_F(TreeTest, ReplaceNode) {
 
-  tree_get_size(tree);
+  node_get_size(node1);
 
   node_t *_node = node_create_with_val(0, "null", 4);
 
   EXPECT_TRUE(node_replace_subnode(node5->parent, node5, _node));
-  tree_to_buf(tree);
-  EXPECT_EQ(memcmp("{{null}}", tree->data_buf, tree->data_len), 0);
+  EXPECT_EQ(node_bytes(node1), "{{null}}");
 
   EXPECT_TRUE(node_replace_subnode(_node->parent, _node, node5));
-  tree_to_buf(tree);
-  EXPECT_EQ(memcmp("{{123}}", tree->data_buf, tree->data_len), 0);
+  EXPECT_EQ(node_bytes(node1), "{{123}}");
 
   node_free(_node);
 
@@ -446,27 +477,116 @@ TEST_F(TreeTest, PickRecursionEdgeNeverNull) {
 
 TEST_F(TreeTest, TreeGetRecursionEdges) {
 
-  EXPECT_EQ(tree->recursion_edge_list, nullptr);
-  tree_get_recursion_edges(tree);
-  EXPECT_NE(tree->recursion_edge_list, nullptr);
+  EXPECT_EQ(tree->re_list, nullptr);
+  EXPECT_EQ(tree_pop_recursion_edge(tree), FT_NONE);
+  ASSERT_TRUE(tree_get_recursion_edges(tree));
+  EXPECT_NE(tree->re_list, nullptr);
 
-  list_t *recursion_edge_list = tree->recursion_edge_list;
-  EXPECT_EQ(recursion_edge_list->size, 2);
-  list_node_t *head = recursion_edge_list->head;
-  auto         edge = (edge_t *)head->data;
-  EXPECT_EQ(edge->parent, node1);
-  EXPECT_EQ(edge->subnode_offset, 1);
+  // The edges in pre-order: node1 -> its copy (record 2), then the copy ->
+  // node3 (record 4)
+  EXPECT_EQ(tree->re_count, 2u);
+  EXPECT_EQ(tree_recursion_edges_left(tree), 2u);
+  EXPECT_EQ(tree_pop_recursion_edge(tree), 2u);
+  EXPECT_EQ(tree->ft.nodes[2].parent, 0u);
+  EXPECT_EQ(tree_recursion_edges_left(tree), 1u);
+  EXPECT_EQ(tree_pop_recursion_edge(tree), 4u);
+  EXPECT_EQ(tree->ft.nodes[4].parent, 2u);
+  EXPECT_EQ(tree_recursion_edges_left(tree), 0u);
+  EXPECT_EQ(tree_pop_recursion_edge(tree), FT_NONE);
+
+  // A new walk starts at the first edge again
+  ASSERT_TRUE(tree_get_recursion_edges(tree));
+  EXPECT_EQ(tree_pop_recursion_edge(tree), 2u);
 
 }
 
 TEST_F(TreeTest, TreeGetNonTerminalNodes) {
 
-  EXPECT_EQ(tree->non_terminal_node_list, nullptr);
-  tree_get_non_terminal_nodes(tree);
-  EXPECT_NE(tree->non_terminal_node_list, nullptr);
+  EXPECT_EQ(tree->nt_list, nullptr);
+  EXPECT_EQ(tree_pop_non_terminal(tree), FT_NONE);
+  ASSERT_TRUE(tree_get_non_terminal_nodes(tree));
+  EXPECT_NE(tree->nt_list, nullptr);
 
-  list_t *non_terminal_node_list = tree->non_terminal_node_list;
-  EXPECT_EQ(non_terminal_node_list->size, 3);
+  EXPECT_EQ(tree->nt_count, 3u);
+  EXPECT_EQ(tree_non_terminals_left(tree), 3u);
+  EXPECT_EQ(tree_pop_non_terminal(tree), 0u);
+  EXPECT_EQ(tree_pop_non_terminal(tree), 2u);
+  EXPECT_EQ(tree_non_terminals_left(tree), 1u);
+  EXPECT_EQ(tree_pop_non_terminal(tree), 4u);
+  EXPECT_EQ(tree_non_terminals_left(tree), 0u);
+  EXPECT_EQ(tree_pop_non_terminal(tree), FT_NONE);
+
+  ASSERT_TRUE(tree_get_non_terminal_nodes(tree));
+  EXPECT_EQ(tree_non_terminals_left(tree), 3u);
+
+}
+
+// The counts of each subtree, as node_get_size gives them
+TEST_F(TreeTest, TreeGetSizeSetsTheCounts) {
+
+  EXPECT_EQ(tree->nt_size, nullptr);
+  EXPECT_EQ(tree->re_size, nullptr);
+  EXPECT_EQ(tree_get_size(tree), 3u);
+  ASSERT_NE(tree->nt_size, nullptr);
+  ASSERT_NE(tree->re_size, nullptr);
+  const uint32_t want_nt[8] = {3, 0, 2, 0, 1, 0, 0, 0};
+  const uint32_t want_re[8] = {2, 0, 1, 0, 0, 0, 0, 0};
+  for (uint32_t i = 0; i < 8; ++i) {
+
+    EXPECT_EQ(tree->nt_size[i], want_nt[i]) << i;
+    EXPECT_EQ(tree->re_size[i], want_re[i]) << i;
+
+  }
+
+  node_get_size(node1);
+  EXPECT_EQ(tree->nt_size[0], node1->non_term_size);
+  EXPECT_EQ(tree->re_size[0], node1->recursion_edge_size);
+
+}
+
+// tree_from_nodes takes the node_t tree. A NULL root gives no tree.
+TEST(TreeFromNodes, ConvertsAndFreesTheNodes) {
+
+  EXPECT_EQ(tree_from_nodes(nullptr), nullptr);
+
+  // A NULL child is skipped
+  node_t *root = node_create_with_rule_id(1, 2);
+  node_init_subnodes(root, 3);
+  node_set_subnode(root, 0, node_create_with_val(0, "a", 1));
+  node_set_subnode(root, 2, node_create_with_val(0, "b", 1));
+  tree_t *tree = tree_from_nodes(root);  // frees `root`
+  ASSERT_NE(tree, nullptr);
+  EXPECT_EQ(tree->ft.n, 3u);
+  EXPECT_TRUE(ftree_check(&tree->ft));
+  EXPECT_EQ(tree->ft.nodes[0].type, 1u);
+  EXPECT_EQ(tree->ft.nodes[0].rule, 2u);
+  ASSERT_TRUE(tree_to_buf(tree));
+  EXPECT_EQ(std::string((char *)tree->data_buf, tree->data_len), "ab");
+  tree_free(tree);
+
+}
+
+// An empty tree (tree_create) has no node, no bytes, and no step
+TEST(TreeFromNodes, EmptyTree) {
+
+  tree_t *tree = tree_create();
+  ASSERT_NE(tree, nullptr);
+  EXPECT_EQ(tree_get_size(tree), 0u);
+  EXPECT_TRUE(tree_to_buf(tree));
+  EXPECT_EQ(tree->data_len, 0u);
+  EXPECT_TRUE(tree_serialize(tree));
+  EXPECT_EQ(tree->ser_len, 0u);
+  EXPECT_TRUE(tree_get_non_terminal_nodes(tree));
+  EXPECT_TRUE(tree_get_recursion_edges(tree));
+  EXPECT_EQ(tree_non_terminals_left(tree), 0u);
+  EXPECT_EQ(tree_recursion_edges_left(tree), 0u);
+  EXPECT_EQ(rules_mutation_count(tree), 0u);
+
+  tree_t *copy = tree_clone(tree);
+  ASSERT_NE(copy, nullptr);
+  EXPECT_TRUE(tree_equal(tree, copy));
+  tree_free(copy);
+  tree_free(tree);
 
 }
 
@@ -522,8 +642,8 @@ TEST(TreeFile, ReadsFormatOne) {
   node_init_subnodes(root, 2);
   node_set_subnode(root, 0, node_create_with_val(0, "a", 1));
   node_set_subnode(root, 1, node_create_with_val(0, "\xc3\xa9", 2));
-  tree_t *expected = tree_create();
-  expected->root = root;
+  tree_t *expected = tree_from_nodes(root);
+  ASSERT_NE(expected, nullptr);
 
   tree_t *tree = tree_deserialize((const uint8_t *)data.data(), data.size());
   ASSERT_NE(tree, nullptr);
@@ -548,15 +668,15 @@ TEST(TreeFile, FormatTwoLargeFields) {
   for (uint32_t i = 1; i < 130; ++i)
     node_set_subnode(root, i, node_create_with_val(0, "x", 1));
 
-  tree_t *tree = tree_create();
-  tree->root = root;
+  tree_t *tree = tree_from_nodes(root);
+  ASSERT_NE(tree, nullptr);
   ASSERT_TRUE(tree_serialize(tree));
 
   tree_t *copy = tree_deserialize(tree->ser_buf, tree->ser_len);
   ASSERT_NE(copy, nullptr);
   EXPECT_TRUE(tree_equal(tree, copy));
-  EXPECT_EQ(copy->root->id, 300u);
-  EXPECT_EQ(copy->root->rule_id, 70000u);
+  EXPECT_EQ(copy->ft.nodes[0].type, 300u);
+  EXPECT_EQ(copy->ft.nodes[0].rule, 70000u);
 
   tree_free(copy);
   tree_free(tree);
@@ -572,15 +692,17 @@ TEST(TreeFile, FormatTwoRuleIdUnknown) {
   // A non-terminal node with no children keeps its value
   node_set_val(mid, "m", 1);
 
-  tree_t *tree = tree_create();
-  tree->root = root;
+  tree_t *tree = tree_from_nodes(root);
+  ASSERT_NE(tree, nullptr);
   ASSERT_TRUE(tree_serialize(tree));
 
   tree_t *copy = tree_deserialize(tree->ser_buf, tree->ser_len);
   ASSERT_NE(copy, nullptr);
   EXPECT_TRUE(tree_equal(tree, copy));
-  EXPECT_EQ(copy->root->rule_id, RULE_ID_UNKNOWN);
-  EXPECT_EQ(copy->root->subnodes[0]->rule_id, 0u);
+  EXPECT_EQ(copy->ft.nodes[0].rule, RULE_ID_UNKNOWN);
+  EXPECT_EQ(copy->ft.nodes[1].rule, 0u);
+  ASSERT_TRUE(tree_to_buf(copy));
+  EXPECT_EQ(std::string((char *)copy->data_buf, copy->data_len), "m");
 
   tree_free(copy);
   tree_free(tree);
@@ -595,9 +717,9 @@ TEST(TreeFile, NodeWithValueAndNullChildrenKeepsItsBytes) {
   node_init_subnodes(root, 2);
   node_set_val(root, "v", 1);
 
-  tree_t *tree = tree_create();
-  tree->root = root;
-  tree_to_buf(tree);
+  tree_t *tree = tree_from_nodes(root);  // frees `root`
+  ASSERT_NE(tree, nullptr);
+  ASSERT_TRUE(tree_to_buf(tree));
   std::string before((const char *)tree->data_buf, tree->data_len);
   ASSERT_TRUE(tree_serialize(tree));
 
@@ -724,11 +846,11 @@ TEST_F(TreeTest, DeepTreeNoRecursion) {
 
   }
 
-  tree_t *tree = tree_create();
-  tree->root = cur;
+  tree_t *tree = tree_from_nodes(cur);
+  ASSERT_NE(tree, nullptr);
 
   EXPECT_EQ(tree_get_size(tree), depth);
-  EXPECT_EQ(tree->root->recursion_edge_size, depth - 1);
+  EXPECT_EQ(tree->re_size[0], depth - 1);
 
   tree_to_buf(tree);
   ASSERT_EQ(tree->data_len, 1u);
@@ -742,19 +864,21 @@ TEST_F(TreeTest, DeepTreeNoRecursion) {
 
   new_tree = tree_clone(tree);
   EXPECT_TRUE(tree_equal(tree, new_tree));
-  EXPECT_EQ(new_tree->root->subnodes[0]->parent, new_tree->root);
+  EXPECT_EQ(new_tree->ft.nodes[1].parent, 0u);
   tree_free(new_tree);
 
   tree_get_non_terminal_nodes(tree);
-  EXPECT_EQ(tree->non_terminal_node_list->size, depth);
+  EXPECT_EQ(tree_non_terminals_left(tree), depth);
 
   tree_get_recursion_edges(tree);
-  EXPECT_EQ(tree->recursion_edge_list->size, depth - 1);
+  EXPECT_EQ(tree_recursion_edges_left(tree), depth - 1);
 
   random_set_seed(0);
-  EXPECT_NE(node_pick_non_term_subnode(tree->root), nullptr);
-  edge_t edge = node_pick_recursion_edge(tree->root);
-  EXPECT_NE(edge.subnode, nullptr);
+  EXPECT_NE(ftree_pick_non_term(&tree->ft, tree->nt_size), FT_NONE);
+  uint32_t parent = FT_NONE, child = FT_NONE;
+  EXPECT_TRUE(
+      ftree_pick_recursion_edge(&tree->ft, tree->re_size, &parent, &child));
+  EXPECT_NE(child, FT_NONE);
 
   tree_free(tree);
 
@@ -850,15 +974,18 @@ TEST_F(TreeTest, TreeParseReportsStatus) {
 
 }
 
-// Return true if the subtree has a terminal node without a value. A token
-// from the lexer has at least one character. So for the JSON shim, such a node
-// is a token that ANTLR made up in recovery.
-static bool has_empty_terminal(const node_t *node) {
+// Return true if the tree has a terminal node without a value. A token from
+// the lexer has at least one character. So for the JSON shim, such a node is a
+// token that ANTLR made up in recovery.
+static bool has_empty_terminal(const tree_t *tree) {
 
-  if (!node) return false;
-  if (node->id == 0 && node->subnode_count == 0) return node->val_len == 0;
-  for (uint32_t i = 0; i < node->subnode_count; ++i)
-    if (has_empty_terminal(node->subnodes[i])) return true;
+  for (uint32_t i = 0; i < tree->ft.n; ++i) {
+
+    const fnode_t *f = &tree->ft.nodes[i];
+    if (f->type == 0 && f->size == 1 && f->val_len == 0) return true;
+
+  }
+
   return false;
 
 }
@@ -881,7 +1008,7 @@ TEST_F(TreeTest, RecoveredMissingTokenIsNotInTheTree) {
     std::string bytes((const char *)t->data_buf, t->data_len);
     EXPECT_EQ(bytes.find("<missing"), std::string::npos)
         << input << " -> " << bytes;
-    if (has_empty_terminal(t->root)) ++made_up;
+    if (has_empty_terminal(t)) ++made_up;
     tree_free(t);
 
   }
@@ -1156,12 +1283,19 @@ TEST(TreeTextEqual, DifferentText) {
 
 // Give each non-terminal node the unknown rule id, as the .g4 matcher does for
 // token nodes
-static void set_unknown_rule_ids(node_t *node) {
+static void set_unknown_rule_ids(node_t *root) {
 
-  if (node->id == 0) return;
-  node->rule_id = RULE_ID_UNKNOWN;
-  for (uint32_t i = 0; i < node->subnode_count; ++i)
-    if (node->subnodes[i]) set_unknown_rule_ids(node->subnodes[i]);
+  std::vector<node_t *> stack{root};
+  while (!stack.empty()) {
+
+    node_t *node = stack.back();
+    stack.pop_back();
+    if (node->id == 0) continue;
+    node->rule_id = RULE_ID_UNKNOWN;
+    for (uint32_t i = 0; i < node->subnode_count; ++i)
+      if (node->subnodes[i]) stack.push_back(node->subnodes[i]);
+
+  }
 
 }
 
@@ -1169,12 +1303,15 @@ TEST(TreeTextEqual, UnknownRuleIdToken) {
 
   tree_t *gen = gen_init__(0);
   ASSERT_NE(gen, nullptr);
-  node_t *copy = node_clone(gen->root);
+  node_t *orig = ftree_to_node(&gen->ft, 0);
+  ASSERT_NE(orig, nullptr);
+  node_t *copy = node_clone(orig);
   ASSERT_NE(copy, nullptr);
   set_unknown_rule_ids(copy);
-  EXPECT_FALSE(node_equal(gen->root, copy));
-  EXPECT_TRUE(node_text_equal(gen->root, copy));
+  EXPECT_FALSE(node_equal(orig, copy));
+  EXPECT_TRUE(node_text_equal(orig, copy));
   node_free(copy);
+  node_free(orig);
   tree_free(gen);
 
 }

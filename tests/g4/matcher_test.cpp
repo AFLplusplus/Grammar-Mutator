@@ -211,21 +211,63 @@ Result parse(const g4::Grammar &grammar, std::string_view data,
 
 }
 
-// The nodes with an id, in pre-order
-std::vector<node_t *> find(node_t *root, uint32_t id) {
+// A node of a tree: the flat tree and the record index
+struct Node {
 
-  std::vector<node_t *> found;
-  std::vector<node_t *> stack{root};
-  while (!stack.empty()) {
+  const ftree_t *t;
+  uint32_t       i;
 
-    node_t *node = stack.back();
-    stack.pop_back();
-    if (node->id == id) found.push_back(node);
-    for (uint32_t i = node->subnode_count; i > 0; --i) {
+  const fnode_t &rec() const {
 
-      stack.push_back(node->subnodes[i - 1]);
+    return t->nodes[i];
 
-    }
+  }
+
+};
+
+// The root of a tree
+Node top(const tree_t *tree) {
+
+  return Node{&tree->ft, 0};
+
+}
+
+// The number of children of a node
+uint32_t child_count(Node n) {
+
+  uint32_t count = 0;
+  for (uint32_t c = n.i + 1; c < n.i + n.rec().size; c += n.t->nodes[c].size) {
+
+    ++count;
+
+  }
+
+  return count;
+
+}
+
+// The child k of a node. A node without this child gives the node itself.
+Node child(Node n, uint32_t k) {
+
+  if (k >= child_count(n)) return n;
+  uint32_t c = n.i + 1;
+  for (; k > 0; --k) {
+
+    c += n.t->nodes[c].size;
+
+  }
+
+  return Node{n.t, c};
+
+}
+
+// The nodes with an id in the subtree of a node, in pre-order
+std::vector<Node> find(Node root, uint32_t id) {
+
+  std::vector<Node> found;
+  for (uint32_t c = root.i; c < root.i + root.rec().size; ++c) {
+
+    if (root.t->nodes[c].type == id) found.push_back(Node{root.t, c});
 
   }
 
@@ -233,17 +275,20 @@ std::vector<node_t *> find(node_t *root, uint32_t id) {
 
 }
 
-std::string value(const node_t *node) {
+// The value of a node with no children. Other nodes have no value.
+std::string value(Node node) {
 
-  return std::string(reinterpret_cast<const char *>(node->val_buf),
-                     node->val_len);
+  const fnode_t &f = node.rec();
+  if (f.size != 1 || f.val_len == 0) return std::string();
+  return std::string(reinterpret_cast<const char *>(node.t->vals + f.val_off),
+                     f.val_len);
 
 }
 
-std::vector<std::string> leaves(node_t *root) {
+std::vector<std::string> leaves(Node root) {
 
   std::vector<std::string> values;
-  for (node_t *node : find(root, 0)) {
+  for (Node node : find(root, 0)) {
 
     values.push_back(value(node));
 
@@ -253,7 +298,7 @@ std::vector<std::string> leaves(node_t *root) {
 
 }
 
-std::string text(node_t *root) {
+std::string text(Node root) {
 
   std::string joined;
   for (const std::string &leaf : leaves(root)) {
@@ -267,20 +312,16 @@ std::string text(node_t *root) {
 }
 
 // The number of nodes on the longest path from root to a leaf
-size_t depth(node_t *root) {
+size_t depth(Node root) {
 
-  size_t                                   deepest = 0;
-  std::vector<std::pair<node_t *, size_t>> stack{{root, 1}};
-  while (!stack.empty()) {
+  // A parent comes before its children, so its level is known first
+  const uint32_t      size = root.rec().size;
+  std::vector<size_t> level(size, 1);
+  size_t              deepest = 0;
+  for (uint32_t k = 0; k < size; ++k) {
 
-    auto [node, level] = stack.back();
-    stack.pop_back();
-    if (level > deepest) deepest = level;
-    for (uint32_t i = 0; i < node->subnode_count; ++i) {
-
-      stack.push_back({node->subnodes[i], level + 1});
-
-    }
+    if (k) level[k] = level[root.t->nodes[root.i + k].parent - root.i] + 1;
+    if (level[k] > deepest) deepest = level[k];
 
   }
 
@@ -315,8 +356,8 @@ Tree round_trip(const g4::Grammar &grammar, std::string_view data) {
   Result result = parse(grammar, data);
   CHECK_STATUS(result, PARSE_OK);
   if (!result.tree) return nullptr;
-  CHECK(result.tree->root != nullptr);
-  CHECK_EQ(text(result.tree->root), std::string(data));
+  CHECK(result.tree->ft.n > 0);
+  CHECK_EQ(text(top(result.tree.get())), std::string(data));
   return std::move(result.tree);
 
 }
@@ -338,7 +379,7 @@ void check_any_status(const g4::Grammar &grammar, std::string_view data) {
 
     case PARSE_OK:
       CHECK(result.tree != nullptr);
-      if (result.tree) CHECK_EQ(text(result.tree->root), std::string(data));
+      if (result.tree) CHECK_EQ(text(top(result.tree.get())), std::string(data));
       break;
     case PARSE_NOT_UTF8:
     case PARSE_SYNTAX_ERROR:
@@ -387,7 +428,7 @@ void json_round_trip() {
   tree_serialize(tree.get());
   Tree copy(tree_deserialize(tree->ser_buf, tree->ser_len));
   CHECK(copy != nullptr);
-  if (copy) CHECK_EQ(text(copy->root), std::string(JSON_INPUT));
+  if (copy) CHECK_EQ(text(top(copy.get())), std::string(JSON_INPUT));
 
 }
 
@@ -406,13 +447,13 @@ void bom_on_a_hidden_channel() {
   Tree              tree = round_trip(t_bom::grammar, bom + "ab cd");
   if (tree) {
 
-    CHECK(tree->root->subnode_count > 0);
-    CHECK_EQ(value(tree->root->subnodes[0]), bom);
+    CHECK(child_count(top(tree.get())) > 0);
+    CHECK_EQ(value(child(top(tree.get()), 0)), bom);
 
   }
 
   tree = round_trip(t_bom::grammar, bom);
-  if (tree) CHECK((leaves(tree->root) == std::vector<std::string>{bom}));
+  if (tree) CHECK((leaves(top(tree.get())) == std::vector<std::string>{bom}));
   round_trip(t_bom::grammar, "ab" + bom + " cd" + bom + bom);
 
 }
@@ -421,9 +462,9 @@ void leading_text_goes_to_the_lead_leaf() {
 
   Tree tree = round_trip(t_lead::grammar, "  // c\nx  y\n");
   if (!tree) return;
-  CHECK(tree->root->subnode_count > 0);
-  CHECK_EQ(value(tree->root->subnodes[0]), "  // c\n");
-  CHECK((leaves(tree->root) ==
+  CHECK(child_count(top(tree.get())) > 0);
+  CHECK_EQ(value(child(top(tree.get()), 0)), "  // c\n");
+  CHECK((leaves(top(tree.get())) ==
          std::vector<std::string>{"  // c\n", "x", "  ", "y", "\n"}));
 
 }
@@ -441,9 +482,9 @@ void empty_input() {
 
     Tree tree = round_trip(t_empty::grammar, data);
     if (!tree) continue;
-    CHECK(tree->root->subnode_count > 0);
-    CHECK_EQ(tree->root->subnodes[0]->id, 0u);
-    CHECK_EQ(value(tree->root->subnodes[0]), std::string(data));
+    CHECK(child_count(top(tree.get())) > 0);
+    CHECK_EQ(child(top(tree.get()), 0).rec().type, 0u);
+    CHECK_EQ(value(child(top(tree.get()), 0)), std::string(data));
 
   }
 
@@ -456,10 +497,10 @@ void rule_id_is_the_f1_order() {
   const g4::Grammar &grammar = t_order::grammar;
   Tree               tree = round_trip(grammar, "a");
   if (!tree) return;
-  std::vector<node_t *> s = find(tree->root, node_id(grammar, "<s>"));
+  std::vector<Node> s = find(top(tree.get()), node_id(grammar, "<s>"));
   CHECK_EQ(s.size(), 1u);
   if (s.size() != 1) return;
-  CHECK_EQ(s[0]->rule_id, 0u);
+  CHECK_EQ(s[0].rec().rule, 0u);
   // The alternative 'a' (without 'b') is first in F1 order.
   const g4::Alternative &first =
       grammar.keys[key_index(grammar, "<s>")].alternatives[0];
@@ -486,16 +527,16 @@ void helpers_take_the_f1_first_alternative() {
   const g4::Grammar &grammar = t_optional::grammar;
   Tree               tree = round_trip(grammar, "a");
   if (!tree) return;
-  std::vector<node_t *> first = find(tree->root, node_id(grammar, "<s__1>"));
-  std::vector<node_t *> second = find(tree->root, node_id(grammar, "<s__2>"));
+  std::vector<Node> first = find(top(tree.get()), node_id(grammar, "<s__1>"));
+  std::vector<Node> second = find(top(tree.get()), node_id(grammar, "<s__2>"));
   CHECK_EQ(first.size(), 1u);
   CHECK_EQ(second.size(), 1u);
   if (first.size() != 1 || second.size() != 1) return;
   CHECK_EQ(
       grammar.keys[key_index(grammar, "<s__1>")].alternatives[0].symbol_count,
       0u);
-  CHECK_EQ(first[0]->rule_id, 0u);
-  CHECK_EQ(first[0]->subnode_count, 0u);
+  CHECK_EQ(first[0].rec().rule, 0u);
+  CHECK_EQ(child_count(first[0]), 0u);
   CHECK((leaves(second[0]) == std::vector<std::string>{"a", ""}));
 
 }
@@ -505,14 +546,14 @@ void token_node_has_unknown_rule_id() {
   const g4::Grammar &grammar = t_token::grammar;
   Tree               tree = round_trip(grammar, "hello");
   if (!tree) return;
-  std::vector<node_t *> token = find(tree->root, node_id(grammar, "<ID>"));
+  std::vector<Node> token = find(top(tree.get()), node_id(grammar, "<ID>"));
   CHECK_EQ(token.size(), 1u);
   if (token.size() != 1) return;
-  CHECK_EQ(token[0]->rule_id, RULE_ID_UNKNOWN);
-  CHECK_EQ(token[0]->subnode_count, 1u);
-  if (token[0]->subnode_count != 1) return;
-  CHECK_EQ(token[0]->subnodes[0]->id, 0u);
-  CHECK_EQ(value(token[0]->subnodes[0]), "hello");
+  CHECK_EQ(token[0].rec().rule, RULE_ID_UNKNOWN);
+  CHECK_EQ(child_count(token[0]), 1u);
+  if (child_count(token[0]) != 1) return;
+  CHECK_EQ(child(token[0], 0).rec().type, 0u);
+  CHECK_EQ(value(child(token[0], 0)), "hello");
 
 }
 
@@ -520,7 +561,7 @@ void split_literal() {
 
   Tree tree = round_trip(t_split::grammar, "<a> b ");
   if (!tree) return;
-  CHECK((leaves(tree->root) ==
+  CHECK((leaves(top(tree.get())) ==
          std::vector<std::string>{"", "<", "a>", " ", "b", " "}));
 
 }
@@ -532,13 +573,13 @@ void type_command() {
   Tree               tree = round_trip(grammar, "a b c");
   if (!tree) return;
   std::vector<std::vector<std::string>> a, z;
-  for (node_t *node : find(tree->root, node_id(grammar, "<A>"))) {
+  for (Node node : find(top(tree.get()), node_id(grammar, "<A>"))) {
 
     a.push_back(leaves(node));
 
   }
 
-  for (node_t *node : find(tree->root, node_id(grammar, "<Z__type>"))) {
+  for (Node node : find(top(tree.get()), node_id(grammar, "<Z__type>"))) {
 
     z.push_back(leaves(node));
 
@@ -561,7 +602,7 @@ void left_recursion() {
   const g4::Grammar &grammar = t_leftrec::grammar;
   Tree               tree = round_trip(grammar, "1 + 2+3");
   if (!tree) return;
-  CHECK_EQ(find(tree->root, node_id(grammar, "<e>")).size(), 5u);
+  CHECK_EQ(find(top(tree.get()), node_id(grammar, "<e>")).size(), 5u);
 
 }
 
@@ -572,7 +613,7 @@ void long_list_has_no_depth_limit() {
   std::string data = repeat("abc ", 99999) + "abc";
   Tree        tree = round_trip(t_list::grammar, data);
   if (!tree) return;
-  CHECK(depth(tree->root) > 100000);
+  CHECK(depth(top(tree.get())) > 100000);
 
 }
 
@@ -591,7 +632,7 @@ void statement_end_takes_the_line_break() {
 
   Tree tree = round_trip(t_stmtend::grammar, "a = b\nc = d;");
   if (!tree) return;
-  CHECK((leaves(tree->root) ==
+  CHECK((leaves(top(tree.get())) ==
          Leaves{"", "a", " ", "=", " ", "b", "", "\n", "c", " ", "=", " ", "d",
                 "", ";", ""}));
 
@@ -602,7 +643,7 @@ void statement_end_at_eof() {
   Tree tree = round_trip(t_stmtend::grammar, "a = b\n");
   if (tree) {
 
-    CHECK((leaves(tree->root) ==
+    CHECK((leaves(top(tree.get())) ==
            Leaves{"", "a", " ", "=", " ", "b", "", "\n"}));
 
   }
@@ -610,7 +651,7 @@ void statement_end_at_eof() {
   tree = round_trip(t_stmtend::grammar, "a = b");
   if (tree) {
 
-    CHECK((leaves(tree->root) ==
+    CHECK((leaves(top(tree.get())) ==
            Leaves{"", "a", " ", "=", " ", "b", "", ""}));
 
   }
@@ -621,7 +662,7 @@ void statement_end_keeps_a_comment() {
 
   Tree tree = round_trip(t_stmtend::grammar, "a = b // c\nc = d;");
   if (!tree) return;
-  CHECK((leaves(tree->root) ==
+  CHECK((leaves(top(tree.get())) ==
          Leaves{"", "a", " ", "=", " ", "b", "", " // c\n", "c", " ", "=", " ",
                 "d", "", ";", ""}));
 
@@ -631,7 +672,7 @@ void two_statement_ends_after_one_token() {
 
   Tree tree = round_trip(t_stmtend::grammar, "x\na = b;");
   if (!tree) return;
-  CHECK((leaves(tree->root) ==
+  CHECK((leaves(top(tree.get())) ==
          Leaves{"", "x", "", "\n", "", "a", " ", "=", " ", "b", "", ";", ""}));
 
 }
@@ -640,7 +681,7 @@ void statement_end_at_input_start() {
 
   Tree tree = round_trip(t_breakstart::grammar, "  a");
   if (!tree) return;
-  CHECK((leaves(tree->root) == Leaves{"  ", "", "a", ""}));
+  CHECK((leaves(top(tree.get())) == Leaves{"  ", "", "a", ""}));
 
 }
 
@@ -696,7 +737,7 @@ void nul_bytes() {
   if (result.status == PARSE_OK) {
 
     CHECK(result.tree != nullptr);
-    if (result.tree) CHECK_EQ(text(result.tree->root), data);
+    if (result.tree) CHECK_EQ(text(top(result.tree.get())), data);
 
   } else {
 
@@ -735,7 +776,7 @@ void depth_limit() {
   limits.max_rule_depth = 1000;
   Result result = parse(t_nest::grammar, nest_input(999), limits);
   CHECK_STATUS(result, PARSE_OK);
-  if (result.tree) CHECK_EQ(text(result.tree->root), nest_input(999));
+  if (result.tree) CHECK_EQ(text(top(result.tree.get())), nest_input(999));
   result = parse(t_nest::grammar, nest_input(1001), limits);
   CHECK_STATUS(result, PARSE_LIMIT);
   CHECK(!result.tree);
@@ -896,7 +937,7 @@ void tokens_outside_the_input() {
   Tree tree = round_trip(t_handmade::grammar, " ab");
   if (tree) {
 
-    CHECK((leaves(tree->root) ==
+    CHECK((leaves(top(tree.get())) ==
            std::vector<std::string>{"", " ", "", "ab", ""}));
 
   }

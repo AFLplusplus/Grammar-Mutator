@@ -5,12 +5,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "tree.h"
-
 #ifdef __cplusplus
 extern "C" {
 
 #endif
+
+// The node_t tree of tree.h. tree.h includes this file, so it cannot be
+// included here. This typedef is the same as the one in tree.h.
+typedef struct tree_node node_t;
 
 // A flat tree keeps all nodes in one array, in pre-order. A node has the
 // records of its subtree right after it. So the subtree of node `i` is the

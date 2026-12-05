@@ -265,34 +265,70 @@ void chunk_store_init() {
 
 }
 
-void chunk_store_add_tree(tree_t *tree) {
+// Hash every node of a flat tree as hash_subtree does, and set `*out` to the
+// hash of the root. A node with children has no value, as in the node_t copy
+// that ftree_to_node gives. Return false if memory runs out.
+static bool hash_flat_root(const ftree_t *t, uint64_t *out) {
 
-  if (!tree || !tree->root) return;
+  uint64_t *hashes = malloc((size_t)t->n * sizeof(uint64_t));
+  if (!hashes) {
 
-  // A known tree adds nothing, so check its hash before the copy. A new tree
-  // is hashed again when the store takes the copy.
-  size_t        count;
-  hash_entry_t *entries = hash_subtree(tree->root, &count);
-  if (entries) {
-
-    char root_hash[16 + 1];
-    uint64_to_hex(entries[0].hash, root_hash);
-    bool known = map_get(&seen_chunks, root_hash) != NULL;
-    free(entries);
-    if (known) return;
+    perror("hash_flat_root (malloc)");
+    return false;
 
   }
 
-  // Clone the tree and then hand it off to the chunk_store
-  chunk_store_take_node(node_clone(tree->root));
+  chunk_store_hashed_nodes += t->n;
+
+  // The streaming hash of the pieces is the hash of the bytes of all pieces.
+  // So the child hashes go in one by one.
+  XXH3_state_t hash;
+
+  // A child has a larger index than its parent, so it gets its hash first
+  for (uint32_t i = t->n; i-- > 0;) {
+
+    const fnode_t *f = &t->nodes[i];
+    uint32_t       val_len = f->size == 1 ? f->val_len : 0;
+    XXH3_64bits_reset(&hash);
+    XXH3_64bits_update(&hash, &f->type, sizeof(f->type));
+    XXH3_64bits_update(&hash, &f->rule, sizeof(f->rule));
+    XXH3_64bits_update(&hash, &val_len, sizeof(val_len));
+    XXH3_64bits_update(&hash, val_len ? t->vals + f->val_off : NULL, val_len);
+    for (uint32_t c = i + 1; c < i + f->size; c += t->nodes[c].size)
+      XXH3_64bits_update(&hash, &hashes[c], sizeof(uint64_t));
+    hashes[i] = XXH3_64bits_digest(&hash);
+
+  }
+
+  *out = hashes[0];
+  free(hashes);
+  return true;
 
 }
 
-node_t *chunk_store_peek_alternative_node(node_t *node) {
+void chunk_store_add_tree(tree_t *tree) {
 
-  if (!node) return NULL;
+  if (!tree || !tree->ft.n) return;
 
-  const char *node_type = node_type_str(node->id);
+  // A known tree adds nothing, so check its hash before the copy. A new tree
+  // is hashed again when the store takes the copy.
+  uint64_t root;
+  if (hash_flat_root(&tree->ft, &root)) {
+
+    char root_hash[16 + 1];
+    uint64_to_hex(root, root_hash);
+    if (map_get(&seen_chunks, root_hash) != NULL) return;
+
+  }
+
+  // Copy the tree to nodes and then hand it off to the chunk_store
+  chunk_store_take_node(ftree_to_node(&tree->ft, 0));
+
+}
+
+node_t *chunk_store_peek_alternative_node(uint32_t type) {
+
+  const char *node_type = node_type_str(type);
   list_t    **p_node_list = map_get(&chunk_store, node_type);
   if (unlikely(!p_node_list)) return NULL;
 
@@ -305,7 +341,8 @@ node_t *chunk_store_peek_alternative_node(node_t *node) {
 
 node_t *chunk_store_get_alternative_node(node_t *node) {
 
-  node_t *chunk = chunk_store_peek_alternative_node(node);
+  if (!node) return NULL;
+  node_t *chunk = chunk_store_peek_alternative_node(node->id);
   // must clone the node
   return chunk ? node_clone(chunk) : NULL;
 

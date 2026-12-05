@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "flat_tree.h"
 #include "tree.h"
@@ -37,6 +38,40 @@ static std::string to_string(ftree_t *t) {
   std::string s((char *)buf, len);
   free(buf);
   return s;
+
+}
+
+// The output bytes of a node_t tree: the values of the nodes with no
+// children, in pre-order. A NULL child gives no bytes.
+static std::string node_bytes(const node_t *root) {
+
+  std::string                 out;
+  std::vector<const node_t *> stack{root};
+  while (!stack.empty()) {
+
+    const node_t *n = stack.back();
+    stack.pop_back();
+    if (n->subnode_count == 0) {
+
+      out.append((const char *)n->val_buf, n->val_len);
+      continue;
+
+    }
+
+    for (uint32_t k = n->subnode_count; k-- > 0;)
+      if (n->subnodes[k]) stack.push_back(n->subnodes[k]);
+
+  }
+
+  return out;
+
+}
+
+// Generate a node_t tree with the same random draws as gen_init__
+static node_t *gen_node_tree(int max_len) {
+
+  int consumed = 0;
+  return gen_funcs[1](max_len, &consumed, -1);
 
 }
 
@@ -181,19 +216,18 @@ TEST(FlatTreeTest, ConvertGeneratedTrees) {
   random_set_seed(1);
   for (int k = 0; k < 50; ++k) {
 
-    tree_t *g = gen_init__(1000);
+    node_t *g = gen_node_tree(1000);
     ASSERT_NE(g, nullptr);
-    ASSERT_TRUE(tree_to_buf(g));
 
     ftree_t t;
     ftree_init(&t);
-    ASSERT_TRUE(ftree_from_node(&t, g->root));
+    ASSERT_TRUE(ftree_from_node(&t, g));
     EXPECT_TRUE(ftree_check(&t));
-    EXPECT_EQ(to_string(&t), std::string((char *)g->data_buf, g->data_len));
+    EXPECT_EQ(to_string(&t), node_bytes(g));
 
     node_t *back = ftree_to_node(&t, 0);
     ASSERT_NE(back, nullptr);
-    EXPECT_TRUE(node_equal(back, g->root));
+    EXPECT_TRUE(node_equal(back, g));
     EXPECT_EQ(back->parent, nullptr);
     node_free(back);
 
@@ -212,7 +246,7 @@ TEST(FlatTreeTest, ConvertGeneratedTrees) {
 
     ftree_free(&s);
     ftree_free(&t);
-    tree_free(g);
+    node_free(g);
 
   }
 
@@ -233,12 +267,8 @@ TEST(FlatTreeTest, NullChildIsSkipped) {
   EXPECT_TRUE(ftree_check(&t));
   EXPECT_EQ(to_string(&t), "ab");
 
-  tree_t *tree = tree_create();
-  node_free(tree->root);
-  tree->root = root;
-  ASSERT_TRUE(tree_to_buf(tree));
-  EXPECT_EQ(std::string((char *)tree->data_buf, tree->data_len), "ab");
-  tree_free(tree);
+  EXPECT_EQ(node_bytes(root), "ab");
+  node_free(root);
 
   // a node whose children are all NULL has no value
   node_t *lone = node_create_with_rule_id(1, 0);
@@ -422,13 +452,13 @@ static std::vector<node_t *> preorder(node_t *root) {
 
 }
 
-// Make a tree_t with a generated node_t tree and the matching flat tree.
-static tree_t *make_tree(ftree_t *f, int max_len) {
+// Make a generated node_t tree and the matching flat tree.
+static node_t *make_tree(ftree_t *f, int max_len) {
 
-  tree_t *g = gen_init__(max_len);
+  node_t *g = gen_node_tree(max_len);
   EXPECT_NE(g, nullptr);
   ftree_init(f);
-  EXPECT_TRUE(ftree_from_node(f, g->root));
+  EXPECT_TRUE(ftree_from_node(f, g));
   return g;
 
 }
@@ -456,15 +486,12 @@ static node_t *ref_replace(node_t *root, uint32_t i, node_t *donor) {
 static void expect_same_as(ftree_t *out, node_t *ref) {
 
   EXPECT_TRUE(ftree_check(out));
-  tree_t *r = tree_create();
-  r->root = ref;
-  ASSERT_TRUE(tree_to_buf(r));
-  EXPECT_EQ(to_string(out), std::string((char *)r->data_buf, r->data_len));
+  EXPECT_EQ(to_string(out), node_bytes(ref));
   node_t *back = ftree_to_node(out, 0);
-  ASSERT_NE(back, nullptr);
-  EXPECT_TRUE(node_equal(back, ref));
+  EXPECT_NE(back, nullptr);
+  if (back) EXPECT_TRUE(node_equal(back, ref));
   node_free(back);
-  tree_free(r);  // frees `ref`
+  node_free(ref);
 
 }
 
@@ -479,8 +506,8 @@ TEST(FlatTreeTest, ReplaceMatchesNodeReplace) {
   for (int k = 0; k < 50; ++k) {
 
     ftree_t               t;
-    tree_t               *g = make_tree(&t, 1000);
-    std::vector<node_t *> pre = preorder(g->root);
+    node_t               *g = make_tree(&t, 1000);
+    std::vector<node_t *> pre = preorder(g);
     ASSERT_EQ(pre.size(), t.n);
 
     for (int r = 0; r < 20; ++r) {
@@ -497,7 +524,7 @@ TEST(FlatTreeTest, ReplaceMatchesNodeReplace) {
       ASSERT_TRUE(ftree_from_node(&d, donor));
       ASSERT_TRUE(ftree_replace(&out, &t, i, &d, 0));
       ++replaced;
-      expect_same_as(&out, ref_replace(g->root, i, donor));
+      expect_same_as(&out, ref_replace(g, i, donor));
 
       // the input trees stay as they were
       EXPECT_TRUE(ftree_check(&t));
@@ -506,7 +533,7 @@ TEST(FlatTreeTest, ReplaceMatchesNodeReplace) {
     }
 
     ftree_free(&t);
-    tree_free(g);
+    node_free(g);
 
   }
 
@@ -525,14 +552,14 @@ TEST(FlatTreeTest, ReplaceAtRootAndWithPartOfDonor) {
   for (int k = 0; k < 20; ++k) {
 
     ftree_t t, d;
-    tree_t *g = make_tree(&t, 500);
-    tree_t *h = make_tree(&d, 500);
+    node_t *g = make_tree(&t, 500);
+    node_t *h = make_tree(&d, 500);
 
     // the root of `t` becomes the root of `d`
     ASSERT_TRUE(ftree_replace(&out, &t, 0, &d, 0));
     EXPECT_TRUE(ftree_equal(&out, 0, &d, 0));
     EXPECT_EQ(out.n, d.n);
-    expect_same_as(&out, node_clone(h->root));
+    expect_same_as(&out, node_clone(h));
 
     // a donor subtree at j > 0 of a larger tree: pick a same-type pair
     for (uint32_t i = 1; i < t.n; ++i) {
@@ -542,8 +569,7 @@ TEST(FlatTreeTest, ReplaceAtRootAndWithPartOfDonor) {
 
         if (d.nodes[j].type != t.nodes[i].type) continue;
         ASSERT_TRUE(ftree_replace(&out, &t, i, &d, j));
-        expect_same_as(
-            &out, ref_replace(g->root, i, node_clone(preorder(h->root)[j])));
+        expect_same_as(&out, ref_replace(g, i, node_clone(preorder(h)[j])));
         goto next;
 
       }
@@ -553,8 +579,8 @@ TEST(FlatTreeTest, ReplaceAtRootAndWithPartOfDonor) {
   next:
     ftree_free(&t);
     ftree_free(&d);
-    tree_free(g);
-    tree_free(h);
+    node_free(g);
+    node_free(h);
 
   }
 
@@ -673,8 +699,8 @@ TEST(FlatTreeTest, ReplaceWithDescendantOfSameTree) {
   for (int k = 0; k < 50; ++k) {
 
     ftree_t               t;
-    tree_t               *g = make_tree(&t, 1000);
-    std::vector<node_t *> pre = preorder(g->root);
+    node_t               *g = make_tree(&t, 1000);
+    std::vector<node_t *> pre = preorder(g);
 
     for (uint32_t i = 0; i < t.n; ++i) {
 
@@ -684,7 +710,7 @@ TEST(FlatTreeTest, ReplaceWithDescendantOfSameTree) {
         if (t.nodes[j].type != t.nodes[i].type) continue;
         ASSERT_TRUE(ftree_replace(&out, &t, i, &t, j));
         ++pairs;
-        expect_same_as(&out, ref_replace(g->root, i, node_clone(pre[j])));
+        expect_same_as(&out, ref_replace(g, i, node_clone(pre[j])));
         EXPECT_LT(out.n, t.n);
         break;
 
@@ -693,7 +719,7 @@ TEST(FlatTreeTest, ReplaceWithDescendantOfSameTree) {
     }
 
     ftree_free(&t);
-    tree_free(g);
+    node_free(g);
 
   }
 
@@ -750,7 +776,7 @@ TEST(FlatTreeTest, AppendBuildsTree) {
   for (int k = 0; k < 20; ++k) {
 
     ftree_t  d;
-    tree_t  *g = make_tree(&d, 500);
+    node_t  *g = make_tree(&d, 500);
     uint32_t j1 = random_below(d.n), j2 = random_below(d.n);
 
     ftree_t s1, s2, t;
@@ -780,7 +806,7 @@ TEST(FlatTreeTest, AppendBuildsTree) {
     ftree_free(&s2);
     ftree_free(&t);
     ftree_free(&d);
-    tree_free(g);
+    node_free(g);
 
   }
 
@@ -854,9 +880,10 @@ TEST(FlatTreeTest, CountMatchesNodeGetSize) {
   for (int k = 0; k < 50; ++k) {
 
     ftree_t t;
-    tree_t *g = make_tree(&t, 1000);
-    ASSERT_GT(tree_get_size(g), 0u);
-    std::vector<node_t *> pre = preorder(g->root);
+    node_t *g = make_tree(&t, 1000);
+    ASSERT_TRUE(node_get_size(g));
+    ASSERT_GT(g->non_term_size, 0u);
+    std::vector<node_t *> pre = preorder(g);
     std::vector<uint32_t> nt(t.n), re(t.n);
     ftree_count(&t, nt.data(), re.data());
     for (uint32_t i = 0; i < t.n; ++i) {
@@ -866,8 +893,20 @@ TEST(FlatTreeTest, CountMatchesNodeGetSize) {
 
     }
 
+    // tree_get_size gives the same counts
+    tree_t *tree = tree_from_nodes(node_clone(g));
+    ASSERT_NE(tree, nullptr);
+    EXPECT_EQ(tree_get_size(tree), g->non_term_size);
+    for (uint32_t i = 0; i < t.n; ++i) {
+
+      ASSERT_EQ(tree->nt_size[i], nt[i]) << k << " " << i;
+      ASSERT_EQ(tree->re_size[i], re[i]) << k << " " << i;
+
+    }
+
+    tree_free(tree);
     ftree_free(&t);
-    tree_free(g);
+    node_free(g);
 
   }
 
@@ -881,9 +920,10 @@ TEST(FlatTreeTest, PicksMakeTheSameDrawsAsNodePicks) {
   for (int k = 0; k < 50; ++k) {
 
     ftree_t t;
-    tree_t *g = make_tree(&t, 1000);
-    ASSERT_GT(tree_get_size(g), 0u);
-    std::vector<node_t *>                  pre = preorder(g->root);
+    node_t *g = make_tree(&t, 1000);
+    ASSERT_TRUE(node_get_size(g));
+    ASSERT_GT(g->non_term_size, 0u);
+    std::vector<node_t *>                  pre = preorder(g);
     std::unordered_map<node_t *, uint32_t> index;
     for (uint32_t i = 0; i < pre.size(); ++i)
       index[pre[i]] = i;
@@ -902,7 +942,7 @@ TEST(FlatTreeTest, PicksMakeTheSameDrawsAsNodePicks) {
     random_set_seed(100 + k);
     for (int d = 0; d < 1000; ++d) {
 
-      node_t *n = node_pick_non_term_subnode(g->root);
+      node_t *n = node_pick_non_term_subnode(g);
       ASSERT_NE(n, nullptr);
       ASSERT_EQ(flat[d], index[n]) << k << " " << d;
 
@@ -935,7 +975,7 @@ TEST(FlatTreeTest, PicksMakeTheSameDrawsAsNodePicks) {
     random_set_seed(200 + k);
     for (int d = 0; d < 1000; ++d) {
 
-      edge_t e = node_pick_recursion_edge(g->root);
+      edge_t e = node_pick_recursion_edge(g);
       if (!e.parent) {
 
         ASSERT_EQ(re[0], 0u);
@@ -952,7 +992,7 @@ TEST(FlatTreeTest, PicksMakeTheSameDrawsAsNodePicks) {
     EXPECT_EQ(flat_next, random_below(1000003));
 
     ftree_free(&t);
-    tree_free(g);
+    node_free(g);
 
   }
 
@@ -1093,8 +1133,8 @@ TEST(FlatTreeTest, TextEqualOnUnequalPairsMatchesNodeTextEqual) {
   for (int k = 0; k < 40; ++k) {
 
     ftree_t               t;
-    tree_t               *g = make_tree(&t, 500);
-    std::vector<node_t *> pre = preorder(g->root);
+    node_t               *g = make_tree(&t, 500);
+    std::vector<node_t *> pre = preorder(g);
     ASSERT_EQ(pre.size(), t.n);
 
     for (int r = 0; r < 200; ++r) {
@@ -1108,7 +1148,7 @@ TEST(FlatTreeTest, TextEqualOnUnequalPairsMatchesNodeTextEqual) {
     }
 
     ftree_free(&t);
-    tree_free(g);
+    node_free(g);
 
   }
 
@@ -1159,35 +1199,59 @@ TEST(FlatTreeTest, ListsMatchNodeLists) {
   for (int k = 0; k < 50; ++k) {
 
     ftree_t                                t;
-    tree_t                                *g = make_tree(&t, 1000);
-    std::vector<node_t *>                  pre = preorder(g->root);
+    node_t                                *g = make_tree(&t, 1000);
+    std::vector<node_t *>                  pre = preorder(g);
     std::unordered_map<node_t *, uint32_t> index;
     for (uint32_t i = 0; i < pre.size(); ++i)
       index[pre[i]] = i;
 
-    ASSERT_TRUE(tree_get_non_terminal_nodes(g));
-    ASSERT_TRUE(tree_get_recursion_edges(g));
+    // The node_t reference: the non-terminal nodes in pre-order, and each
+    // node below the root with a parent of the same type
+    std::vector<uint32_t> want_nt, want_child, want_parent;
+    for (uint32_t i = 0; i < pre.size(); ++i) {
 
-    std::vector<uint32_t> out(t.n);
-    uint32_t              n = ftree_non_terminals(&t, out.data());
-    ASSERT_EQ(n, g->non_terminal_node_list->size);
-    list_node_t *ln = g->non_terminal_node_list->head;
-    for (uint32_t i = 0; i < n; ++i, ln = ln->next)
-      ASSERT_EQ(out[i], index[(node_t *)ln->data]) << k << " " << i;
+      if (pre[i]->id != 0) want_nt.push_back(i);
+      if (i && pre[i]->parent->id == pre[i]->id) {
 
-    n = ftree_recursion_edges(&t, out.data());
-    ASSERT_EQ(n, g->recursion_edge_list->size);
-    ln = g->recursion_edge_list->head;
-    for (uint32_t i = 0; i < n; ++i, ln = ln->next) {
+        want_child.push_back(i);
+        want_parent.push_back(index[pre[i]->parent]);
 
-      edge_t *e = (edge_t *)ln->data;
-      ASSERT_EQ(out[i], index[e->subnode]) << k << " " << i;
-      ASSERT_EQ(t.nodes[out[i]].parent, index[e->parent]);
+      }
 
     }
 
+    std::vector<uint32_t> out(t.n);
+    uint32_t              n = ftree_non_terminals(&t, out.data());
+    ASSERT_EQ(n, want_nt.size());
+    for (uint32_t i = 0; i < n; ++i)
+      ASSERT_EQ(out[i], want_nt[i]) << k << " " << i;
+
+    n = ftree_recursion_edges(&t, out.data());
+    ASSERT_EQ(n, want_child.size());
+    for (uint32_t i = 0; i < n; ++i) {
+
+      ASSERT_EQ(out[i], want_child[i]) << k << " " << i;
+      ASSERT_EQ(t.nodes[out[i]].parent, want_parent[i]);
+
+    }
+
+    // The lists of a tree_t give the same indices in the same order
+    tree_t *tree = tree_from_nodes(node_clone(g));
+    ASSERT_NE(tree, nullptr);
+    ASSERT_TRUE(tree_get_non_terminal_nodes(tree));
+    ASSERT_TRUE(tree_get_recursion_edges(tree));
+    ASSERT_EQ(tree_non_terminals_left(tree), want_nt.size());
+    ASSERT_EQ(tree_recursion_edges_left(tree), want_child.size());
+    for (uint32_t want : want_nt)
+      ASSERT_EQ(tree_pop_non_terminal(tree), want);
+    for (uint32_t want : want_child)
+      ASSERT_EQ(tree_pop_recursion_edge(tree), want);
+    EXPECT_EQ(tree_pop_non_terminal(tree), FT_NONE);
+    EXPECT_EQ(tree_pop_recursion_edge(tree), FT_NONE);
+    tree_free(tree);
+
     ftree_free(&t);
-    tree_free(g);
+    node_free(g);
 
   }
 
@@ -1195,10 +1259,70 @@ TEST(FlatTreeTest, ListsMatchNodeLists) {
 
 // ---- tree files
 
-static std::string serialize_node(tree_t *g) {
+static void put_varint(std::string &out, uint32_t v) {
 
-  EXPECT_TRUE(tree_serialize(g));
-  return std::string((char *)g->ser_buf, g->ser_len);
+  while (v >= 0x80) {
+
+    out.push_back((char)(v | 0x80));
+    v >>= 7;
+
+  }
+
+  out.push_back((char)v);
+
+}
+
+// The node_t reference of the tree file format 2. A NULL child is skipped.
+static std::string serialize_node(const node_t *root) {
+
+  std::string                 body;
+  uint32_t                    count = 0;
+  std::vector<const node_t *> stack{root};
+  while (!stack.empty()) {
+
+    const node_t *n = stack.back();
+    stack.pop_back();
+    ++count;
+    uint32_t children = 0;
+    for (uint32_t k = 0; n->id && k < n->subnode_count; ++k)
+      children += n->subnodes[k] != nullptr;
+    put_varint(body, n->id);
+    if (n->id) {
+
+      put_varint(body, n->rule_id == RULE_ID_UNKNOWN ? 0 : n->rule_id + 1);
+      put_varint(body, children);
+
+    }
+
+    if (children == 0) {
+
+      put_varint(body, n->val_len);
+      body.append((const char *)n->val_buf, n->val_len);
+
+    }
+
+    for (uint32_t k = n->subnode_count; k-- > 0;)
+      if (n->subnodes[k]) stack.push_back(n->subnodes[k]);
+
+  }
+
+  std::string out("\x89GMT", 4);
+  out.push_back((char)TREE_FILE_VERSION);
+  put_varint(out, count);
+  return out + body;
+
+}
+
+// The bytes of tree_serialize for a tree_t copy of a node_t tree
+static std::string serialize_tree(const node_t *root) {
+
+  tree_t *tree = tree_from_nodes(node_clone((node_t *)root));
+  EXPECT_NE(tree, nullptr);
+  if (!tree) return std::string();
+  EXPECT_TRUE(tree_serialize(tree));
+  std::string out((char *)tree->ser_buf, tree->ser_len);
+  tree_free(tree);
+  return out;
 
 }
 
@@ -1220,9 +1344,10 @@ TEST(FlatTreeTest, SerializeMatchesTreeSerialize) {
   for (int k = 0; k < 50; ++k) {
 
     ftree_t t;
-    tree_t *g = make_tree(&t, 1000);
+    node_t *g = make_tree(&t, 1000);
     ASSERT_NE(g, nullptr);
     EXPECT_EQ(serialize_flat(&t), serialize_node(g));
+    EXPECT_EQ(serialize_tree(g), serialize_node(g));
 
     ftree_t back;
     ftree_init(&back);
@@ -1239,7 +1364,7 @@ TEST(FlatTreeTest, SerializeMatchesTreeSerialize) {
 
     ftree_free(&back);
     ftree_free(&t);
-    tree_free(g);
+    node_free(g);
 
   }
 
@@ -1255,14 +1380,13 @@ TEST(FlatTreeTest, SerializeLargeFieldsAndUnknownRule) {
     node_set_subnode(root, i, node_create_with_val(0, "x", 1));
   node_t *u = node_create_with_rule_id(5, RULE_ID_UNKNOWN);
   node_set_subnode(root, 130, u);
-  tree_t *g = tree_create();
-  g->root = root;
 
   ftree_t t;
   ftree_init(&t);
-  ASSERT_TRUE(ftree_from_node(&t, g->root));
+  ASSERT_TRUE(ftree_from_node(&t, root));
   std::string bytes = serialize_flat(&t);
-  EXPECT_EQ(bytes, serialize_node(g));
+  EXPECT_EQ(bytes, serialize_node(root));
+  EXPECT_EQ(serialize_tree(root), bytes);
 
   ftree_t back;
   ftree_init(&back);
@@ -1274,7 +1398,7 @@ TEST(FlatTreeTest, SerializeLargeFieldsAndUnknownRule) {
 
   ftree_free(&back);
   ftree_free(&t);
-  tree_free(g);
+  node_free(root);
 
 }
 
@@ -1345,7 +1469,7 @@ TEST(FlatTreeTest, DeserializeRejectsTruncatedAndTrailing) {
   srand(3);
   random_set_seed(3);
   ftree_t     t;
-  tree_t     *g = make_tree(&t, 200);
+  node_t     *g = make_tree(&t, 200);
   std::string good = serialize_flat(&t);
 
   ftree_t r;
@@ -1366,7 +1490,7 @@ TEST(FlatTreeTest, DeserializeRejectsTruncatedAndTrailing) {
 
   ftree_free(&r);
   ftree_free(&t);
-  tree_free(g);
+  node_free(g);
 
 }
 
@@ -1406,15 +1530,14 @@ TEST(FlatTreeTest, SingleNodeTreesMatchTreeSerialize) {
                       node_create_with_rule_id(7, 2)};
   for (node_t *root : roots) {
 
-    tree_t *g = tree_create();
-    g->root = root;
     ftree_t t;
     ftree_init(&t);
-    ASSERT_TRUE(ftree_from_node(&t, g->root));
+    ASSERT_TRUE(ftree_from_node(&t, root));
     ASSERT_EQ(t.n, 1u);
 
     std::string bytes = serialize_flat(&t);
-    EXPECT_EQ(bytes, serialize_node(g));
+    EXPECT_EQ(bytes, serialize_node(root));
+    EXPECT_EQ(serialize_tree(root), bytes);
 
     ftree_t back;
     ftree_init(&back);
@@ -1424,7 +1547,7 @@ TEST(FlatTreeTest, SingleNodeTreesMatchTreeSerialize) {
 
     ftree_free(&back);
     ftree_free(&t);
-    tree_free(g);
+    node_free(root);
 
   }
 

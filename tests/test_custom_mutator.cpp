@@ -136,8 +136,7 @@ class CustomMutatorTest : public ::testing::Test {
       // The next rules pair, if this call is a rules step
       std::pair<long, uint32_t> next = {
 
-          node_index(mutator->data->tree_cur->root,
-                     mutator->data->cur_rules_mutation_node),
+          node_index(mutator->data->cur_rules_mutation_node),
           mutator->data->cur_rules_mutation_rule_id};
       uint8_t *buf = nullptr;
       mutator->data->described_stage = UINT8_MAX;
@@ -150,22 +149,10 @@ class CustomMutatorTest : public ::testing::Test {
 
   }
 
-  // The pre-order index of "target" in the subtree of "node", or -1
-  static long node_index(node_t *node, node_t *target) {
+  // The pre-order index of a node, or -1 for none (FT_NONE)
+  static long node_index(uint32_t node) {
 
-    long index = 0;
-    return find_index(node, target, &index) ? index : -1;
-
-  }
-
-  static bool find_index(node_t *node, node_t *target, long *index) {
-
-    if (node == target) return true;
-    ++*index;
-    for (uint32_t i = 0; i < node->subnode_count; ++i)
-      if (node->subnodes[i] && find_index(node->subnodes[i], target, index))
-        return true;
-    return false;
+    return node == FT_NONE ? -1 : (long)node;
 
   }
 
@@ -216,7 +203,7 @@ TEST_F(CustomMutatorTest, Fuzzing) {
   int expected_num = rules_mutation_count(tree) +
                      default_random_mutation_steps +
                      default_splicing_mutation_steps;
-  if (tree->recursion_edge_list->size > 0)
+  if (tree_recursion_edges_left(tree) > 0)
     expected_num += default_random_recursive_mutation_steps;
   EXPECT_EQ(num, expected_num);
   for (int i = 0; i < num; ++i) {
@@ -250,13 +237,18 @@ TEST_F(CustomMutatorTest, Fuzzing) {
 
 // Give each non-terminal node the unknown rule id, as grammar_parser does for
 // token nodes. Return the number of rules mutation pairs of the tree.
-static size_t set_unknown_rule_ids(node_t *node) {
+static size_t set_unknown_rule_ids(tree_t *tree) {
 
-  if (node->id == 0) return 0;
-  node->rule_id = RULE_ID_UNKNOWN;
-  size_t pairs = node_num_rules[node->id];
-  for (uint32_t i = 0; i < node->subnode_count; ++i)
-    pairs += set_unknown_rule_ids(node->subnodes[i]);
+  size_t pairs = 0;
+  for (uint32_t i = 0; i < tree->ft.n; ++i) {
+
+    fnode_t *f = &tree->ft.nodes[i];
+    if (f->type == 0) continue;
+    f->rule = RULE_ID_UNKNOWN;
+    pairs += node_num_rules[f->type];
+
+  }
+
   return pairs;
 
 }
@@ -267,7 +259,7 @@ TEST_F(CustomMutatorTest, FuzzingUnknownRuleIds) {
   uint8_t *buf = nullptr;
 
   auto   tree = gen_init__(0);
-  size_t pairs = set_unknown_rule_ids(tree->root);
+  size_t pairs = set_unknown_rule_ids(tree);
   ASSERT_GT(pairs, 0u);
   EXPECT_EQ(rules_mutation_count(tree), pairs);
   dump_tree_to_test_case(tree, "afl_test_fuzz_out/queue/fuzz_unknown_0");
@@ -302,12 +294,12 @@ TEST_F(CustomMutatorTest, FuzzingParsingError) {
   size_t   buf_size;
 
   // prepare a tree that does not follow the grammar
-  auto tree = tree_create();
   auto node1 = node_create_with_rule_id(1, 0);
   auto node2 = node_create_with_val(0, "\x01\x02\x03\x04", 4);
   node_init_subnodes(node1, 1);
   node_set_subnode(node1, 0, node2);
-  tree->root = node1;
+  auto tree = tree_from_nodes(node1);
+  ASSERT_NE(tree, nullptr);
 
   dump_tree_to_test_case(tree, "afl_test_fuzz_out/queue/fuzz_parsing_error_0");
   // does not write the tree in advance, ask ANTLR4 shim to parse the test case
@@ -327,7 +319,7 @@ TEST_F(CustomMutatorTest, FuzzingParsingError) {
   int expected_num = rules_mutation_count(tree) +
                      default_random_mutation_steps +
                      default_splicing_mutation_steps;
-  if (tree->recursion_edge_list->size > 0)
+  if (tree_recursion_edges_left(tree) > 0)
     expected_num += default_random_recursive_mutation_steps;
   EXPECT_NE(num, expected_num);
   for (int i = 0; i < num; ++i) {
@@ -360,12 +352,12 @@ TEST_F(CustomMutatorTest, FuzzingNoRulesMutation) {
   size_t   buf_size;
 
   // prepare a tree that does not follow the grammar
-  auto tree = tree_create();
   auto node1 = node_create_with_rule_id(1, 0);
   auto node2 = node_create_with_val(0, "test", 4);
   node_init_subnodes(node1, 1);
   node_set_subnode(node1, 0, node2);
-  tree->root = node1;
+  auto tree = tree_from_nodes(node1);
+  ASSERT_NE(tree, nullptr);
 
   dump_tree_to_test_case(tree, "afl_test_fuzz_out/queue/fuzz_no_rules_mut_0");
   write_tree_to_file(tree, "afl_test_fuzz_out/trees/fuzz_no_rules_mut_0");
@@ -384,7 +376,7 @@ TEST_F(CustomMutatorTest, FuzzingNoRulesMutation) {
   int expected_num = rules_mutation_count(tree) +
                      default_random_mutation_steps +
                      default_splicing_mutation_steps;
-  if (tree->recursion_edge_list->size > 0)
+  if (tree_recursion_edges_left(tree) > 0)
     expected_num += default_random_recursive_mutation_steps;
   EXPECT_EQ(num, expected_num);
   for (int i = 0; i < num; ++i) {
@@ -433,8 +425,7 @@ TEST_F(CustomMutatorTest, Trimming) {
   stage_cur = 0;
   stage_max =
       afl_custom_init_trim(mutator->data, tree->data_buf, tree->data_len);
-  //  EXPECT_EQ(stage_max, tree->root->non_term_size +
-  //  tree->root->recursion_edge_size);
+  //  EXPECT_EQ(stage_max, tree->nt_size[0] + tree->re_size[0]);
   while (stage_cur < stage_max) {
 
     buf_size = afl_custom_trim(mutator->data, &buf);
@@ -450,8 +441,7 @@ TEST_F(CustomMutatorTest, Trimming) {
   stage_cur = 0;
   stage_max =
       afl_custom_init_trim(mutator->data, tree->data_buf, tree->data_len);
-  //  EXPECT_EQ(stage_max, tree->root->non_term_size +
-  //  tree->root->recursion_edge_size);
+  //  EXPECT_EQ(stage_max, tree->nt_size[0] + tree->re_size[0]);
   while (stage_cur < stage_max) {
 
     buf_size = afl_custom_trim(mutator->data, &buf);
@@ -483,12 +473,13 @@ TEST_F(CustomMutatorTest, TrimmingWithSizesLargerThanTheLists) {
 
     tree_t *cur = mutator->data->tree_cur;
     ASSERT_NE(cur, nullptr);
-    cur->root->non_term_size += 5;
-    cur->root->recursion_edge_size += 5;
+    ASSERT_NE(cur->nt_size, nullptr);
+    cur->nt_size[0] += 5;
+    cur->re_size[0] += 5;
 
     int32_t stage_max = afl_custom_init_trim(mutator->data, nullptr, 0);
-    EXPECT_EQ((size_t)stage_max, cur->non_terminal_node_list->size +
-                                     cur->recursion_edge_list->size);
+    EXPECT_EQ((size_t)stage_max,
+              tree_non_terminals_left(cur) + tree_recursion_edges_left(cur));
 
     int32_t stage_cur = 0;
     while (stage_cur < stage_max) {
@@ -506,7 +497,7 @@ TEST_F(CustomMutatorTest, TrimmingWithSizesLargerThanTheLists) {
 }
 
 // A successful recursive trim step after a failed one removes the tried edge
-// from the new edge list. The trim must free that edge.
+// from the new edge list.
 TEST_F(CustomMutatorTest, TrimFreesTheSkippedRecursionEdges) {
 
   // A small tree has no recursion edges. Take the first tree with 3 or more.
@@ -516,12 +507,12 @@ TEST_F(CustomMutatorTest, TrimFreesTheSkippedRecursionEdges) {
 
     tree_free(tree);
     tree = gen_init__(1000);
-    if (tree_get_recursion_edges(tree) && tree->recursion_edge_list->size >= 3)
+    if (tree_get_recursion_edges(tree) && tree_recursion_edges_left(tree) >= 3)
       break;
 
   }
 
-  ASSERT_GE(tree->recursion_edge_list->size, 3u);
+  ASSERT_GE(tree_recursion_edges_left(tree), 3u);
   const string fn = queue_dir + "/trim_skip_edges";
   dump_tree_to_test_case(tree, fn.c_str());
   write_tree_to_file(tree, (tree_out_dir + "/trim_skip_edges").c_str());
@@ -565,12 +556,12 @@ TEST_F(CustomMutatorTest, TrimFreesTheSkippedRecursionEdges) {
   ASSERT_NE(buf, nullptr);
   tree_t *trimmed = mutator->data->trimmed_tree;
   ASSERT_TRUE(tree_get_recursion_edges(trimmed));
-  size_t new_edges = trimmed->recursion_edge_list->size;
+  size_t new_edges = tree_recursion_edges_left(trimmed);
   ASSERT_GE(new_edges, 1u);
   afl_custom_post_trim(mutator->data, 1);
 
   // The tried edge is not in the new list
-  EXPECT_EQ(mutator->data->tree_cur->recursion_edge_list->size, new_edges - 1);
+  EXPECT_EQ(tree_recursion_edges_left(mutator->data->tree_cur), new_edges - 1);
 
   tree_free(tree);
 
@@ -617,8 +608,7 @@ TEST_F(CustomMutatorTest, TrimmingStepsSetting) {
     tree = gen_init__(1000);
     tree_steps =
         tree_get_non_terminal_nodes(tree) && tree_get_recursion_edges(tree)
-            ? tree->non_terminal_node_list->size +
-                  tree->recursion_edge_list->size
+            ? tree_non_terminals_left(tree) + tree_recursion_edges_left(tree)
             : 0;
 
   }
@@ -665,8 +655,8 @@ TEST_F(CustomMutatorTest, TrimmingStepsSetting) {
 
 }
 
-// A failed size walk sets the root sizes to 0. The fuzz stages compute the
-// sizes again, so the random and splicing stages find a node.
+// Stale counts (here 0 at the root) do not stop the fuzz stages. They compute
+// the counts again, so the random and splicing stages find a node.
 TEST_F(CustomMutatorTest, FuzzingWithStaleRootSizes) {
 
   ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
@@ -677,8 +667,9 @@ TEST_F(CustomMutatorTest, FuzzingWithStaleRootSizes) {
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
             1);
   ASSERT_NE(mutator->data->tree_cur, nullptr);
-  mutator->data->tree_cur->root->non_term_size = 0;
-  mutator->data->tree_cur->root->recursion_edge_size = 0;
+  ASSERT_NE(mutator->data->tree_cur->nt_size, nullptr);
+  mutator->data->tree_cur->nt_size[0] = 0;
+  mutator->data->tree_cur->re_size[0] = 0;
 
   uint32_t num = grammar_mutator_fuzz_steps(mutator->data);
   ASSERT_GT(num, 0u);
@@ -697,8 +688,8 @@ TEST_F(CustomMutatorTest, FuzzingWithStaleRootSizes) {
 // A tree with a terminal root has no node to mutate or trim
 TEST_F(CustomMutatorTest, TerminalRootHasNoFuzzOrTrimSteps) {
 
-  auto tree = tree_create();
-  tree->root = node_create_with_val(0, "x", 1);
+  auto tree = tree_from_nodes(node_create_with_val(0, "x", 1));
+  ASSERT_NE(tree, nullptr);
   const string fn = queue_dir + "/terminal_root";
   const string tree_fn = tree_out_dir + "/terminal_root";
   dump_tree_to_test_case(tree, fn.c_str());
@@ -706,7 +697,7 @@ TEST_F(CustomMutatorTest, TerminalRootHasNoFuzzOrTrimSteps) {
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
             1);
   ASSERT_NE(mutator->data->tree_cur, nullptr);
-  ASSERT_EQ(mutator->data->tree_cur->root->id, 0u);
+  ASSERT_EQ(mutator->data->tree_cur->ft.nodes[0].type, 0u);
 
   EXPECT_EQ(grammar_mutator_fuzz_steps(mutator->data), 0u);
   EXPECT_EQ(afl_custom_init_trim(mutator->data, nullptr, 0), 0);
@@ -1186,7 +1177,7 @@ TEST_F(CustomMutatorTest, QueueNewEntryWithoutOriginalKeepsTheCurrentTree) {
   ASSERT_NE(buf, nullptr);
   string mutated((const char *)buf, buf_size);
   // The rules stage holds a node of the current tree
-  ASSERT_NE(mutator->data->cur_rules_mutation_node, nullptr);
+  ASSERT_NE(mutator->data->cur_rules_mutation_node, FT_NONE);
   // afl_custom_describe names the stage of this output
   uint8_t described_stage = mutator->data->described_stage;
   ASSERT_NE(described_stage, UINT8_MAX);
@@ -1857,8 +1848,7 @@ TEST_F(RulesStageTest, RulesOnceStartsAgainAfterTrim) {
   ASSERT_GT(mutator->data->total_rules_mutation_steps, 0u);
   std::pair<long, uint32_t> first = {
 
-      node_index(mutator->data->tree_cur->root,
-                 mutator->data->cur_rules_mutation_node),
+      node_index(mutator->data->cur_rules_mutation_node),
       mutator->data->cur_rules_mutation_rule_id};
   pairs_t all = all_pairs(a);  // the tree file holds the trimmed tree
   ASSERT_FALSE(all.empty());
@@ -1999,7 +1989,7 @@ TEST_F(RulesStageTest, HugeWeightsDoNotOverflow) {
   default_splicing_mutation_steps = SIZE_MAX;
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()), 1);
   std::vector<int> stages = fuzz_stages(mutator->data, 300);
-  ASSERT_GT(mutator->data->tree_cur->recursion_edge_list->size, 0u);
+  ASSERT_GT(tree_recursion_edges_left(mutator->data->tree_cur), 0u);
   std::set<int> seen(stages.begin(), stages.end());
   EXPECT_TRUE(seen.count(1));
   EXPECT_TRUE(seen.count(2));
@@ -2055,8 +2045,7 @@ TEST_F(RulesStageTest, FuzzStepsMaxStopsThePick) {
       // The next rules pair, if this call is a rules step
       std::pair<long, uint32_t> next = {
 
-          node_index(mutator->data->tree_cur->root,
-                     mutator->data->cur_rules_mutation_node),
+          node_index(mutator->data->cur_rules_mutation_node),
           mutator->data->cur_rules_mutation_rule_id};
       uint8_t *buf = nullptr;
       mutator->data->described_stage = UINT8_MAX;
