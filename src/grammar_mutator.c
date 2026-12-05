@@ -47,7 +47,7 @@ size_t default_splicing_mutation_steps = 1000;
 // The largest number of rules mutations in one pick (default 1000)
 // env: RULES_MUTATION_STEPS
 size_t default_rules_mutation_steps = 1000;
-// Maximum trimming steps per entry (default 100); 0 turns trimming off.
+// Maximum trimming steps per entry (default 30); 0 turns trimming off.
 // env: TRIMMING_STEPS
 size_t default_trimming_steps = 30;
 
