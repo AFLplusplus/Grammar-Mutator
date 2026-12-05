@@ -21,6 +21,8 @@
 #include <cstdlib>
 
 #include <set>
+#include <utility>
+#include <vector>
 #include <string>
 
 #include "custom_mutator.h"
@@ -97,6 +99,8 @@ class CustomMutatorTest : public ::testing::Test {
 
     // A value in the shell must not change the tests
     unsetenv("OUTPUT_HASHES");
+    unsetenv("RULES_MUTATION_STEPS");
+    unsetenv("RULES_MUTATION_ONCE");
     mutator = (struct custom_mutator *)calloc(1, sizeof(struct custom_mutator));
     ASSERT_NE(mutator, nullptr);
 
@@ -115,6 +119,47 @@ class CustomMutatorTest : public ::testing::Test {
     mutator->data = afl_custom_init(afl, 0);
     unsetenv("OUTPUT_HASHES");
     ASSERT_NE(mutator->data, nullptr);
+
+  }
+
+  // Run one pick of the entry "fn". Return the rules pairs of the pick as the
+  // pre-order index of the node and the rule id.
+  std::vector<std::pair<long, uint32_t>> rules_pick(const char *fn) {
+
+    std::vector<std::pair<long, uint32_t>> pairs;
+    EXPECT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn), 1);
+    uint32_t count = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+    for (uint32_t i = 0; i < count; ++i) {
+
+      if (mutator->data->cur_fuzzing_stage == 0)
+        pairs.push_back({node_index(mutator->data->tree_cur->root,
+                                    mutator->data->cur_rules_mutation_node),
+                         mutator->data->cur_rules_mutation_rule_id});
+      uint8_t *buf = nullptr;
+      afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+
+    }
+
+    return pairs;
+
+  }
+
+  // The pre-order index of "target" in the subtree of "node", or -1
+  static long node_index(node_t *node, node_t *target) {
+
+    long index = 0;
+    return find_index(node, target, &index) ? index : -1;
+
+  }
+
+  static bool find_index(node_t *node, node_t *target, long *index) {
+
+    if (node == target) return true;
+    ++*index;
+    for (uint32_t i = 0; i < node->subnode_count; ++i)
+      if (node->subnodes[i] && find_index(node->subnodes[i], target, index))
+        return true;
+    return false;
 
   }
 
@@ -1468,6 +1513,262 @@ TEST(CustomMutatorEnv, LargestParseTimeBudgetKeepsTheParse) {
     setenv("PARSE_TIME_BUDGET_MS", saved.c_str(), 1);
   else
     unsetenv("PARSE_TIME_BUDGET_MS");
+
+}
+
+// Return rules_mutation_once_from_env() for RULES_MUTATION_ONCE=value, and the
+// text on stderr
+static bool rules_once_from(const char *value, string *err) {
+
+  setenv("RULES_MUTATION_ONCE", value, 1);
+  testing::internal::CaptureStderr();
+  bool once = rules_mutation_once_from_env();
+  *err = testing::internal::GetCapturedStderr();
+  unsetenv("RULES_MUTATION_ONCE");
+  return once;
+
+}
+
+TEST(CustomMutatorEnv, RulesMutationOnce) {
+
+  string err;
+  unsetenv("RULES_MUTATION_ONCE");
+  EXPECT_TRUE(rules_mutation_once_from_env());
+  EXPECT_TRUE(rules_once_from("", &err));
+  EXPECT_EQ(err, "");
+  EXPECT_TRUE(rules_once_from("1", &err));
+  EXPECT_EQ(err, "");
+  EXPECT_FALSE(rules_once_from("0", &err));
+  EXPECT_EQ(err, "");
+
+  const string warning =
+      "[grammar mutator] warning: RULES_MUTATION_ONCE must be 0 or 1. The "
+      "mutator uses 1.\n";
+  for (const char *value : {"2", "yes", " 1", "-1", "01"}) {
+
+    EXPECT_TRUE(rules_once_from(value, &err)) << value;
+    EXPECT_EQ(err, warning) << value;
+
+  }
+
+}
+
+TEST(CustomMutatorEnv, RulesMutationStepsDefault) {
+
+  unsetenv("RULES_MUTATION_STEPS");
+  unsetenv("RULES_MUTATION_ONCE");
+  my_mutator_t *data = afl_custom_init(nullptr, 0);
+  ASSERT_NE(data, nullptr);
+  EXPECT_EQ(default_rules_mutation_steps, 1000u);
+  EXPECT_TRUE(data->rules_mutation_once);
+  afl_custom_deinit(data);
+
+}
+
+// Set the step counts for a test of the rules stage, and set them back after it
+class RulesStageTest : public CustomMutatorTest {
+
+ protected:
+  size_t saved[4];
+
+  void SetUp() override {
+
+    CustomMutatorTest::SetUp();
+    saved[0] = default_rules_mutation_steps;
+    saved[1] = default_random_mutation_steps;
+    saved[2] = default_random_recursive_mutation_steps;
+    saved[3] = default_splicing_mutation_steps;
+    default_rules_mutation_steps = 3;
+    default_random_mutation_steps = 1;
+    default_random_recursive_mutation_steps = 1;
+    default_splicing_mutation_steps = 1;
+    mutator->data->rules_mutation_once = true;
+
+  }
+
+  void TearDown() override {
+
+    default_rules_mutation_steps = saved[0];
+    default_random_mutation_steps = saved[1];
+    default_random_recursive_mutation_steps = saved[2];
+    default_splicing_mutation_steps = saved[3];
+    CustomMutatorTest::TearDown();
+
+  }
+
+  // Write a generated entry "name" with at least 7 rules pairs, and its tree
+  // file. Return its file name and its number of rules pairs.
+  string write_entry(const string &name, size_t *pairs) {
+
+    tree_t *tree = gen_init__(1000);
+    for (int i = 0; i < 100 && rules_mutation_count(tree) < 7; ++i) {
+
+      tree_free(tree);
+      tree = gen_init__(1000);
+
+    }
+
+    *pairs = rules_mutation_count(tree);
+    string fn = queue_dir + "/" + name;
+    dump_tree_to_test_case(tree, fn.c_str());
+    write_tree_to_file(tree, (tree_out_dir + "/" + name).c_str());
+    tree_free(tree);
+    return fn;
+
+  }
+
+  // All pairs of the entry in one pick, with no limit and no saved progress
+  std::vector<std::pair<long, uint32_t>> all_pairs(const string &fn) {
+
+    bool   once = mutator->data->rules_mutation_once;
+    size_t steps = default_rules_mutation_steps;
+    mutator->data->rules_mutation_once = false;
+    default_rules_mutation_steps = SIZE_MAX;
+    auto pairs = rules_pick(fn.c_str());
+    mutator->data->rules_mutation_once = once;
+    default_rules_mutation_steps = steps;
+    return pairs;
+
+  }
+
+};
+
+using pairs_t = std::vector<std::pair<long, uint32_t>>;
+
+static pairs_t slice(const pairs_t &pairs, size_t from, size_t to) {
+
+  to = to < pairs.size() ? to : pairs.size();
+  return pairs_t(pairs.begin() + from, pairs.begin() + to);
+
+}
+
+TEST_F(RulesStageTest, RulesStageSpreadsOverPicks) {
+
+  random_set_seed(1234);
+  size_t pairs = 0;
+  string a = write_entry("spread", &pairs);
+  ASSERT_GE(pairs, 7u);
+  pairs_t all = all_pairs(a);
+  ASSERT_EQ(all.size(), pairs);
+
+  pairs_t joined;
+  for (size_t pick = 0; pick <= pairs; ++pick) {
+
+    pairs_t got = rules_pick(a.c_str());
+    if (got.empty()) break;
+    EXPECT_EQ(got, slice(all, joined.size(), joined.size() + 3));
+    joined.insert(joined.end(), got.begin(), got.end());
+
+  }
+
+  EXPECT_EQ(joined, all);
+  EXPECT_TRUE(rules_pick(a.c_str()).empty());
+
+}
+
+// AFL++ can stop a pick before its last step. The next pick goes on after the
+// last pair that ran.
+TEST_F(RulesStageTest, RulesOnceGoesOnAfterAPartialPick) {
+
+  random_set_seed(1234);
+  size_t pairs = 0;
+  string a = write_entry("partial", &pairs);
+  ASSERT_GE(pairs, 7u);
+  pairs_t all = all_pairs(a);
+  ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()), 1);
+  ASSERT_GE(afl_custom_fuzz_count(mutator->data, nullptr, 0), 3u);
+  for (int i = 0; i < 2; ++i) {
+
+    ASSERT_EQ(mutator->data->cur_fuzzing_stage, 0);
+    uint8_t *buf = nullptr;
+    afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+
+  }
+
+  EXPECT_EQ(rules_pick(a.c_str()), slice(all, 2, 5));
+
+}
+
+TEST_F(RulesStageTest, RulesOnceOffStartsAgain) {
+
+  random_set_seed(1234);
+  size_t pairs = 0;
+  string a = write_entry("again", &pairs);
+  ASSERT_GE(pairs, 7u);
+  pairs_t all = all_pairs(a);
+  mutator->data->rules_mutation_once = false;
+  EXPECT_EQ(rules_pick(a.c_str()), slice(all, 0, 3));
+  EXPECT_EQ(rules_pick(a.c_str()), slice(all, 0, 3));
+
+}
+
+TEST_F(RulesStageTest, RulesOnceKeepsEachEntry) {
+
+  random_set_seed(1234);
+  size_t pairs_a = 0, pairs_b = 0;
+  string a = write_entry("entry_a", &pairs_a);
+  string b = write_entry("entry_b", &pairs_b);
+  ASSERT_GE(pairs_a, 7u);
+  ASSERT_GE(pairs_b, 7u);
+  pairs_t all_a = all_pairs(a);
+  pairs_t all_b = all_pairs(b);
+
+  EXPECT_EQ(rules_pick(a.c_str()), slice(all_a, 0, 3));
+  EXPECT_EQ(rules_pick(b.c_str()), slice(all_b, 0, 3));
+  EXPECT_EQ(rules_pick(a.c_str()), slice(all_a, 3, 6));
+  EXPECT_EQ(rules_pick(b.c_str()), slice(all_b, 3, 6));
+
+}
+
+TEST_F(RulesStageTest, RulesOnceStartsAgainAfterTrim) {
+
+  random_set_seed(1234);
+  size_t pairs = 0;
+  string a = write_entry("trimmed", &pairs);
+  ASSERT_GE(pairs, 7u);
+  ASSERT_EQ(rules_pick(a.c_str()).size(), 3u);
+
+  // The next pick trims the entry with success at each step
+  ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()), 1);
+  tree_to_buf(mutator->data->tree_cur);
+  int32_t stage_cur = 0;
+  int32_t stage_max =
+      afl_custom_init_trim(mutator->data, mutator->data->tree_cur->data_buf,
+                           mutator->data->tree_cur->data_len);
+  ASSERT_GT(stage_max, 0);
+  uint8_t *buf = nullptr;
+  while (stage_cur < stage_max) {
+
+    afl_custom_trim(mutator->data, &buf);
+    stage_cur = afl_custom_post_trim(mutator->data, 1);
+
+  }
+
+  // The rules stage of the trimmed tree starts at its first pair
+  uint32_t count = afl_custom_fuzz_count(mutator->data, nullptr, 0);
+  ASSERT_GT(count, 0u);
+  ASSERT_EQ(mutator->data->cur_fuzzing_stage, 0);
+  std::pair<long, uint32_t> first = {
+
+      node_index(mutator->data->tree_cur->root,
+                 mutator->data->cur_rules_mutation_node),
+      mutator->data->cur_rules_mutation_rule_id};
+  pairs_t all = all_pairs(a);  // the tree file holds the trimmed tree
+  ASSERT_FALSE(all.empty());
+  EXPECT_EQ(first, all[0]);
+
+}
+
+TEST_F(RulesStageTest, RulesDoneAboveThePairsGivesNoRules) {
+
+  random_set_seed(1234);
+  size_t pairs = 0;
+  string a = write_entry("above", &pairs);
+  ASSERT_EQ(rules_pick(a.c_str()).size(), 3u);
+  size_t *done = map_get(&mutator->data->rules_done, a.c_str());
+  ASSERT_NE(done, nullptr);
+  *done = pairs + 5;
+  EXPECT_TRUE(rules_pick(a.c_str()).empty());
 
 }
 

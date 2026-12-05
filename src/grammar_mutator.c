@@ -44,9 +44,9 @@ size_t default_random_mutation_steps = 1000;
 size_t default_random_recursive_mutation_steps = 1000;
 // env: SPLICING_MUTATION_STEPS
 size_t default_splicing_mutation_steps = 1000;
-// Maximum rules mutations per entry; unlimited by default.
+// The largest number of rules mutations in one pick (default 1000)
 // env: RULES_MUTATION_STEPS
-size_t default_rules_mutation_steps = SIZE_MAX;
+size_t default_rules_mutation_steps = 1000;
 // Maximum trimming steps per entry (default 100); 0 turns trimming off.
 // env: TRIMMING_STEPS
 size_t default_trimming_steps = 100;
@@ -83,6 +83,19 @@ static void load_env_configs() {
 
 }
 
+bool rules_mutation_once_from_env(void) {
+
+  const char *ptr = getenv("RULES_MUTATION_ONCE");
+  if (!ptr || !*ptr || strcmp(ptr, "1") == 0) return true;
+  if (strcmp(ptr, "0") == 0) return false;
+
+  fprintf(stderr,
+          "[grammar mutator] warning: RULES_MUTATION_ONCE must be 0 or 1. The "
+          "mutator uses 1.\n");
+  return true;
+
+}
+
 my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
   random_set_seed(seed);
@@ -102,6 +115,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   data->afl = afl;
   data->described_stage = UINT8_MAX;
   map_init(&data->rejected);
+  map_init(&data->rules_done);
 
   if (parse_time_budget_min_ns) {
 
@@ -115,6 +129,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   }
 
   data->parse_cache_states = parse_cache_states_from_env();
+  data->rules_mutation_once = rules_mutation_once_from_env();
 
   data->output_hashes_size = output_hashes_size_from_env();
   if (data->output_hashes_size) {
@@ -170,6 +185,7 @@ void afl_custom_deinit(my_mutator_t *data) {
   parse_budget_free(data->budget);
   output_hashes_free(data->output_hashes);
   map_deinit(&data->rejected);
+  map_deinit(&data->rules_done);
   mutator_stats_free(data->stats);
 
   free(data->fuzz_buf);
@@ -410,6 +426,7 @@ uint8_t afl_custom_queue_get(my_mutator_t *data, const uint8_t *filename) {
   if (unlikely(data->stats))
     mutator_stats_tick(data->stats, parse_budget_now_ns());
   data->filename_cur = filename;
+  data->rules_done_cur = NULL;
   if (data->tree_cur) {
 
     // Clear the previous tree
@@ -428,7 +445,32 @@ uint8_t afl_custom_queue_get(my_mutator_t *data, const uint8_t *filename) {
   // stages still fuzz it.
   data->tree_cur =
       load_entry_tree(data, fn, data->tree_fn_cur, false, MUTATOR_PARSE_PICK);
-  if (data->tree_cur) chunk_store_add_tree(data->tree_cur);
+  if (data->tree_cur) {
+
+    chunk_store_add_tree(data->tree_cur);
+    // The rules pairs that the earlier picks of the entry did. The file name
+    // is valid only during this call, so look it up here.
+    if (data->rules_mutation_once) {
+
+      static bool warned = false;
+      size_t     *done = map_get(&data->rules_done, fn);
+      if (!done && map_set(&data->rules_done, fn, 0) == 0)
+        done = map_get(&data->rules_done, fn);
+      if (!done && !warned) {
+
+        fprintf(stderr,
+                "[grammar mutator] warning: out of memory. The rules stage "
+                "of an entry can start again at each pick.\n");
+        warned = true;
+
+      }
+
+      data->rules_done_cur = done;
+
+    }
+
+  }
+
   return 1;
 
 }
@@ -642,6 +684,10 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
     tree_free(data->tree_cur);
     data->tree_cur = data->trimmed_tree;
 
+    // The trimmed tree has other rules pairs. AFL++ can trim an entry again
+    // after its fuzz stage (value profiling), so start its rules stage again.
+    if (data->rules_done_cur) *data->rules_done_cur = 0;
+
     // Update the lists. Without the full lists, stop the trimming.
     if (tree_get_non_terminal_nodes(data->tree_cur) &&
         tree_get_recursion_edges(data->tree_cur))
@@ -715,16 +761,6 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
 
 }
 
-// Take this alternative rule with probability needed / left.
-static bool select_rules_mutation_pair(my_mutator_t *data) {
-
-  size_t left = data->rules_mutation_pairs_left--;
-  size_t needed = data->total_rules_mutation_steps - data->cur_fuzzing_step;
-  return needed >= left ||
-         random_below(left < UINT32_MAX ? left : UINT32_MAX) < needed;
-
-}
-
 /* Move to the next node and rule id of the rules mutation stage, from the
   current rule id on. Return false if the node list has no next pair. The
   caller then ends the stage. */
@@ -744,9 +780,13 @@ static bool next_rules_mutation_pair(my_mutator_t *data) {
 
     }
 
-    if (data->cur_rules_mutation_rule_id != node->rule_id &&
-        select_rules_mutation_pair(data))
-      return true;
+    // The first pairs were done in earlier picks of the entry
+    if (data->cur_rules_mutation_rule_id != node->rule_id) {
+
+      if (!data->rules_skip) return true;
+      --data->rules_skip;
+
+    }
 
     // skip the current rule id
     ++data->cur_rules_mutation_rule_id;
@@ -779,10 +819,14 @@ uint32_t afl_custom_fuzz_count(my_mutator_t                          *data,
 
   data->cur_fuzzing_stage = 0;
   data->cur_fuzzing_step = 0;
-  data->total_rules_mutation_steps = rules_mutation_count(data->tree_cur);
-  data->rules_mutation_pairs_left = data->total_rules_mutation_steps;
-  if (data->total_rules_mutation_steps > default_rules_mutation_steps)
-    data->total_rules_mutation_steps = default_rules_mutation_steps;
+  // Go on from the pairs that the earlier picks of the entry did. A value at
+  // or above the pair count means that the entry is done.
+  data->rules_pairs_cur = rules_mutation_count(data->tree_cur);
+  size_t done = data->rules_done_cur ? *data->rules_done_cur : 0;
+  size_t left = done < data->rules_pairs_cur ? data->rules_pairs_cur - done : 0;
+  data->total_rules_mutation_steps =
+      left < default_rules_mutation_steps ? left : default_rules_mutation_steps;
+  data->rules_skip = left ? done : 0;
   data->total_random_mutation_steps = default_random_mutation_steps;
   if (data->tree_cur->recursion_edge_list->size > 0) {
 
@@ -800,8 +844,12 @@ uint32_t afl_custom_fuzz_count(my_mutator_t                          *data,
   // find `node` and `rule_id`
   data->cur_rules_mutation_node = NULL;
   data->cur_rules_mutation_rule_id = 0;
-  if (data->total_rules_mutation_steps > 0 && !next_rules_mutation_pair(data))
+  if (data->total_rules_mutation_steps > 0 && !next_rules_mutation_pair(data)) {
+
     data->total_rules_mutation_steps = 0;
+    if (data->rules_done_cur) *data->rules_done_cur = data->rules_pairs_cur;
+
+  }
 
   if (data->total_rules_mutation_steps == 0) {
 
@@ -948,7 +996,8 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
   ++data->cur_fuzzing_step;
   if (data->cur_fuzzing_stage == 0) {
 
-    // rules mutation
+    // rules mutation. The entry has one more pair done.
+    if (data->rules_done_cur) ++*data->rules_done_cur;
     if (data->cur_fuzzing_step >= data->total_rules_mutation_steps) {
 
       ++data->cur_fuzzing_stage;
@@ -960,6 +1009,7 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
       ++data->cur_rules_mutation_rule_id;  // next rule id
       if (!next_rules_mutation_pair(data)) {
 
+        if (data->rules_done_cur) *data->rules_done_cur = data->rules_pairs_cur;
         ++data->cur_fuzzing_stage;
         data->cur_fuzzing_step = 0;
 

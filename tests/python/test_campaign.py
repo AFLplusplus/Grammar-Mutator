@@ -1032,6 +1032,9 @@ class RunCampaignEnvTest(TempDirTest):
     def test_output_hashes_reaches_the_container(self) -> None:
         self.check_env_reaches_the_container("OUTPUT_HASHES=0")
 
+    def test_rules_mutation_once_reaches_the_container(self) -> None:
+        self.check_env_reaches_the_container("RULES_MUTATION_ONCE=0")
+
     def check_env_reaches_the_container(self, setting: str) -> None:
         name, value = setting.split("=", 1)
         bin_dir = self.dir / "bin"
