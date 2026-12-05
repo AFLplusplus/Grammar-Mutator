@@ -721,6 +721,7 @@ TEST(TreeFile, NodeWithValueAndNullChildrenKeepsItsBytes) {
   ASSERT_NE(tree, nullptr);
   ASSERT_TRUE(tree_to_buf(tree));
   std::string before((const char *)tree->data_buf, tree->data_len);
+  EXPECT_EQ(before, "");  // as the node_t tree prints it
   ASSERT_TRUE(tree_serialize(tree));
 
   tree_t *copy = tree_deserialize(tree->ser_buf, tree->ser_len);

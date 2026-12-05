@@ -1546,8 +1546,10 @@ static std::string serialize_node(const node_t *root) {
 
     if (children == 0) {
 
-      put_varint(body, n->val_len);
-      body.append((const char *)n->val_buf, n->val_len);
+      // A node with subnodes prints no value, so the file keeps none.
+      uint32_t len = n->subnode_count ? 0 : n->val_len;
+      put_varint(body, len);
+      body.append((const char *)n->val_buf, len);
 
     }
 

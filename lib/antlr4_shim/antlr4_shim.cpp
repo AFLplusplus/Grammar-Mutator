@@ -135,8 +135,9 @@ tree_t *tree_parse(const uint8_t *data_buf, size_t data_size,
     // A root that is not a rule gives no tree. Neither does a rule with the
     // index 0, which would be a terminal node (type 0). Such a tree has no
     // non-terminal node and breaks every mutation that picks one.
-    // Error recovery gives a rule root for every input of the entry rule
-    // `entry : start EOF`, so no test input reaches this return.
+    // For a grammar with one entry key (`entry : start EOF`), error recovery
+    // gives a rule root for every input, so no test input reaches this
+    // return. A grammar with more entry keys can reach it.
     auto root = dynamic_cast<antlr4::ParserRuleContext *>(
         parse_tree->children[0]);
     if (!root || root->getRuleIndex() == 0) return nullptr;
@@ -152,6 +153,7 @@ tree_t *tree_parse(const uint8_t *data_buf, size_t data_size,
       throw;
     }
     if (!appended) {
+      // The caller reports this as a syntax error.
       tree_free(tree);
       return nullptr;
     }
