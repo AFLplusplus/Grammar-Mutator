@@ -214,14 +214,16 @@ struct Kid {
 
 };
 
-// The events of a match, which build_tree changes into nodes
+// The events of a match. record_events copies them to the plan. Then
+// build_tree changes them into nodes.
 enum class Tag : uint8_t {
 
   Open,   // start a node of key, with the alternative n (the rule_id)
-  Close,  // end n nodes
+  Close,  // end n nodes. The events of a match have as many Close as Open.
   Leaf,   // a leaf with the bytes text[0, n)
   Token,  // a token node of key for the child n
-  Ctx,    // a rule node for the child n (matched later)
+  Ctx,    // a rule node for the child n. record_events changes n into the
+          // id of the plan item that holds the events of the child.
 
 };
 
@@ -528,6 +530,9 @@ struct Item {
 // build_tree walks the items in pre-order. A Token event keeps the span of
 // its token in `text` and `n`. A Ctx event keeps the id of the item of the
 // child in `n`.
+// The plan keeps all events of a parse until build_tree runs. The memory is
+// bounded by the number of events. Each path frees it, because the plan is
+// a local object.
 struct Plan {
 
   std::vector<Item>  items;
@@ -651,6 +656,7 @@ void build_tree(const Grammar &grammar, const Plan &plan, ftree_t &ft) {
         break;
 
       case Tag::Close:
+        // The events are balanced, so `opens` is never empty here.
         for (size_t k = 0; k < event.n; ++k) {
 
           ftree_close(&ft, opens.back());

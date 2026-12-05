@@ -58,7 +58,8 @@ static bool append_parse_tree(ftree_t *ft, uint32_t parent,
   }
 
   if (!antlrcpp::is<antlr4::ParserRuleContext *>(t)) {
-    // error
+    // No parse tree has a child that is neither a rule nor a terminal. The
+    // check guards against a future ANTLR node type.
     return false;
   }
 
@@ -134,11 +135,15 @@ tree_t *tree_parse(const uint8_t *data_buf, size_t data_size,
     // A root that is not a rule gives no tree. Neither does a rule with the
     // index 0, which would be a terminal node (type 0). Such a tree has no
     // non-terminal node and breaks every mutation that picks one.
+    // Error recovery gives a rule root for every input of the entry rule
+    // `entry : start EOF`, so no test input reaches this return.
     auto root = dynamic_cast<antlr4::ParserRuleContext *>(
         parse_tree->children[0]);
     if (!root || root->getRuleIndex() == 0) return nullptr;
     tree = tree_create();
     if (!tree) return nullptr;
+    // No memory makes append_parse_tree throw std::bad_alloc or return false.
+    // A test input cannot cause this, so no test covers it.
     bool appended = false;
     try {
       appended = append_parse_tree(&tree->ft, FT_NONE, root);
@@ -161,6 +166,8 @@ tree_t *tree_parse(const uint8_t *data_buf, size_t data_size,
 #endif
     return nullptr;
   } catch (std::exception &e) {
+    // This includes std::bad_alloc. The status stays PARSE_SYNTAX_ERROR, so
+    // the caller sees no memory as a syntax error.
 #ifdef DEBUG_BUILD
     fprintf(stderr, "ANTLR4 parsing error: %s\n", e.what());
 #endif

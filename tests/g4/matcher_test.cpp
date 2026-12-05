@@ -246,10 +246,17 @@ uint32_t child_count(Node n) {
 
 }
 
-// The child k of a node. A node without this child gives the node itself.
+// The child k of a node. A node without this child fails the test and gives
+// the node itself, so that the caller does not crash.
 Node child(Node n, uint32_t k) {
 
-  if (k >= child_count(n)) return n;
+  if (k >= child_count(n)) {
+
+    std::fprintf(stderr, "node %u has no child %u\n", n.i, k);
+    ++failed_checks;
+    return n;
+
+  }
   uint32_t c = n.i + 1;
   for (; k > 0; --k) {
 

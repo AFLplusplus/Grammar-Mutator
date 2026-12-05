@@ -589,31 +589,6 @@ edge_t node_pick_recursion_edge(node_t *node) {
 
 }
 
-edge_t node_get_parent_edge(node_t *node) {
-
-  edge_t ret = {NULL, NULL, 0};
-  if (!node) return ret;
-  if (!node->parent) return ret;
-
-  ret.parent = node->parent;
-  ret.subnode = node;
-
-  node_t *parent = node->parent;
-  for (uint32_t i = 0; i < parent->subnode_count; ++i) {
-
-    if (node == parent->subnodes[i]) {
-
-      ret.subnode_offset = i;
-      break;
-
-    }
-
-  }
-
-  return ret;
-
-}
-
 // The child counts of the open nodes during a decode. The top is the node that
 // gets the next child.
 typedef struct {
@@ -789,87 +764,6 @@ bool tree_file_decode(const uint8_t *buf, size_t len, size_t *consumed,
 
 }
 
-// The sink that builds `node_t` nodes. Each frame is an open node and the
-// index of its next child.
-typedef struct {
-
-  node_t      *root;
-  node_stack_t open;
-
-} node_sink_t;
-
-static bool node_sink_add(void *ctx, const tree_file_node_t *in) {
-
-  node_sink_t *s = ctx;
-  node_t      *node = node_create_with_rule_id(in->type, in->rule_id);
-  if (!node) return false;
-  if (in->val_len) {
-
-    node_set_val(node, in->val, in->val_len);
-    if (node->val_len != in->val_len) {
-
-      node_free(node);
-      return false;
-
-    }
-
-  }
-
-  if (in->child_count) {
-
-    node_init_subnodes(node, in->child_count);
-    if (!node->subnodes) {
-
-      node_free(node);
-      return false;
-
-    }
-
-  }
-
-  if (!s->root) {
-
-    s->root = node;
-
-  } else {
-
-    node_frame_t *top = &s->open.items[s->open.len - 1];
-    node_set_subnode(top->node, top->idx++, node);
-
-  }
-
-  if (in->child_count && !node_stack_push(&s->open, node, 0, 0)) return false;
-  while (s->open.len && s->open.items[s->open.len - 1].idx ==
-                            s->open.items[s->open.len - 1].node->subnode_count)
-    --s->open.len;
-  return true;
-
-}
-
-node_t *_node_deserialize(const uint8_t *data_buf, size_t data_size,
-                          size_t *consumed_size) {
-
-  // Decode from the offset in `*consumed_size`, as the callers expect
-  size_t start = consumed_size ? *consumed_size : 0;
-  if (!data_buf || start > data_size) return NULL;
-  node_sink_t sink = {0};
-  size_t      used = 0;
-  bool        ok = tree_file_decode(data_buf + start, data_size - start, &used,
-                                    node_sink_add, &sink);
-  node_stack_free(&sink.open);
-  if (!ok) {
-
-    // The children that the decode did not reach are NULL
-    node_free(sink.root);
-    return NULL;
-
-  }
-
-  if (consumed_size) *consumed_size += used;
-  return sink.root;
-
-}
-
 tree_t *tree_create() {
 
   tree_t *tree = calloc(1, sizeof(tree_t));
@@ -896,7 +790,8 @@ tree_t *tree_from_nodes(node_t *root) {
 
 }
 
-// Free the counts and the lists. They belong to the old nodes.
+// Free the counts and the lists of the walks (`nt_*` and `re_*`). They are
+// separate arrays. A flat tree free does not release them.
 static void tree_free_walks(tree_t *tree) {
 
   free(tree->nt_size);

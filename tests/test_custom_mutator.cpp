@@ -551,9 +551,9 @@ TEST_F(CustomMutatorTest, SuccessfulTrimKeepsNoDeadBytes) {
 
 }
 
-// A successful recursive trim step after a failed one removes the tried edge
-// from the new edge list.
-TEST_F(CustomMutatorTest, TrimFreesTheSkippedRecursionEdges) {
+// A successful recursive trim step after a failed one leaves the tried edge
+// out of the new edge list.
+TEST_F(CustomMutatorTest, TrimDropsTheTriedRecursionEdgeFromTheNewList) {
 
   // A small tree has no recursion edges. Take the first tree with 3 or more.
   random_set_seed(1234);

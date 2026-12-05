@@ -178,13 +178,6 @@ node_t *node_pick_non_term_subnode(node_t *node);
  */
 edge_t node_pick_recursion_edge(node_t *node);
 
-/**
- * Find the edge between the given `node` and its parent `node->parent`, if any
- * @param node The root node of a tree
- * @return     The edge between the given node and its parent; otherwise, NULL
- */
-edge_t node_get_parent_edge(node_t *node);
-
 // A parse tree. The nodes are records of a flat tree, in pre-order. A node is
 // an index of `ft.nodes`, and the root is the index 0.
 typedef struct tree {
