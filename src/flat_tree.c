@@ -670,3 +670,191 @@ uint32_t ftree_recursion_edges(const ftree_t *t, uint32_t *child) {
   return n;
 
 }
+
+// The mark at the start of a tree file of format 2. It is the same as in
+// tree.c. The two varint helpers below are copies of the static ones there,
+// because they are small.
+static const uint8_t ft_file_mark[4] = {0x89, 'G', 'M', 'T'};
+
+// The number of bytes of an unsigned LEB128 varint
+static size_t ft_varint_len(uint32_t v) {
+
+  size_t n = 1;
+  while (v >= 0x80) {
+
+    v >>= 7;
+    ++n;
+
+  }
+
+  return n;
+
+}
+
+static uint8_t *ft_put_varint(uint8_t *p, uint32_t v) {
+
+  while (v >= 0x80) {
+
+    *p++ = (uint8_t)(v | 0x80);
+    v >>= 7;
+
+  }
+
+  *p++ = (uint8_t)v;
+  return p;
+
+}
+
+// The number of direct children of record `i`
+static uint32_t ft_child_count(const ftree_t *t, uint32_t i) {
+
+  uint32_t       count = 0;
+  const uint32_t end = i + t->nodes[i].size;
+  for (uint32_t c = i + 1; c < end; c += t->nodes[c].size)
+    ++count;
+  return count;
+
+}
+
+bool ftree_serialize(const ftree_t *t, uint8_t **buf, size_t *buf_size,
+                     size_t *len) {
+
+  *len = 0;
+  if (t->n == 0) return true;
+
+  // The first pass finds the size. The second pass writes the bytes.
+  size_t total = 0;
+  for (uint32_t i = 0; i < t->n; ++i) {
+
+    const fnode_t *f = &t->nodes[i];
+    total += ft_varint_len(f->type);
+    if (f->type) {
+
+      uint32_t rule = f->rule == RULE_ID_UNKNOWN ? 0 : f->rule + 1;
+      total += ft_varint_len(rule) + ft_varint_len(ft_child_count(t, i));
+
+    }
+
+    if (f->size == 1) total += ft_varint_len(f->val_len) + f->val_len;
+
+  }
+
+  size_t header = sizeof(ft_file_mark) + 1 + ft_varint_len(t->n);
+  if (!maybe_grow((void **)buf, buf_size, header + total)) {
+
+    perror("flat tree serialization buffer (maybe_grow)");
+    return false;
+
+  }
+
+  uint8_t *p = *buf;
+  memcpy(p, ft_file_mark, sizeof(ft_file_mark));
+  p += sizeof(ft_file_mark);
+  *p++ = TREE_FILE_VERSION;
+  p = ft_put_varint(p, t->n);
+
+  for (uint32_t i = 0; i < t->n; ++i) {
+
+    const fnode_t *f = &t->nodes[i];
+    p = ft_put_varint(p, f->type);
+    if (f->type) {
+
+      p = ft_put_varint(p, f->rule == RULE_ID_UNKNOWN ? 0 : f->rule + 1);
+      p = ft_put_varint(p, ft_child_count(t, i));
+
+    }
+
+    if (f->size == 1) {
+
+      p = ft_put_varint(p, f->val_len);
+      if (f->val_len) memcpy(p, t->vals + f->val_off, f->val_len);
+      p += f->val_len;
+
+    }
+
+  }
+
+  *len = (size_t)(p - *buf);
+  return true;
+
+}
+
+// An open node and the number of children that it still waits for
+typedef struct {
+
+  uint32_t index;
+  uint32_t left;
+
+} ft_open_t;
+
+typedef struct {
+
+  ftree_t   *t;
+  ft_open_t *open;
+  size_t     len, cap;
+
+} ft_sink_t;
+
+static bool ft_sink_add(void *ctx, const tree_file_node_t *in) {
+
+  ft_sink_t *s = ctx;
+  ftree_t   *t = s->t;
+  uint32_t   parent = s->len ? s->open[s->len - 1].index : FT_NONE;
+  uint32_t   i;
+
+  // A node with children has no value in a flat tree. So drop it.
+  if (in->child_count == 0)
+    i = ftree_leaf(t, parent, in->type, in->rule_id, in->val, in->val_len);
+  else
+    i = ftree_open(t, parent, in->type, in->rule_id);
+  if (i == FT_NONE) return false;
+
+  if (s->len) --s->open[s->len - 1].left;
+
+  if (in->child_count) {
+
+    if (s->len == s->cap) {
+
+      size_t     cap = s->cap ? s->cap * 2 : 64;
+      ft_open_t *p = realloc(s->open, cap * sizeof(ft_open_t));
+      if (!p) {
+
+        perror("flat tree file stack (realloc)");
+        return false;
+
+      }
+
+      s->open = p;
+      s->cap = cap;
+
+    }
+
+    s->open[s->len++] = (ft_open_t){i, in->child_count};
+
+  }
+
+  // Close each node that has all its children.
+  while (s->len && s->open[s->len - 1].left == 0) {
+
+    ftree_close(t, s->open[s->len - 1].index);
+    --s->len;
+
+  }
+
+  return true;
+
+}
+
+bool ftree_deserialize(ftree_t *t, const uint8_t *buf, size_t len) {
+
+  ftree_clear(t);
+
+  ft_sink_t s = {t, NULL, 0, 0};
+  bool      ok = tree_file_decode(buf, len, NULL, ft_sink_add, &s) && !t->oom &&
+                 s.len == 0 && t->n != 0;
+  free(s.open);
+
+  if (!ok) ftree_clear(t);
+  return ok;
+
+}

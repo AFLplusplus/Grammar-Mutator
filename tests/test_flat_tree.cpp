@@ -894,3 +894,209 @@ TEST(FlatTreeTest, ListsMatchNodeLists) {
   }
 
 }
+
+// ---- tree files
+
+static std::string serialize_node(tree_t *g) {
+
+  EXPECT_TRUE(tree_serialize(g));
+  return std::string((char *)g->ser_buf, g->ser_len);
+
+}
+
+static std::string serialize_flat(const ftree_t *t) {
+
+  uint8_t *buf = nullptr;
+  size_t   size = 0, len = 0;
+  EXPECT_TRUE(ftree_serialize(t, &buf, &size, &len));
+  std::string s((char *)buf, len);
+  free(buf);
+  return s;
+
+}
+
+TEST(FlatTreeTest, SerializeMatchesTreeSerialize) {
+
+  srand(2);
+  random_set_seed(2);
+  for (int k = 0; k < 50; ++k) {
+
+    ftree_t t;
+    tree_t *g = make_tree(&t, 1000);
+    ASSERT_NE(g, nullptr);
+    EXPECT_EQ(serialize_flat(&t), serialize_node(g));
+
+    ftree_t back;
+    ftree_init(&back);
+    std::string bytes = serialize_flat(&t);
+    ASSERT_TRUE(
+        ftree_deserialize(&back, (const uint8_t *)bytes.data(), bytes.size()));
+    EXPECT_TRUE(ftree_check(&back));
+    EXPECT_TRUE(ftree_equal(&t, 0, &back, 0));
+
+    // A used tree is cleared first.
+    ASSERT_TRUE(
+        ftree_deserialize(&back, (const uint8_t *)bytes.data(), bytes.size()));
+    EXPECT_EQ(back.n, t.n);
+
+    ftree_free(&back);
+    ftree_free(&t);
+    tree_free(g);
+
+  }
+
+}
+
+TEST(FlatTreeTest, SerializeLargeFieldsAndUnknownRule) {
+
+  node_t *root = node_create_with_rule_id(300, 70000);
+  node_init_subnodes(root, 131);
+  std::string big(200, 'v');
+  node_set_subnode(root, 0, node_create_with_val(0, big.data(), big.size()));
+  for (uint32_t i = 1; i < 130; ++i)
+    node_set_subnode(root, i, node_create_with_val(0, "x", 1));
+  node_t *u = node_create_with_rule_id(5, RULE_ID_UNKNOWN);
+  node_set_subnode(root, 130, u);
+  tree_t *g = tree_create();
+  g->root = root;
+
+  ftree_t t;
+  ftree_init(&t);
+  ASSERT_TRUE(ftree_from_node(&t, g->root));
+  std::string bytes = serialize_flat(&t);
+  EXPECT_EQ(bytes, serialize_node(g));
+
+  ftree_t back;
+  ftree_init(&back);
+  ASSERT_TRUE(
+      ftree_deserialize(&back, (const uint8_t *)bytes.data(), bytes.size()));
+  EXPECT_TRUE(ftree_equal(&t, 0, &back, 0));
+  EXPECT_EQ(back.nodes[0].rule, 70000u);
+  EXPECT_EQ(back.nodes[back.n - 1].rule, RULE_ID_UNKNOWN);
+
+  ftree_free(&back);
+  ftree_free(&t);
+  tree_free(g);
+
+}
+
+TEST(FlatTreeTest, SerializeEmptyTree) {
+
+  ftree_t t;
+  ftree_init(&t);
+  EXPECT_EQ(serialize_flat(&t), "");
+  EXPECT_FALSE(ftree_deserialize(&t, (const uint8_t *)"", 0));
+  EXPECT_EQ(t.n, 0u);
+
+}
+
+static void put_v1(std::string &out, uint32_t id, uint32_t rule, uint32_t count,
+                   const std::string &val) {
+
+  for (uint32_t v : {id, rule, count, (uint32_t)val.size()})
+    for (int i = 0; i < 4; ++i)
+      out.push_back((char)((v >> (8 * i)) & 0xFF));
+  out += val;
+
+}
+
+TEST(FlatTreeTest, DeserializeFormatOne) {
+
+  std::string data;
+  put_v1(data, 1, RULE_ID_UNKNOWN, 2, "");
+  put_v1(data, 0, 0, 0, "a");
+  put_v1(data, 2, 3, 1, "dropped");  // a value on a node with children
+  put_v1(data, 0, 0, 0, "\xc3\xa9");
+
+  node_t *root = node_create_with_rule_id(1, RULE_ID_UNKNOWN);
+  node_init_subnodes(root, 2);
+  node_set_subnode(root, 0, node_create_with_val(0, "a", 1));
+  node_t *mid = node_create_with_rule_id(2, 3);
+  node_init_subnodes(mid, 1);
+  node_set_subnode(mid, 0, node_create_with_val(0, "\xc3\xa9", 2));
+  node_set_subnode(root, 1, mid);
+
+  ftree_t want;
+  ftree_init(&want);
+  ASSERT_TRUE(ftree_from_node(&want, root));
+
+  ftree_t t;
+  ftree_init(&t);
+  ASSERT_TRUE(ftree_deserialize(&t, (const uint8_t *)data.data(), data.size()));
+  EXPECT_TRUE(ftree_check(&t));
+  EXPECT_TRUE(ftree_equal(&t, 0, &want, 0));
+  EXPECT_EQ(to_string(&t), "a\xc3\xa9");
+
+  for (size_t cut = 0; cut < data.size(); ++cut) {
+
+    EXPECT_FALSE(ftree_deserialize(&t, (const uint8_t *)data.data(), cut))
+        << cut;
+    EXPECT_EQ(t.n, 0u);
+    EXPECT_TRUE(ftree_check(&t));
+
+  }
+
+  node_free(root);
+  ftree_free(&want);
+  ftree_free(&t);
+
+}
+
+TEST(FlatTreeTest, DeserializeRejectsTruncatedAndTrailing) {
+
+  srand(3);
+  random_set_seed(3);
+  ftree_t     t;
+  tree_t     *g = make_tree(&t, 200);
+  std::string good = serialize_flat(&t);
+
+  ftree_t r;
+  ftree_init(&r);
+  for (size_t cut = 0; cut < good.size(); ++cut) {
+
+    EXPECT_FALSE(ftree_deserialize(&r, (const uint8_t *)good.data(), cut))
+        << cut;
+    EXPECT_EQ(r.n, 0u);
+    EXPECT_TRUE(ftree_check(&r));
+
+  }
+
+  std::string more = good + "x";
+  EXPECT_FALSE(
+      ftree_deserialize(&r, (const uint8_t *)more.data(), more.size()));
+  EXPECT_EQ(r.n, 0u);
+
+  ftree_free(&r);
+  ftree_free(&t);
+  tree_free(g);
+
+}
+
+TEST(FlatTreeTest, SerializeDeepChain) {
+
+  const uint32_t depth = 1000000;
+  ftree_t        t;
+  ftree_init(&t);
+  uint32_t parent = FT_NONE;
+  for (uint32_t d = 0; d < depth; ++d)
+    parent = ftree_open(&t, parent, 1, 0);
+  ASSERT_NE(ftree_leaf(&t, parent, 0, 0, "x", 1), FT_NONE);
+  for (uint32_t i = depth; i-- > 0;)
+    ftree_close(&t, i);
+
+  uint8_t *buf = nullptr;
+  size_t   size = 0, len = 0;
+  ASSERT_TRUE(ftree_serialize(&t, &buf, &size, &len));
+
+  ftree_t back;
+  ftree_init(&back);
+  ASSERT_TRUE(ftree_deserialize(&back, buf, len));
+  EXPECT_TRUE(ftree_check(&back));
+  EXPECT_EQ(back.n, depth + 1);
+  EXPECT_TRUE(ftree_equal(&t, 0, &back, 0));
+
+  free(buf);
+  ftree_free(&back);
+  ftree_free(&t);
+
+}

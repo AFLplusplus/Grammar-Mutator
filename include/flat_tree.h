@@ -151,6 +151,18 @@ uint32_t ftree_non_terminals(const ftree_t *t, uint32_t *out);
 // the one of tree_get_recursion_edges.
 uint32_t ftree_recursion_edges(const ftree_t *t, uint32_t *child);
 
+// Write the tree in the tree file format 2 to the buffer `*buf` (a maybe_grow
+// buffer with the allocated size `*buf_size`). Set `*len` to the number of
+// bytes. The bytes are the same as tree_serialize gives for the same tree. An
+// empty tree gives 0 bytes. On failure, return false and set `*len` to 0.
+bool ftree_serialize(const ftree_t *t, uint8_t **buf, size_t *buf_size,
+                     size_t *len);
+
+// Clear `t`, then read a tree file of format 1 or 2 into it. The value of a
+// node with children is dropped, as a flat tree has values only on nodes with
+// no children. On bad data or no memory, return false and leave `t` empty.
+bool ftree_deserialize(ftree_t *t, const uint8_t *buf, size_t len);
+
 #ifdef __cplusplus
 
 }
