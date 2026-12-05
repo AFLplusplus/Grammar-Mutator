@@ -15,6 +15,7 @@ Run them with `make test-python`.
 
 from __future__ import annotations
 
+import re
 import struct
 import sys
 import unittest
@@ -151,6 +152,16 @@ class TreeFileTest(unittest.TestCase):
             records, vals = flat_records(tree)
             self.assertEqual(len(records), records[0][2])
             self.assertEqual(vals.decode("utf-8", "surrogateescape"), text(tree))
+
+    def test_f1_generator_names_do_not_clash(self) -> None:
+        # The key "<a>" has two minimal trees, and the key "<a-1>" has a name
+        # that ends like the second tree of "<a>". Each top-level name of the
+        # generated source must be defined once.
+        grammar = {"<start>": [["<a>", "<a-1>"]], "<a>": [["x"], ["z"]], "<a-1>": [["y"]]}
+        src = CFuzzer(grammar).gen_fuzz_src()
+        names = re.findall(r"^static const [^=]*?\b(\w+)\[\] =", src, re.M)
+        self.assertTrue(names)
+        self.assertEqual(len(names), len(set(names)), names)
 
     def test_leaf_with_children_cannot_be_written(self) -> None:
         with self.assertRaises(ValueError):

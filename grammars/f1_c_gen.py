@@ -222,10 +222,10 @@ uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
 
   if (max_len < %(min_cost)d) {
     val = map_rand(%(num_cheap_trees)d);
-    return ftree_append_records(t, parent, pool_nodes_%(name)s[val],
-                                pool_n_%(name)s[val],
-                                (const uint8_t *)pool_vals_%(name)s[val],
-                                pool_vals_len_%(name)s[val]);
+    return ftree_append_records(t, parent, pool_nodes_k%(kid)d[val],
+                                pool_n_k%(kid)d[val],
+                                (const uint8_t *)pool_vals_k%(kid)d[val],
+                                pool_vals_len_k%(kid)d[val]);
   }
 
   if (rule_index < 0 || rule_index >= %(nrules)d) {
@@ -248,6 +248,7 @@ uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
   switch(val) {''' % {
             'node_type': self.k_to_s(k).upper(),
             'name': self.k_to_s(k),
+            'kid': self.k_to_id(k),
             'nrules': len(rules),
             'num_cheap_trees': len(cheap_trees),
             'min_cost': min_cost,
@@ -270,10 +271,12 @@ uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
 
     def ser_tree_pool_defs(self):
         # Each minimal tree as static flat records and value bytes. The
-        # generated function appends one with ftree_append_records.
+        # generated function appends one with ftree_append_records. The names
+        # use the number of the key, because two key names can give the same
+        # C name (for example "<a>" tree 1 and "<a-1>").
         result = []
         for k in self.grammar_keys:
-            name = self.k_to_s(k)
+            kid = self.k_to_id(k)
             cheap_trees = self.pool_of_trees[k]
             counts, vals_c, vals_len = [], [], []
             for i, tree in enumerate(cheap_trees):
@@ -284,16 +287,16 @@ uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
                         'FT_NONE' if rec[3] == FT_NONE else '%du' % rec[3],
                         rec[4], rec[5])
                     for rec in records)
-                result.append('static const fnode_t pool_nodes_%s_%d[] = {%s};' % (name, i, inits))
+                result.append('static const fnode_t pool_k%d_t%d[] = {%s};' % (kid, i, inits))
                 counts.append('%du' % len(records))
                 vals_c.append('"%s"' % bytes_to_c_str(vals))
                 vals_len.append('%du' % len(vals))
             result.append(
-                'static const fnode_t *const pool_nodes_%s[] = {%s};' % (
-                    name, ', '.join('pool_nodes_%s_%d' % (name, i) for i in range(len(cheap_trees)))))
-            result.append('static const uint32_t pool_n_%s[] = {%s};' % (name, ', '.join(counts)))
-            result.append('static const char *const pool_vals_%s[] = {%s};' % (name, ', '.join(vals_c)))
-            result.append('static const uint32_t pool_vals_len_%s[] = {%s};' % (name, ', '.join(vals_len)))
+                'static const fnode_t *const pool_nodes_k%d[] = {%s};' % (
+                    kid, ', '.join('pool_k%d_t%d' % (kid, i) for i in range(len(cheap_trees)))))
+            result.append('static const uint32_t pool_n_k%d[] = {%s};' % (kid, ', '.join(counts)))
+            result.append('static const char *const pool_vals_k%d[] = {%s};' % (kid, ', '.join(vals_c)))
+            result.append('static const uint32_t pool_vals_len_k%d[] = {%s};' % (kid, ', '.join(vals_len)))
         return '\n'.join(result)
 
     def fuzz_fn_decs(self):
