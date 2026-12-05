@@ -127,6 +127,15 @@ class TreeFileTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             serialize(Node(TERM_ID, 0, "", [Node(0, 0, "x")]))
 
+    def test_field_above_32_bits_cannot_be_written(self) -> None:
+        # The C reader takes uint32 fields.
+        for tree in (Node(0x100000000), Node(1, 0xFFFFFFFF + 1), Node(1, -2), Node(-1)):
+            with self.assertRaises(ValueError, msg=tree):
+                serialize(tree)
+        # The largest values still work.
+        tree = Node(0xFFFFFFFF, 0xFFFFFFFE, "", [Node(0, 0, "x")])
+        self.assertEqual(deserialize(serialize(tree)), tree)
+
 
 if __name__ == "__main__":
     unittest.main()

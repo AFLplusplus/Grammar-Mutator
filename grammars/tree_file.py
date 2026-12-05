@@ -85,6 +85,8 @@ class Node:
 
 
 def _put_varint(out: bytearray, value: int) -> None:
+    if not 0 <= value <= 0xFFFFFFFF:
+        raise ValueError("a tree file field must fit in 32 bits")
     while value >= 0x80:
         out.append((value & 0x7F) | 0x80)
         value >>= 7
