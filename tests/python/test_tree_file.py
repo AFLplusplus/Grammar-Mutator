@@ -23,7 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "grammars"))
 
 from f1_c_gen import CFuzzer
-from tree_file import RULE_ID_UNKNOWN, TERM_ID, Node, deserialize, serialize, text
+from tree_file import FT_NONE, RULE_ID_UNKNOWN, TERM_ID, Node, deserialize, flat_records, serialize, text
 
 
 class TreeFileTest(unittest.TestCase):
@@ -122,6 +122,35 @@ class TreeFileTest(unittest.TestCase):
         for bad in bad_files:
             with self.assertRaises(ValueError, msg=bad):
                 deserialize(bad)
+
+    def test_flat_records_follow_the_c_layout(self) -> None:
+        # Pre-order records of src/flat_tree.h: type, rule, size, parent
+        # (relative to the first record), value offset and length. Only a
+        # node with no children has a value.
+        tree = Node(3, 1, "", [Node(0, 0, "a"), Node(5, RULE_ID_UNKNOWN, "", [Node(0, 0, "é")]), Node(4, 2, "")])
+        records, vals = flat_records(tree)
+        self.assertEqual(
+            records,
+            [
+                (3, 1, 5, FT_NONE, 0, 0),
+                (0, 0, 1, 0, 0, 1),
+                (5, RULE_ID_UNKNOWN, 2, 0, 0, 0),
+                (0, 0, 1, 2, 1, 2),
+                (4, 2, 1, 0, 3, 0),
+            ],
+        )
+        self.assertEqual(vals, "aé".encode())
+
+    def test_f1_generator_emits_flat_minimal_trees(self) -> None:
+        grammar = {"<start>": [["<a>", "<a>"]], "<a>": [["x"], ["y", "<a>"]]}
+        fuzzer = CFuzzer(grammar)
+        src = fuzzer.gen_fuzz_src()
+        self.assertIn("ftree_append_records", src)
+        self.assertNotIn("pool_ser_", src)
+        for tree in fuzzer.completion_trees()["<start>"]:
+            records, vals = flat_records(tree)
+            self.assertEqual(len(records), records[0][2])
+            self.assertEqual(vals.decode("utf-8", "surrogateescape"), text(tree))
 
     def test_leaf_with_children_cannot_be_written(self) -> None:
         with self.assertRaises(ValueError):

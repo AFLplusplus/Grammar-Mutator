@@ -33,7 +33,7 @@ import string
 import json
 
 from f1_common import LimitFuzzer
-from tree_file import TERM_ID, Node, serialize
+from tree_file import FT_NONE, TERM_ID, Node, flat_records
 
 
 def bytes_to_c_str(data: bytes):
@@ -222,9 +222,10 @@ uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
 
   if (max_len < %(min_cost)d) {
     val = map_rand(%(num_cheap_trees)d);
-    const char* ser_data = pool_ser_%(name)s[val];
-    const size_t ser_data_l = pool_l_ser_%(name)s[val];
-    return ftree_append_file(t, parent, (const uint8_t*)ser_data, ser_data_l);
+    return ftree_append_records(t, parent, pool_nodes_%(name)s[val],
+                                pool_n_%(name)s[val],
+                                (const uint8_t *)pool_vals_%(name)s[val],
+                                pool_vals_len_%(name)s[val]);
   }
 
   if (rule_index < 0 || rule_index >= %(nrules)d) {
@@ -268,17 +269,31 @@ uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
         return '\n'.join(result)
 
     def ser_tree_pool_defs(self):
+        # Each minimal tree as static flat records and value bytes. The
+        # generated function appends one with ftree_append_records.
         result = []
         for k in self.grammar_keys:
+            name = self.k_to_s(k)
             cheap_trees = self.pool_of_trees[k]
-            ser_cheap_trees = [serialize(tree) for tree in cheap_trees]
-            ser_cheap_trees_c_str = [bytes_to_c_str(ser_tree) for ser_tree in ser_cheap_trees]
-            result.append('''
-const char* pool_ser_%(k)s[] = {%(ser_trees)s};
-const size_t pool_l_ser_%(k)s[] = {%(ser_trees_len)s};''' % {
-                'k': self.k_to_s(k),
-                'ser_trees': ', '.join(['"%s"' % ser_tree_c_str for ser_tree_c_str in ser_cheap_trees_c_str]),
-                'ser_trees_len': ', '.join([str(len(ser_tree)) for ser_tree in ser_cheap_trees])})
+            counts, vals_c, vals_len = [], [], []
+            for i, tree in enumerate(cheap_trees):
+                records, vals = flat_records(tree)
+                inits = ', '.join(
+                    '{%du, %du, %du, %s, %du, %du, 0}' % (
+                        rec[0], rec[1], rec[2],
+                        'FT_NONE' if rec[3] == FT_NONE else '%du' % rec[3],
+                        rec[4], rec[5])
+                    for rec in records)
+                result.append('static const fnode_t pool_nodes_%s_%d[] = {%s};' % (name, i, inits))
+                counts.append('%du' % len(records))
+                vals_c.append('"%s"' % bytes_to_c_str(vals))
+                vals_len.append('%du' % len(vals))
+            result.append(
+                'static const fnode_t *const pool_nodes_%s[] = {%s};' % (
+                    name, ', '.join('pool_nodes_%s_%d' % (name, i) for i in range(len(cheap_trees)))))
+            result.append('static const uint32_t pool_n_%s[] = {%s};' % (name, ', '.join(counts)))
+            result.append('static const char *const pool_vals_%s[] = {%s};' % (name, ', '.join(vals_c)))
+            result.append('static const uint32_t pool_vals_len_%s[] = {%s};' % (name, ', '.join(vals_len)))
         return '\n'.join(result)
 
     def fuzz_fn_decs(self):
