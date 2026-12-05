@@ -127,6 +127,12 @@ bool ftree_text_equal(const ftree_t *a, uint32_t i, const ftree_t *b,
 bool ftree_replace(ftree_t *out, const ftree_t *t, uint32_t i, const ftree_t *d,
                    uint32_t j);
 
+// Drop the value bytes that no leaf uses (for example the bytes of a subtree
+// that ftree_replace replaced): copy the values of the leaves in record order
+// to a new buffer, and set each `val_off` again. The records and the output
+// bytes do not change. On failure, return false and leave `t` as it was.
+bool ftree_compact(ftree_t *t);
+
 // Copy the subtree at `j` of `d` to the end of `t`, under `parent`. `parent`
 // is FT_NONE only if `t` is empty. `d` must not be `t`. Do not change the size
 // of `parent`; the caller calls ftree_close later. Return the index of the

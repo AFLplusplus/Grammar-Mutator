@@ -779,6 +779,113 @@ TEST(FlatTreeTest, ReplaceKeepsValuesOfOtherLeaves) {
 
 }
 
+// A replace keeps the bytes of the old subtree. A compact drops them and
+// keeps the records and the output bytes.
+TEST(FlatTreeTest, CompactKeepsOnlyLiveBytes) {
+
+  // fixture "{{123}}": replace the inner node (record 4) by a donor "98"
+  ftree_t t, d, out;
+  ftree_init(&t);
+  ftree_init(&d);
+  ftree_init(&out);
+  build_fixture(&t);
+  uint32_t m = ftree_open(&d, FT_NONE, 1, 0);
+  ftree_leaf(&d, m, 0, 0, "98", 2);
+  ftree_close(&d, m);
+  ASSERT_TRUE(ftree_replace(&out, &t, 4, &d, 0));
+  ASSERT_EQ(out.vals_len, 9u);  // "{{123}}" and "98"
+
+  ftree_t before;
+  ftree_init(&before);
+  ASSERT_TRUE(ftree_clone(&before, &out));
+  ASSERT_TRUE(ftree_compact(&out));
+  EXPECT_TRUE(ftree_check(&out));
+  EXPECT_EQ(out.vals_len, 6u);  // "{{98}}"
+  EXPECT_LE(out.vals_len, out.vals_cap);
+  EXPECT_EQ(to_string(&out), "{{98}}");
+  EXPECT_TRUE(ftree_equal(&out, 0, &before, 0));
+  ASSERT_EQ(out.n, before.n);
+  for (uint32_t i = 0; i < out.n; ++i) {
+
+    EXPECT_EQ(out.nodes[i].size, before.nodes[i].size) << i;
+    EXPECT_EQ(out.nodes[i].parent, before.nodes[i].parent) << i;
+    EXPECT_LE((uint64_t)out.nodes[i].val_off + out.nodes[i].val_len,
+              out.vals_len)
+        << i;
+
+  }
+
+  // A compact tree stays as it is
+  ASSERT_TRUE(ftree_compact(&out));
+  EXPECT_EQ(out.vals_len, 6u);
+  EXPECT_EQ(to_string(&out), "{{98}}");
+
+  // An empty tree, and a tree whose leaves have no bytes
+  ftree_t e;
+  ftree_init(&e);
+  EXPECT_TRUE(ftree_compact(&e));
+  EXPECT_EQ(e.vals_len, 0u);
+  uint32_t r = ftree_open(&e, FT_NONE, 1, 0);
+  ftree_leaf(&e, r, 1, 0, nullptr, 0);
+  ftree_close(&e, r);
+  EXPECT_TRUE(ftree_compact(&e));
+  EXPECT_TRUE(ftree_check(&e));
+  EXPECT_EQ(to_string(&e), "");
+
+  ftree_free(&e);
+  ftree_free(&before);
+  ftree_free(&t);
+  ftree_free(&d);
+  ftree_free(&out);
+
+}
+
+// The compact of generated trees after many replaces
+TEST(FlatTreeTest, CompactAfterReplaces) {
+
+  srand(10);
+  random_set_seed(10);
+  ftree_t out;
+  ftree_init(&out);
+
+  for (int k = 0; k < 20; ++k) {
+
+    ftree_t t;
+    node_t *g = make_tree(&t, 500);
+    // Replace a subtree by one of its descendants, a few times. Each replace
+    // keeps the old bytes.
+    for (int r = 0; r < 5; ++r) {
+
+      uint32_t i = random_below(t.n);
+      if (t.nodes[i].size == 1) continue;
+      uint32_t j = i + 1 + random_below(t.nodes[i].size - 1);
+      ASSERT_TRUE(ftree_replace(&out, &t, i, &t, j));
+      ftree_t swap = t;
+      t = out;
+      out = swap;
+
+    }
+
+    std::string text = to_string(&t);
+    ftree_t     before;
+    ftree_init(&before);
+    ASSERT_TRUE(ftree_clone(&before, &t));
+    ASSERT_TRUE(ftree_compact(&t));
+    EXPECT_TRUE(ftree_check(&t));
+    EXPECT_EQ(t.vals_len, text.size());
+    EXPECT_EQ(to_string(&t), text);
+    EXPECT_TRUE(ftree_equal(&t, 0, &before, 0));
+
+    ftree_free(&before);
+    ftree_free(&t);
+    node_free(g);
+
+  }
+
+  ftree_free(&out);
+
+}
+
 TEST(FlatTreeTest, AppendBuildsTree) {
 
   srand(5);

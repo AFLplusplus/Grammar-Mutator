@@ -496,6 +496,61 @@ TEST_F(CustomMutatorTest, TrimmingWithSizesLargerThanTheLists) {
 
 }
 
+// A successful trim keeps the trimmed tree with only the bytes of its leaves.
+// So the later outputs of the entry copy no dead bytes.
+TEST_F(CustomMutatorTest, SuccessfulTrimKeepsNoDeadBytes) {
+
+  // "(" + <1> + ")" where <1> is "{" + <1> + "}" and the inner <1> has 1000
+  // bytes. The recursive trim below the root puts the inner <1> in the place
+  // of the outer one.
+  const string big(1000, 'x');
+  node_t      *inner = node_create(1);
+  node_init_subnodes(inner, 1);
+  node_set_subnode(inner, 0, node_create_with_val(0, big.data(), big.size()));
+  node_t *outer = node_create(1);
+  node_init_subnodes(outer, 3);
+  node_set_subnode(outer, 0, node_create_with_val(0, "{", 1));
+  node_set_subnode(outer, 1, inner);
+  node_set_subnode(outer, 2, node_create_with_val(0, "}", 1));
+  node_t *root = node_create(2);
+  node_init_subnodes(root, 3);
+  node_set_subnode(root, 0, node_create_with_val(0, "(", 1));
+  node_set_subnode(root, 1, outer);
+  node_set_subnode(root, 2, node_create_with_val(0, ")", 1));
+  tree_t *tree = tree_from_nodes(root);
+  ASSERT_NE(tree, nullptr);
+
+  const string fn = queue_dir + "/trim_dead_bytes";
+  dump_tree_to_test_case(tree, fn.c_str());
+  write_tree_to_file(tree, (tree_out_dir + "/trim_dead_bytes").c_str());
+  tree_free(tree);
+  ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
+            1);
+  ASSERT_GT(afl_custom_init_trim(mutator->data, nullptr, 0), 0);
+
+  // Fail each subtree step. Then the recursive step succeeds.
+  uint8_t *buf = nullptr;
+  while (mutator->data->cur_trimming_stage == 0) {
+
+    afl_custom_trim(mutator->data, &buf);
+    afl_custom_post_trim(mutator->data, 0);
+
+  }
+
+  ASSERT_EQ(mutator->data->cur_trimming_stage, 1);
+  ASSERT_GT(afl_custom_trim(mutator->data, &buf), 0u);
+  afl_custom_post_trim(mutator->data, 1);
+
+  tree_t *cur = mutator->data->tree_cur;
+  ASSERT_NE(cur, nullptr);
+  ASSERT_TRUE(tree_to_buf(cur));
+  EXPECT_EQ(string((const char *)cur->data_buf, cur->data_len),
+            "(" + big + ")");
+  EXPECT_TRUE(ftree_check(&cur->ft));
+  EXPECT_EQ(cur->ft.vals_len, cur->data_len);
+
+}
+
 // A successful recursive trim step after a failed one removes the tried edge
 // from the new edge list.
 TEST_F(CustomMutatorTest, TrimFreesTheSkippedRecursionEdges) {

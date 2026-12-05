@@ -733,6 +733,11 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
     tree_free(data->tree_cur);
     data->tree_cur = data->trimmed_tree;
 
+    // The trimmed tree keeps the bytes of the subtree that the trim replaced.
+    // Drop them once here, so that the later trim steps and outputs of the
+    // entry do not copy them. Without memory, the tree stays as it is.
+    (void)ftree_compact(&data->tree_cur->ft);
+
     // The trimmed tree has other rules pairs. AFL++ can trim an entry again
     // after its fuzz stage (value profiling), so start its rules stage again,
     // and set up the next fuzz step again.

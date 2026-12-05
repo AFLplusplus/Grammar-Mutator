@@ -519,6 +519,47 @@ bool ftree_replace(ftree_t *out, const ftree_t *t, uint32_t i, const ftree_t *d,
 
 }
 
+bool ftree_compact(ftree_t *t) {
+
+  uint64_t live = 0;
+  for (uint32_t i = 0; i < t->n; ++i)
+    if (t->nodes[i].size == 1) live += t->nodes[i].val_len;
+  if (live == t->vals_len) return true;  // no byte to drop
+
+  uint8_t *vals = malloc(live ? (size_t)live : 1);
+  if (!vals) {
+
+    perror("flat tree compact (malloc)");
+    return false;
+
+  }
+
+  // A node with children gets the offset of the next value and no bytes
+  uint32_t pos = 0;
+  for (uint32_t i = 0; i < t->n; ++i) {
+
+    fnode_t *f = &t->nodes[i];
+    if (f->size == 1 && f->val_len) {
+
+      memcpy(vals + pos, t->vals + f->val_off, f->val_len);
+      f->val_off = pos;
+      pos += f->val_len;
+
+    } else {
+
+      f->val_off = pos;
+
+    }
+
+  }
+
+  free(t->vals);
+  t->vals = vals;
+  t->vals_len = t->vals_cap = pos;
+  return true;
+
+}
+
 uint32_t ftree_append(ftree_t *t, uint32_t parent, const ftree_t *d,
                       uint32_t j) {
 
