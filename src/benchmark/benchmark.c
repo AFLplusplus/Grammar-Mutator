@@ -544,6 +544,8 @@ static void set_step_variables(uint64_t steps, uint64_t trims) {
     setenv(names[i], value, 1);
   snprintf(value, sizeof(value), "%llu", (unsigned long long)trims);
   setenv("TRIMMING_STEPS", value, 1);
+  // The step counts give the steps of each pick, with no limit
+  setenv("FUZZ_STEPS_MAX", "0", 1);
   const char *budget = getenv("PARSE_TIME_BUDGET_MS");
   if (!budget || !*budget) setenv("PARSE_TIME_BUDGET_MS", "0", 1);
   // The benchmark writes no statistics file

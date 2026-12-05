@@ -210,6 +210,8 @@ TEST_F(CustomMutatorTest, Fuzzing) {
   tree_get_size(tree);
   tree_to_buf(tree);
   tree_get_recursion_edges(tree);
+  // The old count with no step limit
+  mutator->data->fuzz_steps_max = 0;
   int num = grammar_mutator_fuzz_steps(mutator->data);
   int expected_num = rules_mutation_count(tree) +
                      default_random_mutation_steps +
@@ -319,6 +321,8 @@ TEST_F(CustomMutatorTest, FuzzingParsingError) {
   tree_get_size(tree);
   tree_to_buf(tree);
   tree_get_recursion_edges(tree);
+  // The old count with no step limit
+  mutator->data->fuzz_steps_max = 0;
   int num = grammar_mutator_fuzz_steps(mutator->data);
   int expected_num = rules_mutation_count(tree) +
                      default_random_mutation_steps +
@@ -374,6 +378,8 @@ TEST_F(CustomMutatorTest, FuzzingNoRulesMutation) {
   tree_get_size(tree);
   tree_to_buf(tree);
   tree_get_recursion_edges(tree);
+  // The old count with no step limit
+  mutator->data->fuzz_steps_max = 0;
   int num = grammar_mutator_fuzz_steps(mutator->data);
   int expected_num = rules_mutation_count(tree) +
                      default_random_mutation_steps +
@@ -521,6 +527,20 @@ TEST_F(CustomMutatorTest, TrimFreesTheSkippedRecursionEdges) {
   write_tree_to_file(tree, (tree_out_dir + "/trim_skip_edges").c_str());
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
             1);
+  // Give the trim enough steps to reach the recursive stage. The guard puts
+  // the default back at the end of the test.
+  struct TrimStepsGuard {
+
+    size_t saved = default_trimming_steps;
+    ~TrimStepsGuard() {
+
+      default_trimming_steps = saved;
+
+    }
+
+  } guard;
+
+  default_trimming_steps = 1000000000;
   ASSERT_GT(afl_custom_init_trim(mutator->data, nullptr, 0), 0);
 
   // Fail each subtree step
@@ -575,11 +595,11 @@ static size_t count_failed_trim_steps(my_mutator_t *data, int32_t stage_max) {
 
 }
 
-// The trim stops after TRIMMING_STEPS steps (default 100). 0 turns the trim
+// The trim stops after TRIMMING_STEPS steps (default 30). 0 turns the trim
 // off, and a very large value gives no limit in practice.
 TEST_F(CustomMutatorTest, TrimmingStepsSetting) {
 
-  const size_t kDefaultTrimmingSteps = 100;
+  const size_t kDefaultTrimmingSteps = 30;
 
   // The mutator keeps the last value that it read. So a value from the shell
   // stays in effect, and the default cannot come back.
@@ -1582,6 +1602,50 @@ TEST(CustomMutatorEnv, RulesMutationOnce) {
 
 }
 
+// Return fuzz_steps_max_from_env() for FUZZ_STEPS_MAX=value, and the text on
+// stderr
+static size_t fuzz_steps_max_from(const char *value, string *err) {
+
+  setenv("FUZZ_STEPS_MAX", value, 1);
+  testing::internal::CaptureStderr();
+  size_t max = fuzz_steps_max_from_env();
+  *err = testing::internal::GetCapturedStderr();
+  unsetenv("FUZZ_STEPS_MAX");
+  return max;
+
+}
+
+TEST(CustomMutatorEnv, FuzzStepsMax) {
+
+  string err;
+  unsetenv("FUZZ_STEPS_MAX");
+  EXPECT_EQ(fuzz_steps_max_from_env(), 700u);
+  EXPECT_EQ(fuzz_steps_max_from("", &err), 700u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(fuzz_steps_max_from("0", &err), 0u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(fuzz_steps_max_from("700", &err), 700u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(fuzz_steps_max_from("4294967295", &err), 4294967295u);
+  EXPECT_EQ(err, "");
+
+  const string warning =
+      "[grammar mutator] warning: FUZZ_STEPS_MAX must be a whole number from 0 "
+      "to 4294967295. The mutator uses 700.\n";
+  EXPECT_EQ(fuzz_steps_max_from("007", &err), 7u);
+  EXPECT_EQ(err, "");
+
+  const char *too_long = "1000000000000000000000000";
+  for (const char *value :
+       {"4294967296", too_long, "-1", "+7", " 7", "7 ", "1e3", "abc"}) {
+
+    EXPECT_EQ(fuzz_steps_max_from(value, &err), 700u) << value;
+    EXPECT_EQ(err, warning) << value;
+
+  }
+
+}
+
 TEST(CustomMutatorEnv, RulesMutationStepsDefault) {
 
   unsetenv("RULES_MUTATION_STEPS");
@@ -1967,6 +2031,76 @@ TEST_F(RulesStageTest, NoStageGivesNoOutput) {
 
 }
 
+// After FUZZ_STEPS_MAX steps of a pick, a fuzz call gives no output and no
+// stage label. The next pick has the steps again, and goes on after the last
+// rules pair that ran.
+TEST_F(RulesStageTest, FuzzStepsMaxStopsThePick) {
+
+  random_set_seed(1234);
+  size_t pairs = 0;
+  string a = write_entry("steps_max", &pairs);
+  ASSERT_GE(pairs, 7u);
+  default_rules_mutation_steps = 1000;
+  pairs_t all = all_pairs(a);
+  ASSERT_EQ(all.size(), pairs);
+  mutator->data->fuzz_steps_max = 5;
+  for (size_t pick = 0; pick < 2; ++pick) {
+
+    ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()),
+              1);
+    grammar_mutator_fuzz_steps(mutator->data);
+    pairs_t got;
+    for (size_t i = 0; i < 20; ++i) {
+
+      // The next rules pair, if this call is a rules step
+      std::pair<long, uint32_t> next = {
+
+          node_index(mutator->data->tree_cur->root,
+                     mutator->data->cur_rules_mutation_node),
+          mutator->data->cur_rules_mutation_rule_id};
+      uint8_t *buf = nullptr;
+      mutator->data->described_stage = UINT8_MAX;
+      size_t len =
+          afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+      if (mutator->data->described_stage == 0) got.push_back(next);
+      EXPECT_EQ(mutator->data->pick_step, i < 5 ? i + 1 : 5) << i;
+      if (i >= 5) {
+
+        EXPECT_EQ(len, 0u) << i;
+        EXPECT_EQ(buf, nullptr) << i;
+        EXPECT_EQ(mutator->data->mutated_tree, nullptr) << i;
+        EXPECT_EQ(mutator->data->described_stage, UINT8_MAX) << i;
+
+      }
+
+    }
+
+    // Steps 0, 2, and 4 of the pick are rules steps
+    EXPECT_EQ(got, slice(all, pick * 3, pick * 3 + 3)) << pick;
+    ASSERT_NE(mutator->data->rules_done_cur, nullptr);
+    EXPECT_EQ(*mutator->data->rules_done_cur, pick * 3 + 3) << pick;
+
+  }
+
+}
+
+// With FUZZ_STEPS_MAX, the old step count (of the FIXED_FUZZ_COUNT build) is at
+// most FUZZ_STEPS_MAX
+TEST_F(RulesStageTest, FuzzStepsMaxLimitsTheOldCount) {
+
+  random_set_seed(1234);
+  size_t pairs = 0;
+  string a = write_entry("steps_max_count", &pairs);
+  ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()), 1);
+  uint32_t count = grammar_mutator_fuzz_steps(mutator->data);
+  ASSERT_GT(count, 2u);
+  mutator->data->fuzz_steps_max = 2;
+  EXPECT_EQ(grammar_mutator_fuzz_steps(mutator->data), 2u);
+  mutator->data->fuzz_steps_max = (size_t)count + 1;
+  EXPECT_EQ(grammar_mutator_fuzz_steps(mutator->data), count);
+
+}
+
 // The old step count stops at UINT32_MAX
 TEST_F(RulesStageTest, FuzzStepsStopAtTheLargestCount) {
 
@@ -1976,6 +2110,7 @@ TEST_F(RulesStageTest, FuzzStepsStopAtTheLargestCount) {
   default_random_mutation_steps = SIZE_MAX;
   default_random_recursive_mutation_steps = SIZE_MAX;
   default_splicing_mutation_steps = SIZE_MAX;
+  mutator->data->fuzz_steps_max = 0;
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()), 1);
   EXPECT_EQ(grammar_mutator_fuzz_steps(mutator->data), UINT32_MAX);
 

@@ -1035,6 +1035,9 @@ class RunCampaignEnvTest(TempDirTest):
     def test_rules_mutation_once_reaches_the_container(self) -> None:
         self.check_env_reaches_the_container("RULES_MUTATION_ONCE=0")
 
+    def test_fuzz_steps_max_reaches_the_container(self) -> None:
+        self.check_env_reaches_the_container("FUZZ_STEPS_MAX=700")
+
     def check_env_reaches_the_container(self, setting: str) -> None:
         name, value = setting.split("=", 1)
         bin_dir = self.dir / "bin"

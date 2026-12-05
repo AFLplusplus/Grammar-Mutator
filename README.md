@@ -228,7 +228,8 @@ The mutator reads these environment variables:
 | `SPLICING_MUTATION_STEPS` | The weight of the splicing mutation (default 1000). `0` turns it off. |
 | `RULES_MUTATION_STEPS` | The largest number of rules mutations in one pick of an entry (default 1000). `0` turns the rules mutation off. |
 | `RULES_MUTATION_ONCE` | `1` (default): the rules mutation of an entry goes on in its next pick. `0`: it starts again at each pick. |
-| `TRIMMING_STEPS` | The maximum number of trimming steps for each queue entry (default 100). `0` turns trimming off. |
+| `FUZZ_STEPS_MAX` | The largest number of fuzz steps in one pick of an entry (default 700). `0` removes the limit. See [Fuzz Steps](#fuzz-steps). |
+| `TRIMMING_STEPS` | The maximum number of trimming steps for each queue entry (default 30). `0` turns trimming off. |
 | `PARSE_TIME_BUDGET_MS` | The smallest time limit in ms for the parse of a test case (default 50). `0` removes the limit. See [Parse Time Limit and Ambiguous Grammars](doc/customizing-grammars.md#parse-time-limit-and-ambiguous-grammars). |
 | `PARSE_CACHE_STATES` | The largest number of states in the parse cache (default 25000). `0` removes the limit. See [Parse Cache](#parse-cache). |
 | `OUTPUT_HASHES` | The number of output hashes that the duplicate check keeps (default 1048576, 8 MiB). `0` turns the check off. See [Dropped Outputs](#dropped-outputs). |
@@ -255,9 +256,24 @@ While the entry has rules pairs left for the pick, every second step is a rules 
 The other steps pick the random, random recursive, or splicing mutation.
 The three step variables are their weights, so equal values give equal shares.
 
+AFL++ can double the steps of a pick at each new find in the pick, up to a limit.
+So a pick can have thousands of steps.
+`FUZZ_STEPS_MAX` (default 700) limits the steps of a pick.
+After this many steps, the mutator gives no output, and AFL++ does no run for the rest of the pick.
+A [dropped output](#dropped-outputs) also counts as a step.
+AFL++ still calls the mutator for the rest of the pick, and counts these calls in the custom mutator stage of its statistics.
+AFL++ then picks more entries in the same time.
+AFL++ trims each entry at its first pick, so more picked entries also give more trim time.
+The default of 30 trim steps keeps the trim time low.
+If you set a higher `FUZZ_STEPS_MAX` or `0`, AFL++ picks fewer entries, and you can set a higher `TRIMMING_STEPS`.
+The limit helps most when one pick takes a long time, for example with a slow target.
+With a fast target, the limit can give fewer edges in a long campaign.
+To compare, also run with `FUZZ_STEPS_MAX=0` and `TRIMMING_STEPS=100` on your target.
+
 To give each pick the old fixed number of steps, build with `FIXED_FUZZ_COUNT=1` (CMake: `-DFIXED_FUZZ_COUNT=ON`).
 The library then exports `afl_custom_fuzz_count`.
 A pick then has the rules steps of the pick plus the step variables of the other mutations (the random recursive one only for a tree with a recursion), and the steps still mix the mutations.
+`FUZZ_STEPS_MAX` also limits this number.
 Run `make clean` before you change this option on a make build.
 
 ### Rules Mutation
@@ -265,6 +281,7 @@ Run `make clean` before you change this option on a make build.
 The rules mutation tries every other rule at every nonterminal node of the tree, in tree order.
 It tries each of these node and rule pairs once in a run, at most `RULES_MUTATION_STEPS` pairs in one pick of the entry.
 The next pick of the entry goes on from where the last pick stopped, so a large tree takes several picks.
+With `FUZZ_STEPS_MAX`, a pick has at most `FUZZ_STEPS_MAX / 2` rules mutations (rounded up), unless the weights of the other mutations are all 0.
 A successful trim starts the rules mutation of the entry again, because the trimmed tree has other pairs.
 With `RULES_MUTATION_ONCE=0`, each pick starts again at the first pair, so only the first pairs run: about half of the steps of a pick, and at most `RULES_MUTATION_STEPS`.
 To try all pairs at each pick, as older versions did, build with `FIXED_FUZZ_COUNT=1` and set `RULES_MUTATION_STEPS` to a very large value.
@@ -272,7 +289,7 @@ To try all pairs at each pick, as older versions did, build with `FIXED_FUZZ_COU
 ### Trimming
 
 The trimming of a new queue entry tries the nonterminal nodes and then the recursions of its tree, from the root down.
-It stops after `TRIMMING_STEPS` tries (default 100) and keeps what it has trimmed by then.
+It stops after `TRIMMING_STEPS` tries (default 30) and keeps what it has trimmed by then.
 Each try runs the target once, so a large tree can take a long time to trim.
 For no limit in practice, set a very large value, for example `1000000000`.
 

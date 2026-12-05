@@ -13,7 +13,7 @@ name=$1
 # Do not let the shell of the developer change the results
 unset PARSE_TIME_BUDGET_MS RULES_MUTATION_STEPS RANDOM_MUTATION_STEPS \
   RANDOM_RECURSIVE_MUTATION_STEPS SPLICING_MUTATION_STEPS TRIMMING_STEPS \
-  GRAMMAR_MUTATOR_STATS_SECONDS PARSE_CACHE_STATES OUTPUT_HASHES
+  GRAMMAR_MUTATOR_STATS_SECONDS PARSE_CACHE_STATES OUTPUT_HASHES FUZZ_STEPS_MAX
 
 bin=${BUILD_DIR:-.}/src
 bench=$bin/benchmark/benchmark-$name
@@ -346,6 +346,12 @@ grep -Eq '^benchmark .* output_hashes=7 seeds=' "$work/d5.txt" ||
 d1=$(grep '^digest ' "$work/d1.txt")
 [ "$d1" = "$(grep '^digest ' "$work/d2.txt")" ] ||
   fail "digest: the hash depends on the work folder"
+# -n gives the steps of each pick, so a step limit in the shell does not
+# change the hash
+capture "$work/d6.txt" env FUZZ_STEPS_MAX=3 "$bench" digest -n 50 -t 10 "$work/seeds"
+[ "$status" -eq 0 ] || fail "digest with FUZZ_STEPS_MAX: exit $status"
+[ "$d1" = "$(grep '^digest ' "$work/d6.txt")" ] ||
+  fail "digest: the hash depends on FUZZ_STEPS_MAX"
 # another random seed gives another hash
 capture "$work/d3.txt" "$bench" digest -n 50 -t 10 -s 1 "$work/seeds"
 [ "$status" -eq 0 ] || fail "digest -s 1: exit $status"
