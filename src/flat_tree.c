@@ -4,6 +4,7 @@
 
 #include "flat_tree.h"
 #include "node_stack.h"
+#include "tree_file_format.h"
 #include "utils.h"
 
 // The largest number of records. The index FT_NONE is not a record.
@@ -671,40 +672,6 @@ uint32_t ftree_recursion_edges(const ftree_t *t, uint32_t *child) {
 
 }
 
-// The mark at the start of a tree file of format 2. It is the same as in
-// tree.c. The two varint helpers below are copies of the static ones there,
-// because they are small.
-static const uint8_t ft_file_mark[4] = {0x89, 'G', 'M', 'T'};
-
-// The number of bytes of an unsigned LEB128 varint
-static size_t ft_varint_len(uint32_t v) {
-
-  size_t n = 1;
-  while (v >= 0x80) {
-
-    v >>= 7;
-    ++n;
-
-  }
-
-  return n;
-
-}
-
-static uint8_t *ft_put_varint(uint8_t *p, uint32_t v) {
-
-  while (v >= 0x80) {
-
-    *p++ = (uint8_t)(v | 0x80);
-    v >>= 7;
-
-  }
-
-  *p++ = (uint8_t)v;
-  return p;
-
-}
-
 // The number of direct children of record `i`
 static uint32_t ft_child_count(const ftree_t *t, uint32_t i) {
 
@@ -727,19 +694,19 @@ bool ftree_serialize(const ftree_t *t, uint8_t **buf, size_t *buf_size,
   for (uint32_t i = 0; i < t->n; ++i) {
 
     const fnode_t *f = &t->nodes[i];
-    total += ft_varint_len(f->type);
+    total += varint_len(f->type);
     if (f->type) {
 
       uint32_t rule = f->rule == RULE_ID_UNKNOWN ? 0 : f->rule + 1;
-      total += ft_varint_len(rule) + ft_varint_len(ft_child_count(t, i));
+      total += varint_len(rule) + varint_len(ft_child_count(t, i));
 
     }
 
-    if (f->size == 1) total += ft_varint_len(f->val_len) + f->val_len;
+    if (f->size == 1) total += varint_len(f->val_len) + f->val_len;
 
   }
 
-  size_t header = sizeof(ft_file_mark) + 1 + ft_varint_len(t->n);
+  size_t header = sizeof(tree_file_mark) + 1 + varint_len(t->n);
   if (!maybe_grow((void **)buf, buf_size, header + total)) {
 
     perror("flat tree serialization buffer (maybe_grow)");
@@ -748,25 +715,25 @@ bool ftree_serialize(const ftree_t *t, uint8_t **buf, size_t *buf_size,
   }
 
   uint8_t *p = *buf;
-  memcpy(p, ft_file_mark, sizeof(ft_file_mark));
-  p += sizeof(ft_file_mark);
+  memcpy(p, tree_file_mark, sizeof(tree_file_mark));
+  p += sizeof(tree_file_mark);
   *p++ = TREE_FILE_VERSION;
-  p = ft_put_varint(p, t->n);
+  p = put_varint(p, t->n);
 
   for (uint32_t i = 0; i < t->n; ++i) {
 
     const fnode_t *f = &t->nodes[i];
-    p = ft_put_varint(p, f->type);
+    p = put_varint(p, f->type);
     if (f->type) {
 
-      p = ft_put_varint(p, f->rule == RULE_ID_UNKNOWN ? 0 : f->rule + 1);
-      p = ft_put_varint(p, ft_child_count(t, i));
+      p = put_varint(p, f->rule == RULE_ID_UNKNOWN ? 0 : f->rule + 1);
+      p = put_varint(p, ft_child_count(t, i));
 
     }
 
     if (f->size == 1) {
 
-      p = ft_put_varint(p, f->val_len);
+      p = put_varint(p, f->val_len);
       if (f->val_len) memcpy(p, t->vals + f->val_off, f->val_len);
       p += f->val_len;
 

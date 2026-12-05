@@ -1100,3 +1100,34 @@ TEST(FlatTreeTest, SerializeDeepChain) {
   ftree_free(&t);
 
 }
+
+TEST(FlatTreeTest, SingleNodeTreesMatchTreeSerialize) {
+
+  // a root leaf, and a root non-terminal with no children
+  node_t *roots[2] = {node_create_with_val(0, "abc", 3),
+                      node_create_with_rule_id(7, 2)};
+  for (node_t *root : roots) {
+
+    tree_t *g = tree_create();
+    g->root = root;
+    ftree_t t;
+    ftree_init(&t);
+    ASSERT_TRUE(ftree_from_node(&t, g->root));
+    ASSERT_EQ(t.n, 1u);
+
+    std::string bytes = serialize_flat(&t);
+    EXPECT_EQ(bytes, serialize_node(g));
+
+    ftree_t back;
+    ftree_init(&back);
+    ASSERT_TRUE(
+        ftree_deserialize(&back, (const uint8_t *)bytes.data(), bytes.size()));
+    EXPECT_TRUE(ftree_equal(&t, 0, &back, 0));
+
+    ftree_free(&back);
+    ftree_free(&t);
+    tree_free(g);
+
+  }
+
+}
