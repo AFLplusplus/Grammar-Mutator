@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.4.0 (2026-12-05)
+
+<!-- Release notes generated using configuration in .github/release.yml at stable -->
+
+## What's Changed
+* feat: add a smoke campaign setup for real AFL++ runs by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/89
+* fix: keep statement ends in generated and trimmed .g4 test cases by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/91
+* feat: run the smoke campaign runs at the same time by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/92
+* feat: limit the trimming steps of each entry by default by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/93
+* feat: add a validity check for the mutator outputs by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/94
+* feat: keep the tree of each trim find by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/95
+* feat: limit the size of the parse cache by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/96
+* feat: drop fuzz outputs that bring nothing new by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/97
+* feat: run the rules stage of each entry once by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/98
+* feat: let AFL++ set the number of fuzz steps by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/99
+* feat: limit the fuzz steps of a pick and trim less by default by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/100
+
+
+**Full Changelog**: https://github.com/AFLplusplus/Grammar-Mutator/compare/v1.3.0...v1.4.0
+
 ## 1.3.0 (2026-11-28)
 
 <!-- Release notes generated using configuration in .github/release.yml at stable -->
