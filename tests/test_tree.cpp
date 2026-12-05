@@ -587,6 +587,31 @@ TEST(TreeFile, FormatTwoRuleIdUnknown) {
 
 }
 
+TEST(TreeFile, NodeWithValueAndNullChildrenKeepsItsBytes) {
+
+  // The node has a value and subnodes, but every subnode is NULL. The tree
+  // prints nothing for the node. The file must not give it a value.
+  node_t *root = node_create_with_rule_id(2, 0);
+  node_init_subnodes(root, 2);
+  node_set_val(root, "v", 1);
+
+  tree_t *tree = tree_create();
+  tree->root = root;
+  tree_to_buf(tree);
+  std::string before((const char *)tree->data_buf, tree->data_len);
+  ASSERT_TRUE(tree_serialize(tree));
+
+  tree_t *copy = tree_deserialize(tree->ser_buf, tree->ser_len);
+  ASSERT_NE(copy, nullptr);
+  tree_to_buf(copy);
+  std::string after((const char *)copy->data_buf, copy->data_len);
+  EXPECT_EQ(before, after);
+
+  tree_free(copy);
+  tree_free(tree);
+
+}
+
 TEST_F(TreeTest, FormatTwoRejectsBadData) {
 
   ASSERT_TRUE(tree_serialize(tree));
@@ -645,7 +670,7 @@ TEST_F(TreeTest, FormatTwoRejectsBadData) {
 
 TEST_F(TreeTest, DeserializeRejectsBadLengths) {
 
-  // Format 1 data of the fixture tree
+  // Format 1 data of a tree with a root and three leaves
   std::string good;
   put_format_one_node(good, 1, 1, 3, "");
   put_format_one_node(good, 0, 0, 0, "{");

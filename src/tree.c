@@ -52,6 +52,7 @@ node_t *node_create(uint32_t id) {
 node_t *node_create_with_rule_id(uint32_t id, uint32_t rule_id) {
 
   node_t *node = node_create(id);
+  if (!node) return NULL;
   node->rule_id = rule_id;
   return node;
 
@@ -1075,11 +1076,13 @@ static bool _node_serialize(tree_t *tree, node_t *root) {
         children += node->subnodes[i] != NULL;
       uint32_t rule = node->rule_id == RULE_ID_UNKNOWN ? 0 : node->rule_id + 1;
       bool     has_val = children == 0;
+      // A node with subnodes prints no value, so the file keeps none.
+      uint32_t val_len = node->subnode_count ? 0 : node->val_len;
       if (pass == 0) {
 
         total += varint_len(node->id);
         if (node->id) total += varint_len(rule) + varint_len(children);
-        if (has_val) total += varint_len(node->val_len) + node->val_len;
+        if (has_val) total += varint_len(val_len) + val_len;
         ++count;
 
       } else {
@@ -1094,9 +1097,9 @@ static bool _node_serialize(tree_t *tree, node_t *root) {
 
         if (has_val) {
 
-          p = put_varint(p, node->val_len);
-          if (node->val_len) memcpy(p, node->val_buf, node->val_len);
-          p += node->val_len;
+          p = put_varint(p, val_len);
+          if (val_len) memcpy(p, node->val_buf, val_len);
+          p += val_len;
 
         }
 
