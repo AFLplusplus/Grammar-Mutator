@@ -993,7 +993,13 @@ uint32_t ftree_append_records(ftree_t *t, uint32_t parent, const fnode_t *recs,
                               uint32_t vals_len) {
 
   if (t->oom || !n) return FT_NONE;
-  if (parent == FT_NONE ? t->n != 0 : parent >= t->n) return FT_NONE;
+  if (parent == FT_NONE ? t->n != 0 : parent >= t->n) {
+
+    t->oom = true;
+    return FT_NONE;
+
+  }
+
   if (!ftree_reserve(t, n, vals_len)) {
 
     t->oom = true;

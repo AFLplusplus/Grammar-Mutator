@@ -195,7 +195,8 @@ bool ftree_deserialize(ftree_t *t, const uint8_t *buf, size_t len);
 // record, and the value offsets are relative to `vals`. `parent` is FT_NONE
 // only if `t` is empty. Do not change the size of `parent`; the caller calls
 // ftree_close later. Return the index of the new root, or FT_NONE if `oom` is
-// set, if `parent` is not valid, or if `n` is 0. No memory sets `oom`.
+// set, if `parent` is not valid, if `n` is 0, or if memory runs out. A parent
+// that is not valid and no memory set `oom`.
 uint32_t ftree_append_records(ftree_t *t, uint32_t parent, const fnode_t *recs,
                               uint32_t n, const uint8_t *vals,
                               uint32_t vals_len);

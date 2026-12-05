@@ -1844,14 +1844,17 @@ TEST(FlatTreeTest, AppendRecordsUnderParent) {
   ASSERT_TRUE(ftree_to_buf(&t, &buf, &size, &len));
   EXPECT_EQ(std::string((char *)buf, len), "xabc");
 
-  // A bad parent changes nothing; after a failure the builder writes nothing
+  // A bad parent changes nothing and sets the flag, as in ftree_open
   const uint32_t n = t.n, nvals = t.vals_len;
   EXPECT_EQ(ftree_append_records(&t, FT_NONE, recs, 3, vals, 3), FT_NONE);
+  EXPECT_TRUE(t.oom);
+  t.oom = false;
   EXPECT_EQ(ftree_append_records(&t, t.n, recs, 3, vals, 3), FT_NONE);
+  EXPECT_TRUE(t.oom);
   EXPECT_EQ(t.n, n);
   EXPECT_EQ(t.vals_len, nvals);
-  EXPECT_FALSE(t.oom);
-  t.oom = true;
+
+  // After a failure the builder writes nothing
   EXPECT_EQ(ftree_append_records(&t, r, recs, 3, vals, 3), FT_NONE);
   EXPECT_EQ(t.n, n);
 
