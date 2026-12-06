@@ -1728,6 +1728,135 @@ TEST(TreeEdit, MixedDonors) {
 
 }
 
+// A list that tree_edit_add cannot build (unsorted, or with an overlap)
+// gives no bytes and no tree
+TEST(TreeEdit, HandBuiltBadListIsRefused) {
+
+  tree_t *base = edit_base();
+  ASSERT_NE(base, nullptr);
+  tree_edit_t e;
+  tree_edit_init(&e);
+  ASSERT_NO_FATAL_FAILURE(set_scratch_donor(&e));
+
+  uint8_t       *buf = nullptr;
+  size_t         size = 0, len = 1;
+  const uint32_t lists[][2] = {{9, 3}, {3, 5}, {5, 5}};
+  for (const auto &l : lists) {
+
+    e.count = 2;
+    e.repl[0] = {l[0], 1, TREE_DONOR_SCRATCH, 0};
+    e.repl[1] = {l[1], 1, TREE_DONOR_SCRATCH, 0};
+    EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len))
+        << l[0] << " " << l[1];
+    EXPECT_EQ(tree_edit_apply(base, &e), nullptr) << l[0] << " " << l[1];
+
+  }
+
+  // A count above TREE_EDIT_MAX
+  e.count = TREE_EDIT_MAX + 1;
+  EXPECT_FALSE(tree_edit_add(&e, base, 9, TREE_DONOR_BASE, 6, 0));
+  EXPECT_EQ(tree_edit_apply(base, &e), nullptr);
+
+  free(buf);
+  tree_edit_free(&e);
+  tree_free(base);
+
+}
+
+// Every list of one to three replacements on the base, with a scratch, a base,
+// or a chunk donor, gives the tree of the replacements applied one by one
+// (from the last to the first, each donor from the original base) and the
+// bytes of that tree
+TEST(TreeEdit, EachListGivesTheTreeOfOneByOneReplacements) {
+
+  tree_t *base = edit_base();
+  ASSERT_NE(base, nullptr);
+  tree_edit_t e;
+  tree_edit_init(&e);
+  ASSERT_NO_FATAL_FAILURE(set_scratch_donor(&e));
+
+  chunk_store_init();
+  tree_t *donor = tree_create();
+  ASSERT_TRUE(ftree_clone(&donor->ft, &e.scratch[0]));
+  chunk_store_add_tree(donor);
+
+  // The donors: the leaf "X" of the scratch tree, the base node "123", and the
+  // chunk of "Y"
+  const uint8_t  kinds[3] = {TREE_DONOR_SCRATCH, TREE_DONOR_BASE,
+                             TREE_DONOR_CHUNK};
+  const uint32_t roots[3] = {1, 6, chunk_store_find(&donor->ft, 3)};
+  ASSERT_NE(roots[2], CHUNK_NONE);
+  const ftree_t *donor_of[3] = {&e.scratch[0], &base->ft, &donor->ft};
+  const uint32_t donor_root[3] = {1, 6, 3};
+
+  const uint32_t n = base->ft.n;
+  size_t         lists = 0;
+  for (uint32_t a = 1; a < n; ++a)
+    for (uint32_t b = a; b < n; ++b)
+      for (uint32_t c = b; c < n; ++c)
+        for (int da = 0; da < 3; ++da)
+          for (int db = 0; db < 3; ++db)
+            for (int dc = 0; dc < 3; ++dc) {
+
+              // The replaced nodes: a, then b and c if they are larger and
+              // apart from the earlier ones
+              uint32_t nodes[3] = {a, b, c};
+              int      kind[3] = {da, db, dc};
+              uint32_t picked[3];
+              int      dk[3], count = 0;
+              for (int k = 0; k < 3; ++k) {
+
+                if (k && nodes[k] == nodes[k - 1]) continue;
+                if (count &&
+                    nodes[k] < picked[count - 1] +
+                                   base->ft.nodes[picked[count - 1]].size)
+                  continue;
+                picked[count] = nodes[k];
+                dk[count++] = kind[k];
+
+              }
+
+              if (count < 3 && (db || dc)) continue;  // each list once
+              tree_edit_clear(&e);
+              // Add in reverse order: the list sorts itself
+              for (int k = count; k-- > 0;)
+                ASSERT_TRUE(tree_edit_add(&e, base, picked[k], kinds[dk[k]],
+                                          roots[dk[k]], 0));
+
+              // The reference: one tree_replace at a time, from the last
+              tree_t *want = tree_clone(base);
+              for (int k = count; k-- > 0;) {
+
+                tree_t *next = tree_replace(want, picked[k], donor_of[dk[k]],
+                                            donor_root[dk[k]]);
+                tree_free(want);
+                want = next;
+                ASSERT_NE(want, nullptr);
+
+              }
+
+              tree_t *got = tree_edit_apply(base, &e);
+              ASSERT_NE(got, nullptr);
+              EXPECT_TRUE(ftree_check(&got->ft));
+              EXPECT_TRUE(tree_equal(got, want));
+              ASSERT_TRUE(tree_to_buf(want));
+              EXPECT_EQ(
+                  edit_bytes(base, &e),
+                  std::string((const char *)want->data_buf, want->data_len));
+              tree_free(got);
+              tree_free(want);
+              ++lists;
+
+            }
+
+  EXPECT_GT(lists, 1000u);
+  chunk_store_clear();
+  tree_free(donor);
+  tree_edit_free(&e);
+  tree_free(base);
+
+}
+
 // An edit that is not in range, or a base whose bytes are gone, gives no
 // bytes and does not read past the buffer
 TEST(TreeEdit, BadEditGivesNoBytes) {

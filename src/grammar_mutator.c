@@ -322,7 +322,7 @@ void afl_custom_post_run(my_mutator_t *data) {
 }
 
 /* Forget the last output as a possible new entry. Free its base tree if it is
-  an old current tree. Keep the scratch tree of the edit for the next output.
+  an old current tree. Keep the scratch trees of the edit for the next output.
   A trim step that waits for `afl_custom_post_trim` stays. */
 static void drop_output(my_mutator_t *data) {
 

@@ -943,7 +943,7 @@ void tree_edit_clear(tree_edit_t *e) {
 bool tree_edit_add(tree_edit_t *e, const tree_t *base, uint32_t node,
                    uint8_t donor, uint32_t root, uint8_t slot) {
 
-  if (e->count == TREE_EDIT_MAX || !base || node >= base->ft.n) return false;
+  if (e->count >= TREE_EDIT_MAX || !base || node >= base->ft.n) return false;
   const fnode_t *nodes = base->ft.nodes;
   uint64_t       end = (uint64_t)node + nodes[node].size;
 
@@ -1146,8 +1146,22 @@ tree_t *tree_edit_apply(tree_t *base, const tree_edit_t *e) {
 
   if (!e->count) return tree_clone(base);
   if (e->count > TREE_EDIT_MAX) return NULL;
-  for (uint32_t k = 0; k < e->count; ++k)
-    if (e->repl[k].node >= base->ft.n) return NULL;
+
+  // The list must be sorted with no overlap, as tree_edit_add builds it: the
+  // last-to-first pass needs the nodes of the earlier replacements to stay in
+  // place
+  for (uint32_t k = 0; k < e->count; ++k) {
+
+    uint32_t node = e->repl[k].node;
+    if (node >= base->ft.n) return NULL;
+    if (k) {
+
+      uint32_t prev = e->repl[k - 1].node;
+      if ((uint64_t)prev + base->ft.nodes[prev].size > node) return NULL;
+
+    }
+
+  }
 
   ftree_t chunk;
   ftree_init(&chunk);
@@ -1182,6 +1196,9 @@ tree_t *tree_edit_apply(tree_t *base, const tree_edit_t *e) {
 
   }
 
+  // Drop the value bytes of the replaced subtrees, which each ftree_replace
+  // keeps
+  if (!ftree_compact(&buf[next ^ 1])) goto fail;
   out = tree_create();
   if (!out) goto fail;
   ftree_free(&out->ft);
