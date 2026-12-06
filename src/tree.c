@@ -52,6 +52,7 @@ node_t *node_create(uint32_t id) {
 node_t *node_create_with_rule_id(uint32_t id, uint32_t rule_id) {
 
   node_t *node = node_create(id);
+  if (!node) return NULL;
   node->rule_id = rule_id;
   return node;
 
@@ -720,145 +721,401 @@ bool _node_get_non_terminal_nodes(tree_t *tree, node_t *node) {
 
 }
 
-bool _node_serialize(tree_t *tree, node_t *node) {
+// The mark at the start of a tree file of format 2 and later. A format 1 file
+// starts with the type of the root, a small number, so it never has this mark.
+static const uint8_t tree_file_mark[4] = {0x89, 'G', 'M', 'T'};
 
-  if (!tree || !node) return true;
+// The number of bytes of an unsigned LEB128 varint
+static size_t varint_len(uint32_t v) {
 
-  node_stack_t stack = {0};
-  bool         ok = node_stack_push(&stack, node, 0, 0);
+  size_t n = 1;
+  while (v >= 0x80) {
 
-  while (ok && stack.len) {
+    v >>= 7;
+    ++n;
 
-    node = node_stack_pop(&stack).node;
+  }
 
-    // allocate or update the buffer
-    size_t   len = sizeof(node->id) + sizeof(node->rule_id) +
-                   sizeof(node->subnode_count) + sizeof(node->val_len) +
-                   node->val_len;
-    size_t   ser_len = tree->ser_len;
-    uint8_t *ser_buf = maybe_grow(BUF_PARAMS(tree, ser), ser_len + len);
-    if (!ser_buf) {
+  return n;
 
-      perror("tree serialization buffer allocation (maybe_grow)");
+}
+
+static uint8_t *put_varint(uint8_t *p, uint32_t v) {
+
+  while (v >= 0x80) {
+
+    *p++ = (uint8_t)(v | 0x80);
+    v >>= 7;
+
+  }
+
+  *p++ = (uint8_t)v;
+  return p;
+
+}
+
+// Read an unsigned LEB128 varint of at most 5 bytes. Return false at the end of
+// the data, and for a 6th byte or a value above 32 bits.
+static bool get_varint(const uint8_t *buf, size_t len, size_t *pos,
+                       uint32_t *out) {
+
+  uint32_t v = 0;
+  for (int i = 0; i < 5; ++i) {
+
+    if (*pos >= len) return false;
+    uint8_t b = buf[(*pos)++];
+    if (i == 4 && b > 0x0F) return false;
+    v |= (uint32_t)(b & 0x7F) << (7 * i);
+    if (!(b & 0x80)) {
+
+      *out = v;
+      return true;
+
+    }
+
+  }
+
+  return false;
+
+}
+
+// The child counts of the open nodes during a decode. The top is the node that
+// gets the next child.
+typedef struct {
+
+  uint32_t *left;
+  size_t    len, cap;
+
+} open_counts_t;
+
+static bool open_counts_push(open_counts_t *s, uint32_t n) {
+
+  if (s->len == s->cap) {
+
+    size_t    cap = s->cap ? s->cap * 2 : 64;
+    uint32_t *left = realloc(s->left, cap * sizeof(uint32_t));
+    if (!left) {
+
+      perror("tree_file_decode (realloc)");
+      return false;
+
+    }
+
+    s->left = left;
+    s->cap = cap;
+
+  }
+
+  s->left[s->len++] = n;
+  return true;
+
+}
+
+// Count one decoded node with `child_count` children. Return false if memory
+// runs out. After the root, the tree is complete when no node stays open.
+static bool open_counts_add(open_counts_t *s, uint32_t child_count) {
+
+  if (s->len) --s->left[s->len - 1];
+  if (child_count && !open_counts_push(s, child_count)) return false;
+  while (s->len && s->left[s->len - 1] == 0)
+    --s->len;
+  return true;
+
+}
+
+static bool decode_format_one(const uint8_t *buf, size_t len, size_t *consumed,
+                              tree_file_sink_t sink, void *ctx) {
+
+  // id, rule_id, subnode_count, val_len
+  const size_t  header = 4 * sizeof(uint32_t);
+  size_t        pos = 0;
+  open_counts_t open = {0};
+  bool          ok = true;
+  // The nodes that the child counts promise, the root included. Each takes at
+  // least `header` bytes, so the data limits them, and so the allocations.
+  uint64_t promised = 1;
+
+  do {
+
+    if (len - pos < header) {
+
       ok = false;
       break;
 
     }
 
-    memcpy(ser_buf + ser_len, &(node->id), sizeof(node->id));
-    ser_len += sizeof(node->id);
-    memcpy(ser_buf + ser_len, &(node->rule_id), sizeof(node->rule_id));
-    ser_len += sizeof(node->rule_id);
-    memcpy(ser_buf + ser_len, &(node->subnode_count),
-           sizeof(node->subnode_count));
-    ser_len += sizeof(node->subnode_count);
-    memcpy(ser_buf + ser_len, &(node->val_len), sizeof(node->val_len));
-    ser_len += sizeof(node->val_len);
-    memcpy(ser_buf + ser_len, node->val_buf, node->val_len);
-    ser_len += node->val_len;
+    tree_file_node_t node;
+    memcpy(&node.type, buf + pos, sizeof(uint32_t));
+    memcpy(&node.rule_id, buf + pos + 4, sizeof(uint32_t));
+    memcpy(&node.child_count, buf + pos + 8, sizeof(uint32_t));
+    memcpy(&node.val_len, buf + pos + 12, sizeof(uint32_t));
+    pos += header;
 
-    tree->ser_len = ser_len;
+    // A corrupt length must not read past the data or allocate too much. Each
+    // child needs at least `header` bytes. A leaf (id 0) has no children.
+    if ((node.type == 0 && node.child_count) || node.val_len > len - pos ||
+        node.child_count > (len - pos - node.val_len) / header) {
 
-    ok = node_stack_push_children(&stack, node, 0);
+      ok = false;
+      break;
 
-  }
+    }
 
-  node_stack_free(&stack);
+    node.val = buf + pos;
+    pos += node.val_len;
+    promised += node.child_count;
+    if (promised > len / header) {
+
+      ok = false;
+      break;
+
+    }
+
+    ok = sink(ctx, &node) && open_counts_add(&open, node.child_count);
+
+  } while (ok && open.len);
+
+  free(open.left);
+  if (ok) *consumed = pos;
   return ok;
 
 }
 
-// Read one node header and its value. Return NULL if the data is bad. The
-// subnodes are not read.
-static node_t *_node_read(const uint8_t *data_buf, size_t data_size,
-                          size_t *consumed_size) {
+static bool decode_format_two(const uint8_t *buf, size_t len, size_t *consumed,
+                              tree_file_sink_t sink, void *ctx) {
 
-  node_t *node = node_create(0);
-  size_t  min_len = sizeof(node->id) + sizeof(node->rule_id) +
-                    sizeof(node->subnode_count) + sizeof(node->val_len);
-  if (data_size - (*consumed_size) < min_len) {
+  size_t   pos = sizeof(tree_file_mark);
+  uint32_t count = 0;
+  if (pos >= len || buf[pos++] != TREE_FILE_VERSION) return false;
+  // Each node takes at least 2 bytes, so the data limits the node count
+  if (!get_varint(buf, len, &pos, &count) || count == 0 ||
+      count > (len - pos) / 2)
+    return false;
 
-    // data is not enough for a node
-    node_free(node);
-    return NULL;
+  open_counts_t open = {0};
+  uint32_t      read = 0;
+  bool          ok = true;
+  // The nodes that the child counts promise, the root included. They must fit
+  // in the node count, which limits the allocations.
+  uint64_t promised = 1;
+
+  do {
+
+    tree_file_node_t node = {0};
+    uint32_t         rule = 0;
+    bool             has_val = true;
+
+    ok = read < count && get_varint(buf, len, &pos, &node.type);
+    if (ok && node.type != 0) {
+
+      ok = get_varint(buf, len, &pos, &rule) &&
+           get_varint(buf, len, &pos, &node.child_count);
+      node.rule_id = rule ? rule - 1 : RULE_ID_UNKNOWN;
+      has_val = node.child_count == 0;
+
+    }
+
+    promised += node.child_count;
+    ok = ok && promised <= count;
+    if (ok && has_val) {
+
+      ok = get_varint(buf, len, &pos, &node.val_len) &&
+           node.val_len <= len - pos;
+      node.val = buf + pos;
+      if (ok) pos += node.val_len;
+
+    }
+
+    ok = ok && sink(ctx, &node) && open_counts_add(&open, node.child_count);
+    ++read;
+
+  } while (ok && open.len);
+
+  free(open.left);
+
+  // A format 2 tree uses all its bytes
+  if (!ok || read != count || pos != len) return false;
+  *consumed = pos;
+  return true;
+
+}
+
+bool tree_file_decode(const uint8_t *buf, size_t len, size_t *consumed,
+                      tree_file_sink_t sink, void *ctx) {
+
+  if (!buf || !sink) return false;
+  size_t used = 0;
+  bool   ok = len >= sizeof(tree_file_mark) &&
+                      !memcmp(buf, tree_file_mark, sizeof(tree_file_mark))
+                  ? decode_format_two(buf, len, &used, sink, ctx)
+                  : decode_format_one(buf, len, &used, sink, ctx);
+  if (ok && consumed) *consumed = used;
+  return ok;
+
+}
+
+// The sink that builds `node_t` nodes. Each frame is an open node and the
+// index of its next child.
+typedef struct {
+
+  node_t      *root;
+  node_stack_t open;
+
+} node_sink_t;
+
+static bool node_sink_add(void *ctx, const tree_file_node_t *in) {
+
+  node_sink_t *s = ctx;
+  node_t      *node = node_create_with_rule_id(in->type, in->rule_id);
+  if (!node) return false;
+  if (in->val_len) {
+
+    node_set_val(node, in->val, in->val_len);
+    if (node->val_len != in->val_len) {
+
+      node_free(node);
+      return false;
+
+    }
 
   }
 
-  size_t ser_len = *consumed_size;
+  if (in->child_count) {
 
-  memcpy(&(node->id), data_buf + ser_len, sizeof(node->id));
-  ser_len += sizeof(node->id);
-  memcpy(&(node->rule_id), data_buf + ser_len, sizeof(node->rule_id));
-  ser_len += sizeof(node->rule_id);
-  memcpy(&(node->subnode_count), data_buf + ser_len,
-         sizeof(node->subnode_count));
-  ser_len += sizeof(node->subnode_count);
-  memcpy(&(node->val_len), data_buf + ser_len, sizeof(node->val_len));
-  ser_len += sizeof(node->val_len);
+    node_init_subnodes(node, in->child_count);
+    if (!node->subnodes) {
 
-  // A corrupt length must not read past the data or allocate too much. Each
-  // subnode needs at least `min_len` bytes. A leaf (id 0) has no subnodes.
-  if ((node->id == 0 && node->subnode_count) ||
-      node->val_len > data_size - ser_len ||
-      node->subnode_count > (data_size - ser_len - node->val_len) / min_len) {
+      node_free(node);
+      return false;
 
-    node->val_len = 0;
-    node->subnode_count = 0;
-    node_free(node);
-    return NULL;
+    }
 
   }
 
-  node_set_val(node, (data_buf + ser_len), node->val_len);
-  ser_len += node->val_len;
+  if (!s->root) {
 
-  *consumed_size = ser_len;
+    s->root = node;
 
-  if (node->subnode_count) node_init_subnodes(node, node->subnode_count);
+  } else {
 
-  return node;
+    node_frame_t *top = &s->open.items[s->open.len - 1];
+    node_set_subnode(top->node, top->idx++, node);
+
+  }
+
+  if (in->child_count && !node_stack_push(&s->open, node, 0, 0)) return false;
+  while (s->open.len && s->open.items[s->open.len - 1].idx ==
+                            s->open.items[s->open.len - 1].node->subnode_count)
+    --s->open.len;
+  return true;
 
 }
 
 node_t *_node_deserialize(const uint8_t *data_buf, size_t data_size,
                           size_t *consumed_size) {
 
-  if (!data_buf) return NULL;
+  // Decode from the offset in `*consumed_size`, as the callers expect
+  size_t start = consumed_size ? *consumed_size : 0;
+  if (!data_buf || start > data_size) return NULL;
+  node_sink_t sink = {0};
+  size_t      used = 0;
+  bool        ok = tree_file_decode(data_buf + start, data_size - start, &used,
+                                    node_sink_add, &sink);
+  node_stack_free(&sink.open);
+  if (!ok) {
 
-  node_t *root = _node_read(data_buf, data_size, consumed_size);
-  if (!root) return NULL;
-
-  // frames: `node` is the parent, `idx` is the next child to read
-  node_stack_t stack = {0};
-  if (root->subnode_count) node_stack_push(&stack, root, 0, 0);
-
-  while (stack.len) {
-
-    node_frame_t *top = &stack.items[stack.len - 1];
-    if (top->idx == top->node->subnode_count) {
-
-      --stack.len;
-      continue;
-
-    }
-
-    node_t *subnode = _node_read(data_buf, data_size, consumed_size);
-    if (unlikely(!subnode)) {
-
-      // unlikely reach here; the unread subnodes are NULL
-      node_free(root);
-      node_stack_free(&stack);
-      return NULL;
-
-    }
-
-    node_set_subnode(top->node, top->idx++, subnode);
-    if (subnode->subnode_count) node_stack_push(&stack, subnode, 0, 0);
+    // The children that the decode did not reach are NULL
+    node_free(sink.root);
+    return NULL;
 
   }
 
-  node_stack_free(&stack);
-  return root;
+  if (consumed_size) *consumed_size += used;
+  return sink.root;
+
+}
+
+// Write the tree in format 2. Two walks: the first finds the size, the second
+// writes the bytes.
+static bool _node_serialize(tree_t *tree, node_t *root) {
+
+  if (!tree || !root) return true;
+
+  size_t total = 0, count = 0;
+  for (int pass = 0; pass < 2; ++pass) {
+
+    uint8_t *p = NULL;
+    if (pass == 1) {
+
+      size_t header = sizeof(tree_file_mark) + 1 + varint_len((uint32_t)count);
+      uint8_t *ser_buf = maybe_grow(BUF_PARAMS(tree, ser), header + total);
+      if (!ser_buf) {
+
+        perror("tree serialization buffer allocation (maybe_grow)");
+        return false;
+
+      }
+
+      p = ser_buf;
+      memcpy(p, tree_file_mark, sizeof(tree_file_mark));
+      p += sizeof(tree_file_mark);
+      *p++ = TREE_FILE_VERSION;
+      p = put_varint(p, (uint32_t)count);
+
+    }
+
+    node_stack_t stack = {0};
+    bool         ok = node_stack_push(&stack, root, 0, 0);
+    while (ok && stack.len) {
+
+      node_t *node = node_stack_pop(&stack).node;
+      // A child can be NULL after a parse error. The file has only the
+      // children that exist.
+      uint32_t children = 0;
+      for (uint32_t i = 0; node->id && i < node->subnode_count; ++i)
+        children += node->subnodes[i] != NULL;
+      uint32_t rule = node->rule_id == RULE_ID_UNKNOWN ? 0 : node->rule_id + 1;
+      bool     has_val = children == 0;
+      // A node with subnodes prints no value, so the file keeps none.
+      uint32_t val_len = node->subnode_count ? 0 : node->val_len;
+      if (pass == 0) {
+
+        total += varint_len(node->id);
+        if (node->id) total += varint_len(rule) + varint_len(children);
+        if (has_val) total += varint_len(val_len) + val_len;
+        ++count;
+
+      } else {
+
+        p = put_varint(p, node->id);
+        if (node->id) {
+
+          p = put_varint(p, rule);
+          p = put_varint(p, children);
+
+        }
+
+        if (has_val) {
+
+          p = put_varint(p, val_len);
+          if (val_len) memcpy(p, node->val_buf, val_len);
+          p += val_len;
+
+        }
+
+      }
+
+      ok = node_stack_push_children(&stack, node, 0);
+
+    }
+
+    node_stack_free(&stack);
+    if (!ok) return false;
+    if (pass == 1) tree->ser_len = p - tree->ser_buf;
+
+  }
+
+  return true;
 
 }
 

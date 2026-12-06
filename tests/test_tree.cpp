@@ -473,7 +473,10 @@ TEST_F(TreeTest, TreeGetNonTerminalNodes) {
 TEST_F(TreeTest, TreeSerializeDeserialize) {
 
   tree_serialize(tree);
-  EXPECT_EQ(tree->ser_len, 16 * 8 + 7);
+  // The mark and the version (5 bytes), the node count (1 byte), and the 8
+  // nodes: each non-terminal node has 3 one-byte fields, each leaf has 2 and
+  // its value (7 value bytes in all).
+  EXPECT_EQ(tree->ser_len, 5 + 1 + 3 * 3 + 5 * 2 + 7);
 
   tree_t *new_tree = tree_deserialize(tree->ser_buf, tree->ser_len);
 
@@ -483,11 +486,199 @@ TEST_F(TreeTest, TreeSerializeDeserialize) {
 
 }
 
-TEST_F(TreeTest, DeserializeRejectsBadLengths) {
+TEST_F(TreeTest, FormatTwoStartsWithMark) {
 
   tree_serialize(tree);
-  uint8_t *data = (uint8_t *)malloc(tree->ser_len);
-  ASSERT_NE(data, nullptr);
+  ASSERT_GE(tree->ser_len, 5u);
+  const uint8_t mark[5] = {0x89, 'G', 'M', 'T', TREE_FILE_VERSION};
+  EXPECT_EQ(memcmp(tree->ser_buf, mark, sizeof(mark)), 0);
+  EXPECT_EQ(TREE_FILE_VERSION, 2);
+
+}
+
+// Append the little-endian bytes of the four header fields of a format 1 node,
+// then its value
+static void put_format_one_node(std::string &out, uint32_t id, uint32_t rule_id,
+                                uint32_t           subnode_count,
+                                const std::string &val) {
+
+  for (uint32_t v : {id, rule_id, subnode_count, (uint32_t)val.size()})
+    for (int i = 0; i < 4; ++i)
+      out.push_back((char)((v >> (8 * i)) & 0xFF));
+  out += val;
+
+}
+
+TEST(TreeFile, ReadsFormatOne) {
+
+  // A tree file of an older version: a root of type 1 with an unknown rule,
+  // and two leaves, one of them not ASCII
+  std::string data;
+  put_format_one_node(data, 1, RULE_ID_UNKNOWN, 2, "");
+  put_format_one_node(data, 0, 0, 0, "a");
+  put_format_one_node(data, 0, 0, 0, "\xc3\xa9");
+
+  node_t *root = node_create_with_rule_id(1, RULE_ID_UNKNOWN);
+  node_init_subnodes(root, 2);
+  node_set_subnode(root, 0, node_create_with_val(0, "a", 1));
+  node_set_subnode(root, 1, node_create_with_val(0, "\xc3\xa9", 2));
+  tree_t *expected = tree_create();
+  expected->root = root;
+
+  tree_t *tree = tree_deserialize((const uint8_t *)data.data(), data.size());
+  ASSERT_NE(tree, nullptr);
+  EXPECT_TRUE(tree_equal(tree, expected));
+
+  tree_to_buf(tree);
+  EXPECT_EQ(std::string((char *)tree->data_buf, tree->data_len), "a\xc3\xa9");
+
+  tree_free(tree);
+  tree_free(expected);
+
+}
+
+TEST(TreeFile, FormatTwoLargeFields) {
+
+  // Fields that need more than one varint byte: a type of 300, a rule id of
+  // 70000, a value of 200 bytes, and a node with 130 children
+  node_t *root = node_create_with_rule_id(300, 70000);
+  node_init_subnodes(root, 130);
+  std::string big(200, 'v');
+  node_set_subnode(root, 0, node_create_with_val(0, big.data(), big.size()));
+  for (uint32_t i = 1; i < 130; ++i)
+    node_set_subnode(root, i, node_create_with_val(0, "x", 1));
+
+  tree_t *tree = tree_create();
+  tree->root = root;
+  ASSERT_TRUE(tree_serialize(tree));
+
+  tree_t *copy = tree_deserialize(tree->ser_buf, tree->ser_len);
+  ASSERT_NE(copy, nullptr);
+  EXPECT_TRUE(tree_equal(tree, copy));
+  EXPECT_EQ(copy->root->id, 300u);
+  EXPECT_EQ(copy->root->rule_id, 70000u);
+
+  tree_free(copy);
+  tree_free(tree);
+
+}
+
+TEST(TreeFile, FormatTwoRuleIdUnknown) {
+
+  node_t *root = node_create_with_rule_id(2, RULE_ID_UNKNOWN);
+  node_init_subnodes(root, 1);
+  node_t *mid = node_create_with_rule_id(3, 0);
+  node_set_subnode(root, 0, mid);
+  // A non-terminal node with no children keeps its value
+  node_set_val(mid, "m", 1);
+
+  tree_t *tree = tree_create();
+  tree->root = root;
+  ASSERT_TRUE(tree_serialize(tree));
+
+  tree_t *copy = tree_deserialize(tree->ser_buf, tree->ser_len);
+  ASSERT_NE(copy, nullptr);
+  EXPECT_TRUE(tree_equal(tree, copy));
+  EXPECT_EQ(copy->root->rule_id, RULE_ID_UNKNOWN);
+  EXPECT_EQ(copy->root->subnodes[0]->rule_id, 0u);
+
+  tree_free(copy);
+  tree_free(tree);
+
+}
+
+TEST(TreeFile, NodeWithValueAndNullChildrenKeepsItsBytes) {
+
+  // The node has a value and subnodes, but every subnode is NULL. The tree
+  // prints nothing for the node. The file must not give it a value.
+  node_t *root = node_create_with_rule_id(2, 0);
+  node_init_subnodes(root, 2);
+  node_set_val(root, "v", 1);
+
+  tree_t *tree = tree_create();
+  tree->root = root;
+  tree_to_buf(tree);
+  std::string before((const char *)tree->data_buf, tree->data_len);
+  ASSERT_TRUE(tree_serialize(tree));
+
+  tree_t *copy = tree_deserialize(tree->ser_buf, tree->ser_len);
+  ASSERT_NE(copy, nullptr);
+  tree_to_buf(copy);
+  std::string after((const char *)copy->data_buf, copy->data_len);
+  EXPECT_EQ(before, after);
+
+  tree_free(copy);
+  tree_free(tree);
+
+}
+
+TEST_F(TreeTest, FormatTwoRejectsBadData) {
+
+  ASSERT_TRUE(tree_serialize(tree));
+  const std::string good((char *)tree->ser_buf, tree->ser_len);
+  auto              parse = [](const std::string &d) {
+
+    return tree_deserialize((const uint8_t *)d.data(), d.size());
+
+  };
+
+  tree_t *check = parse(good);
+  ASSERT_NE(check, nullptr);
+  tree_free(check);
+
+  // Each truncation, and one byte more
+  for (size_t len = 0; len < good.size(); ++len)
+    EXPECT_EQ(parse(good.substr(0, len)), nullptr) << len;
+  EXPECT_EQ(parse(good + "x"), nullptr);
+
+  // Another version
+  std::string bad = good;
+  bad[4] = 3;
+  EXPECT_EQ(parse(bad), nullptr);
+
+  // The node count (byte 5 is 8) one too high and one too low
+  bad = good;
+  bad[5] = 9;
+  EXPECT_EQ(parse(bad), nullptr);
+  bad[5] = 7;
+  EXPECT_EQ(parse(bad), nullptr);
+
+  // A node count that the data cannot hold: UINT32_MAX in 5 varint bytes
+  const std::string head = good.substr(0, 5);
+  const std::string rest = good.substr(6);
+  EXPECT_EQ(parse(head + std::string("\xff\xff\xff\xff\x0f", 5) + rest),
+            nullptr);
+  // A varint of 6 bytes, and a 5th byte above 32 bits
+  EXPECT_EQ(parse(head + std::string("\x88\x80\x80\x80\x80\x00", 6) + rest),
+            nullptr);
+  EXPECT_EQ(parse(head + std::string("\x88\x80\x80\x80\x10", 5) + rest),
+            nullptr);
+
+  // The root (bytes 6 to 8: type, rule id + 1, child count) with a child
+  // count of UINT32_MAX
+  EXPECT_EQ(parse(good.substr(0, 8) + std::string("\xff\xff\xff\xff\x0f", 5) +
+                  good.substr(9)),
+            nullptr);
+
+  // The first leaf (bytes 9 to 11: type 0, length 1, "{") with a value length
+  // beyond the end
+  bad = good;
+  bad[10] = 0x7f;
+  EXPECT_EQ(parse(bad), nullptr);
+
+}
+
+TEST_F(TreeTest, DeserializeRejectsBadLengths) {
+
+  // Format 1 data of a tree with a root and three leaves
+  std::string good;
+  put_format_one_node(good, 1, 1, 3, "");
+  put_format_one_node(good, 0, 0, 0, "{");
+  put_format_one_node(good, 0, 0, 0, "}");
+  put_format_one_node(good, 0, 0, 0, "}");
+  tree_t *check = tree_deserialize((const uint8_t *)good.data(), good.size());
+  ASSERT_NE(check, nullptr);
+  tree_free(check);
 
   // The fields of the root node: id, rule_id, subnode_count, val_len
   const size_t   subnode_count_offset = 8, val_len_offset = 12;
@@ -496,9 +687,10 @@ TEST_F(TreeTest, DeserializeRejectsBadLengths) {
 
     for (uint32_t bad : bad_values) {
 
-      memcpy(data, tree->ser_buf, tree->ser_len);
-      memcpy(data + offset, &bad, sizeof(bad));
-      EXPECT_EQ(tree_deserialize(data, tree->ser_len), nullptr)
+      std::string data = good;
+      memcpy(&data[offset], &bad, sizeof(bad));
+      EXPECT_EQ(tree_deserialize((const uint8_t *)data.data(), data.size()),
+                nullptr)
           << offset << " " << bad;
 
     }
@@ -512,10 +704,9 @@ TEST_F(TreeTest, DeserializeRejectsBadLengths) {
             nullptr);
 
   // A tree file that ends early
-  for (size_t len : {(size_t)0, (size_t)15, tree->ser_len - 1})
-    EXPECT_EQ(tree_deserialize(tree->ser_buf, len), nullptr) << len;
-
-  free(data);
+  for (size_t len : {(size_t)0, (size_t)15, good.size() - 1})
+    EXPECT_EQ(tree_deserialize((const uint8_t *)good.data(), len), nullptr)
+        << len;
 
 }
 

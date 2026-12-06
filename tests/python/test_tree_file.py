@@ -28,8 +28,18 @@ from tree_file import RULE_ID_UNKNOWN, TERM_ID, Node, deserialize, serialize, te
 
 class TreeFileTest(unittest.TestCase):
     def test_serialize_writes_the_c_format(self) -> None:
-        # The format of _node_serialize in src/tree.c: id, rule_id,
-        # subnode_count, val_len (u32 little-endian), then the value bytes
+        # Format 2 of src/tree.c: the mark, the version, the node count, then
+        # each node in pre-order as varints: the type; for a leaf, the value
+        # length and bytes; for another node, the rule id + 1 and the child
+        # count (and the value only if it has no children).
+        tree = Node(3, 1, "", [Node(0, 0, "a"), Node(5, 0, "", [Node(0, 0, "é")])])
+        expected = b"\x89GMT\x02\x04" + bytes([3, 2, 2, 0, 1]) + b"a" + bytes([5, 1, 1, 0, 2]) + "é".encode()
+        self.assertEqual(serialize(tree), expected)
+        self.assertEqual(text(deserialize(serialize(tree))), "aé")
+
+    def test_serialize_can_write_format_one(self) -> None:
+        # Format 1: id, rule_id, subnode_count, val_len (u32 little-endian),
+        # then the value bytes
         tree = Node(3, 1, "", [Node(0, 0, "a"), Node(5, 0, "", [Node(0, 0, "é")])])
         expected = (
             struct.pack("<4I", 3, 1, 2, 0)
@@ -39,8 +49,16 @@ class TreeFileTest(unittest.TestCase):
             + struct.pack("<4I", 0, 0, 0, 2)
             + "é".encode()
         )
-        self.assertEqual(serialize(tree), expected)
-        self.assertEqual(text(deserialize(serialize(tree))), "aé")
+        self.assertEqual(serialize(tree, version=1), expected)
+        self.assertEqual(deserialize(expected), tree)
+
+    def test_large_fields_use_more_varint_bytes(self) -> None:
+        tree = Node(300, 70000, "", [Node(0, 0, "v" * 200)] + [Node(0, 0, "x") for _ in range(129)])
+        data = serialize(tree)
+        self.assertEqual(deserialize(data), tree)
+        # after the node count of 131 (2 bytes), type 300 and rule id + 1 =
+        # 70001 take 2 and 3 bytes
+        self.assertEqual(data[5:12], bytes([0x83, 0x01, 0xAC, 0x02, 0xF1, 0xA2, 0x04]))
 
     def test_f1_generator_trees_use_this_format(self) -> None:
         grammar = {"<start>": [["<a>", "<a>"]], "<a>": [["x"], ["y", "<a>"]]}
@@ -94,10 +112,29 @@ class TreeFileTest(unittest.TestCase):
 
     def test_bad_tree_files_raise_value_error(self) -> None:
         data = serialize(Node(1, 0, "", [Node(0, 0, "ab")]))
+        old = serialize(Node(1, 0, "", [Node(0, 0, "ab")]), version=1)
         leaf_with_child = struct.pack("<8I", 0, 0, 1, 0, 0, 0, 0, 0)
-        for bad in (b"", data[:10], data[:-1], data[:16], data + b"x", leaf_with_child):
+        bad_files = [data[:n] for n in range(len(data))] + [data + b"x", old[:10], old[:-1], old + b"x", leaf_with_child]
+        # another version, a node count one too high, a 6-byte varint, and a
+        # 5th varint byte above 32 bits
+        bad_files += [data[:4] + b"\x03" + data[5:], data[:5] + b"\x04" + data[6:]]
+        bad_files += [data[:5] + b"\x83\x80\x80\x80\x80\x00" + data[6:], data[:5] + b"\x83\x80\x80\x80\x10" + data[6:]]
+        for bad in bad_files:
             with self.assertRaises(ValueError, msg=bad):
                 deserialize(bad)
+
+    def test_leaf_with_children_cannot_be_written(self) -> None:
+        with self.assertRaises(ValueError):
+            serialize(Node(TERM_ID, 0, "", [Node(0, 0, "x")]))
+
+    def test_field_above_32_bits_cannot_be_written(self) -> None:
+        # The C reader takes uint32 fields.
+        for tree in (Node(0x100000000), Node(1, 0xFFFFFFFF + 1), Node(1, -2), Node(-1)):
+            with self.assertRaises(ValueError, msg=tree):
+                serialize(tree)
+        # The largest values still work.
+        tree = Node(0xFFFFFFFF, 0xFFFFFFFE, "", [Node(0, 0, "x")])
+        self.assertEqual(deserialize(serialize(tree)), tree)
 
 
 if __name__ == "__main__":

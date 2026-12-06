@@ -317,6 +317,26 @@ test_removes_the_old_tree_of_a_skipped_file() {
   fi
 }
 
+test_removes_an_old_format_one_tree() {
+  mkdir seeds trees
+  printf '[' > seeds/a.json
+  # A tree file of format 1: four little-endian uint32 fields, then the value
+  python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+from tree_file import Node, serialize
+open(sys.argv[2], "wb").write(serialize(Node(0, 0, "[1]"), version=1))' "$root/grammars" trees/a.json
+  if [ "$(head -c 4 trees/a.json | od -An -tx1 | tr -d ' \n')" = 89474d54 ]; then
+    fail "trees/a.json is not a format 1 file"
+  fi
+  run seeds trees
+  expect_code 0
+  if [ -e trees/a.json ]; then
+    fail "the old format 1 tree of a.json stays"
+  fi
+  expect_file stderr "[!] a.json: syntax error
+"
+}
+
 test_keeps_a_file_that_is_not_a_tree() {
   mkdir seeds trees
   printf '[' > seeds/a.json
@@ -425,6 +445,7 @@ test_write_error_exits_2
 test_mkdir_error_exits_2
 test_empty_folder_argument_exits_2
 test_removes_the_old_tree_of_a_skipped_file
+test_removes_an_old_format_one_tree
 test_keeps_a_file_that_is_not_a_tree
 test_duplicate_names_follow_the_file_system
 test_refuses_trees_in_the_seeds_folder
