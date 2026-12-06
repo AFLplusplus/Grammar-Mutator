@@ -485,6 +485,163 @@ TEST_F(ChunkStoreTest, TableFillsToThreeQuarters) {
 
 }
 
+// A(B(x), D(z)) with the leaf text of z given
+static tree_t *make_abz(const char *z) {
+
+  TreeBuilder b;
+  uint32_t    a = b.open(FT_NONE, 1);
+  uint32_t    bb = b.open(a, 2);
+  b.leaf(bb, "x");
+  b.close(bb);
+  uint32_t d = b.open(a, 4);
+  b.leaf(d, z);
+  b.close(d);
+  b.close(a);
+  return b.tree;
+
+}
+
+// A tree of one node of type `type` with the leaf `val`
+static tree_t *make_one(uint32_t type, const char *val) {
+
+  TreeBuilder b;
+  uint32_t    r = b.open(FT_NONE, type);
+  b.leaf(r, val);
+  b.close(r);
+  return b.tree;
+
+}
+
+TEST_F(ChunkStoreTest, SeenCountsMeetings) {
+
+  tree_t *t1 = make_abc(false);
+  tree_t *t2 = make_abc(true);
+  chunk_store_add_tree(t1);
+  chunk_store_add_tree(t2);
+  EXPECT_EQ(chunk_store_seen(chunk_store_find(&t1->ft, 1)), 2u);  // B(x)
+  EXPECT_EQ(chunk_store_seen(chunk_store_find(&t1->ft, 2)), 1u);  // x
+  EXPECT_EQ(chunk_store_seen(chunk_store_find(&t1->ft, 0)), 1u);  // A1
+  EXPECT_EQ(chunk_store_seen(chunk_store_find(&t2->ft, 3)), 1u);  // D(z)
+  chunk_store_add_tree(t1);  // a known root
+  EXPECT_EQ(chunk_store_seen(chunk_store_find(&t1->ft, 0)), 2u);
+  EXPECT_EQ(chunk_store_seen(chunk_store_find(&t1->ft, 1)), 2u);
+  tree_free(t1);
+  tree_free(t2);
+
+}
+
+TEST_F(ChunkStoreTest, SeenSaturates) {
+
+  tree_t *t1 = make_abz("1");
+  chunk_store_add_tree(t1);
+  uint32_t b = chunk_store_find(&t1->ft, 1);
+  chunk_store_set_seen(b, UINT32_MAX - 1);
+  tree_t *t2 = make_abz("2");
+  tree_t *t3 = make_abz("3");
+  chunk_store_add_tree(t2);
+  chunk_store_add_tree(t3);
+  EXPECT_EQ(chunk_store_seen(b), UINT32_MAX);
+  tree_free(t1);
+  tree_free(t2);
+  tree_free(t3);
+
+}
+
+TEST_F(ChunkStoreTest, RareDonorsPreferRareChunks) {
+
+  tree_t *r = make_one(2, "r");
+  tree_t *f = make_one(2, "f");
+  chunk_store_add_tree(r);
+  chunk_store_add_tree(f);
+  uint32_t rare = chunk_store_find(&r->ft, 0);
+  chunk_store_set_seen(chunk_store_find(&f->ft, 0), 1000);
+
+  random_set_seed(5);
+  int rare_on = 0, rare_off = 0;
+  chunk_store_set_rare_donors(true);
+  for (int k = 0; k < 2000; ++k)
+    rare_on += chunk_store_pick(2) == rare;
+  chunk_store_set_rare_donors(false);
+  for (int k = 0; k < 2000; ++k)
+    rare_off += chunk_store_pick(2) == rare;
+  EXPECT_GT(rare_on, 1800);
+  EXPECT_GT(rare_off, 800);
+  EXPECT_LT(rare_off, 1200);
+  tree_free(r);
+  tree_free(f);
+
+}
+
+TEST_F(ChunkStoreTest, RareDonorsOneChunk) {
+
+  tree_t *f = make_one(2, "f");
+  chunk_store_add_tree(f);
+  uint32_t only = chunk_store_find(&f->ft, 0);
+  chunk_store_set_seen(only, 1000000);
+  chunk_store_set_rare_donors(true);
+  for (int k = 0; k < 100; ++k)
+    EXPECT_EQ(chunk_store_pick(2), only);
+  tree_free(f);
+
+}
+
+TEST_F(ChunkStoreTest, MaxNodesSkipsLargeChunks) {
+
+  chunk_store_set_max_nodes(2);
+  tree_t *t1 = make_abc(false);
+  chunk_store_add_tree(t1);
+  EXPECT_EQ(chunk_store_count(), 4u);  // B(x), x, C(y), y
+  EXPECT_EQ(chunk_store_find(&t1->ft, 0), CHUNK_NONE);
+
+  // A type with only larger chunks draws no random number
+  random_set_seed(9);
+  EXPECT_EQ(chunk_store_pick(1), CHUNK_NONE);
+  uint32_t after = random_below(1000);
+  random_set_seed(9);
+  EXPECT_EQ(after, random_below(1000));
+
+  // A large root with a known part below it: the known part is met again
+  tree_t *t2 = make_abc(true);
+  chunk_store_add_tree(t2);
+  EXPECT_EQ(chunk_store_seen(chunk_store_find(&t1->ft, 1)), 2u);
+  EXPECT_EQ(chunk_store_count(), 6u);  // and D(z), z
+  tree_free(t1);
+  tree_free(t2);
+
+}
+
+TEST(ChunkStoreEnv, SpliceSettingsFromEnv) {
+
+  unsetenv("SPLICE_RARE_DONORS");
+  EXPECT_FALSE(splice_rare_donors_from_env());
+  setenv("SPLICE_RARE_DONORS", "1", 1);
+  EXPECT_TRUE(splice_rare_donors_from_env());
+  for (const char *off : {"0", "", "x", "2", "10"}) {
+
+    setenv("SPLICE_RARE_DONORS", off, 1);
+    EXPECT_FALSE(splice_rare_donors_from_env()) << off;
+
+  }
+
+  unsetenv("SPLICE_RARE_DONORS");
+
+  unsetenv("SPLICE_MAX_NODES");
+  EXPECT_EQ(splice_max_nodes_from_env(), 0u);
+  setenv("SPLICE_MAX_NODES", "30", 1);
+  EXPECT_EQ(splice_max_nodes_from_env(), 30u);
+  setenv("SPLICE_MAX_NODES", "4294967295", 1);
+  EXPECT_EQ(splice_max_nodes_from_env(), 4294967295u);
+  for (const char *bad : {"x", "-1", "4294967296", "3a", ""}) {
+
+    setenv("SPLICE_MAX_NODES", bad, 1);
+    EXPECT_EQ(splice_max_nodes_from_env(), 0u) << bad;
+
+  }
+
+  unsetenv("SPLICE_MAX_NODES");
+
+}
+
 TEST(ChunkStoreEnv, MaxMbFromEnv) {
 
   unsetenv("CHUNK_STORE_MAX_MB");

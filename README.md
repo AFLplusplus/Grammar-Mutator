@@ -240,6 +240,8 @@ The mutator reads these environment variables:
 | `PARSE_TIME_BUDGET_MS` | The smallest time limit in ms for the parse of a test case (default 50). `0` removes the limit. See [Parse Time Limit and Ambiguous Grammars](doc/customizing-grammars.md#parse-time-limit-and-ambiguous-grammars). |
 | `PARSE_CACHE_STATES` | The largest number of states in the parse cache (default 25000). `0` removes the limit. See [Parse Cache](#parse-cache). |
 | `OUTPUT_HASHES` | The number of output hashes that the duplicate check keeps (default 1048576, 8 MiB). `0` turns the check off. See [Dropped Outputs](#dropped-outputs). |
+| `SPLICE_RARE_DONORS` | `1` makes the splicing mutation prefer subtrees that the queue repeats less (default `0`). See [Chunk Store](#chunk-store). |
+| `SPLICE_MAX_NODES` | The largest subtree, in nodes, that the splicing mutation inserts (default `0`: no limit). See [Chunk Store](#chunk-store). |
 | `CHUNK_STORE_MAX_MB` | The largest memory of the chunk store in MiB (default 1024). `0` removes the limit. See [Chunk Store](#chunk-store). |
 | `GRAMMAR_MUTATOR_STATS_SECONDS` | Write a line of statistics every this many seconds (1 to 86400) to `grammar_mutator_stats` in the AFL++ output folder of the instance (default: no file). See [Statistics File](#statistics-file). |
 
@@ -329,6 +331,12 @@ The store keeps each unique subtree of the queue entries once. Equal subtrees in
 A splice reads the bytes of the subtree from the store, and the mutator copies the subtree into a tree only if AFL++ keeps the output.
 The store grows with each new queue entry. When a new entry would take it above `CHUNK_STORE_MAX_MB`, the store does not add that entry, and it keeps the subtrees that it has.
 `chunks`, `chunk_kb`, and `full_adds` in the [Statistics File](#statistics-file) show the size of the store and the entries that it did not add.
+
+A splice picks a subtree of the same node type as the replaced node, with equal chances for all unique subtrees of that type.
+Two settings change this choice:
+
+- `SPLICE_RARE_DONORS=1` gives each subtree the weight 1/n, where n counts the queue entries in which the store met it. A subtree that many entries share then comes less often.
+- `SPLICE_MAX_NODES=N` keeps only subtrees of at most N nodes in the store (Nautilus uses 30). The store is then smaller, and a splice inserts only small subtrees.
 
 ### Harness Status
 

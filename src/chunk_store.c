@@ -43,6 +43,7 @@ typedef struct {
   uint32_t count;     // a leaf: value length; else the number of children
   uint32_t size;      // the number of nodes of the subtree (1 for a leaf)
   uint32_t text_len;  // the number of bytes of the subtree text
+  uint32_t seen;      // the meetings of the subtree (chunk_store_seen)
 
 } chunk_t;
 
@@ -92,6 +93,11 @@ static uint32_t max_chunks = CHUNK_STORE_MAX_CHUNKS;
 // The size limits of the arrays: a capacity is a power of two that fits in
 // 32 bits, so an array holds at most 2^31 entries
 #define ARRAY_MAX (UINT32_C(1) << 31)
+static bool     rare_donors;
+static uint32_t max_nodes;
+
+// The tries of a pick with rare donors
+#define RARE_DONOR_TRIES 8
 
 // Instrumentation for tests: the number of nodes that the hash passes visit.
 size_t chunk_store_hashed_nodes = 0;
@@ -113,6 +119,8 @@ void chunk_store_init(void) {
   max_bytes = 0;
   full_adds = 0;
   max_chunks = CHUNK_STORE_MAX_CHUNKS;
+  rare_donors = false;
+  max_nodes = 0;
 
 }
 
@@ -161,6 +169,56 @@ void chunk_store_set_max_bytes(size_t bytes) {
 void chunk_store_set_max_chunks(uint32_t n) {
 
   max_chunks = n < CHUNK_STORE_MAX_CHUNKS ? n : CHUNK_STORE_MAX_CHUNKS;
+
+}
+
+void chunk_store_set_rare_donors(bool on) {
+
+  rare_donors = on;
+
+}
+
+void chunk_store_set_max_nodes(uint32_t n) {
+
+  max_nodes = n;
+
+}
+
+bool splice_rare_donors_from_env(void) {
+
+  const char *ptr = getenv("SPLICE_RARE_DONORS");
+  if (!ptr || !*ptr || !strcmp(ptr, "0")) return false;
+  if (!strcmp(ptr, "1")) return true;
+  fprintf(stderr,
+          "[grammar mutator] warning: SPLICE_RARE_DONORS must be 0 or 1. The "
+          "mutator uses 0.\n");
+  return false;
+
+}
+
+uint32_t splice_max_nodes_from_env(void) {
+
+  const char *ptr = getenv("SPLICE_MAX_NODES");
+  if (!ptr || !*ptr) return 0;
+
+  uint32_t n = 0;
+  for (const char *p = ptr; *p; ++p) {
+
+    if (*p < '0' || *p > '9' || n > (UINT32_MAX - (uint32_t)(*p - '0')) / 10) {
+
+      fprintf(stderr,
+              "[grammar mutator] warning: SPLICE_MAX_NODES must be a whole "
+              "number from 0 to %u. The mutator uses 0 (no limit).\n",
+              UINT32_MAX);
+      return 0;
+
+    }
+
+    n = n * 10 + (uint32_t)(*p - '0');
+
+  }
+
+  return n;
 
 }
 
@@ -335,8 +393,14 @@ static void add_tree(tree_t *tree, bool entry) {
   if (!hashes || !text || !ids) goto oom;
   hash_subtree(t, 0, hashes, text);
 
-  // A known tree adds nothing
-  if (lookup(hashes[0]) != CHUNK_NONE) goto done;
+  // A known tree adds nothing, but the store meets its root again
+  uint32_t known = lookup(hashes[0]);
+  if (known != CHUNK_NONE) {
+
+    if (chunks[known].seen < UINT32_MAX) ++chunks[known].seen;
+    goto done;
+
+  }
 
   // The worst case: all nodes are new. Find the largest type and the nodes of
   // each type.
@@ -430,10 +494,22 @@ static void add_tree(tree_t *tree, bool entry) {
   for (uint32_t i = 0; i < n;) {
 
     const fnode_t *f = &t->nodes[i];
-    slot_t        *s = find_slot(hashes[i]);
+
+    // A node above the size limit gets no chunk; the pass goes on into its
+    // children
+    if (max_nodes && f->size > max_nodes) {
+
+      ids[i] = CHUNK_NONE;
+      ++i;
+      continue;
+
+    }
+
+    slot_t *s = find_slot(hashes[i]);
     if (s->id) {
 
       ids[i] = s->id - 1;
+      if (chunks[ids[i]].seen < UINT32_MAX) ++chunks[ids[i]].seen;
       i += f->size;
       continue;
 
@@ -451,6 +527,7 @@ static void add_tree(tree_t *tree, bool entry) {
     c->rule = f->rule;
     c->size = f->size;
     c->text_len = text[i];
+    c->seen = 1;
     if (f->size == 1) {
 
       c->first = n_vals;
@@ -524,13 +601,38 @@ uint32_t chunk_store_pick(uint32_t type) {
 
   if (!type || type >= n_types || !picks[type].n) return CHUNK_NONE;
   pick_list_t *p = &picks[type];
-  return p->ids[random_below(p->n)];
+  if (!rare_donors) return p->ids[random_below(p->n)];
+
+  // Keep a pick with the probability 1/seen. A chunk seen once is kept at
+  // once, with no second random number.
+  uint32_t id = CHUNK_NONE;
+  for (int k = 0; k < RARE_DONOR_TRIES; ++k) {
+
+    id = p->ids[random_below(p->n)];
+    uint32_t seen = chunks[id].seen;
+    if (seen <= 1 || random_below(seen) == 0) break;
+
+  }
+
+  return id;
 
 }
 
 uint32_t chunk_store_type(uint32_t id) {
 
   return id < n_chunks ? chunks[id].type : 0;
+
+}
+
+uint32_t chunk_store_seen(uint32_t id) {
+
+  return id < n_chunks ? chunks[id].seen : 0;
+
+}
+
+void chunk_store_set_seen(uint32_t id, uint32_t seen) {
+
+  if (id < n_chunks) chunks[id].seen = seen;
 
 }
 

@@ -230,6 +230,8 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
   chunk_store_init();
   chunk_store_set_max_bytes((size_t)chunk_store_max_mb_from_env() << 20);
+  chunk_store_set_rare_donors(splice_rare_donors_from_env());
+  chunk_store_set_max_nodes(splice_max_nodes_from_env());
 
   my_mutator_t *data = (my_mutator_t *)calloc(1, sizeof(my_mutator_t));
   if (!data) {
