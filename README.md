@@ -41,6 +41,8 @@ A fuzzing writeup on Apache that uses the AFL++ Grammar Mutator is at
 
 [flat-tree-performance.md](doc/flat-tree-performance.md) compares the speed and the memory of the flat tree with release 1.4.0.
 
+[chunk-store-performance.md](doc/chunk-store-performance.md) compares the speed and the memory of the flat chunk store with release 1.5.0.
+
 ## Quick Start
 
 ```bash

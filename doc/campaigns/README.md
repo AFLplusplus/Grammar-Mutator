@@ -30,6 +30,13 @@ then shows the harness results of the run. Select it with
 `--runs js-status`, for example next to `js-custom`. An image of an older
 commit has no harness, so the run stops with an error there.
 
+A check ran 1,000 outputs of the `outputs` mode (40 JavaScript seeds). For 997
+outputs, the harness gave the same result class as `campaign/validity.py`
+gave from the output of `jerry`. Two outputs stopped the engine with a fatal
+error, so the harness gave no report. One thrown value had no error type.
+[chunk-store-performance.md](../chunk-store-performance.md#fuzzing-campaigns)
+gives the result shares of a 1-hour `js-status` run.
+
 Each run fuzzes for 4 hours by default, so a full campaign takes 16 hours, or
 4 hours with `--parallel`.
 Before the time starts, the campaign parses the JavaScript seeds into trees

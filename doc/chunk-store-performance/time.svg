@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="634" viewBox="0 0 760 634" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">Time for each fuzz call and for each splice</title>
+<desc id="desc">Each fuzz call, JavaScript seeds: 14.5 µs with release 1.5.0, 12.5 µs with the flat chunk store; Each fuzz call, Ruby campaign queue: 17.3 µs with release 1.5.0, 10.9 µs with the flat chunk store; Each fuzz call, Ruby seeds: 1.73 µs with release 1.5.0, 1.68 µs with the flat chunk store; Each splice, JavaScript seeds: 12.1 µs with release 1.5.0, 6.14 µs with the flat chunk store; Each splice, Ruby campaign queue: 43.1 µs with release 1.5.0, 17.9 µs with the flat chunk store</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; }
+  .base { stroke: #b3b3b3; stroke-width: 1; }
+  .link { stroke: #b3b3b3; stroke-width: 2; }
+  .s1 { fill: #257de0; }
+  .s2 { fill: #f47230; }
+  .ring { stroke: #ffffff; stroke-width: 2; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .base { stroke: #5a5a5a; }
+    .link { stroke: #5a5a5a; }
+    .s1 { fill: #338ced; }
+    .s2 { fill: #e76624; }
+    .ring { stroke: #191919; }
+  }
+</style>
+<rect class="bg" width="760" height="634" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">Time for each fuzz call and for each splice</text>
+<circle cx="26" cy="50" r="6" class="s1"/>
+<text x="38.0" y="54.0" class="t2" font-size="13" text-anchor="start">Release 1.5.0</text>
+<circle cx="156" cy="50" r="6" class="s2"/>
+<text x="168.0" y="54.0" class="t2" font-size="13" text-anchor="start">Flat chunk store</text>
+<text x="20.0" y="84.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Each fuzz call, JavaScript seeds</text>
+<text x="20.0" y="127.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<path class="s1" d="M170.0,112.0 h336.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-336.0 z"/>
+<text x="518.0" y="127.0" class="t1" font-size="12" text-anchor="start">14.5 µs</text>
+<text x="20.0" y="149.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<path class="s2" d="M170.0,134.0 h288.4 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-288.4 z"/>
+<text x="470.4" y="149.0" class="t1" font-size="12" text-anchor="start">12.5 µs</text>
+<line x1="170" y1="108" x2="170" y2="158" class="base"/>
+<text x="740.0" y="138.0" class="t1" font-size="13" text-anchor="end" font-weight="600">86% of 1.5.0</text>
+<text x="20.0" y="196.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Each fuzz call, Ruby campaign queue</text>
+<text x="20.0" y="239.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<path class="s1" d="M170.0,224.0 h336.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-336.0 z"/>
+<text x="518.0" y="239.0" class="t1" font-size="12" text-anchor="start">17.3 µs</text>
+<text x="20.0" y="261.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<path class="s2" d="M170.0,246.0 h210.4 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-210.4 z"/>
+<text x="392.4" y="261.0" class="t1" font-size="12" text-anchor="start">10.9 µs</text>
+<line x1="170" y1="220" x2="170" y2="270" class="base"/>
+<text x="740.0" y="250.0" class="t1" font-size="13" text-anchor="end" font-weight="600">63% of 1.5.0</text>
+<text x="20.0" y="308.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Each fuzz call, Ruby seeds</text>
+<text x="20.0" y="351.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<path class="s1" d="M170.0,336.0 h336.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-336.0 z"/>
+<text x="518.0" y="351.0" class="t1" font-size="12" text-anchor="start">1.73 µs</text>
+<text x="20.0" y="373.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<path class="s2" d="M170.0,358.0 h325.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-325.0 z"/>
+<text x="507.0" y="373.0" class="t1" font-size="12" text-anchor="start">1.68 µs</text>
+<line x1="170" y1="332" x2="170" y2="382" class="base"/>
+<text x="740.0" y="362.0" class="t1" font-size="13" text-anchor="end" font-weight="600">97% of 1.5.0</text>
+<text x="20.0" y="420.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Each splice, JavaScript seeds</text>
+<text x="20.0" y="463.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<path class="s1" d="M170.0,448.0 h336.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-336.0 z"/>
+<text x="518.0" y="463.0" class="t1" font-size="12" text-anchor="start">12.1 µs</text>
+<text x="20.0" y="485.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<path class="s2" d="M170.0,470.0 h168.3 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-168.3 z"/>
+<text x="350.3" y="485.0" class="t1" font-size="12" text-anchor="start">6.14 µs</text>
+<line x1="170" y1="444" x2="170" y2="494" class="base"/>
+<text x="740.0" y="474.0" class="t1" font-size="13" text-anchor="end" font-weight="600">51% of 1.5.0</text>
+<text x="20.0" y="532.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Each splice, Ruby campaign queue</text>
+<text x="20.0" y="575.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<path class="s1" d="M170.0,560.0 h336.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-336.0 z"/>
+<text x="518.0" y="575.0" class="t1" font-size="12" text-anchor="start">43.1 µs</text>
+<text x="20.0" y="597.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<path class="s2" d="M170.0,582.0 h137.1 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-137.1 z"/>
+<text x="319.1" y="597.0" class="t1" font-size="12" text-anchor="start">17.9 µs</text>
+<line x1="170" y1="556" x2="170" y2="606" class="base"/>
+<text x="740.0" y="586.0" class="t1" font-size="13" text-anchor="end" font-weight="600">41% of 1.5.0</text>
+</svg>

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="358" viewBox="0 0 760 358" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">Heap of the fuzzer at the end of two campaign pairs</title>
+<desc id="desc">JavaScript, Pair 1: 1,297 MiB with release 1.5.0, 847 MiB with the flat chunk store; JavaScript, Pair 2: 1,304 MiB with release 1.5.0, 850 MiB with the flat chunk store; Ruby, Pair 1: 201 MiB with release 1.5.0, 184 MiB with the flat chunk store; Ruby, Pair 2: 209 MiB with release 1.5.0, 186 MiB with the flat chunk store</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; }
+  .base { stroke: #b3b3b3; stroke-width: 1; }
+  .link { stroke: #b3b3b3; stroke-width: 2; }
+  .s1 { fill: #257de0; }
+  .s2 { fill: #f47230; }
+  .ring { stroke: #ffffff; stroke-width: 2; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .base { stroke: #5a5a5a; }
+    .link { stroke: #5a5a5a; }
+    .s1 { fill: #338ced; }
+    .s2 { fill: #e76624; }
+    .ring { stroke: #191919; }
+  }
+</style>
+<rect class="bg" width="760" height="358" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">Heap of the fuzzer at the end of two campaign pairs</text>
+<circle cx="26" cy="50" r="6" class="s1"/>
+<text x="38.0" y="54.0" class="t2" font-size="13" text-anchor="start">Release 1.5.0</text>
+<circle cx="156" cy="50" r="6" class="s2"/>
+<text x="168.0" y="54.0" class="t2" font-size="13" text-anchor="start">Flat chunk store</text>
+<text x="20.0" y="90.0" class="t1" font-size="14" text-anchor="start" font-weight="600">JavaScript</text>
+<line x1="54.0" y1="300.0" x2="365.0" y2="300.0" class="grid"/>
+<text x="48.0" y="304.0" class="t2" font-size="11" text-anchor="end">0</text>
+<line x1="54.0" y1="268.3" x2="365.0" y2="268.3" class="grid"/>
+<text x="48.0" y="272.3" class="t2" font-size="11" text-anchor="end">250</text>
+<line x1="54.0" y1="236.7" x2="365.0" y2="236.7" class="grid"/>
+<text x="48.0" y="240.7" class="t2" font-size="11" text-anchor="end">500</text>
+<line x1="54.0" y1="205.0" x2="365.0" y2="205.0" class="grid"/>
+<text x="48.0" y="209.0" class="t2" font-size="11" text-anchor="end">750</text>
+<line x1="54.0" y1="173.3" x2="365.0" y2="173.3" class="grid"/>
+<text x="48.0" y="177.3" class="t2" font-size="11" text-anchor="end">1,000</text>
+<line x1="54.0" y1="141.7" x2="365.0" y2="141.7" class="grid"/>
+<text x="48.0" y="145.7" class="t2" font-size="11" text-anchor="end">1,250</text>
+<line x1="54.0" y1="110.0" x2="365.0" y2="110.0" class="grid"/>
+<text x="48.0" y="114.0" class="t2" font-size="11" text-anchor="end">1,500</text>
+<path class="s1" d="M86.8,300.0 v-160.3 a4,4 0 0 1 4,-4 h36.0 a4,4 0 0 1 4,4 v160.3 z"/>
+<text x="108.8" y="129.7" class="t1" font-size="11" text-anchor="middle">1,297</text>
+<path class="s2" d="M132.8,300.0 v-103.3 a4,4 0 0 1 4,-4 h36.0 a4,4 0 0 1 4,4 v103.3 z"/>
+<text x="154.8" y="186.7" class="t1" font-size="11" text-anchor="middle">847</text>
+<text x="131.8" y="318.0" class="t2" font-size="12" text-anchor="middle">Pair 1</text>
+<path class="s1" d="M242.2,300.0 v-161.2 a4,4 0 0 1 4,-4 h36.0 a4,4 0 0 1 4,4 v161.2 z"/>
+<text x="264.2" y="128.8" class="t1" font-size="11" text-anchor="middle">1,304</text>
+<path class="s2" d="M288.2,300.0 v-103.7 a4,4 0 0 1 4,-4 h36.0 a4,4 0 0 1 4,4 v103.7 z"/>
+<text x="310.2" y="186.3" class="t1" font-size="11" text-anchor="middle">850</text>
+<text x="287.2" y="318.0" class="t2" font-size="12" text-anchor="middle">Pair 2</text>
+<line x1="54.0" y1="300" x2="365.0" y2="300" class="base"/>
+<text x="395.0" y="90.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Ruby</text>
+<line x1="429.0" y1="300.0" x2="740.0" y2="300.0" class="grid"/>
+<text x="423.0" y="304.0" class="t2" font-size="11" text-anchor="end">0</text>
+<line x1="429.0" y1="262.0" x2="740.0" y2="262.0" class="grid"/>
+<text x="423.0" y="266.0" class="t2" font-size="11" text-anchor="end">50</text>
+<line x1="429.0" y1="224.0" x2="740.0" y2="224.0" class="grid"/>
+<text x="423.0" y="228.0" class="t2" font-size="11" text-anchor="end">100</text>
+<line x1="429.0" y1="186.0" x2="740.0" y2="186.0" class="grid"/>
+<text x="423.0" y="190.0" class="t2" font-size="11" text-anchor="end">150</text>
+<line x1="429.0" y1="148.0" x2="740.0" y2="148.0" class="grid"/>
+<text x="423.0" y="152.0" class="t2" font-size="11" text-anchor="end">200</text>
+<line x1="429.0" y1="110.0" x2="740.0" y2="110.0" class="grid"/>
+<text x="423.0" y="114.0" class="t2" font-size="11" text-anchor="end">250</text>
+<path class="s1" d="M461.8,300.0 v-148.8 a4,4 0 0 1 4,-4 h36.0 a4,4 0 0 1 4,4 v148.8 z"/>
+<text x="483.8" y="141.2" class="t1" font-size="11" text-anchor="middle">201</text>
+<path class="s2" d="M507.8,300.0 v-135.8 a4,4 0 0 1 4,-4 h36.0 a4,4 0 0 1 4,4 v135.8 z"/>
+<text x="529.8" y="154.2" class="t1" font-size="11" text-anchor="middle">184</text>
+<text x="506.8" y="318.0" class="t2" font-size="12" text-anchor="middle">Pair 1</text>
+<path class="s1" d="M617.2,300.0 v-154.8 a4,4 0 0 1 4,-4 h36.0 a4,4 0 0 1 4,4 v154.8 z"/>
+<text x="639.2" y="135.2" class="t1" font-size="11" text-anchor="middle">209</text>
+<path class="s2" d="M663.2,300.0 v-137.4 a4,4 0 0 1 4,-4 h36.0 a4,4 0 0 1 4,4 v137.4 z"/>
+<text x="685.2" y="152.6" class="t1" font-size="11" text-anchor="middle">186</text>
+<text x="662.2" y="318.0" class="t2" font-size="12" text-anchor="middle">Pair 2</text>
+<line x1="429.0" y1="300" x2="740.0" y2="300" class="base"/>
+<text x="380.0" y="342.0" class="t2" font-size="12" text-anchor="middle">heap in MiB at the end of the 1-hour run (lower is better)</text>
+</svg>

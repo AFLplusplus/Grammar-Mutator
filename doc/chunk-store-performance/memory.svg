@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="522" viewBox="0 0 760 522" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">Store memory and peak memory</title>
+<desc id="desc">Store memory, JavaScript seed trees: 71.6 MiB with release 1.5.0, 30.1 MiB with the flat chunk store; Store memory, Ruby campaign queue: 27.6 MiB with release 1.5.0, 13.7 MiB with the flat chunk store; Peak memory, JavaScript seeds: 816 MiB with release 1.5.0, 763 MiB with the flat chunk store; Peak memory, Ruby campaign queue: 55.6 MiB with release 1.5.0, 37.0 MiB with the flat chunk store</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; }
+  .base { stroke: #b3b3b3; stroke-width: 1; }
+  .link { stroke: #b3b3b3; stroke-width: 2; }
+  .s1 { fill: #257de0; }
+  .s2 { fill: #f47230; }
+  .ring { stroke: #ffffff; stroke-width: 2; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .base { stroke: #5a5a5a; }
+    .link { stroke: #5a5a5a; }
+    .s1 { fill: #338ced; }
+    .s2 { fill: #e76624; }
+    .ring { stroke: #191919; }
+  }
+</style>
+<rect class="bg" width="760" height="522" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">Store memory and peak memory</text>
+<circle cx="26" cy="50" r="6" class="s1"/>
+<text x="38.0" y="54.0" class="t2" font-size="13" text-anchor="start">Release 1.5.0</text>
+<circle cx="156" cy="50" r="6" class="s2"/>
+<text x="168.0" y="54.0" class="t2" font-size="13" text-anchor="start">Flat chunk store</text>
+<text x="20.0" y="84.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Store memory, JavaScript seed trees</text>
+<text x="20.0" y="127.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<path class="s1" d="M170.0,112.0 h336.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-336.0 z"/>
+<text x="518.0" y="127.0" class="t1" font-size="12" text-anchor="start">71.6 MiB</text>
+<text x="20.0" y="149.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<path class="s2" d="M170.0,134.0 h138.7 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-138.7 z"/>
+<text x="320.7" y="149.0" class="t1" font-size="12" text-anchor="start">30.1 MiB</text>
+<line x1="170" y1="108" x2="170" y2="158" class="base"/>
+<text x="740.0" y="138.0" class="t1" font-size="13" text-anchor="end" font-weight="600">42% of 1.5.0</text>
+<text x="20.0" y="196.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Store memory, Ruby campaign queue</text>
+<text x="20.0" y="239.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<path class="s1" d="M170.0,224.0 h336.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-336.0 z"/>
+<text x="518.0" y="239.0" class="t1" font-size="12" text-anchor="start">27.6 MiB</text>
+<text x="20.0" y="261.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<path class="s2" d="M170.0,246.0 h164.7 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-164.7 z"/>
+<text x="346.7" y="261.0" class="t1" font-size="12" text-anchor="start">13.7 MiB</text>
+<line x1="170" y1="220" x2="170" y2="270" class="base"/>
+<text x="740.0" y="250.0" class="t1" font-size="13" text-anchor="end" font-weight="600">50% of 1.5.0</text>
+<text x="20.0" y="308.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Peak memory, JavaScript seeds</text>
+<text x="20.0" y="351.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<path class="s1" d="M170.0,336.0 h336.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-336.0 z"/>
+<text x="518.0" y="351.0" class="t1" font-size="12" text-anchor="start">816 MiB</text>
+<text x="20.0" y="373.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<path class="s2" d="M170.0,358.0 h313.6 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-313.6 z"/>
+<text x="495.6" y="373.0" class="t1" font-size="12" text-anchor="start">763 MiB</text>
+<line x1="170" y1="332" x2="170" y2="382" class="base"/>
+<text x="740.0" y="362.0" class="t1" font-size="13" text-anchor="end" font-weight="600">93% of 1.5.0</text>
+<text x="20.0" y="420.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Peak memory, Ruby campaign queue</text>
+<text x="20.0" y="463.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<path class="s1" d="M170.0,448.0 h336.0 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-336.0 z"/>
+<text x="518.0" y="463.0" class="t1" font-size="12" text-anchor="start">55.6 MiB</text>
+<text x="20.0" y="485.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<path class="s2" d="M170.0,470.0 h222.2 a4,4 0 0 1 4,4 v12.0 a4,4 0 0 1 -4,4 h-222.2 z"/>
+<text x="404.2" y="485.0" class="t1" font-size="12" text-anchor="start">37.0 MiB</text>
+<line x1="170" y1="444" x2="170" y2="494" class="base"/>
+<text x="740.0" y="474.0" class="t1" font-size="13" text-anchor="end" font-weight="600">67% of 1.5.0</text>
+</svg>
