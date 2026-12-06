@@ -1261,7 +1261,7 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
       // If every attempt grew too much, the tree stays as it was.
       if (!ok) {
 
-        edit->node = FT_NONE;
+        tree_edit_clear(edit);
         ok = true;
 
       }

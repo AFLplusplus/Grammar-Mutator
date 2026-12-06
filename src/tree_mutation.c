@@ -50,12 +50,10 @@ static bool generate(ftree_t *out, uint32_t type, int rule_id) {
 // the node, and the edit changes nothing.
 static void set_try_edit(tree_t *tree, uint32_t node, tree_edit_t *edit) {
 
-  edit->from_base = false;
-  edit->from_chunk = false;
-  edit->root = 0;
   bool other_type =
-      node && edit->scratch.nodes[0].type != tree->ft.nodes[node].type;
-  edit->node = other_type ? FT_NONE : node;
+      node && edit->scratch[0].nodes[0].type != tree->ft.nodes[node].type;
+  tree_edit_clear(edit);
+  if (!other_type) tree_edit_add(edit, tree, node, TREE_DONOR_SCRATCH, 0, 0);
 
 }
 
@@ -72,7 +70,7 @@ bool random_mutation(tree_t *tree, tree_edit_t *edit) {
 
   if (unlikely(!tree)) return false;
 
-  edit->node = FT_NONE;
+  tree_edit_clear(edit);
   for (int i = 0; i < MUTATION_TRIES; ++i) {
 
     // Randomly pick a node in the tree
@@ -86,10 +84,10 @@ bool random_mutation(tree_t *tree, tree_edit_t *edit) {
     }
 
     // Generate a new subtree
-    if (unlikely(!generate(&edit->scratch, tree->ft.nodes[node].type, -1)))
+    if (unlikely(!generate(&edit->scratch[0], tree->ft.nodes[node].type, -1)))
       return false;
 
-    if (ftree_text_equal(&tree->ft, node, &edit->scratch, 0)) continue;
+    if (ftree_text_equal(&tree->ft, node, &edit->scratch[0], 0)) continue;
 
     set_try_edit(tree, node, edit);
     return true;
@@ -114,11 +112,9 @@ bool rules_mutation(tree_t *tree, uint32_t node, uint32_t rule_id,
   if (unlikely(tree->ft.nodes[node].rule == rule_id)) return false;
 
   // Generate a new subtree
-  if (!generate(&edit->scratch, type, (int)rule_id)) return false;
-  edit->node = node;
-  edit->root = 0;
-  edit->from_base = false;
-  edit->from_chunk = false;
+  if (!generate(&edit->scratch[0], type, (int)rule_id)) return false;
+  tree_edit_clear(edit);
+  tree_edit_add(edit, tree, node, TREE_DONOR_SCRATCH, 0, 0);
   return true;
 
 }
@@ -180,7 +176,7 @@ bool random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth,
       !ftree_pick_recursion_edge(&tree->ft, tree->re_size, &parent, &child)) {
 
     // no recursion edge: the output has the bytes of the input
-    edit->node = FT_NONE;
+    tree_edit_clear(edit);
     return true;
 
   }
@@ -195,11 +191,10 @@ bool random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth,
 
   // The subtree of `num + 1` copies of the parent, each one in the place of
   // the tail of the one before, and the tail at the bottom
-  if (!ftree_repeat(&edit->scratch, &tree->ft, parent, child, n)) return false;
-  edit->node = parent;
-  edit->root = 0;
-  edit->from_base = false;
-  edit->from_chunk = false;
+  if (!ftree_repeat(&edit->scratch[0], &tree->ft, parent, child, n))
+    return false;
+  tree_edit_clear(edit);
+  tree_edit_add(edit, tree, parent, TREE_DONOR_SCRATCH, 0, 0);
   return true;
 
 }
@@ -208,7 +203,7 @@ bool splicing_mutation(tree_t *tree, tree_edit_t *edit) {
 
   if (unlikely(!tree)) return false;
 
-  edit->node = FT_NONE;
+  tree_edit_clear(edit);
   for (int i = 0; i < MUTATION_TRIES; ++i) {
 
     // randomly pick a node in the tree
@@ -230,10 +225,8 @@ bool splicing_mutation(tree_t *tree, tree_edit_t *edit) {
     // built only if AFL++ keeps the output (tree_edit_apply).
     if (chunk_store_text_equal(chunk, &tree->ft, node)) continue;
 
-    edit->node = node;
-    edit->root = chunk;
-    edit->from_base = false;
-    edit->from_chunk = true;
+    tree_edit_clear(edit);
+    tree_edit_add(edit, tree, node, TREE_DONOR_CHUNK, chunk, 0);
     return true;
 
   }

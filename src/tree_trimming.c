@@ -28,16 +28,14 @@ bool subtree_trimming(tree_t *tree, uint32_t node, tree_edit_t *edit) {
   if (unlikely(type == 0)) return false;
 
   // generate the minimal subtree
-  ftree_t *min = &edit->scratch;
+  ftree_t *min = &edit->scratch[0];
   ftree_clear(min);
   int      consumed = 0;
   uint32_t root = gen_funcs[type](min, FT_NONE, 0, &consumed, -1);
   if (root == FT_NONE || min->oom) return false;
 
-  edit->node = node;
-  edit->root = 0;
-  edit->from_base = false;
-  edit->from_chunk = false;
+  tree_edit_clear(edit);
+  tree_edit_add(edit, tree, node, TREE_DONOR_SCRATCH, 0, 0);
   return true;
 
 }
@@ -50,7 +48,7 @@ bool recursive_trimming(tree_t *tree, uint32_t child, tree_edit_t *edit) {
   // no parent, so it has no edge.
   if (child == FT_NONE || child == 0) {
 
-    edit->node = FT_NONE;
+    tree_edit_clear(edit);
     return true;
 
   }
@@ -59,10 +57,9 @@ bool recursive_trimming(tree_t *tree, uint32_t child, tree_edit_t *edit) {
 
   // The tail takes the place of its parent. If the parent is the root, the
   // result is the tail.
-  edit->node = tree->ft.nodes[child].parent;
-  edit->root = child;
-  edit->from_base = true;
-  edit->from_chunk = false;
+  tree_edit_clear(edit);
+  tree_edit_add(edit, tree, tree->ft.nodes[child].parent, TREE_DONOR_BASE,
+                child, 0);
   return true;
 
 }

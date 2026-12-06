@@ -1394,12 +1394,12 @@ static tree_t *edit_base() {
 
 }
 
-// Set the scratch donor of `e` to the tree <1> -> "X" + <1> + "Y", where the
-// inner <1> has no children and no bytes. Records: 0 the root, 1 "X", 2 the
+// Set the scratch tree `slot` of `e` to the tree <1> -> "X" + <1> + "Y", where
+// the inner <1> has no children and no bytes. Records: 0 the root, 1 "X", 2 the
 // empty inner node, 3 "Y".
-static void set_scratch_donor(tree_edit_t *e) {
+static void set_scratch_donor(tree_edit_t *e, uint8_t slot = 0) {
 
-  ftree_t *d = &e->scratch;
+  ftree_t *d = &e->scratch[slot];
   ftree_clear(d);
   uint32_t root = ftree_open(d, FT_NONE, 1, 0);
   ftree_leaf(d, root, 0, 0, "X", 1);
@@ -1407,7 +1407,25 @@ static void set_scratch_donor(tree_edit_t *e) {
   ftree_leaf(d, root, 0, 0, "Y", 1);
   ftree_close(d, root);
   ASSERT_FALSE(d->oom);
-  e->from_base = false;
+
+}
+
+// Make `e` an edit with one replacement
+static void set_one(tree_edit_t *e, const tree_t *base, uint32_t node,
+                    uint8_t donor, uint32_t root) {
+
+  tree_edit_clear(e);
+  ASSERT_TRUE(tree_edit_add(e, base, node, donor, root, 0));
+
+}
+
+// Set the list of `e` to one replacement with no checks, for the tests of bad
+// edits
+static void force_one(tree_edit_t *e, uint32_t node, uint8_t donor,
+                      uint32_t root) {
+
+  e->count = 1;
+  e->repl[0] = {node, root, donor, 0};
 
 }
 
@@ -1418,7 +1436,7 @@ TEST(TreeEdit, NoChangeGivesTheBase) {
   ASSERT_NE(base, nullptr);
   tree_edit_t e;
   tree_edit_init(&e);
-  EXPECT_EQ(e.node, FT_NONE);
+  EXPECT_EQ(e.count, 0u);
   EXPECT_EQ(edit_bytes(base, &e), "({123})");
   tree_t *copy = tree_edit_apply(base, &e);
   ASSERT_NE(copy, nullptr);
@@ -1456,8 +1474,7 @@ TEST(TreeEdit, ScratchDonorAtTheEdges) {
 
   for (const auto &c : cases) {
 
-    e.node = c.node;
-    e.root = c.root;
+    set_one(&e, base, c.node, TREE_DONOR_SCRATCH, c.root);
     EXPECT_EQ(edit_bytes(base, &e), c.bytes) << c.node << " " << c.root;
     EXPECT_EQ(applied_bytes(base, &e), c.bytes) << c.node << " " << c.root;
 
@@ -1480,19 +1497,16 @@ TEST(TreeEdit, EachNodeAndDonorGivesTheBytesOfTheAppliedTree) {
 
   for (uint32_t i = 0; i < base->ft.n; ++i) {
 
-    e.node = i;
-    e.from_base = false;
-    for (uint32_t j = 0; j < e.scratch.n; ++j) {
+    for (uint32_t j = 0; j < e.scratch[0].n; ++j) {
 
-      e.root = j;
+      set_one(&e, base, i, TREE_DONOR_SCRATCH, j);
       EXPECT_EQ(edit_bytes(base, &e), applied_bytes(base, &e)) << i << " " << j;
 
     }
 
-    e.from_base = true;
     for (uint32_t j = 0; j < base->ft.n; ++j) {
 
-      e.root = j;
+      set_one(&e, base, i, TREE_DONOR_BASE, j);
       EXPECT_EQ(edit_bytes(base, &e), applied_bytes(base, &e)) << i << " " << j;
 
     }
@@ -1501,12 +1515,9 @@ TEST(TreeEdit, EachNodeAndDonorGivesTheBytesOfTheAppliedTree) {
 
   // The base tree as the donor: the tail of a recursion takes the place of its
   // parent, at the root and below it
-  e.from_base = true;
-  e.node = 3;
-  e.root = 5;
+  set_one(&e, base, 3, TREE_DONOR_BASE, 5);
   EXPECT_EQ(edit_bytes(base, &e), "(123)");
-  e.node = 0;
-  e.root = 3;
+  set_one(&e, base, 0, TREE_DONOR_BASE, 3);
   EXPECT_EQ(edit_bytes(base, &e), "{123}");
 
   tree_edit_free(&e);
@@ -1526,7 +1537,7 @@ TEST(TreeEdit, ChunkDonorGivesTheBytesOfTheScratchDonor) {
 
   chunk_store_init();
   tree_t *donor = tree_create();
-  ASSERT_TRUE(ftree_clone(&donor->ft, &e.scratch));
+  ASSERT_TRUE(ftree_clone(&donor->ft, &e.scratch[0]));
   chunk_store_add_tree(donor);
 
   for (uint32_t i = 0; i < base->ft.n; ++i) {
@@ -1535,15 +1546,12 @@ TEST(TreeEdit, ChunkDonorGivesTheBytesOfTheScratchDonor) {
 
       uint32_t id = chunk_store_find(&donor->ft, j);
       ASSERT_NE(id, CHUNK_NONE);
-      e.node = i;
-      e.root = j;
-      e.from_chunk = false;
+      set_one(&e, base, i, TREE_DONOR_SCRATCH, j);
       std::string want = edit_bytes(base, &e);
       tree_t     *want_tree = tree_edit_apply(base, &e);
       ASSERT_NE(want_tree, nullptr);
 
-      e.root = id;
-      e.from_chunk = true;
+      set_one(&e, base, i, TREE_DONOR_CHUNK, id);
       EXPECT_EQ(edit_bytes(base, &e), want) << i << " " << j;
       tree_t *got_tree = tree_edit_apply(base, &e);
       ASSERT_NE(got_tree, nullptr);
@@ -1558,13 +1566,160 @@ TEST(TreeEdit, ChunkDonorGivesTheBytesOfTheScratchDonor) {
   // A chunk id that the store does not have
   uint8_t *buf = nullptr;
   size_t   size = 0, len = 1;
-  e.node = 3;
-  e.root = (uint32_t)chunk_store_count();
-  e.from_chunk = true;
+  force_one(&e, 3, TREE_DONOR_CHUNK, (uint32_t)chunk_store_count());
   EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
   EXPECT_EQ(len, 0u);
   EXPECT_EQ(tree_edit_apply(base, &e), nullptr);
   free(buf);
+
+  chunk_store_clear();
+  tree_free(donor);
+  tree_edit_free(&e);
+  tree_free(base);
+
+}
+
+// Two replacements: the leaf "(" gets the scratch "XY", and the leaf ")" gets
+// the base subtree of "123"
+TEST(TreeEdit, TwoReplacementsGiveBothChanges) {
+
+  tree_t *base = edit_base();
+  ASSERT_NE(base, nullptr);
+  tree_edit_t e;
+  tree_edit_init(&e);
+  ASSERT_NO_FATAL_FAILURE(set_scratch_donor(&e));
+  // The second add comes first in the list order
+  ASSERT_TRUE(tree_edit_add(&e, base, 8, TREE_DONOR_BASE, 5, 0));
+  ASSERT_TRUE(tree_edit_add(&e, base, 2, TREE_DONOR_SCRATCH, 0, 0));
+  ASSERT_EQ(e.count, 2u);
+  EXPECT_EQ(e.repl[0].node, 2u);
+  EXPECT_EQ(e.repl[1].node, 8u);
+  EXPECT_EQ(edit_bytes(base, &e), "XY{123}123");
+  EXPECT_EQ(applied_bytes(base, &e), "XY{123}123");
+  tree_edit_free(&e);
+  tree_free(base);
+
+}
+
+// Two neighbor leaves: no base bytes between the two donors
+TEST(TreeEdit, AdjacentReplacements) {
+
+  tree_t *base = edit_base();
+  ASSERT_NE(base, nullptr);
+  tree_edit_t e;
+  tree_edit_init(&e);
+  ASSERT_NO_FATAL_FAILURE(set_scratch_donor(&e, 0));
+  ASSERT_NO_FATAL_FAILURE(set_scratch_donor(&e, 1));
+  ASSERT_TRUE(
+      tree_edit_add(&e, base, 2, TREE_DONOR_SCRATCH, 1, 0));  // "(" -> "X"
+  ASSERT_TRUE(
+      tree_edit_add(&e, base, 3, TREE_DONOR_SCRATCH, 3, 1));  // outer -> "Y"
+  EXPECT_EQ(edit_bytes(base, &e), "XY)");
+  EXPECT_EQ(applied_bytes(base, &e), "XY)");
+  tree_edit_free(&e);
+  tree_free(base);
+
+}
+
+// A base donor reads the original base, also if its root is in another
+// replaced subtree
+TEST(TreeEdit, BaseDonorReadsTheOriginalBase) {
+
+  tree_t *base = edit_base();
+  ASSERT_NE(base, nullptr);
+  tree_edit_t e;
+  tree_edit_init(&e);
+  ASSERT_NO_FATAL_FAILURE(set_scratch_donor(&e));
+  ASSERT_TRUE(
+      tree_edit_add(&e, base, 5, TREE_DONOR_SCRATCH, 1, 0));  // inner -> "X"
+  ASSERT_TRUE(
+      tree_edit_add(&e, base, 9, TREE_DONOR_BASE, 5, 0));  // "" -> inner
+  ASSERT_TRUE(
+      tree_edit_add(&e, base, 1, TREE_DONOR_BASE, 6, 0));  // "" -> "123"
+  EXPECT_EQ(edit_bytes(base, &e), "123({X})123");
+  EXPECT_EQ(applied_bytes(base, &e), "123({X})123");
+  tree_edit_free(&e);
+  tree_free(base);
+
+}
+
+TEST(TreeEdit, OverlapIsRefused) {
+
+  tree_t *base = edit_base();
+  ASSERT_NE(base, nullptr);
+  tree_edit_t e;
+  tree_edit_init(&e);
+
+  const struct {
+
+    uint32_t first, second;
+
+  } cases[] = {{0, 2}, {2, 0}, {3, 6}, {6, 3}, {5, 5}, {3, 4}};
+
+  for (const auto &c : cases) {
+
+    tree_edit_clear(&e);
+    ASSERT_TRUE(tree_edit_add(&e, base, c.first, TREE_DONOR_BASE, 6, 0));
+    EXPECT_FALSE(tree_edit_add(&e, base, c.second, TREE_DONOR_BASE, 6, 0))
+        << c.first << " " << c.second;
+    EXPECT_EQ(e.count, 1u);
+    EXPECT_EQ(e.repl[0].node, c.first);
+
+  }
+
+  // A node that the base does not have
+  tree_edit_clear(&e);
+  EXPECT_FALSE(tree_edit_add(&e, base, base->ft.n, TREE_DONOR_BASE, 6, 0));
+  EXPECT_EQ(e.count, 0u);
+  tree_edit_free(&e);
+  tree_free(base);
+
+}
+
+TEST(TreeEdit, FullListIsRefused) {
+
+  // A root with ten leaves "0" to "9"
+  tree_t  *base = tree_create();
+  uint32_t root = ftree_open(&base->ft, FT_NONE, 1, 0);
+  for (char c = '0'; c <= '9'; ++c)
+    ftree_leaf(&base->ft, root, 0, 0, &c, 1);
+  ftree_close(&base->ft, root);
+  ASSERT_TRUE(tree_to_buf(base));
+
+  tree_edit_t e;
+  tree_edit_init(&e);
+  for (uint32_t k = 0; k < TREE_EDIT_MAX; ++k)
+    ASSERT_TRUE(tree_edit_add(&e, base, 1 + k, TREE_DONOR_BASE, 10, 0));
+  EXPECT_FALSE(tree_edit_add(&e, base, 9, TREE_DONOR_BASE, 10, 0));
+  EXPECT_EQ(e.count, (uint32_t)TREE_EDIT_MAX);
+  EXPECT_EQ(edit_bytes(base, &e), "9999999989");
+  EXPECT_EQ(applied_bytes(base, &e), "9999999989");
+  tree_edit_free(&e);
+  tree_free(base);
+
+}
+
+// A scratch donor, a base donor, and a chunk donor in one edit
+TEST(TreeEdit, MixedDonors) {
+
+  tree_t *base = edit_base();
+  ASSERT_NE(base, nullptr);
+  tree_edit_t e;
+  tree_edit_init(&e);
+  ASSERT_NO_FATAL_FAILURE(set_scratch_donor(&e));
+
+  chunk_store_init();
+  tree_t *donor = tree_create();
+  ASSERT_TRUE(ftree_clone(&donor->ft, &e.scratch[0]));
+  chunk_store_add_tree(donor);
+  uint32_t y = chunk_store_find(&donor->ft, 3);  // the leaf "Y"
+  ASSERT_NE(y, CHUNK_NONE);
+
+  ASSERT_TRUE(tree_edit_add(&e, base, 1, TREE_DONOR_SCRATCH, 0, 0));  // "XY"
+  ASSERT_TRUE(tree_edit_add(&e, base, 5, TREE_DONOR_CHUNK, y, 0));    // "Y"
+  ASSERT_TRUE(tree_edit_add(&e, base, 9, TREE_DONOR_BASE, 4, 0));     // "{"
+  EXPECT_EQ(edit_bytes(base, &e), "XY({Y}){");
+  EXPECT_EQ(applied_bytes(base, &e), "XY({Y}){");
 
   chunk_store_clear();
   tree_free(donor);
@@ -1585,41 +1740,40 @@ TEST(TreeEdit, BadEditGivesNoBytes) {
 
   uint8_t *buf = nullptr;
   size_t   size = 0, len = 1;
-  e.node = base->ft.n;
-  e.root = 0;
+  force_one(&e, base->ft.n, TREE_DONOR_SCRATCH, 0);
   EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
   EXPECT_EQ(len, 0u);
-  e.node = 3;
-  e.root = e.scratch.n;
+  force_one(&e, 3, TREE_DONOR_SCRATCH, e.scratch[0].n);
   EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
-  e.from_base = true;
-  e.root = base->ft.n;
+  force_one(&e, 3, TREE_DONOR_BASE, base->ft.n);
   EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
+  force_one(&e, 3, 7, 0);  // no such donor kind
+  EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
+  EXPECT_EQ(tree_edit_apply(base, &e), nullptr);
 
   // A donor range that is not in range: a subtree past the end of the records,
   // and a value past the end of the value bytes
-  e.from_base = false;
-  e.root = 0;
-  uint32_t size0 = e.scratch.nodes[0].size;
-  e.scratch.nodes[0].size = e.scratch.n + 1;
+  force_one(&e, 3, TREE_DONOR_SCRATCH, 0);
+  ftree_t *d = &e.scratch[0];
+  uint32_t size0 = d->nodes[0].size;
+  d->nodes[0].size = d->n + 1;
   len = 1;
   EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
   EXPECT_EQ(len, 0u);
-  e.scratch.nodes[0].size = size0;
+  d->nodes[0].size = size0;
   uint32_t leaf = 0;
-  while (e.scratch.nodes[leaf].size != 1)
+  while (d->nodes[leaf].size != 1)
     ++leaf;
-  uint32_t val_len = e.scratch.nodes[leaf].val_len;
-  e.scratch.nodes[leaf].val_len = e.scratch.vals_len + 1;
+  uint32_t val_len = d->nodes[leaf].val_len;
+  d->nodes[leaf].val_len = d->vals_len + 1;
   len = 1;
   EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
   EXPECT_EQ(len, 0u);
-  e.scratch.nodes[leaf].val_len = val_len;
+  d->nodes[leaf].val_len = val_len;
   EXPECT_TRUE(tree_edit_bytes(base, &e, &buf, &size, &len));
 
   // The byte offsets are past the end of the bytes
-  e.from_base = false;
-  e.root = 0;
+  force_one(&e, 3, TREE_DONOR_SCRATCH, 0);
   base->data_len = 2;
   len = 1;
   EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
