@@ -297,6 +297,8 @@ void afl_custom_post_run(my_mutator_t *data) {
   // A value that no version 1 harness writes counts as OTHER
   if (result >= GM_RESULT_COUNT) result = GM_RESULT_OTHER;
   ++data->status_counts[result];
+  if (unlikely(data->stats))
+    mutator_stats_set_status(data->stats, data->status_counts);
 
 }
 

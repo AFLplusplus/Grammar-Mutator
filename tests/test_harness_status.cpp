@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 
 #include "custom_mutator.h"
@@ -267,5 +268,51 @@ TEST_F(HarnessStatusTest, TwoInstances) {
   afl_custom_post_run(other);
   EXPECT_EQ(other->status_counts[GM_RESULT_SYNTAX], 1u);
   afl_custom_deinit(other);
+
+}
+
+// The counts of afl_custom_post_run reach the statistics file
+TEST(HarnessStatusStats, PostRunCountsReachStatsFile) {
+
+  string out_dir = "afl_test_status_stats";
+  ASSERT_TRUE(create_directory(out_dir.c_str()));
+  ASSERT_TRUE(create_directory((out_dir + "/queue").c_str()));
+  ASSERT_TRUE(create_directory((out_dir + "/trees").c_str()));
+  string fn = out_dir + "/queue/entry";
+
+  tree_set_max_len(100);
+  random_set_seed(1234);
+  tree_t *tree = gen_init__(20);
+  ASSERT_NE(tree, nullptr);
+  ASSERT_TRUE(tree_to_buf(tree));
+  ASSERT_TRUE(dump_tree_to_test_case(tree, fn.c_str()));
+  ASSERT_TRUE(write_tree_to_file(tree, (out_dir + "/trees/entry").c_str()));
+  tree_free(tree);
+
+  setenv("GRAMMAR_MUTATOR_STATS_SECONDS", "60", 1);
+  my_mutator_t *data = afl_custom_init(nullptr, 0);
+  unsetenv("GRAMMAR_MUTATOR_STATS_SECONDS");
+  ASSERT_NE(data, nullptr);
+  ASSERT_NE(data->stats, nullptr);
+  // The first entry opens the file in the output folder of the instance
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)fn.c_str()), 1);
+
+  data->status_pending = true;
+  run_child([](gm_status_t *s) { gm_status_report(s, GM_RESULT_OK, 0, 9); });
+  afl_custom_post_run(data);
+  data->status_pending = true;
+  run_child([](gm_status_t *) {});
+  afl_custom_post_run(data);
+  afl_custom_deinit(data);  // writes the last line
+
+  std::ifstream in(out_dir + "/grammar_mutator_stats");
+  string        line, last;
+  while (std::getline(in, line))
+    last = line;
+  // ok, syntax, error, other, none
+  ASSERT_GE(last.size(), 13u);
+  EXPECT_EQ(last.substr(last.size() - 13), "1, 0, 0, 0, 1");
+
+  remove_directory(out_dir.c_str());
 
 }

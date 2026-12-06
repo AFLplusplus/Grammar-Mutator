@@ -72,6 +72,11 @@ typedef enum {
 void mutator_stats_count_output(mutator_stats_t *stats,
                                 mutator_output_t result);
 
+// Set the results of the harness status for the next lines: the runs of the
+// fuzz outputs, by GM_RESULT_* value (index 0 is "no report"). The file writes
+// them in the order ok, syntax, error, other, none.
+void mutator_stats_set_status(mutator_stats_t *stats, const uint64_t counts[5]);
+
 // Open the file in the folder "instance_dir", write the header if the file is
 // empty, and write the first line. "now_ns" is the monotonic time in ns. Only
 // the first call does work, also if the open fails.
