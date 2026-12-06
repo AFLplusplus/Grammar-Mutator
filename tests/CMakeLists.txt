@@ -207,3 +207,13 @@ target_link_libraries(test_output_hashes
 add_test(
   NAME test_output_hashes
   COMMAND test_output_hashes)
+
+# Test suite 14:
+# test the flat tree
+add_executable(test_flat_tree test_flat_tree.cpp)
+target_link_libraries(test_flat_tree
+  PRIVATE gtest_main
+  PRIVATE grammarmutator)
+add_test(
+  NAME test_flat_tree
+  COMMAND test_flat_tree)
