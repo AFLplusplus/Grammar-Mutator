@@ -22,7 +22,9 @@
 #include "tree_mutation.h"
 #include "utils.h"
 
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -706,25 +708,46 @@ TEST_F(ChunkStoreTest, BoundCountsOnlySmallNodes) {
 
 }
 
-// The bytes of the store on 200 generated trees, for each chunk. The table
-// keeps only the chunk ids (4 bytes for each slot) and the hashes are in an
-// array (8 bytes for each chunk). With slots of 16 bytes (a hash and an id),
-// the store takes 116 bytes for each chunk here (746 chunks, 2,048 slots), and
-// with the split 94. The limit sits between them.
+// The table keeps only the chunk ids: a slot is 4 bytes (it was 16 bytes, a
+// hash and an id). The hashes are in an array with the chunks. One-node trees
+// with 4-byte values: the 3,073rd tree takes the need of the table to 6,146
+// entries (more than three quarters of 8,192), so the table grows from 8,192
+// to 16,384 slots. No other array grows at that add, so the bytes of the
+// store grow by the new slots only.
 TEST_F(ChunkStoreTest, TableKeepsOnlyIds) {
 
-  random_set_seed(5);
-  for (int k = 0; k < 200; ++k) {
+  vector<tree_t *> trees;
+  bool             grew = false;
+  for (int k = 0; k < 4000 && !grew; ++k) {
 
-    tree_t *tree = gen_init__(1000);
-    ASSERT_NE(tree, nullptr);
-    chunk_store_add_tree(tree);
-    tree_free(tree);
+    char v[8];
+    snprintf(v, sizeof(v), "%04d", k);
+    trees.push_back(make_one(1, v));
+    uint32_t slots = chunk_store_table_slots();
+    size_t   bytes = chunk_store_bytes();
+    chunk_store_add_tree(trees.back());
+    if (slots == 8192 && chunk_store_table_slots() == 16384) {
+
+      grew = true;
+      EXPECT_EQ(k, 3072);
+      EXPECT_EQ(chunk_store_bytes() - bytes, 8192 * sizeof(uint32_t));
+
+    }
 
   }
 
-  ASSERT_GT(chunk_store_count(), 0u);
-  EXPECT_LT(chunk_store_bytes(), 105u * chunk_store_count());
+  EXPECT_TRUE(grew);
+  for (tree_t *t : trees)
+    tree_free(t);
+
+}
+
+// True if the test runs under Valgrind. Valgrind 3.26 and later give their
+// own heap counts to mallinfo2, so the heap check does not apply.
+static bool under_valgrind() {
+
+  const char *p = getenv("LD_PRELOAD");
+  return p && strstr(p, "vgpreload");
 
 }
 
@@ -743,11 +766,11 @@ TEST_F(ChunkStoreTest, BytesMatchTheHeap) {
   }
 
   long heap0 = heap_in_use_kb();
-  if (heap0 < 0) {
+  if (heap0 < 0 || under_valgrind()) {
 
     for (tree_t *t : trees)
       tree_free(t);
-    GTEST_SKIP() << "the heap in use is not known (Valgrind)";
+    GTEST_SKIP() << "no heap count of the process (Valgrind)";
 
   }
 

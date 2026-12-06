@@ -306,8 +306,9 @@ long heap_in_use_kb(void) {
   #if __GLIBC_PREREQ(2, 33)
   struct mallinfo2 info = mallinfo2();
   size_t           total = (size_t)info.uordblks + (size_t)info.hblkhd;
-  // Under Valgrind, mallinfo2 gives 0. The heap of a running process is
-  // never 0, so 0 means that the value is not known.
+  // Under Valgrind before 3.26, mallinfo2 gives 0 (later versions give the
+  // counts of Valgrind). The heap of a running process is never 0, so 0 means
+  // that the value is not known.
   return total ? (long)(total / 1024) : -1;
   #else
   return -1;
