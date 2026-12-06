@@ -27,9 +27,20 @@ extern "C" {
 
 #endif
 
-// Map of lists of chunks, one list for each node type
-typedef map_t(list_t *) list_map_t;
-extern list_map_t chunk_store;
+// The chunks of one node type, in the order that the store took them. A pick
+// reads one chunk at its index, so the time of a pick does not grow with the
+// number of chunks.
+typedef struct chunk_list {
+
+  node_t **nodes;
+  size_t   size;
+  size_t   cap;
+
+} chunk_list_t;
+
+// Map of chunk lists, one list for each node type
+typedef map_t(chunk_list_t *) chunk_list_map_t;
+extern chunk_list_map_t chunk_store;
 
 // Map of node hashes to pointers to stored nodes
 // in the chunk_store. This can quickly identify if

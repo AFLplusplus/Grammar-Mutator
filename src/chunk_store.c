@@ -18,18 +18,18 @@
 
 #define XXH_INLINE_ALL
 #include "xxhash.h"
-#include "list.h"
 #include "f1_c_fuzz.h"
 #include "chunk_store.h"
 #include "chunk_store_internal.h"
 #include "utils.h"
 #include "node_stack.h"
 
-// the list, in `chunk_store`, contains a collection of `node_t`
-list_map_t chunk_store;
-node_map_t seen_chunks;
+// The array of each node type, in `chunk_store`, holds a collection of
+// `node_t`.
+chunk_list_map_t chunk_store;
+node_map_t       seen_chunks;
 
-// Instrumentation for tests: the number of nodes that the hash passes visit
+// Instrumentation for tests: the number of nodes that the hash passes visit.
 size_t chunk_store_hashed_nodes = 0;
 
 // Tiny implementation of fixed-length hash to text conversion
@@ -183,6 +183,56 @@ void hash_node(node_t *node, char dest[16 + 1]) {
 
 }
 
+// Add a chunk at the end of a chunk list. Return false if memory runs out.
+static bool chunk_list_append(chunk_list_t *chunks, node_t *node) {
+
+  if (chunks->size == chunks->cap) {
+
+    size_t   cap = chunks->cap ? 2 * chunks->cap : 16;
+    node_t **nodes = realloc(chunks->nodes, cap * sizeof(node_t *));
+    if (unlikely(!nodes)) {
+
+      perror("chunk_list_append (realloc)");
+      return false;
+
+    }
+
+    chunks->nodes = nodes;
+    chunks->cap = cap;
+
+  }
+
+  chunks->nodes[chunks->size++] = node;
+  return true;
+
+}
+
+// Get the chunk list of a node type. Make an empty list if the type has none.
+// Return NULL if memory runs out.
+static chunk_list_t *chunk_list_of(const char *node_type) {
+
+  chunk_list_t **p_chunks = map_get(&chunk_store, node_type);
+  if (likely(p_chunks)) return *p_chunks;
+
+  chunk_list_t *chunks = calloc(1, sizeof(chunk_list_t));
+  if (unlikely(!chunks)) {
+
+    perror("chunk_list_of (calloc)");
+    return NULL;
+
+  }
+
+  if (unlikely(map_set(&chunk_store, node_type, chunks))) {
+
+    free(chunks);
+    return NULL;
+
+  }
+
+  return chunks;
+
+}
+
 /**
  * Take ownership of a node for the chunk store, storing it if unique or freeing
  * it if not.
@@ -240,16 +290,13 @@ void chunk_store_take_node(node_t *node) {
     // skip creating a list for them here, because they aren't usable
     // for the splicing mutation (because they are not all interchangable).
     // But for simplicity we can just leave it as-is for now.
-    const char *node_type = node_type_str(cur->id);
-    list_t    **p_node_list = map_get(&chunk_store, node_type);
-    if (unlikely(!p_node_list)) {
-
-      map_set(&chunk_store, node_type, list_create());
-      p_node_list = map_get(&chunk_store, node_type);
-
-    }
-
-    list_append(*p_node_list, cur);
+    // If memory runs out, no pick can give the node. The seen-chunks set still
+    // points to the node, but the clear step frees only the nodes of the
+    // arrays. So the node leaks, as in the old code. A fix must also patch the
+    // parent and the children of the node, which costs more than this rare
+    // failure of a small realloc.
+    chunk_list_t *chunks = chunk_list_of(node_type_str(cur->id));
+    if (likely(chunks)) chunk_list_append(chunks, cur);
     ++i;
 
   }
@@ -328,14 +375,11 @@ void chunk_store_add_tree(tree_t *tree) {
 
 node_t *chunk_store_peek_alternative_node(uint32_t type) {
 
-  const char *node_type = node_type_str(type);
-  list_t    **p_node_list = map_get(&chunk_store, node_type);
-  if (unlikely(!p_node_list)) return NULL;
+  chunk_list_t **p_chunks = map_get(&chunk_store, node_type_str(type));
+  if (unlikely(!p_chunks || !(*p_chunks)->size)) return NULL;
 
-  list_t *node_list = *p_node_list;
-  size_t  n = node_list->size;
-  int     prob = random_below(n);
-  return (node_t *)list_get(node_list, prob);
+  chunk_list_t *chunks = *p_chunks;
+  return chunks->nodes[random_below(chunks->size)];
 
 }
 
@@ -353,15 +397,16 @@ void chunk_store_clear() {
   map_deinit(&seen_chunks);
 
   const char *key;
-  map_iter_t  iter = map_iter(&list_map);
+  map_iter_t  iter = map_iter(&chunk_store);
   while ((key = map_next(&chunk_store, &iter))) {
 
-    // NOTE: This needs to only free the CURRENT node and not its children,
-    // because we know that the
-    //       chunk store map already contains all the children and they will get
-    //       freed as well!
-    list_free_with_data_free_func(*map_get(&chunk_store, key),
-                                  (data_free_t)node_free_only_self);
+    // Free only the node itself and not its children, because the chunk store
+    // also holds all the children and frees them too
+    chunk_list_t *chunks = *map_get(&chunk_store, key);
+    for (size_t i = 0; i < chunks->size; ++i)
+      node_free_only_self(chunks->nodes[i]);
+    free(chunks->nodes);
+    free(chunks);
 
   }
 
