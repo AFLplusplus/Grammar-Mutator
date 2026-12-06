@@ -99,7 +99,8 @@ STATUS_HEADINGS = ["Run", "Counted runs", "OK", "Syntax error", "Error", "Other"
 STATUS_TEXT = (
     "Harness results: the runs of the fuzz outputs, by the result that the "
     "harness reported (see Harness Status in the README of the mutator), at "
-    "the last line of the statistics file."
+    "the last line of the statistics file. A run whose target never reported "
+    "has no row."
 )
 OUTPUT_TEXT = (
     "Outputs: the outputs of the fuzz stage. Known and too big: the outputs "
@@ -591,13 +592,16 @@ def cache_growth_row(run: Run) -> list:
 
 
 def status_row(run: Run) -> list | None:
-    """The row of the harness results of a run, or None if its file has none."""
+    """The row of the harness results of a run, or None if its file has none
+    or if the harness of the run never reported (a target with no harness)."""
     last = run.cache[-1] if run.cache else None
     if last is None or last.status_ok is None:
         return None
     counts = [getattr(last, name) for name in STATUS_COLUMNS]
     total = sum(counts)
-    shares = [f"{c * 100 / total:.1f}%" if total else NA for c in counts]
+    if total == last.status_none:
+        return None
+    shares = [f"{c * 100 / total:.1f}%" for c in counts]
     return [run.name, count(total)] + shares
 
 

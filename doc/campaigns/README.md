@@ -147,7 +147,7 @@ Options:
 | `--seconds N` | 14400 | The time of each run in seconds. |
 | `--runs LIST` | all four | The runs to do, separated by commas, for example `ruby-custom,ruby-mixed`. |
 | `--ref REF` | `HEAD` | The git commit of the mutator. |
-| `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order of the table above, separated by commas. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
+| `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, separated by commas. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
 | `--new-seed-sets` | off | Make new seed sets (see above). |
 | `--build-only` | off | Build the image and stop. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |

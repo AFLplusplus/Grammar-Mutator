@@ -150,7 +150,7 @@ static uint32_t offset_of(const uint8_t *src, size_t len, uint32_t line,
 static bool name_is(jerry_value_t name, const char *want) {
 
   if (!jerry_value_is_string(name)) return false;
-  size_t     want_len = strlen(want);
+  size_t       want_len = strlen(want);
   jerry_size_t size = jerry_string_size(name, JERRY_ENCODING_UTF8);
   if (size != want_len) return false;
   char *buf = malloc(size + 1);
@@ -315,8 +315,8 @@ int main(int argc, char **argv) {
 
       result = last ? GM_RESULT_ERROR : GM_RESULT_OTHER;
       error = error_class(ran);
-      stop = last ? offset_of(src, len, throw_line, throw_column)
-                  : GM_STOP_NONE;
+      stop =
+          last ? offset_of(src, len, throw_line, throw_column) : GM_STOP_NONE;
       jerryx_print_unhandled_exception(ran);
       goto exit;
 

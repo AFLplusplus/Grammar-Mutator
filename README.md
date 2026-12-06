@@ -354,7 +354,7 @@ int main(int argc, char **argv) {
 | `error` | The error class. The harness defines the values; 0 means none. |
 | `stop` | The byte offset in the input where the run stopped, or `GM_STOP_NONE` if the harness does not know it. |
 
-`afl_custom_post_run` reads the record after each run of the target.
+`afl_custom_post_run` reads the record after each run of the target. AFL++ calls this function from version 4.09c. With an older AFL++, all five counts stay 0.
 It counts only the runs of the fuzz outputs, not the calibration runs, the trim runs, or the runs of other AFL++ stages.
 A crash or a timeout before the report gives "no report". A report stays if the target crashes after it.
 

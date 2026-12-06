@@ -23,7 +23,8 @@ Options:
   --ref REF        the git commit of the mutator (default: HEAD)
   --parallel CPUS  run the runs at the same time, each on its own CPU;
                    CPUS has one CPU number for each run, in the run order
-                   above, separated by commas (for example 1,4,2,5)
+                   js-custom, js-mixed, js-status, ruby-custom, ruby-mixed,
+                   separated by commas (for example 1,4,2,5)
   --new-seed-sets  make new seed sets and write them to the result folder
   --build-only     build the image and stop
   --volume NAME    the Docker volume of the work data

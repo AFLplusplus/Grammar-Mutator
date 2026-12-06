@@ -721,22 +721,37 @@ class ReportTest(TempDirTest):
         self.assertIn(
             "Harness results: the runs of the fuzz outputs, by the result that"
             " the harness reported (see Harness Status in the README of the"
-            " mutator), at the last line of the statistics file.",
+            " mutator), at the last line of the statistics file. A run whose"
+            " target never reported has no row.",
             self.section(out, "Parse cache"),
         )
 
     def test_old_stats_file_has_no_status_table(self) -> None:
         self.assertNotIn("No report", self.render())
 
-    def test_status_table_with_no_counted_runs(self) -> None:
+    def test_status_table_only_for_runs_with_a_report(self) -> None:
+        # A run with no harness counts only "no report": no row, and no table
+        # if no run has a report
+        self.make_run(
+            "js-custom",
+            run_text("js-custom"),
+            STATUS_HEADER
+            + status_stats_line(0, 0, 0, 0, 0, 0)
+            + status_stats_line(100, 0, 0, 0, 0, 500),
+        )
+        self.assertNotIn("No report", self.render())
         self.make_run(
             "js-status",
             run_text("js-status"),
-            STATUS_HEADER + status_stats_line(0, 0, 0, 0, 0, 0),
+            STATUS_HEADER + status_stats_line(100, 9, 1, 0, 0, 0),
         )
+        out = self.render()
+        self.assertIn("No report", out)
+        rows = [r for r in self.section(out, "Parse cache").splitlines()
+                if r.startswith("| js-custom |")]
+        self.assertEqual(len(rows), 3)  # first, last, growth; no status row
         self.assertEqual(
-            self.row(self.render(), "Parse cache", "js-status", 2),
-            ["js-status", "0", "n/a", "n/a", "n/a", "n/a", "n/a"],
+            self.row(out, "Parse cache", "js-status", 2)[1:3], ["10", "90.0%"]
         )
 
     def test_run_order_has_js_status_after_js_mixed(self) -> None:

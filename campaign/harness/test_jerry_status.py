@@ -118,8 +118,10 @@ def main(argv: list) -> int:
             case("run error after a statement on the same line", [text], ERROR, ERROR_TYPE,
                  text.index(b"s = 1"), 1)
 
-            text = b"function f() {\n\tnull.p;\n}\nf();\n"
-            case("tab before the error", [text], ERROR, ERROR_TYPE, text.index(b"null"), 1)
+            # Two tabs go to columns 9 and 17 in JerryScript. A parse error has
+            # an exact column, so this checks the tab model.
+            text = b"\t\tvar b = (;\n"
+            case("tabs before the error", [text], SYNTAX, ERROR_SYNTAX, text.index(b";"), 1)
 
             text = b"function f() {\r\n  null.p;\r\n}\r\nf();\r\n"
             case("CR LF line ends", [text], ERROR, ERROR_TYPE, text.index(b"null"), 1)
