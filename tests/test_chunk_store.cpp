@@ -103,6 +103,15 @@ static string subtree_text(tree_t *tree, uint32_t i) {
 
 }
 
+// A tree of one leaf (type 0) with the value `val`
+static tree_t *make_one_leaf(const char *val) {
+
+  TreeBuilder b;
+  b.leaf(FT_NONE, val);
+  return b.tree;
+
+}
+
 TEST_F(ChunkStoreTest, DedupKeepsOneCopy) {
 
   // A(B(x), B(x)): the second B(x) is the first one
@@ -332,6 +341,110 @@ TEST_F(ChunkStoreTest, DeepChainIsLinear) {
   EXPECT_EQ(out.n, node_count + 1);
   ftree_free(&out);
   tree_free(b.tree);
+
+}
+
+// A picked or trimmed entry (chunk_store_keep_tree) adds its new subtrees,
+// but a stop at the bound is not a full add: the entry was added before
+TEST_F(ChunkStoreTest, KeepTreeIsQuiet) {
+
+  tree_t *t1 = make_abc(false);
+  tree_t *t2 = make_abc(true);
+  chunk_store_keep_tree(t1);
+  EXPECT_EQ(chunk_store_count(), 5u);
+  chunk_store_set_max_bytes(chunk_store_bytes());
+  chunk_store_keep_tree(t2);
+  EXPECT_EQ(chunk_store_full_adds(), 0u);
+  chunk_store_add_tree(t2);
+  EXPECT_EQ(chunk_store_full_adds(), 1u);
+  EXPECT_EQ(chunk_store_count(), 5u);
+  tree_free(t1);
+  tree_free(t2);
+
+}
+
+// The bound check uses the exact growth of the arrays
+TEST_F(ChunkStoreTest, BoundIsExact) {
+
+  tree_set_max_len(30);
+  random_set_seed(11);
+  tree_t *tree = gen_init__(30);
+  ASSERT_NE(tree, nullptr);
+  chunk_store_add_tree(tree);
+  size_t need = chunk_store_bytes();
+  size_t count = chunk_store_count();
+
+  chunk_store_clear();
+  chunk_store_init();
+  chunk_store_set_max_bytes(need);
+  chunk_store_add_tree(tree);
+  EXPECT_EQ(chunk_store_count(), count);
+  EXPECT_EQ(chunk_store_full_adds(), 0u);
+
+  chunk_store_clear();
+  chunk_store_init();
+  chunk_store_set_max_bytes(need - 1);
+  chunk_store_add_tree(tree);
+  EXPECT_EQ(chunk_store_count(), 0u);
+  EXPECT_EQ(chunk_store_full_adds(), 1u);
+  tree_free(tree);
+
+}
+
+// A tree from ftree_replace keeps the bytes of the replaced leaf in its value
+// buffer. The store reserves only the bytes of the leaves.
+TEST_F(ChunkStoreTest, StaleValueBytesAreNotReserved) {
+
+  TreeBuilder b;
+  uint32_t    r = b.open(FT_NONE, 1);
+  string      big(100000, 'x');
+  b.leaf(r, big.c_str());
+  b.leaf(r, "z");
+  b.close(r);
+  tree_t *small = make_one_leaf("y");
+  tree_t *out = tree_replace(b.tree, 1, &small->ft, 0);
+  ASSERT_NE(out, nullptr);
+  ASSERT_GT(out->ft.vals_len, 100000u);  // the stale bytes stay
+  chunk_store_add_tree(out);
+  EXPECT_LT(chunk_store_bytes(), 50000u);
+  uint32_t id = chunk_store_find(&out->ft, 0);
+  ASSERT_NE(id, CHUNK_NONE);
+  EXPECT_EQ(chunk_store_text_len(id), 2u);
+  tree_free(out);
+  tree_free(small);
+  tree_free(b.tree);
+
+}
+
+// A text compare stops early: a small chunk against a large subtree visits
+// only a few records
+TEST_F(ChunkStoreTest, TextCompareStopsEarly) {
+
+  TreeBuilder b;
+  uint32_t    r = b.open(FT_NONE, 1);
+  for (int k = 0; k < 10000; ++k)
+    b.leaf(r, "a");
+  b.close(r);
+  tree_t *one = make_one_leaf("b");
+  chunk_store_add_tree(one);
+  uint32_t id = chunk_store_find(&one->ft, 0);
+  chunk_store_text_steps = 0;
+  EXPECT_FALSE(chunk_store_text_equal(id, &b.tree->ft, 0));
+  EXPECT_LE(chunk_store_text_steps, 4u);
+  tree_free(one);
+  tree_free(b.tree);
+
+}
+
+// At the size limit of its arrays, the store refuses an add as at the bound
+TEST_F(ChunkStoreTest, ChunkLimitRefusesQuietly) {
+
+  chunk_store_set_max_chunks(4);
+  tree_t *t = make_abc();  // 5 new chunks
+  chunk_store_add_tree(t);
+  EXPECT_EQ(chunk_store_count(), 0u);
+  EXPECT_EQ(chunk_store_full_adds(), 1u);
+  tree_free(t);
 
 }
 

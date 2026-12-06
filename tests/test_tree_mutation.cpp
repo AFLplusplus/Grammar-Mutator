@@ -309,6 +309,25 @@ TEST(TreeMutationTest, SplicingMutation) {
   EXPECT_TRUE(e.from_chunk);
   EXPECT_EQ(e.scratch.n, 0u);
 
+  // The edit stays valid when the store grows and its arrays move
+  {
+
+    std::string before = edit_bytes(tree2, &e);
+    for (int k = 0; k < 50; ++k) {
+
+      random_set_seed(100 + k);
+      tree_t *more = gen_init__(40);
+      ASSERT_NE(more, nullptr);
+      chunk_store_add_tree(more);
+      tree_free(more);
+
+    }
+
+    EXPECT_EQ(edit_bytes(tree2, &e), before);
+    EXPECT_EQ(applied_bytes(tree2, &e), before);
+
+  }
+
   // The next mutation with the same edit does not keep the chunk donor
   ASSERT_TRUE(random_mutation(tree2, &e));
   EXPECT_FALSE(e.from_chunk);

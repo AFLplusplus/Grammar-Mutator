@@ -327,7 +327,7 @@ A clear does not change the trees, but a slower parse can pass the time limit an
 The splicing mutation takes a subtree of another test case from the chunk store.
 The store keeps each unique subtree of the queue entries once. Equal subtrees in many entries share one copy, also as parts of larger subtrees.
 A splice reads the bytes of the subtree from the store, and the mutator copies the subtree into a tree only if AFL++ keeps the output.
-The store grows with each new queue entry. When an entry would take it above `CHUNK_STORE_MAX_MB`, the store does not add that entry, and it keeps the subtrees that it has.
+The store grows with each new queue entry. When a new entry would take it above `CHUNK_STORE_MAX_MB`, the store does not add that entry, and it keeps the subtrees that it has.
 `chunks`, `chunk_kb`, and `full_adds` in the [Statistics File](#statistics-file) show the size of the store and the entries that it did not add.
 
 ### Harness Status
@@ -409,7 +409,7 @@ Each line after it holds these values:
 | `status_none` | The runs of fuzz outputs with no report: no harness, a crash, or a timeout |
 | `chunks` | The number of unique subtrees in the chunk store. See [Chunk Store](#chunk-store). |
 | `chunk_kb` | The memory of the chunk store, in KB |
-| `full_adds` | The queue entries that the chunk store did not add, because of `CHUNK_STORE_MAX_MB` |
+| `full_adds` | The new queue entries that the chunk store did not add, because of `CHUNK_STORE_MAX_MB` or because the store has 2^30 subtrees. A picked entry or a trimmed entry does not count again. |
 
 `parses` is the sum of `pick_parses` and `new_parses`.
 

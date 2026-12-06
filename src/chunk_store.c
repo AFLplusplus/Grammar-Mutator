@@ -87,9 +87,15 @@ static uint32_t     stack_cap;
 
 static size_t   max_bytes;
 static uint64_t full_adds;
+static uint32_t max_chunks = CHUNK_STORE_MAX_CHUNKS;
+
+// The size limits of the arrays: a capacity is a power of two that fits in
+// 32 bits, so an array holds at most 2^31 entries
+#define ARRAY_MAX (UINT32_C(1) << 31)
 
 // Instrumentation for tests: the number of nodes that the hash passes visit.
 size_t chunk_store_hashed_nodes = 0;
+size_t chunk_store_text_steps = 0;
 
 void chunk_store_init(void) {
 
@@ -106,6 +112,7 @@ void chunk_store_init(void) {
   stack_cap = 0;
   max_bytes = 0;
   full_adds = 0;
+  max_chunks = CHUNK_STORE_MAX_CHUNKS;
 
 }
 
@@ -148,6 +155,12 @@ uint64_t chunk_store_full_adds(void) {
 void chunk_store_set_max_bytes(size_t bytes) {
 
   max_bytes = bytes;
+
+}
+
+void chunk_store_set_max_chunks(uint32_t n) {
+
+  max_chunks = n < CHUNK_STORE_MAX_CHUNKS ? n : CHUNK_STORE_MAX_CHUNKS;
 
 }
 
@@ -299,7 +312,9 @@ static size_t growth(uint32_t cap, size_t need, size_t elem) {
 
 }
 
-void chunk_store_add_tree(tree_t *tree) {
+// Add a tree. `entry` is true for a new queue entry: then a stop at the bound
+// counts as a full add.
+static void add_tree(tree_t *tree, bool entry) {
 
   if (!tree || !tree->ft.n) return;
   const ftree_t *t = &tree->ft;
@@ -327,12 +342,15 @@ void chunk_store_add_tree(tree_t *tree) {
   for (uint32_t i = 0; i < n; ++i)
     if (t->nodes[i].type) ++need[t->nodes[i].type];
 
-  // The ids and the value offsets must fit in 32 bits
-  if ((uint64_t)n_chunks + n >= CHUNK_NONE ||
-      (uint64_t)n_vals + t->vals_len > UINT32_MAX ||
-      (uint64_t)n_kids + n > UINT32_MAX) {
+  // The size limits of the arrays. The value bytes of the leaves are text[0];
+  // a tree from ftree_replace can hold more bytes in `vals` that no leaf
+  // uses.
+  uint32_t leaf_bytes = text[0];
+  if ((uint64_t)n_chunks + n > max_chunks ||
+      (uint64_t)n_vals + leaf_bytes > ARRAY_MAX ||
+      (uint64_t)n_kids + n > ARRAY_MAX) {
 
-    ++full_adds;
+    if (entry) ++full_adds;
     goto done;
 
   }
@@ -342,7 +360,7 @@ void chunk_store_add_tree(tree_t *tree) {
 
     size_t more = growth(cap_chunks, (size_t)n_chunks + n, sizeof(chunk_t)) +
                   growth(cap_kids, (size_t)n_kids + n, sizeof(uint32_t)) +
-                  growth(cap_vals, (size_t)n_vals + t->vals_len, 1) +
+                  growth(cap_vals, (size_t)n_vals + leaf_bytes, 1) +
                   growth(stack_cap, n, sizeof(frame_t));
     size_t want = (size_t)(table_used + n) * 2;
     if (want > table_cap)
@@ -360,7 +378,7 @@ void chunk_store_add_tree(tree_t *tree) {
 
     if (chunk_store_bytes() + more > max_bytes) {
 
-      ++full_adds;
+      if (entry) ++full_adds;
       goto done;
 
     }
@@ -372,7 +390,7 @@ void chunk_store_add_tree(tree_t *tree) {
                sizeof(chunk_t)) ||
       !reserve((void **)&kids, &cap_kids, (size_t)n_kids + n,
                sizeof(uint32_t)) ||
-      !reserve((void **)&vals, &cap_vals, (size_t)n_vals + t->vals_len, 1) ||
+      !reserve((void **)&vals, &cap_vals, (size_t)n_vals + leaf_bytes, 1) ||
       !reserve((void **)&stack, &stack_cap, n, sizeof(frame_t)) ||
       !table_reserve(table_used + n))
     goto oom;
@@ -483,6 +501,18 @@ done:
 
 }
 
+void chunk_store_add_tree(tree_t *tree) {
+
+  add_tree(tree, true);
+
+}
+
+void chunk_store_keep_tree(tree_t *tree) {
+
+  add_tree(tree, false);
+
+}
+
 uint32_t chunk_store_pick(uint32_t type) {
 
   if (!type || type >= n_types || !picks[type].n) return CHUNK_NONE;
@@ -562,9 +592,9 @@ static bool write_leaf(const uint8_t *val, uint32_t len, void *user) {
 
 }
 
-void chunk_store_write_text(uint32_t id, uint8_t *out) {
+bool chunk_store_write_text(uint32_t id, uint8_t *out) {
 
-  walk_leaves(id, write_leaf, &out);
+  return walk_leaves(id, write_leaf, &out);
 
 }
 
@@ -609,11 +639,20 @@ static bool compare_leaf(const uint8_t *val, uint32_t len, void *user) {
 bool chunk_store_text_equal(uint32_t id, const ftree_t *t, uint32_t i) {
 
   if (id >= n_chunks || !t || i >= t->n) return false;
+
+  // The text lengths first. Stop as soon as the subtree has more bytes than
+  // the chunk, so that a small chunk against a large subtree costs little.
   uint32_t end = i + t->nodes[i].size;
-  uint64_t len = 0;
-  for (uint32_t k = i; k < end; ++k)
+  uint64_t len = 0, want = chunks[id].text_len;
+  for (uint32_t k = i; k < end; ++k) {
+
+    ++chunk_store_text_steps;
     if (t->nodes[k].size == 1) len += t->nodes[k].val_len;
-  if (len != chunks[id].text_len) return false;
+    if (len > want) return false;
+
+  }
+
+  if (len != want) return false;
   cursor_t cur = {t, i, end, 0};
   return walk_leaves(id, compare_leaf, &cur);
 

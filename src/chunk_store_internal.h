@@ -30,6 +30,12 @@ extern "C" {
 // visited. A linear hash visits each node of an added tree once.
 extern size_t chunk_store_hashed_nodes;
 
+// Instrumentation for tests: the base records that the text compares visit
+extern size_t chunk_store_text_steps;
+
+// For tests: lower the largest number of chunks (CHUNK_STORE_MAX_CHUNKS)
+void chunk_store_set_max_chunks(uint32_t n);
+
 // For tests: the id of the chunk of the subtree `i` of `t`, or CHUNK_NONE if
 // the store does not have it
 uint32_t chunk_store_find(const ftree_t *t, uint32_t i);

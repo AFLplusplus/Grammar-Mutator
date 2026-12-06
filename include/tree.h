@@ -380,8 +380,8 @@ typedef struct {
   uint32_t root;        // the root of the donor subtree
   bool     from_base;   // true if the donor is the base tree
   bool     from_chunk;  // true if the donor is the chunk `root` of the store
-  ftree_t  scratch;     // the donor if `from_base` is false. The next edit
-                        // keeps its arrays.
+  ftree_t  scratch;     // the donor if `from_base` and `from_chunk` are
+                        // false. The next edit keeps its arrays.
 
 } tree_edit_t;
 

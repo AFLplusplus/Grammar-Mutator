@@ -1009,7 +1009,13 @@ bool tree_edit_bytes(const tree_t *base, const tree_edit_t *e, uint8_t **buf,
   out += pre;
   if (e->node != FT_NONE && e->from_chunk) {
 
-    chunk_store_write_text(e->root, out);
+    if (!chunk_store_write_text(e->root, out)) {
+
+      *len = 0;
+      return false;
+
+    }
+
     out += mid;
 
   } else if (e->node != FT_NONE && e->from_base) {

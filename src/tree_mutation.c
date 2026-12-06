@@ -51,7 +51,6 @@ static bool generate(ftree_t *out, uint32_t type, int rule_id) {
 static void set_try_edit(tree_t *tree, uint32_t node, tree_edit_t *edit) {
 
   edit->from_base = false;
-
   edit->from_chunk = false;
   edit->root = 0;
   bool other_type =

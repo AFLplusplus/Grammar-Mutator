@@ -31,9 +31,18 @@ extern "C" {
 // Start an empty store with no memory bound
 void chunk_store_init(void);
 
-// Add the subtrees of a tree that the store does not have. A known root adds
-// nothing. If the add can pass the memory bound, it adds nothing.
+// Add the subtrees of a new queue entry that the store does not have. A known
+// root adds nothing. If the add can pass the memory bound, or if the store is
+// full (CHUNK_STORE_MAX_CHUNKS), it adds nothing and counts a full add.
 void chunk_store_add_tree(tree_t *tree);
+
+// Add the subtrees of an entry that the store took before (a picked entry,
+// or an entry after a trim), as chunk_store_add_tree does. A stop at the
+// bound does not count as a full add.
+void chunk_store_keep_tree(tree_t *tree);
+
+// The largest number of chunks (the hash table holds twice as many slots)
+#define CHUNK_STORE_MAX_CHUNKS (UINT32_C(1) << 30)
 
 // Free the store
 void chunk_store_clear(void);
@@ -49,8 +58,10 @@ uint32_t chunk_store_type(uint32_t id);
 // The number of bytes of the text of a chunk
 uint32_t chunk_store_text_len(uint32_t id);
 
-// Write the text of a chunk (chunk_store_text_len bytes) to `out`
-void chunk_store_write_text(uint32_t id, uint8_t *out);
+// Write the text of a chunk (chunk_store_text_len bytes) to `out`. Return
+// false if the id is not a chunk. The walk uses the stack that the add
+// reserved, so it does not allocate.
+bool chunk_store_write_text(uint32_t id, uint8_t *out);
 
 // Return true if the text of a chunk equals the text of the leaves of the
 // subtree `i` of `t`

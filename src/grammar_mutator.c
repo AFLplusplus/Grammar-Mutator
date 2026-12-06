@@ -625,7 +625,7 @@ uint8_t afl_custom_queue_get(my_mutator_t *data, const uint8_t *filename) {
       load_entry_tree(data, fn, data->tree_fn_cur, false, MUTATOR_PARSE_PICK);
   if (data->tree_cur) {
 
-    chunk_store_add_tree(data->tree_cur);
+    chunk_store_keep_tree(data->tree_cur);
     // The rules pairs that the earlier picks of the entry did. The file name
     // is valid only during this call, so look it up here.
     if (data->rules_mutation_once) {
@@ -975,7 +975,7 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
 
     // Update the corresponding tree file
     write_tree_to_file(data->tree_cur, data->tree_fn_cur);
-    chunk_store_add_tree(data->tree_cur);
+    chunk_store_keep_tree(data->tree_cur);
 
   }
 
