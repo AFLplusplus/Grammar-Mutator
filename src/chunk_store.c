@@ -43,7 +43,6 @@ typedef struct {
   uint32_t count;     // a leaf: value length; else the number of children
   uint32_t size;      // the number of nodes of the subtree (1 for a leaf)
   uint32_t text_len;  // the number of bytes of the subtree text
-  uint32_t seen;      // the meetings of the subtree (chunk_store_seen)
 
 } chunk_t;
 
@@ -72,8 +71,12 @@ typedef struct {
 
 } frame_t;
 
-static chunk_t     *chunks;
-static uint32_t     n_chunks, cap_chunks;
+static chunk_t *chunks;
+static uint32_t n_chunks, cap_chunks;
+// The meetings of each chunk (chunk_store_seen). They are not in chunk_t, so
+// that the walks of the splice read records of 24 bytes.
+static uint32_t    *seens;
+static uint32_t     cap_seens;
 static uint32_t    *kids;
 static uint32_t     n_kids, cap_kids;
 static uint8_t     *vals;
@@ -106,6 +109,8 @@ size_t chunk_store_text_steps = 0;
 void chunk_store_init(void) {
 
   chunks = NULL;
+  seens = NULL;
+  cap_seens = 0;
   kids = NULL;
   vals = NULL;
   picks = NULL;
@@ -130,6 +135,7 @@ void chunk_store_clear(void) {
     free(picks[t].ids);
   free(picks);
   free(chunks);
+  free(seens);
   free(kids);
   free(vals);
   free(table);
@@ -147,6 +153,7 @@ size_t chunk_store_count(void) {
 size_t chunk_store_bytes(void) {
 
   return (size_t)cap_chunks * sizeof(chunk_t) +
+         (size_t)cap_seens * sizeof(uint32_t) +
          (size_t)cap_kids * sizeof(uint32_t) + (size_t)cap_vals +
          (size_t)table_cap * sizeof(slot_t) +
          (size_t)n_types * sizeof(pick_list_t) + pick_bytes +
@@ -397,7 +404,7 @@ static void add_tree(tree_t *tree, bool entry) {
   uint32_t known = lookup(hashes[0]);
   if (known != CHUNK_NONE) {
 
-    if (entry && chunks[known].seen < UINT32_MAX) ++chunks[known].seen;
+    if (entry && seens[known] < UINT32_MAX) ++seens[known];
     goto done;
 
   }
@@ -442,6 +449,7 @@ static void add_tree(tree_t *tree, bool entry) {
 
     size_t more =
         growth(cap_chunks, (size_t)n_chunks + n_small, sizeof(chunk_t)) +
+        growth(cap_seens, (size_t)n_chunks + n_small, sizeof(uint32_t)) +
         growth(cap_kids, (size_t)n_kids + n_small, sizeof(uint32_t)) +
         growth(cap_vals, (size_t)n_vals + leaf_bytes, 1) +
         growth(stack_cap, n_small, sizeof(frame_t));
@@ -471,6 +479,8 @@ static void add_tree(tree_t *tree, bool entry) {
   // Make room for the worst case first, so that the add cannot stop halfway
   if (!reserve((void **)&chunks, &cap_chunks, (size_t)n_chunks + n_small,
                sizeof(chunk_t)) ||
+      !reserve((void **)&seens, &cap_seens, (size_t)n_chunks + n_small,
+               sizeof(uint32_t)) ||
       !reserve((void **)&kids, &cap_kids, (size_t)n_kids + n_small,
                sizeof(uint32_t)) ||
       !reserve((void **)&vals, &cap_vals, (size_t)n_vals + leaf_bytes, 1) ||
@@ -521,7 +531,7 @@ static void add_tree(tree_t *tree, bool entry) {
     if (s->id) {
 
       ids[i] = s->id - 1;
-      if (entry && chunks[ids[i]].seen < UINT32_MAX) ++chunks[ids[i]].seen;
+      if (entry && seens[ids[i]] < UINT32_MAX) ++seens[ids[i]];
       i += f->size;
       continue;
 
@@ -539,7 +549,7 @@ static void add_tree(tree_t *tree, bool entry) {
     c->rule = f->rule;
     c->size = f->size;
     c->text_len = text[i];
-    c->seen = 1;
+    seens[id] = 1;
     if (f->size == 1) {
 
       c->first = n_vals;
@@ -621,7 +631,7 @@ uint32_t chunk_store_pick(uint32_t type) {
   for (int k = 0; k < RARE_DONOR_TRIES; ++k) {
 
     id = p->ids[random_below(p->n)];
-    uint32_t seen = chunks[id].seen;
+    uint32_t seen = seens[id];
     if (seen <= 1 || random_below(seen) == 0) break;
 
   }
@@ -638,13 +648,13 @@ uint32_t chunk_store_type(uint32_t id) {
 
 uint32_t chunk_store_seen(uint32_t id) {
 
-  return id < n_chunks ? chunks[id].seen : 0;
+  return id < n_chunks ? seens[id] : 0;
 
 }
 
 void chunk_store_set_seen(uint32_t id, uint32_t seen) {
 
-  if (id < n_chunks) chunks[id].seen = seen;
+  if (id < n_chunks) seens[id] = seen;
 
 }
 
