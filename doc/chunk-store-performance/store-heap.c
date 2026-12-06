@@ -14,10 +14,10 @@
    - heap_kb: the heap growth of the adds of the last round, in KiB
    - median_ms: the median time of the adds, in ms
 
-   Release 1.5.0 has no chunk_store_count() and no chunk_store_bytes(). For
-   that release, build with -DNO_STORE_COUNTS. The program then prints 0 for
-   chunks and store_bytes. See doc/chunk-store-performance.md for the build
-   commands.
+   Releases 1.4.0 and 1.5.0 have no chunk_store_count() and no
+   chunk_store_bytes(). For these releases, build with -DNO_STORE_COUNTS. The
+   program then prints 0 for chunks and store_bytes. See
+   doc/chunk-store-performance.md for the build commands.
 */
 
 #include <stdio.h>

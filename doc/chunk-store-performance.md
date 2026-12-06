@@ -3,7 +3,8 @@ Performance of the Flat Chunk Store
 
 This document compares the chunk store after release 1.5.0 with the chunk
 store of release 1.5.0. The splicing mutation takes its subtrees from this
-store. The document gives the results and the commands that make them.
+store. The document gives the results and the commands that make them. The
+figures also show release 1.4.0.
 
 The flat chunk store gives the same outputs as release 1.5.0. Each fuzz call
 takes 3% to 37% less time, and each splice is 1.7 to 2.4 times faster. The
@@ -76,8 +77,19 @@ as release 1.5.0, in the same order. While the store stays below
 | Ruby campaign queue (6,619 entries) | 134,847 | 54,025 | 17.3 µs | 10.9 µs | 37% less |
 | Ruby seeds (300 seeds) | 2,302 | 79,725 | 1.73 µs | 1.68 µs | 3% less |
 
-The time is the mean time for each fuzz call over all stages. Only the
-splicing stage reads the store, so it gains most:
+The time is the mean time for each fuzz call over all stages. The figure
+also shows release 1.4.0, with the times of
+[flat-tree-performance.md](flat-tree-performance.md). The flat tree of that
+document has the same code as release 1.5.0. For each time and peak memory
+in the first two figures, it gives a result within 1.5% of release 1.5.0
+here.
+
+Compared with release 1.4.0, the flat chunk store makes each fuzz call 8.8 to
+244 times faster. For the JavaScript seeds and the Ruby campaign queue, it
+makes each splice 35 to 463 times faster. Most of this gain comes from the
+flat tree of release 1.5.0.
+
+Only the splicing stage reads the store, so it gains most:
 
 | Stage | JavaScript seeds, 1.5.0 | JavaScript seeds, flat chunk store | Ruby campaign queue, 1.5.0 | Ruby campaign queue, flat chunk store |
 |---|---:|---:|---:|---:|
@@ -126,9 +138,14 @@ campaign queue, they take 196 ms in place of 989 ms.
 For the JavaScript seeds, most of the peak memory is the ANTLR parse cache,
 so the store changes the peak less there.
 
+The figure also shows release 1.4.0. Its peak memory comes from
+[flat-tree-performance.md](flat-tree-performance.md). Its store memory comes
+from the same program as for the other two versions. It is 83.1 MiB for the
+JavaScript seed trees and 31.7 MiB for the Ruby campaign queue.
+
 ## Fuzzing Campaigns
 
-![Heap of the fuzzer at the end of two campaign pairs](chunk-store-performance/campaigns.svg)
+![Heap of the fuzzer at the end of the 1-hour campaigns](chunk-store-performance/campaigns.svg)
 
 Each cell gives the result of release 1.5.0, then the result of the flat
 chunk store. The heap is the heap of the `afl-fuzz` process at the end of
@@ -165,6 +182,18 @@ the mutator better.
 
 The edges, the queue entries, and the crashes also change from run to run.
 Two pairs of 1 hour are too few to show a difference in edges or crashes.
+
+The figure also shows release 1.4.0. These are the runs of release 1.4.0 in
+[flat-tree-performance.md](flat-tree-performance.md#fuzzing-campaigns). They
+ran one day earlier, with the same seeds, the same AFL++, and the same CPUs
+as release 1.5.0 in the same pair. At the end of these runs, the heap was
+1,392 and 1,388 MiB for JavaScript, and 209 and 205 MiB for Ruby.
+
+The flat tree of that document has the code of release 1.5.0. On the same
+CPUs, the heap of its runs and the heap of release 1.5.0 here differ by up
+to 12% for Ruby. For JavaScript, they differ by up to 1.1%. So the Ruby bars
+of release 1.4.0 show no clear change. For JavaScript, the heap of release
+1.4.0 was 7% and 6% more than the heap of release 1.5.0.
 
 After 1 hour, the store of the JavaScript run held 4,427,991 subtrees in
 444 MiB in pair 1. In pair 2, it held 4,334,738 subtrees in 444 MiB. The
@@ -218,9 +247,12 @@ benchmark command ran on one CPU (`taskset -c 0`) while the machine had no
 other load. Each benchmark command ran three times, in the order 1.5.0, flat
 chunk store; flat chunk store, 1.5.0; 1.5.0, flat chunk store. The tables
 give the median of the three runs. GNU `time -v` gave the peak memory (the
-maximum resident set size).
+maximum resident set size). The times and the peak memory of release 1.4.0
+come from [flat-tree-performance.md](flat-tree-performance.md). That document
+used the same machine and the same benchmark commands.
 
-Build both versions, make the seeds, and run the benchmark program as in
+Build release 1.5.0 and the flat chunk store. Make the seeds. Run the
+benchmark program as in
 [flat-tree-performance.md](flat-tree-performance.md#how-to-measure). The
 Ruby campaign queue is the same queue of 6,619 entries. The time for each
 output of a picked seed is the mean of `us_per_output` over the stages of
@@ -231,7 +263,9 @@ For the store memory and the time of the adds,
 first. Then it adds them to an empty store five times. It prints the heap
 growth and the median time. It ran two times for each version, in the order
 1.5.0, flat chunk store, and then in the other order. The heap was the same in
-both runs. The times above are the mean of the two medians.
+both runs. The times above are the mean of the two medians. For release
+1.4.0, the program ran two times on 2026-12-06, after the other runs. Its
+heap was also the same in both runs.
 
 Build the program in each checkout, with the `include` folder and the
 libraries of that checkout. The JavaScript seed trees come from
@@ -248,9 +282,13 @@ cc -O2 -I include -o store-heap-ruby "$SRC" \
 ./store-heap-ruby text 5 ruby-queue/id*
 ```
 
-Release 1.5.0 has no store counts. In the checkout of release 1.5.0, add
-`-DNO_STORE_COUNTS` to both `cc` commands, and keep `SRC` as the path of
-`store-heap.c` in the newer checkout.
+Releases 1.4.0 and 1.5.0 have no store counts. In their checkouts, add
+`-DNO_STORE_COUNTS` to both `cc` commands. Keep `SRC` as the path of
+`store-heap.c` in the checkout of the flat chunk store. Release 1.4.0 cannot
+read the compact tree files of release 1.5.0 (see
+[What Changed](flat-tree-performance.md#what-changed) in
+flat-tree-performance.md). So make its JavaScript seed trees with the
+`grammar_parser-javascript` of release 1.4.0.
 
 For the campaigns, `campaign/run-campaign.sh` ran two campaigns at the same
 time: one of release 1.5.0 and one of the flat chunk store. Each campaign
