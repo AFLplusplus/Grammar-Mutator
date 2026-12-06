@@ -42,7 +42,7 @@ struct mutator_stats {
   uint64_t cache_clears;              // the clears of the parse cache
   uint64_t fuzz_outputs;              // the outputs of afl_custom_fuzz
   uint64_t dup_outputs, big_outputs;  // the dropped outputs, by reason
-  uint64_t status[5];  // the harness results, by GM_RESULT_* value
+  uint64_t status[GM_RESULT_COUNT];   // the harness results, by GM_RESULT_*
 
 };
 
@@ -131,7 +131,7 @@ void mutator_stats_count_output(mutator_stats_t *stats,
 }
 
 void mutator_stats_set_status(mutator_stats_t *stats,
-                              const uint64_t   counts[5]) {
+                              const uint64_t   counts[GM_RESULT_COUNT]) {
 
   if (!stats) return;
   memcpy(stats->status, counts, sizeof(stats->status));

@@ -127,12 +127,16 @@ size_t fuzz_steps_max_from_env(void) {
 /* The segments of the status channel that are still open. An exit handler
   removes them if AFL++ exits without afl_custom_deinit. */
 #define STATUS_SEGMENTS_MAX 16
-static int  status_segments[STATUS_SEGMENTS_MAX];
-static int  status_segment_count = 0;
-static bool status_exit_handler_set = false;
+static int   status_segments[STATUS_SEGMENTS_MAX];
+static int   status_segment_count = 0;
+static bool  status_exit_handler_set = false;
+static pid_t status_owner = 0;  // the process that made the segments
 
 static void status_remove_open_segments(void) {
 
+  // A child that a host forks and that calls exit() must not remove the
+  // segments of its parent
+  if (getpid() != status_owner) return;
   for (int i = 0; i < status_segment_count; ++i)
     shmctl(status_segments[i], IPC_RMID, NULL);
   status_segment_count = 0;
@@ -146,7 +150,15 @@ static void status_open(my_mutator_t *data) {
 
   data->status = NULL;
   data->status_shm_id = -1;
-  if (status_segment_count == STATUS_SEGMENTS_MAX) goto fail;
+  if (status_segment_count == STATUS_SEGMENTS_MAX) {
+
+    fprintf(stderr,
+            "[grammar mutator] warning: more than %d mutators in one process "
+            "use the harness status. This mutator runs without it.\n",
+            STATUS_SEGMENTS_MAX);
+    return;
+
+  }
 
   int id = shmget(IPC_PRIVATE, GM_STATUS_SHM_SIZE, IPC_CREAT | IPC_EXCL | 0600);
   if (id < 0) goto fail;
@@ -173,8 +185,10 @@ static void status_open(my_mutator_t *data) {
   memset(s, 0, sizeof(*s));
   s->magic = GM_STATUS_MAGIC;
   s->version = GM_STATUS_VERSION;
+  s->stop = GM_STOP_NONE;
 
   status_segments[status_segment_count++] = id;
+  status_owner = getpid();
   if (!status_exit_handler_set && !atexit(status_remove_open_segments))
     status_exit_handler_set = true;
 
@@ -274,9 +288,10 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
 }
 
-/* AFL++ calls this after each run of the target. Keep the record of the run,
-  count its result if the run was of a fuzz output, and clear the result for
-  the next run. A run with no report reads as GM_RESULT_NONE. */
+/* AFL++ calls this after each run of the target. Read the record and clear
+  it for the next run, so that a run with no report reads as GM_RESULT_NONE,
+  error 0, and GM_STOP_NONE. If the run was of a fuzz output, count its result
+  and keep the record in `last_status`. */
 void afl_custom_post_run(my_mutator_t *data) {
 
   bool pending = data->status_pending;
@@ -284,18 +299,21 @@ void afl_custom_post_run(my_mutator_t *data) {
   if (unlikely(!data->status)) return;
 
   volatile gm_status_t *s = data->status;
-  data->last_status.magic = s->magic;
-  data->last_status.version = s->version;
-  data->last_status.reports = s->reports;
-  data->last_status.result = s->result;
-  data->last_status.error = s->error;
-  data->last_status.stop = s->stop;
+  uint32_t              result = s->result, error = s->error, stop = s->stop;
+  uint32_t              reports = s->reports;
   s->result = GM_RESULT_NONE;
+  s->error = 0;
+  s->stop = GM_STOP_NONE;
 
   if (!pending) return;
-  uint32_t result = data->last_status.result;
   // A value that no version 1 harness writes counts as OTHER
   if (result >= GM_RESULT_COUNT) result = GM_RESULT_OTHER;
+  data->last_status.magic = GM_STATUS_MAGIC;
+  data->last_status.version = GM_STATUS_VERSION;
+  data->last_status.reports = reports;
+  data->last_status.result = result;
+  data->last_status.error = error;
+  data->last_status.stop = stop;
   ++data->status_counts[result];
   if (unlikely(data->stats))
     mutator_stats_set_status(data->stats, data->status_counts);

@@ -83,7 +83,9 @@ typedef struct my_mutator {
   // True from an output of afl_custom_fuzz to the next afl_custom_post_run:
   // the next run of AFL++ is the run of this output
   bool status_pending;
-  // The record of the last run, as afl_custom_post_run read it
+  // The record of the last run of a fuzz output, as afl_custom_post_run read
+  // it. `result` is always a GM_RESULT_* value (a bad value is
+  // GM_RESULT_OTHER). The other runs do not change it.
   gm_status_t last_status;
   // The results of the runs of the fuzz outputs, by GM_RESULT_* value
   uint64_t status_counts[GM_RESULT_COUNT];

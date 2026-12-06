@@ -206,6 +206,89 @@ TEST_F(HarnessStatusTest, FuzzOutputSetsFlagAndQueueGetClearsIt) {
 
 }
 
+// A bad harness writes a result that version 1 does not have
+TEST_F(HarnessStatusTest, GarbageResultCountsAsOther) {
+
+  data->status_pending = true;
+  run_reporter("99", "0", "0");
+  afl_custom_post_run(data);
+  EXPECT_EQ(data->status_counts[GM_RESULT_OTHER], 1u);
+  EXPECT_EQ(data->last_status.result, (uint32_t)GM_RESULT_OTHER);
+
+}
+
+// last_status keeps the last counted run; a run with no report clears the
+// error and the stop with the result
+TEST_F(HarnessStatusTest, LastStatusKeepsCountedRuns) {
+
+  data->status_pending = true;
+  run_reporter("3", "4", "17");  // counted
+  afl_custom_post_run(data);
+  run_reporter("1", "0", "5");  // not counted: no fuzz output
+  afl_custom_post_run(data);
+  EXPECT_EQ(data->last_status.result, (uint32_t)GM_RESULT_ERROR);
+  EXPECT_EQ(data->last_status.error, 4u);
+  EXPECT_EQ(data->last_status.stop, 17u);
+
+  data->status_pending = true;
+  run_reporter("none");
+  afl_custom_post_run(data);
+  EXPECT_EQ(data->last_status.result, (uint32_t)GM_RESULT_NONE);
+  EXPECT_EQ(data->last_status.error, 0u);
+  EXPECT_EQ(data->last_status.stop, GM_STOP_NONE);
+  EXPECT_EQ(data->status->error, 0u);
+  EXPECT_EQ(data->status->stop, GM_STOP_NONE);
+
+}
+
+TEST_F(HarnessStatusTest, InitTrimClearsFlag) {
+
+  data->status_pending = true;
+  afl_custom_init_trim(data, nullptr, 0);
+  EXPECT_FALSE(data->status_pending);
+
+}
+
+// The end of a pick (FUZZ_STEPS_MAX) gives no output, so no flag
+TEST(HarnessStatusPick, EndOfPickSetsNoFlag) {
+
+  string out_dir = "afl_test_status_pick";
+  ASSERT_TRUE(create_directory(out_dir.c_str()));
+  ASSERT_TRUE(create_directory((out_dir + "/queue").c_str()));
+  ASSERT_TRUE(create_directory((out_dir + "/trees").c_str()));
+  string fn = out_dir + "/queue/entry";
+  tree_set_max_len(100);
+  random_set_seed(1234);
+  tree_t *tree = gen_init__(20);
+  ASSERT_NE(tree, nullptr);
+  ASSERT_TRUE(tree_to_buf(tree));
+  ASSERT_TRUE(dump_tree_to_test_case(tree, fn.c_str()));
+  ASSERT_TRUE(write_tree_to_file(tree, (out_dir + "/trees/entry").c_str()));
+  tree_free(tree);
+
+  setenv("FUZZ_STEPS_MAX", "1", 1);
+  setenv("OUTPUT_HASHES", "0", 1);
+  my_mutator_t *data = afl_custom_init(nullptr, 0);
+  unsetenv("FUZZ_STEPS_MAX");
+  unsetenv("OUTPUT_HASHES");
+  ASSERT_NE(data, nullptr);
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)fn.c_str()), 1);
+  grammar_mutator_fuzz_steps(data);
+  uint8_t *buf = nullptr;
+  afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1 << 20);  // step 1
+  for (int k = 0; k < 3; ++k) {
+
+    buf = nullptr;
+    EXPECT_EQ(afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1 << 20), 0u);
+    EXPECT_FALSE(data->status_pending);
+
+  }
+
+  afl_custom_deinit(data);
+  remove_directory(out_dir.c_str());
+
+}
+
 TEST_F(HarnessStatusTest, AttachFailsWithoutChannel) {
 
   unsetenv(GM_STATUS_ENV);
