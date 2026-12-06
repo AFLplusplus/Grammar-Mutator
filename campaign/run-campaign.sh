@@ -41,8 +41,8 @@ Options:
                    RANDOM_RECURSIVE_MUTATION_STEPS, SPLICING_MUTATION_STEPS,
                    TRIMMING_STEPS, PARSE_TIME_BUDGET_MS,
                    PARSE_CACHE_STATES, OUTPUT_HASHES, RULES_MUTATION_ONCE,
-                   FUZZ_STEPS_MAX, CHUNK_STORE_MAX_MB
-                   (once each)
+                   FUZZ_STEPS_MAX, CHUNK_STORE_MAX_MB, SPLICE_RARE_DONORS,
+                   SPLICE_MAX_NODES (once each)
   -h, --help       show this text
 EOF
 }

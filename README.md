@@ -335,7 +335,7 @@ The store grows with each new queue entry. When a new entry would take it above 
 A splice picks a subtree of the same node type as the replaced node, with equal chances for all unique subtrees of that type.
 Two settings change this choice:
 
-- `SPLICE_RARE_DONORS=1` gives each subtree the weight 1/n, where n counts the queue entries in which the store met it. A subtree that many entries share then comes less often.
+- `SPLICE_RARE_DONORS=1` gives each subtree a weight of about 1/n (a pick tries at most 8 times). n counts the places in new queue entries where the store met the subtree, but not the places inside a larger subtree that it met before. A subtree that many entries share then comes less often.
 - `SPLICE_MAX_NODES=N` keeps only subtrees of at most N nodes in the store (Nautilus uses 30). The store is then smaller, and a splice inserts only small subtrees.
 
 ### Harness Status

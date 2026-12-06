@@ -393,33 +393,44 @@ static void add_tree(tree_t *tree, bool entry) {
   if (!hashes || !text || !ids) goto oom;
   hash_subtree(t, 0, hashes, text);
 
-  // A known tree adds nothing, but the store meets its root again
+  // A known tree adds nothing. A new entry meets its root again.
   uint32_t known = lookup(hashes[0]);
   if (known != CHUNK_NONE) {
 
-    if (chunks[known].seen < UINT32_MAX) ++chunks[known].seen;
+    if (entry && chunks[known].seen < UINT32_MAX) ++chunks[known].seen;
     goto done;
 
   }
 
-  // The worst case: all nodes are new. Find the largest type and the nodes of
-  // each type.
-  uint32_t max_type = 0;
-  for (uint32_t i = 0; i < n; ++i)
+  // The worst case: all nodes that can become chunks (with SPLICE_MAX_NODES,
+  // only the nodes of at most max_nodes nodes) are new. Find their number,
+  // their largest type, and their number for each type.
+  uint32_t max_type = 0, n_small = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+
+    if (max_nodes && t->nodes[i].size > max_nodes) continue;
+    ++n_small;
     if (t->nodes[i].type > max_type) max_type = t->nodes[i].type;
+
+  }
+
   need = calloc((size_t)max_type + 1, sizeof(uint32_t));
   fresh = malloc((size_t)n * sizeof(uint32_t));
   if (!need || !fresh) goto oom;
-  for (uint32_t i = 0; i < n; ++i)
+  for (uint32_t i = 0; i < n; ++i) {
+
+    if (max_nodes && t->nodes[i].size > max_nodes) continue;
     if (t->nodes[i].type) ++need[t->nodes[i].type];
+
+  }
 
   // The size limits of the arrays. The value bytes of the leaves are text[0];
   // a tree from ftree_replace can hold more bytes in `vals` that no leaf
   // uses.
   uint32_t leaf_bytes = text[0];
-  if ((uint64_t)n_chunks + n > max_chunks ||
+  if ((uint64_t)n_chunks + n_small > max_chunks ||
       (uint64_t)n_vals + leaf_bytes > ARRAY_MAX ||
-      (uint64_t)n_kids + n > ARRAY_MAX) {
+      (uint64_t)n_kids + n_small > ARRAY_MAX) {
 
     if (entry) ++full_adds;
     goto done;
@@ -429,11 +440,12 @@ static void add_tree(tree_t *tree, bool entry) {
   // The bound: the exact growth of each array for the worst case
   if (max_bytes) {
 
-    size_t more = growth(cap_chunks, (size_t)n_chunks + n, sizeof(chunk_t)) +
-                  growth(cap_kids, (size_t)n_kids + n, sizeof(uint32_t)) +
-                  growth(cap_vals, (size_t)n_vals + leaf_bytes, 1) +
-                  growth(stack_cap, n, sizeof(frame_t));
-    size_t want = table_slots_for(table_used + n);
+    size_t more =
+        growth(cap_chunks, (size_t)n_chunks + n_small, sizeof(chunk_t)) +
+        growth(cap_kids, (size_t)n_kids + n_small, sizeof(uint32_t)) +
+        growth(cap_vals, (size_t)n_vals + leaf_bytes, 1) +
+        growth(stack_cap, n_small, sizeof(frame_t));
+    size_t want = table_slots_for(table_used + n_small);
     if (want > table_cap)
       more += (grown_cap(table_cap, want) - table_cap) * sizeof(slot_t);
     if (max_type >= n_types)
@@ -457,13 +469,13 @@ static void add_tree(tree_t *tree, bool entry) {
   }
 
   // Make room for the worst case first, so that the add cannot stop halfway
-  if (!reserve((void **)&chunks, &cap_chunks, (size_t)n_chunks + n,
+  if (!reserve((void **)&chunks, &cap_chunks, (size_t)n_chunks + n_small,
                sizeof(chunk_t)) ||
-      !reserve((void **)&kids, &cap_kids, (size_t)n_kids + n,
+      !reserve((void **)&kids, &cap_kids, (size_t)n_kids + n_small,
                sizeof(uint32_t)) ||
       !reserve((void **)&vals, &cap_vals, (size_t)n_vals + leaf_bytes, 1) ||
-      !reserve((void **)&stack, &stack_cap, n, sizeof(frame_t)) ||
-      !table_reserve(table_used + n))
+      !reserve((void **)&stack, &stack_cap, n_small, sizeof(frame_t)) ||
+      !table_reserve(table_used + n_small))
     goto oom;
   if (max_type >= n_types) {
 
@@ -509,7 +521,7 @@ static void add_tree(tree_t *tree, bool entry) {
     if (s->id) {
 
       ids[i] = s->id - 1;
-      if (chunks[ids[i]].seen < UINT32_MAX) ++chunks[ids[i]].seen;
+      if (entry && chunks[ids[i]].seen < UINT32_MAX) ++chunks[ids[i]].seen;
       i += f->size;
       continue;
 

@@ -610,6 +610,122 @@ TEST_F(ChunkStoreTest, MaxNodesSkipsLargeChunks) {
 
 }
 
+// A picked or trimmed entry (chunk_store_keep_tree) adds its new subtrees,
+// but the store does not meet its known parts again, and a stop at the bound
+// does not count
+TEST_F(ChunkStoreTest, KeepTreeCountsNoMeetings) {
+
+  chunk_store_set_max_nodes(2);
+  tree_t *t1 = make_abc(false);
+  chunk_store_add_tree(t1);
+  uint32_t b = chunk_store_find(&t1->ft, 1);
+  for (int k = 0; k < 3; ++k)
+    chunk_store_keep_tree(t1);
+  EXPECT_EQ(chunk_store_seen(b), 1u);
+
+  // A kept tree adds its new subtrees, seen once
+  tree_t *t2 = make_abc(true);
+  chunk_store_keep_tree(t2);
+  EXPECT_EQ(chunk_store_count(), 6u);
+  EXPECT_EQ(chunk_store_seen(chunk_store_find(&t2->ft, 3)), 1u);
+  EXPECT_EQ(chunk_store_seen(b), 1u);
+
+  // At the bound, a kept tree is not a full add. A new node type makes the
+  // store grow, so the add passes the bound.
+  chunk_store_set_max_bytes(chunk_store_bytes());
+  tree_t *t3 = make_one(5, "new");
+  chunk_store_keep_tree(t3);
+  EXPECT_EQ(chunk_store_full_adds(), 0u);
+  chunk_store_add_tree(t3);
+  EXPECT_EQ(chunk_store_full_adds(), 1u);
+  tree_free(t1);
+  tree_free(t2);
+  tree_free(t3);
+
+}
+
+// A picked entry whose root is known: the store does not meet the root again
+TEST_F(ChunkStoreTest, KeepKnownRootCountsNoMeeting) {
+
+  tree_t *t1 = make_abc(false);
+  chunk_store_add_tree(t1);
+  uint32_t root = chunk_store_find(&t1->ft, 0);
+  chunk_store_keep_tree(t1);
+  chunk_store_keep_tree(t1);
+  EXPECT_EQ(chunk_store_seen(root), 1u);
+  chunk_store_add_tree(t1);
+  EXPECT_EQ(chunk_store_seen(root), 2u);
+  tree_free(t1);
+
+}
+
+TEST_F(ChunkStoreTest, KnownRootSeenSaturates) {
+
+  tree_t *t1 = make_abc(false);
+  chunk_store_add_tree(t1);
+  uint32_t root = chunk_store_find(&t1->ft, 0);
+  chunk_store_set_seen(root, UINT32_MAX - 1);
+  chunk_store_add_tree(t1);
+  chunk_store_add_tree(t1);
+  EXPECT_EQ(chunk_store_seen(root), UINT32_MAX);
+  tree_free(t1);
+
+}
+
+// With a size limit, the bound counts only the nodes that can become chunks
+TEST_F(ChunkStoreTest, BoundCountsOnlySmallNodes) {
+
+  chunk_store_set_max_nodes(2);
+  tree_t *t1 = make_abc(false);
+  chunk_store_add_tree(t1);
+
+  // 20 large nodes over the known B(x): no array has to grow
+  TreeBuilder      b;
+  vector<uint32_t> opened;
+  uint32_t         parent = FT_NONE;
+  for (int k = 0; k < 20; ++k) {
+
+    parent = b.open(parent, 5);
+    opened.push_back(parent);
+
+  }
+
+  uint32_t bb = b.open(parent, 2);
+  b.leaf(bb, "x");
+  b.close(bb);
+  for (auto it = opened.rbegin(); it != opened.rend(); ++it)
+    b.close(*it);
+  ASSERT_FALSE(b.tree->ft.oom);
+
+  chunk_store_set_max_bytes(chunk_store_bytes());
+  chunk_store_add_tree(b.tree);
+  EXPECT_EQ(chunk_store_full_adds(), 0u);
+  EXPECT_EQ(chunk_store_seen(chunk_store_find(&t1->ft, 1)), 2u);
+  tree_free(t1);
+  tree_free(b.tree);
+
+}
+
+TEST(ChunkStoreEnv, SpliceSettingsWarn) {
+
+  setenv("SPLICE_RARE_DONORS", "yes", 1);
+  testing::internal::CaptureStderr();
+  EXPECT_FALSE(splice_rare_donors_from_env());
+  EXPECT_NE(testing::internal::GetCapturedStderr().find(
+                "SPLICE_RARE_DONORS must be 0 or 1"),
+            string::npos);
+  unsetenv("SPLICE_RARE_DONORS");
+
+  setenv("SPLICE_MAX_NODES", "-1", 1);
+  testing::internal::CaptureStderr();
+  EXPECT_EQ(splice_max_nodes_from_env(), 0u);
+  EXPECT_NE(testing::internal::GetCapturedStderr().find(
+                "SPLICE_MAX_NODES must be a whole number"),
+            string::npos);
+  unsetenv("SPLICE_MAX_NODES");
+
+}
+
 TEST(ChunkStoreEnv, SpliceSettingsFromEnv) {
 
   unsetenv("SPLICE_RARE_DONORS");
@@ -626,6 +742,8 @@ TEST(ChunkStoreEnv, SpliceSettingsFromEnv) {
   unsetenv("SPLICE_RARE_DONORS");
 
   unsetenv("SPLICE_MAX_NODES");
+  EXPECT_EQ(splice_max_nodes_from_env(), 0u);
+  setenv("SPLICE_MAX_NODES", "0", 1);
   EXPECT_EQ(splice_max_nodes_from_env(), 0u);
   setenv("SPLICE_MAX_NODES", "30", 1);
   EXPECT_EQ(splice_max_nodes_from_env(), 30u);

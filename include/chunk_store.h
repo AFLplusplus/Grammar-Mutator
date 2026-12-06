@@ -80,13 +80,16 @@ void chunk_store_set_max_bytes(size_t bytes);
 // default.
 uint32_t chunk_store_max_mb_from_env(void);
 
-// The number of times the store met a chunk: 1 when it took the chunk, and 1
-// more for each later add that met the chunk as a known subtree (not inside a
-// larger known subtree). It stops at UINT32_MAX.
+// The number of times the store met a chunk in new queue entries
+// (chunk_store_add_tree): 1 when it took the chunk, and 1 more for each place
+// where a later entry has it as a known subtree that is not inside a larger
+// known subtree. A repeat inside one entry counts again. A picked or trimmed
+// entry (chunk_store_keep_tree) does not count. It stops at UINT32_MAX.
 uint32_t chunk_store_seen(uint32_t id);
 
 // SPLICE_RARE_DONORS: a pick keeps a uniform pick with the probability
-// 1/seen, and tries at most 8 times (the last try is kept)
+// 1/seen, and tries at most 8 times (the last try is kept). So the weight of
+// a chunk is about 1/seen.
 void chunk_store_set_rare_donors(bool on);
 
 // SPLICE_MAX_NODES: the store takes no chunk of more than `n` nodes. 0 means
