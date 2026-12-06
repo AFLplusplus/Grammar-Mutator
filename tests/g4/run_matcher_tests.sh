@@ -172,7 +172,7 @@ mkdir "$work/obj"
     tests/g4/matcher_test.cpp; do
     echo "$root/$f $work/obj/$(basename "$f" .cpp).o"
   done
-  for f in tree flat_tree list utils parse_budget; do
+  for f in tree flat_tree chunk_store list utils parse_budget; do
     echo "$root/src/$f.c $work/obj/$f.o"
   done
 } > "$work/sources"
