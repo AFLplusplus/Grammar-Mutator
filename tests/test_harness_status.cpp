@@ -33,18 +33,23 @@
 
 using namespace std;
 
-// Run `report` in a child process, as a harness that the forkserver starts.
-// The child attaches with the header, so it finds the segment through the
-// environment variable.
-template <typename F>
-static void run_child(F report) {
+// Run the helper status_reporter (a harness) in a child process with fork and
+// exec, as the forkserver starts a target. The helper finds the segment
+// through the environment variable. ARGS is "RESULT ERROR STOP", or "none"
+// for a run with no report. The helper must find the segment.
+static void run_reporter(const char *result, const char *error = nullptr,
+                         const char *stop = nullptr) {
 
   pid_t pid = fork();
   ASSERT_GE(pid, 0);
   if (pid == 0) {
 
-    report(gm_status_attach());
-    _exit(0);
+    if (error)
+      execl(STATUS_REPORTER, "status_reporter", result, error, stop,
+            (char *)nullptr);
+    else
+      execl(STATUS_REPORTER, "status_reporter", result, (char *)nullptr);
+    _exit(127);
 
   }
 
@@ -91,12 +96,7 @@ TEST_F(HarnessStatusTest, InitMakesSegmentAndSetsVariable) {
 TEST_F(HarnessStatusTest, ChildReportIsCountedForFuzzOutput) {
 
   data->status_pending = true;
-  run_child([](gm_status_t *s) {
-
-    if (!s) _exit(1);
-    gm_status_report(s, GM_RESULT_ERROR, 4, 17);
-
-  });
+  run_reporter("3", "4", "17");  // GM_RESULT_ERROR
 
   afl_custom_post_run(data);
 
@@ -113,7 +113,7 @@ TEST_F(HarnessStatusTest, ChildReportIsCountedForFuzzOutput) {
 TEST_F(HarnessStatusTest, RunWithoutReportCountsNone) {
 
   data->status_pending = true;
-  run_child([](gm_status_t *) {});
+  run_reporter("none");
   afl_custom_post_run(data);
 
   EXPECT_EQ(data->status_counts[GM_RESULT_NONE], 1u);
@@ -124,7 +124,7 @@ TEST_F(HarnessStatusTest, RunWithoutReportCountsNone) {
 
 TEST_F(HarnessStatusTest, RunWithoutFuzzOutputIsNotCounted) {
 
-  run_child([](gm_status_t *s) { gm_status_report(s, GM_RESULT_OK, 0, 5); });
+  run_reporter("1", "0", "5");  // GM_RESULT_OK
   afl_custom_post_run(data);
 
   for (int r = GM_RESULT_NONE; r <= GM_RESULT_OTHER; ++r)
@@ -258,12 +258,7 @@ TEST_F(HarnessStatusTest, TwoInstances) {
   afl_custom_deinit(data);
   data = nullptr;
   other->status_pending = true;
-  run_child([](gm_status_t *s) {
-
-    if (!s) _exit(1);
-    gm_status_report(s, GM_RESULT_SYNTAX, 5, 3);
-
-  });
+  run_reporter("2", "5", "3");  // GM_RESULT_SYNTAX
 
   afl_custom_post_run(other);
   EXPECT_EQ(other->status_counts[GM_RESULT_SYNTAX], 1u);
@@ -298,10 +293,10 @@ TEST(HarnessStatusStats, PostRunCountsReachStatsFile) {
   ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)fn.c_str()), 1);
 
   data->status_pending = true;
-  run_child([](gm_status_t *s) { gm_status_report(s, GM_RESULT_OK, 0, 9); });
+  run_reporter("1", "0", "9");  // GM_RESULT_OK
   afl_custom_post_run(data);
   data->status_pending = true;
-  run_child([](gm_status_t *) {});
+  run_reporter("none");
   afl_custom_post_run(data);
   afl_custom_deinit(data);  // writes the last line
 

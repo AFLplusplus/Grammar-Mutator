@@ -1,6 +1,7 @@
 # Ignore executable files
 test_*
 !test_*.cpp
+status_reporter
 !python/
 !python/test_*.py
 !g4/test_*.sh
