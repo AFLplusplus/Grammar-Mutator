@@ -240,6 +240,7 @@ The mutator reads these environment variables:
 | `PARSE_TIME_BUDGET_MS` | The smallest time limit in ms for the parse of a test case (default 50). `0` removes the limit. See [Parse Time Limit and Ambiguous Grammars](doc/customizing-grammars.md#parse-time-limit-and-ambiguous-grammars). |
 | `PARSE_CACHE_STATES` | The largest number of states in the parse cache (default 25000). `0` removes the limit. See [Parse Cache](#parse-cache). |
 | `OUTPUT_HASHES` | The number of output hashes that the duplicate check keeps (default 1048576, 8 MiB). `0` turns the check off. See [Dropped Outputs](#dropped-outputs). |
+| `CHUNK_STORE_MAX_MB` | The largest memory of the chunk store in MiB (default 1024). `0` removes the limit. See [Chunk Store](#chunk-store). |
 | `GRAMMAR_MUTATOR_STATS_SECONDS` | Write a line of statistics every this many seconds (1 to 86400) to `grammar_mutator_stats` in the AFL++ output folder of the instance (default: no file). See [Statistics File](#statistics-file). |
 
 For example:
@@ -321,6 +322,14 @@ A clear does not change the trees, but a slower parse can pass the time limit an
 `cache_clears` in the [Statistics File](#statistics-file) counts the clears. If it increases often, set a higher limit.
 `grammar_parser-<name>` never clears the cache.
 
+### Chunk Store
+
+The splicing mutation takes a subtree of another test case from the chunk store.
+The store keeps each unique subtree of the queue entries once. Equal subtrees in many entries share one copy, also as parts of larger subtrees.
+A splice reads the bytes of the subtree from the store, and the mutator copies the subtree into a tree only if AFL++ keeps the output.
+The store grows with each new queue entry. When an entry would take it above `CHUNK_STORE_MAX_MB`, the store does not add that entry, and it keeps the subtrees that it has.
+`chunks`, `chunk_kb`, and `full_adds` in the [Statistics File](#statistics-file) show the size of the store and the entries that it did not add.
+
 ### Harness Status
 
 A harness can tell the mutator how each run of the target ended: the input ran with no error, the parser of the target rejected it, or the run stopped at an error.
@@ -364,14 +373,14 @@ For a parse error, the stop offset is the location in the error message. For a r
 
 ### Statistics File
 
-The statistics file shows the parse counts, the parse cache, the heap, the new entries that got a tree from the mutator, the dropped outputs, and the harness results during a run.
+The statistics file shows the parse counts, the parse cache, the heap, the new entries that got a tree from the mutator, the dropped outputs, the harness results, and the chunk store during a run.
 Set `GRAMMAR_MUTATOR_STATS_SECONDS` to turn it on.
 Each AFL++ instance writes its own file, `grammar_mutator_stats`, in its output folder (for example `out/default/`), next to the AFL++ `plot_data` file.
 
 The file starts with this header line:
 
 ```
-# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, status_ok, status_syntax, status_error, status_other, status_none
+# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, status_ok, status_syntax, status_error, status_other, status_none, chunks, chunk_kb, full_adds
 ```
 
 Each line after it holds these values:
@@ -398,6 +407,9 @@ Each line after it holds these values:
 | `status_error` | The runs of fuzz outputs that stopped at an error |
 | `status_other` | The runs of fuzz outputs with another failure that the harness reported |
 | `status_none` | The runs of fuzz outputs with no report: no harness, a crash, or a timeout |
+| `chunks` | The number of unique subtrees in the chunk store. See [Chunk Store](#chunk-store). |
+| `chunk_kb` | The memory of the chunk store, in KB |
+| `full_adds` | The queue entries that the chunk store did not add, because of `CHUNK_STORE_MAX_MB` |
 
 `parses` is the sum of `pick_parses` and `new_parses`.
 

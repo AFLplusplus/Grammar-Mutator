@@ -24,6 +24,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "chunk_store.h"
 #include "mutator_stats.h"
 #include "utils.h"
 
@@ -152,7 +153,8 @@ static void write_line(mutator_stats_t *stats) {
 
   fprintf(stats->file,
           "%lld, %llu, %llu, %llu, %lld, %lld, %ld, %llu, %llu, %llu, %llu, "
-          "%llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu\n",
+          "%llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu, "
+          "%llu\n",
           (long long)time(NULL), (unsigned long long)stats->parses,
           (unsigned long long)stats->failed_parses,
           (unsigned long long)stats->limit_parses, parser_states, lexer_states,
@@ -168,7 +170,10 @@ static void write_line(mutator_stats_t *stats) {
           (unsigned long long)stats->status[2],
           (unsigned long long)stats->status[3],
           (unsigned long long)stats->status[4],
-          (unsigned long long)stats->status[0]);
+          (unsigned long long)stats->status[0],
+          (unsigned long long)chunk_store_count(),
+          (unsigned long long)(chunk_store_bytes() / 1024),
+          (unsigned long long)chunk_store_full_adds());
   fflush(stats->file);
 
 }
@@ -215,7 +220,8 @@ void mutator_stats_open(mutator_stats_t *stats, const char *instance_dir,
         "# unix_time, parses, failed_parses, limit_parses, parser_states, "
         "lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, "
         "trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, "
-        "status_ok, status_syntax, status_error, status_other, status_none\n",
+        "status_ok, status_syntax, status_error, status_other, status_none, "
+        "chunks, chunk_kb, full_adds\n",
         stats->file);
   write_line(stats);
   stats->next_ns = now_ns + stats->interval_ns;

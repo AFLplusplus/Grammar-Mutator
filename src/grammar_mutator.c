@@ -229,6 +229,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   load_env_configs();
 
   chunk_store_init();
+  chunk_store_set_max_bytes((size_t)chunk_store_max_mb_from_env() << 20);
 
   my_mutator_t *data = (my_mutator_t *)calloc(1, sizeof(my_mutator_t));
   if (!data) {
