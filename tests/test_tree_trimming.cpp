@@ -17,6 +17,7 @@
  */
 
 #include <string>
+#include <vector>
 
 #include "f1_c_fuzz.h"
 #include "tree.h"
@@ -25,6 +26,7 @@
 
 #include "gtest/gtest.h"
 #include "gtest_ext.h"
+#include "tree_edit_helpers.h"
 
 TEST(TreeTrimmingTest, SubtreeTrimming) {
 
@@ -34,7 +36,7 @@ TEST(TreeTrimmingTest, SubtreeTrimming) {
   ASSERT_NE(tree, nullptr);
 
   // trim `value` subnode
-  tree_t *trimmed_tree = subtree_trimming(tree, 0);
+  tree_t *trimmed_tree = subtree_trimming_tree(tree, 0);
   // TODO: actually, the result should be nullptr
   bool ret = tree_equal(trimmed_tree, tree);
   EXPECT_FALSE(ret);
@@ -72,7 +74,7 @@ TEST(TreeTrimmingTest, RecursiveTrimming) {
   EXPECT_MEMEQ("{{123}}", tree->data_buf, tree->data_len);
 
   // The edge from the root (record 0) to its copy (record 2)
-  tree_t *trimmed_tree = recursive_trimming(tree, 2);
+  tree_t *trimmed_tree = recursive_trimming_tree(tree, 2);
   tree_to_buf(trimmed_tree);
   EXPECT_MEMEQ("{123}", trimmed_tree->data_buf, trimmed_tree->data_len);
   bool ret = tree_equal(trimmed_tree, tree);
@@ -111,7 +113,7 @@ TEST(TreeTrimmingTest, RecursiveTrimmingBelowTheRoot) {
   tree_t *tree = nested_tree();
   ASSERT_NE(tree, nullptr);
 
-  tree_t *trimmed_tree = recursive_trimming(tree, 4);
+  tree_t *trimmed_tree = recursive_trimming_tree(tree, 4);
   ASSERT_NE(trimmed_tree, nullptr);
   EXPECT_TRUE(ftree_check(&trimmed_tree->ft));
   ASSERT_TRUE(tree_to_buf(trimmed_tree));
@@ -136,14 +138,14 @@ TEST(TreeTrimmingTest, RecursiveTrimmingWithoutEdge) {
   ASSERT_NE(tree, nullptr);
   for (uint32_t child : {FT_NONE, 0u}) {
 
-    tree_t *copy = recursive_trimming(tree, child);
+    tree_t *copy = recursive_trimming_tree(tree, child);
     ASSERT_NE(copy, nullptr);
     EXPECT_TRUE(tree_equal(copy, tree));
     tree_free(copy);
 
   }
 
-  EXPECT_EQ(recursive_trimming(tree, tree->ft.n), nullptr);
+  EXPECT_EQ(recursive_trimming_tree(tree, tree->ft.n), nullptr);
   tree_free(tree);
 
 }
@@ -156,7 +158,7 @@ TEST(TreeTrimmingTest, SubtreeTrimmingBelowTheRoot) {
   tree_t *tree = nested_tree();
   ASSERT_NE(tree, nullptr);
 
-  tree_t *trimmed_tree = subtree_trimming(tree, 2);
+  tree_t *trimmed_tree = subtree_trimming_tree(tree, 2);
   ASSERT_NE(trimmed_tree, nullptr);
   EXPECT_TRUE(ftree_check(&trimmed_tree->ft));
   EXPECT_EQ(trimmed_tree->ft.nodes[2].type, 1u);
@@ -177,11 +179,64 @@ TEST(TreeTrimmingTest, SubtreeTrimmingBelowTheRoot) {
   tree_free(min);
 
   // A terminal node, FT_NONE, and a bad index give no tree
-  EXPECT_EQ(subtree_trimming(tree, 1), nullptr);
-  EXPECT_EQ(subtree_trimming(tree, FT_NONE), nullptr);
-  EXPECT_EQ(subtree_trimming(tree, tree->ft.n), nullptr);
+  EXPECT_EQ(subtree_trimming_tree(tree, 1), nullptr);
+  EXPECT_EQ(subtree_trimming_tree(tree, FT_NONE), nullptr);
+  EXPECT_EQ(subtree_trimming_tree(tree, tree->ft.n), nullptr);
 
   tree_free(trimmed_tree);
   tree_free(tree);
+
+}
+
+// For 50 generated trees and each trim step, the edit bytes are the bytes of
+// the tree that the edit builds. The helpers check it at each step. The steps
+// include each node whose bytes start at 0 (no prefix) or whose subtree ends
+// at the last record (no suffix), the root too.
+TEST(TreeTrimmingTest, EditBytesOfGeneratedTrees) {
+
+  random_set_seed(0);
+  size_t no_prefix = 0, no_suffix = 0, edges = 0;
+  for (int k = 0; k < 50; ++k) {
+
+    tree_t *tree = gen_init__(1000);
+    ASSERT_NE(tree, nullptr);
+    ASSERT_TRUE(tree_to_buf(tree));
+    ASSERT_TRUE(tree_get_non_terminal_nodes(tree));
+    ASSERT_TRUE(tree_get_recursion_edges(tree));
+
+    const ftree_t *t = &tree->ft;
+    for (uint32_t i = 0; i < tree->nt_count; ++i) {
+
+      uint32_t node = tree->nt_list[i];
+      bool     first = t->nodes[node].byte_off == 0;
+      bool     last = node + t->nodes[node].size == t->n;
+      if (!first && !last && i >= 32) continue;
+      no_prefix += first;
+      no_suffix += last;
+      tree_t *out = subtree_trimming_tree(tree, node);
+      EXPECT_NE(out, nullptr) << node;
+      tree_free(out);
+
+    }
+
+    for (uint32_t i = 0; i < tree->re_count && i < 32; ++i) {
+
+      tree_t *out = recursive_trimming_tree(tree, tree->re_list[i]);
+      EXPECT_NE(out, nullptr) << tree->re_list[i];
+      tree_free(out);
+      ++edges;
+
+    }
+
+    tree_free(tree);
+
+  }
+
+  // Each root has no prefix and no suffix. In a Ruby tree, the first leaf
+  // has bytes, so only the root has no prefix. The edit tests of test_tree
+  // cover an empty first leaf.
+  EXPECT_GE(no_prefix, 50u);
+  EXPECT_GT(no_suffix, 50u);
+  EXPECT_GT(edges, 50u);
 
 }

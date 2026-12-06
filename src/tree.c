@@ -917,6 +917,123 @@ tree_t *tree_replace(tree_t *tree, uint32_t i, const ftree_t *d, uint32_t j) {
 
 }
 
+void tree_edit_init(tree_edit_t *e) {
+
+  e->node = FT_NONE;
+  e->root = 0;
+  e->from_base = false;
+  ftree_init(&e->scratch);
+
+}
+
+void tree_edit_free(tree_edit_t *e) {
+
+  ftree_free(&e->scratch);
+  tree_edit_init(e);
+
+}
+
+// Set `*from` and `*to` to the output byte range of the subtree of node `i` of
+// `tree`. The range ends at the first byte of the next record after the
+// subtree, or at the end of the bytes. Return false if a value is not in range.
+// A tree whose byte offsets were never built has offsets of 0. Such offsets
+// are in range, so this check does not find them. The caller must check that
+// the offsets are valid (`cur_bytes_ok` in the mutator). A stronger check
+// needs a pass over the tree.
+static bool subtree_bytes(const tree_t *tree, uint32_t i, size_t *from,
+                          size_t *to) {
+
+  const ftree_t *t = &tree->ft;
+  if (i >= t->n) return false;
+  uint32_t next = i + t->nodes[i].size;
+  *from = t->nodes[i].byte_off;
+  *to = next < t->n ? t->nodes[next].byte_off : tree->data_len;
+  return *from <= *to && *to <= tree->data_len;
+
+}
+
+bool tree_edit_bytes(const tree_t *base, const tree_edit_t *e, uint8_t **buf,
+                     size_t *buf_size, size_t *len) {
+
+  *len = 0;
+
+  // The base bytes before and after the replaced subtree. With no change, all
+  // bytes are in the part before.
+  size_t pre = base->data_len, post = base->data_len;
+  if (e->node != FT_NONE && !subtree_bytes(base, e->node, &pre, &post))
+    return false;
+
+  // The donor bytes: a byte range of the base, or the leaves of the scratch
+  // tree
+  const ftree_t *d = &e->scratch;
+  size_t         d_from = 0, d_to = 0, mid = 0;
+  if (e->node != FT_NONE && e->from_base) {
+
+    if (!subtree_bytes(base, e->root, &d_from, &d_to)) return false;
+    mid = d_to - d_from;
+
+  } else if (e->node != FT_NONE) {
+
+    // Check the donor ranges here. The copy below trusts them.
+    if (e->root >= d->n) return false;
+    uint64_t end = (uint64_t)e->root + d->nodes[e->root].size;
+    if (end > d->n) return false;
+    for (uint32_t k = e->root; k < end; ++k) {
+
+      if (d->nodes[k].size != 1) continue;
+      if ((uint64_t)d->nodes[k].val_off + d->nodes[k].val_len > d->vals_len)
+        return false;
+      mid += d->nodes[k].val_len;
+
+    }
+
+  }
+
+  size_t total = pre + mid + (base->data_len - post);
+  if (!maybe_grow((void **)buf, buf_size, total ? total : 1)) {
+
+    perror("tree edit output buffer (maybe_grow)");
+    return false;
+
+  }
+
+  uint8_t *out = *buf;
+  if (pre) memcpy(out, base->data_buf, pre);
+  out += pre;
+  if (e->node != FT_NONE && e->from_base) {
+
+    if (mid) memcpy(out, base->data_buf + d_from, mid);
+    out += mid;
+
+  } else if (e->node != FT_NONE) {
+
+    for (uint32_t k = e->root; k < e->root + d->nodes[e->root].size; ++k) {
+
+      const fnode_t *f = &d->nodes[k];
+      if (f->size != 1 || !f->val_len) continue;
+      memcpy(out, d->vals + f->val_off, f->val_len);
+      out += f->val_len;
+
+    }
+
+  }
+
+  if (base->data_len > post)
+    memcpy(out, base->data_buf + post, base->data_len - post);
+  *len = total;
+  return true;
+
+}
+
+tree_t *tree_edit_apply(tree_t *base, const tree_edit_t *e) {
+
+  if (e->node == FT_NONE) return tree_clone(base);
+  const ftree_t *d = e->from_base ? &base->ft : &e->scratch;
+  if (e->node >= base->ft.n || e->root >= d->n) return NULL;
+  return tree_replace(base, e->node, d, e->root);
+
+}
+
 bool tree_equal(tree_t *tree_a, tree_t *tree_b) {
 
   if (tree_a == tree_b) return true;

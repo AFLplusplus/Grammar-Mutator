@@ -77,12 +77,32 @@ typedef struct my_mutator {
 
   const uint8_t *filename_cur;
   tree_t        *tree_cur;
-  // The last output of `afl_custom_fuzz` or of a failed trim step. NULL if
-  // there is none, or if `afl_custom_queue_new_entry` took it.
-  tree_t *mutated_tree;
-  // True if `mutated_tree` is the output of a failed trim step
-  bool    mutated_tree_is_trim;
-  tree_t *trimmed_tree;
+  // True if `data_buf` and the byte offsets of `tree_cur` are the ones that
+  // tree_to_buf gives for its nodes now. The fuzz and trim steps write their
+  // outputs from them. afl_custom_queue_get clears the flag. The setup of a
+  // fuzz pick (grammar_mutator_fuzz_steps), afl_custom_init_trim, and
+  // afl_custom_post_trim call tree_to_buf and set the flag from its result.
+  // The byte range check of tree_edit_bytes does not find offsets that
+  // tree_to_buf never built. So each call of tree_edit_bytes on `tree_cur`
+  // checks the flag first. A call on `out_base` needs no check, because the
+  // offsets of `out_base` were valid when its edit was made.
+  bool cur_bytes_ok;
+
+  // The last output of `afl_custom_fuzz` or of a trim step, as an edit of
+  // `tree_cur` (or of `out_base`). Each output reuses the scratch tree of the
+  // edit. The mutator builds the tree of an output only if AFL++ keeps it.
+  tree_edit_t out_edit;
+  // The base tree of `out_edit` if the output can be a new entry: `tree_cur`,
+  // or an old `tree_cur` that `afl_custom_queue_get` kept for the output (this
+  // field then owns it). NULL if there is no such output: no output, a dropped
+  // output, a trim step before `afl_custom_post_trim`, or an output that
+  // `afl_custom_queue_new_entry` took.
+  tree_t *out_base;
+  // True if `out_edit` is the output of a trim step
+  bool out_is_trim;
+  // True from `afl_custom_trim` to `afl_custom_post_trim`: `out_edit` is the
+  // trim step of `tree_cur`
+  bool trim_step_ready;
 
   // Trimming
   uint8_t cur_trimming_stage;  // 0: subtree trimming

@@ -142,6 +142,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
   data->afl = afl;
   data->described_stage = UINT8_MAX;
+  tree_edit_init(&data->out_edit);
   data->cur_rules_mutation_node = FT_NONE;
   map_init(&data->rejected);
   map_init(&data->rules_done);
@@ -187,11 +188,23 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
 }
 
+/* Forget the last output as a possible new entry. Free its base tree if it is
+  an old current tree. Keep the scratch tree of the edit for the next output.
+  A trim step that waits for `afl_custom_post_trim` stays. */
+static void drop_output(my_mutator_t *data) {
+
+  if (data->out_base && data->out_base != data->tree_cur)
+    tree_free(data->out_base);
+  data->out_base = NULL;
+  data->out_is_trim = false;
+
+}
+
 void afl_custom_deinit(my_mutator_t *data) {
 
+  drop_output(data);
   if (data->tree_cur) tree_free(data->tree_cur);
-  if (data->mutated_tree) tree_free(data->mutated_tree);
-  if (data->trimmed_tree) tree_free(data->trimmed_tree);
+  tree_edit_free(&data->out_edit);
 
   data->cur_fuzzing_stage = 0;
   data->total_rules_mutation_steps = 0;
@@ -457,14 +470,14 @@ uint8_t afl_custom_queue_get(my_mutator_t *data, const uint8_t *filename) {
   data->filename_cur = filename;
   data->rules_done_cur = NULL;
   data->pick_ready = false;
-  if (data->tree_cur) {
-
-    // Clear the previous tree
+  // Free the previous tree. If the last output is an edit of it, keep it for
+  // `afl_custom_queue_new_entry` (as `out_base`). drop_output frees it later.
+  if (data->tree_cur && data->tree_cur != data->out_base)
     tree_free(data->tree_cur);
 
-  }
-
   data->tree_cur = NULL;
+  data->cur_bytes_ok = false;
+  data->trim_step_ready = false;
   data->described_stage = UINT8_MAX;
 
   if (!get_tree_fn(fn, data->tree_fn_cur)) return 0;
@@ -510,15 +523,11 @@ int32_t afl_custom_init_trim(my_mutator_t                    *data,
                              __attribute__((unused)) uint8_t *buf,
                              __attribute__((unused)) size_t   buf_size) {
 
-  /* `data->mutated_tree` comes from the previous queue entry, so it is stale
-    now. Free it here. `afl_custom_queue_new_entry` uses a tree only if it
-    gives the bytes of the new entry, so a stale tree is never saved. */
-  if (data->mutated_tree) {
-
-    tree_free(data->mutated_tree);
-    data->mutated_tree = NULL;
-
-  }
+  /* The last output comes from the previous queue entry, so it is stale now.
+    Drop it here. `afl_custom_queue_new_entry` uses an output only if it gives
+    the bytes of the new entry, so a stale output never gives a wrong tree. */
+  drop_output(data);
+  data->trim_step_ready = false;
 
   // The trim builds the node list of the tree again, which the rules walk of
   // the fuzz stage uses. So a later fuzz call sets up the pick again.
@@ -529,6 +538,11 @@ int32_t afl_custom_init_trim(my_mutator_t                    *data,
   if (!tree_get_non_terminal_nodes(data->tree_cur) ||
       !tree_get_recursion_edges(data->tree_cur))
     return 0;
+
+  // The trim steps write their outputs from the bytes of the current tree.
+  // Without them, do no trimming.
+  data->cur_bytes_ok = tree_to_buf(data->tree_cur);
+  if (!data->cur_bytes_ok) return 0;
 
   data->cur_trimming_stage = 0;
   data->trim_was_effective = false;
@@ -552,20 +566,14 @@ int32_t afl_custom_init_trim(my_mutator_t                    *data,
 
 size_t afl_custom_trim(my_mutator_t *data, uint8_t **out_buf) {
 
-  tree_t *trimmed_tree = NULL;
-  size_t  trimmed_size = 0;
   tree_t *tree_cur = data->tree_cur;
+  bool    ok = false;
 
   if (unlikely(data->stats))
     mutator_stats_tick(data->stats, parse_budget_now_ns());
 
-  // The tree of the previous failed step gave no new entry
-  if (data->mutated_tree) {
-
-    tree_free(data->mutated_tree);
-    data->mutated_tree = NULL;
-
-  }
+  // The output of the previous failed step gave no new entry
+  drop_output(data);
 
   if (unlikely(!tree_cur)) {
 
@@ -588,7 +596,7 @@ size_t afl_custom_trim(my_mutator_t *data, uint8_t **out_buf) {
 
     }
 
-    trimmed_tree = subtree_trimming(tree_cur, node);
+    ok = subtree_trimming(tree_cur, node, &data->out_edit);
 
   } else if (data->cur_trimming_stage == 1) {
 
@@ -603,7 +611,7 @@ size_t afl_custom_trim(my_mutator_t *data, uint8_t **out_buf) {
 
     }
 
-    trimmed_tree = recursive_trimming(tree_cur, child);
+    ok = recursive_trimming(tree_cur, child, &data->out_edit);
 
   } else {
 
@@ -614,7 +622,7 @@ size_t afl_custom_trim(my_mutator_t *data, uint8_t **out_buf) {
 
   }
 
-  if (unlikely(!trimmed_tree)) {
+  if (unlikely(!ok)) {
 
     *out_buf = NULL;
     fprintf(stderr, "trimming error, empty tree (afl_custom_trim)\n");
@@ -622,32 +630,22 @@ size_t afl_custom_trim(my_mutator_t *data, uint8_t **out_buf) {
 
   }
 
-  if (unlikely(!tree_to_buf(trimmed_tree))) {
-
-    tree_free(trimmed_tree);
-    *out_buf = NULL;
-    return 0;
-
-  }
-
-  tree_get_size(trimmed_tree);
-  data->trimmed_tree = trimmed_tree;
-
-  // maybe_grow is optimized to be quick for reused buffers.
-  trimmed_size = trimmed_tree->data_len;
-  uint8_t *trimmed_out =
-      (uint8_t *)maybe_grow(BUF_PARAMS(data, fuzz), trimmed_size);
-  if (!trimmed_out) {
+  // Write the output from the bytes of the current tree and the new subtree.
+  // afl_custom_post_trim builds the trimmed tree only on success.
+  size_t trimmed_size = 0;
+  if (unlikely(!data->cur_bytes_ok ||
+               !tree_edit_bytes(tree_cur, &data->out_edit, &data->fuzz_buf,
+                                &data->fuzz_size, &trimmed_size))) {
 
     *out_buf = NULL;
-    fprintf(stderr, "custom mutator allocation (maybe_grow)\n");
+    fprintf(stderr,
+            "custom mutator, cannot write the output (afl_custom_trim)\n");
     return 0;            /* afl-fuzz will very likely error out after this. */
 
   }
 
-  memcpy(trimmed_out, trimmed_tree->data_buf, trimmed_size);
-  *out_buf = trimmed_out;
-
+  data->trim_step_ready = true;
+  *out_buf = data->fuzz_buf;
   return trimmed_size;
 
 }
@@ -724,19 +722,50 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
 
   if (unlikely(!data->tree_cur)) return 0;
 
-  if (success) {
+  // The trim step of `out_edit`, if afl_custom_trim gave one
+  bool step = data->trim_step_ready;
+  data->trim_step_ready = false;
+
+  if (success && step) {
+
+    // Build the trimmed tree and swap it in as our current tree. No output
+    // keeps the old current tree.
+    drop_output(data);
+    tree_t *trimmed = tree_edit_apply(data->tree_cur, &data->out_edit);
+    if (unlikely(!trimmed)) {
+
+      /* Out of memory. AFL++ keeps the trimmed bytes, and no tree gives them.
+        Drop the tree of the entry and its tree file, and stop the trim. A
+        later pick parses the entry again. */
+      tree_free(data->tree_cur);
+      data->tree_cur = NULL;
+      data->cur_bytes_ok = false;
+      if (data->rules_done_cur) *data->rules_done_cur = 0;
+      data->pick_ready = false;
+      if (data->tree_fn_cur[0]) unlink(data->tree_fn_cur);
+      data->trim_was_effective = false;
+      data->cur_trimming_stage = 2;
+      return data->total_subtree_trimming_steps +
+             data->total_recursive_trimming_steps;
+
+    }
 
     // Keep track that we will need to rewrite the tree file later
     data->trim_was_effective = true;
 
-    // Swap in the trimmed tree as our current tree:
+    // skip_tried_trimming_steps reads the counts of the trimmed tree
+    tree_get_size(trimmed);
     tree_free(data->tree_cur);
-    data->tree_cur = data->trimmed_tree;
+    data->tree_cur = trimmed;
 
     // The trimmed tree keeps the bytes of the subtree that the trim replaced.
     // Drop them once here, so that the later trim steps and outputs of the
     // entry do not copy them. Without memory, the tree stays as it is.
     (void)ftree_compact(&data->tree_cur->ft);
+
+    // The next trim steps write their outputs from the bytes of the trimmed
+    // tree
+    data->cur_bytes_ok = tree_to_buf(data->tree_cur);
 
     // The trimmed tree has other rules pairs. AFL++ can trim an entry again
     // after its fuzz stage (value profiling), so start its rules stage again,
@@ -744,8 +773,9 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
     if (data->rules_done_cur) *data->rules_done_cur = 0;
     data->pick_ready = false;
 
-    // Update the lists. Without the full lists, stop the trimming.
-    if (tree_get_non_terminal_nodes(data->tree_cur) &&
+    // Update the lists. Without the full lists or the bytes, stop the
+    // trimming.
+    if (data->cur_bytes_ok && tree_get_non_terminal_nodes(data->tree_cur) &&
         tree_get_recursion_edges(data->tree_cur))
       skip_tried_trimming_steps(data);
     else
@@ -754,11 +784,15 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
   } else {
 
     /* AFL++ calls `afl_custom_queue_new_entry` after this call if the step
-      found new coverage. A failed step can be such a find, so keep its tree
-      for that call. The next trim step frees it. */
-    tree_free(data->mutated_tree);
-    data->mutated_tree = data->trimmed_tree;
-    data->mutated_tree_is_trim = true;
+      found new coverage. A failed step can be such a find, so keep its output
+      for that call. The next trim step drops it. */
+    drop_output(data);
+    if (step) {
+
+      data->out_base = data->tree_cur;
+      data->out_is_trim = true;
+
+    }
 
     // Even if the trim didn't work, still count the progress!
     if (data->cur_trimming_stage == 0) {
@@ -776,8 +810,6 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
     }
 
   }
-
-  data->trimmed_tree = NULL;
 
   // update trimming stage
   if (data->cur_trimming_stage == 0) {
@@ -874,9 +906,11 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
       !tree_get_recursion_edges(data->tree_cur))
     return 0;
 
-  // An output with the bytes of the entry is a known output. After a trim,
-  // these are the bytes of the trimmed tree.
-  if (data->output_hashes && tree_to_buf(data->tree_cur))
+  // The fuzz steps write their outputs from the bytes of the current tree. An
+  // output with the bytes of the entry is a known output. After a trim, these
+  // are the bytes of the trimmed tree.
+  data->cur_bytes_ok = tree_to_buf(data->tree_cur);
+  if (data->output_hashes && data->cur_bytes_ok)
     output_hashes_add(
         data->output_hashes,
         output_hash(data->tree_cur->data_buf, data->tree_cur->data_len));
@@ -1016,27 +1050,20 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
                        __attribute__((unused)) size_t   add_buf_size,
                        size_t                           max_size) {
 
-  tree_t *tree = NULL;
-  size_t  mutated_size = 0;
-
   if (unlikely(data->stats))
     mutator_stats_tick(data->stats, parse_budget_now_ns());
 
-  if (data->mutated_tree) {
-
-    /* `data->mutated_tree` is not NULL, so the last output (of this stage or
-      of a failed trim step) gave no new entry
-      (`afl_custom_queue_new_entry` did not take it). Free it. */
-    tree_free(data->mutated_tree);
-    data->mutated_tree = NULL;
-
-  }
+  /* The last output (of this stage or of a failed trim step) gave no new entry
+    (`afl_custom_queue_new_entry` did not take it). Drop it. The new output
+    takes the place of a trim step in `out_edit`. */
+  drop_output(data);
+  data->trim_step_ready = false;
 
   // AFL++ sets the number of steps of a pick, so the first step of a pick sets
   // up the pick
   if (!data->pick_ready) grammar_mutator_fuzz_steps(data);
 
-  tree = data->tree_cur;
+  tree_t *tree = data->tree_cur;
   if (unlikely(!tree)) {
 
     // The entry has no tree, and the mutation stages need one
@@ -1058,24 +1085,25 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   data->cur_fuzzing_stage = (uint8_t)stage;
   ++data->pick_step;
+  tree_edit_t *edit = &data->out_edit;
+  bool         ok = false;
   switch (stage) {
 
     case 0:
       // rules mutation
-      tree = rules_mutation(tree, data->cur_rules_mutation_node,
-                            data->cur_rules_mutation_rule_id);
+      ok = rules_mutation(tree, data->cur_rules_mutation_node,
+                          data->cur_rules_mutation_rule_id, edit);
       break;
     case 1:
       // random mutation
-      tree = random_mutation(tree);
+      ok = random_mutation(tree, edit);
       break;
     case 2: {
 
       // random recursive mutation
       const unsigned RRM_GROWTH =
           10;  // Allow 2**RRM_GROWTH of bytes of expansion
-      tree_t *rrm_tree = NULL;
-      int     failed_count = 8;
+      int failed_count = 8;
       do {
 
         if (failed_count-- <= 0) { break; }
@@ -1084,20 +1112,26 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
         // per attempt! This is protecting against random_recursive_mutation's
         // ability to create MASSIVE growth in a short period of time by
         // duplicating big nodes.
-        rrm_tree = random_recursive_mutation(tree, random_below(RRM_GROWTH + 1),
-                                             1 << RRM_GROWTH);
+        ok = random_recursive_mutation(tree, random_below(RRM_GROWTH + 1),
+                                       1 << RRM_GROWTH, edit);
 
-      } while (!rrm_tree);
+      } while (!ok);
 
       // If every attempt grew too much, the tree stays as it was.
-      tree = rrm_tree ? rrm_tree : tree_clone(tree);
+      if (!ok) {
+
+        edit->node = FT_NONE;
+        ok = true;
+
+      }
+
       break;
 
     }
 
     case 3:
       // splicing mutation
-      tree = splicing_mutation(tree);
+      ok = splicing_mutation(tree, edit);
       break;
     default:
       // pick_fuzz_stage gives no other value
@@ -1106,7 +1140,7 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   }
 
-  if (!tree) {
+  if (!ok) {
 
     *out_buf = NULL;
     fprintf(stderr, "mutation error, empty tree (afl_custom_fuzz)\n");
@@ -1137,52 +1171,59 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   }
 
-  if (unlikely(!tree_to_buf(tree))) {
+  // Write the output from byte ranges of the current tree and the new subtree.
+  // The tree of the output is built only if AFL++ keeps the output.
+  size_t mutated_size = 0;
+  if (unlikely(!data->cur_bytes_ok ||
+               !tree_edit_bytes(tree, edit, &data->fuzz_buf, &data->fuzz_size,
+                                &mutated_size))) {
 
-    tree_free(tree);
     *out_buf = NULL;
-    return 0;
+    fprintf(stderr,
+            "custom mutator, cannot write the output (afl_custom_fuzz)\n");
+    return 0;            /* afl-fuzz will very likely error out after this. */
 
   }
 
   /* Drop an output above `max_size` and an output that AFL++ ran before. For
     a size of 0, AFL++ does no run. */
   mutator_output_t result = MUTATOR_OUTPUT_RUN;
-  if (tree->data_len > max_size)
+  if (mutated_size > max_size)
     result = MUTATOR_OUTPUT_BIG;
   else if (data->output_hashes &&
            !output_hashes_add(data->output_hashes,
-                              output_hash(tree->data_buf, tree->data_len)))
+                              output_hash(data->fuzz_buf, mutated_size)))
     result = MUTATOR_OUTPUT_DUP;
   if (unlikely(data->stats)) mutator_stats_count_output(data->stats, result);
   if (result != MUTATOR_OUTPUT_RUN) {
 
-    tree_free(tree);
     *out_buf = NULL;
     return 0;
 
   }
 
-  // The output tree has no counts. A tree gets its counts when it becomes
-  // `tree_cur`.
-  data->mutated_tree = tree;
-  data->mutated_tree_is_trim = false;
-  mutated_size = tree->data_len;
-
-  // maybe_grow is optimized to be quick for reused buffers.
-  uint8_t *mutated_out =
-      (uint8_t *)maybe_grow(BUF_PARAMS(data, fuzz), mutated_size);
-  if (!mutated_out) {
-
-    *out_buf = NULL;
-    perror("custom mutator, fuzzing buffer allocation error (afl_custom_fuzz)");
-    return 0;            /* afl-fuzz will very likely error out after this. */
-
-  }
-
-  memcpy(mutated_out, tree->data_buf, mutated_size);
-  *out_buf = mutated_out;
+  // Keep the edit for `afl_custom_queue_new_entry`
+  data->out_base = tree;
+  data->out_is_trim = false;
+  *out_buf = data->fuzz_buf;
   return mutated_size;
+
+}
+
+/* Return the tree of the last output if the output gives the bytes of the
+  file "fn", else NULL. Another AFL++ stage (for example cmplog or havoc) can
+  find the entry, so check the bytes. The base tree did not change after the
+  output, so the edit gives the bytes of the output again. */
+static tree_t *output_tree_of_file(my_mutator_t *data, const char *fn) {
+
+  uint8_t *bytes = NULL;
+  size_t   size = 0, len = 0;
+  tree_t  *tree = NULL;
+  if (tree_edit_bytes(data->out_base, &data->out_edit, &bytes, &size, &len) &&
+      file_has_bytes(fn, bytes, len))
+    tree = tree_edit_apply(data->out_base, &data->out_edit);
+  free(bytes);
+  return tree;
 
 }
 
@@ -1201,21 +1242,14 @@ uint8_t afl_custom_queue_new_entry(my_mutator_t  *data,
   if (unlikely(data->stats))
     mutator_stats_tick(data->stats, parse_budget_now_ns());
 
-  /* `data->mutated_tree` is the last output of `afl_custom_fuzz` or of a
-    failed trim step. It is the tree of the new entry only if it gives the
-    bytes of the queued file, because another AFL++ stage (for example cmplog
-    or havoc) can find the entry. The output function built the bytes of this
-    tree, and nothing changed the tree after that, so use them. */
-  tree_t               *tree = data->mutated_tree;
+  /* The last output of `afl_custom_fuzz` or of a failed trim step gives the
+    tree of the new entry only if it gives the bytes of the queued file. Build
+    its tree only then. */
+  tree_t               *tree = NULL;
   mutator_tree_source_t source =
-      data->mutated_tree_is_trim ? MUTATOR_TREE_TRIM : MUTATOR_TREE_FUZZ;
-  data->mutated_tree = NULL;
-  if (tree && !file_has_bytes(fn, tree->data_buf, tree->data_len)) {
-
-    tree_free(tree);
-    tree = NULL;
-
-  }
+      data->out_is_trim ? MUTATOR_TREE_TRIM : MUTATOR_TREE_FUZZ;
+  if (data->out_base) tree = output_tree_of_file(data, fn);
+  drop_output(data);
 
   if (unlikely(!get_tree_fn(fn, data->new_tree_fn))) {
 

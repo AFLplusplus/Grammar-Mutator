@@ -365,6 +365,57 @@ tree_t *tree_clone(tree_t *tree);
  */
 tree_t *tree_replace(tree_t *tree, uint32_t i, const ftree_t *d, uint32_t j);
 
+/*
+  One output of a mutation or of a trim step, as a change of a base tree: the
+  subtree of the node `node` of the base tree gets the place of the subtree of
+  the node `root` of a donor tree. The donor is the base tree if `from_base` is
+  true, else `scratch`. If `node` is FT_NONE, the edit changes nothing, and the
+  output is the base tree. The edit does not point to the base tree. Each call
+  gets the base tree, and it must be the tree that the edit was made from.
+*/
+typedef struct {
+
+  uint32_t node;       // the replaced node of the base tree, or FT_NONE
+  uint32_t root;       // the root of the donor subtree
+  bool     from_base;  // true if the donor is the base tree
+  ftree_t  scratch;    // the donor if `from_base` is false. The next edit
+                       // keeps its arrays.
+
+} tree_edit_t;
+
+// Set an edit with no change and an empty scratch tree
+void tree_edit_init(tree_edit_t *e);
+
+// Free the scratch tree of the edit. Then call tree_edit_init.
+void tree_edit_free(tree_edit_t *e);
+
+/**
+ * Write the output bytes of an edit without a new tree: the bytes of `base`
+ * before the replaced node, the bytes of the donor subtree, and the bytes of
+ * `base` after the replaced node. `data_buf`, `data_len`, and the byte offsets
+ * of `base` must be the values that tree_to_buf gives for its nodes now.
+ * @param  base     The base tree of the edit
+ * @param  e        The edit
+ * @param  buf      A maybe_grow buffer. It receives the bytes.
+ * @param  buf_size The allocated size of `*buf`
+ * @param  len      Receives the number of bytes
+ * @return          True on success. False if memory ran out or if the edit
+ *                  or the byte offsets are not in range. `*len` is then 0.
+ */
+bool tree_edit_bytes(const tree_t *base, const tree_edit_t *e, uint8_t **buf,
+                     size_t *buf_size, size_t *len);
+
+/**
+ * Make the output tree of an edit: tree_replace with the node and the donor of
+ * the edit, or a copy of `base` if the edit changes nothing. The new tree
+ * gives the bytes of tree_edit_bytes.
+ * @param  base The base tree of the edit
+ * @param  e    The edit
+ * @return      A newly created tree, or NULL if memory ran out or if the edit
+ *              is not in range
+ */
+tree_t *tree_edit_apply(tree_t *base, const tree_edit_t *e);
+
 /**
  * Compare whether two parsing trees have the same architecture, and
  * corresponding nodes have the same values

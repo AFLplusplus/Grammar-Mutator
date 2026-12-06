@@ -19,39 +19,48 @@
 #include "f1_c_fuzz.h"
 #include "tree_trimming.h"
 
-tree_t *subtree_trimming(tree_t *tree, uint32_t node) {
+bool subtree_trimming(tree_t *tree, uint32_t node, tree_edit_t *edit) {
 
-  if (unlikely(!tree || node >= tree->ft.n)) return NULL;
+  if (unlikely(!tree || node >= tree->ft.n)) return false;
 
   // A terminal node has no minimal subtree
   uint32_t type = tree->ft.nodes[node].type;
-  if (unlikely(type == 0)) return NULL;
+  if (unlikely(type == 0)) return false;
 
   // generate the minimal subtree
-  ftree_t min;
-  ftree_init(&min);
+  ftree_t *min = &edit->scratch;
+  ftree_clear(min);
   int      consumed = 0;
-  uint32_t root = gen_funcs[type](&min, FT_NONE, 0, &consumed, -1);
+  uint32_t root = gen_funcs[type](min, FT_NONE, 0, &consumed, -1);
+  if (root == FT_NONE || min->oom) return false;
 
-  tree_t *trimmed_tree = NULL;
-  if (root != FT_NONE && !min.oom)
-    trimmed_tree = tree_replace(tree, node, &min, 0);
-  ftree_free(&min);
-  return trimmed_tree;
+  edit->node = node;
+  edit->root = 0;
+  edit->from_base = false;
+  return true;
 
 }
 
-tree_t *recursive_trimming(tree_t *tree, uint32_t child) {
+bool recursive_trimming(tree_t *tree, uint32_t child, tree_edit_t *edit) {
 
-  if (unlikely(!tree)) return NULL;
+  if (unlikely(!tree)) return false;
 
-  // If there is no edge, return the original tree. The root has no parent, so
-  // it has no edge.
-  if (child == FT_NONE || child == 0) return tree_clone(tree);
-  if (unlikely(child >= tree->ft.n)) return NULL;
+  // If there is no edge, the output has the bytes of the input. The root has
+  // no parent, so it has no edge.
+  if (child == FT_NONE || child == 0) {
+
+    edit->node = FT_NONE;
+    return true;
+
+  }
+
+  if (unlikely(child >= tree->ft.n)) return false;
 
   // The tail takes the place of its parent. If the parent is the root, the
   // result is the tail.
-  return tree_replace(tree, tree->ft.nodes[child].parent, &tree->ft, child);
+  edit->node = tree->ft.nodes[child].parent;
+  edit->root = child;
+  edit->from_base = true;
+  return true;
 
 }
