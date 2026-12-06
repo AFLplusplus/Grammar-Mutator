@@ -36,7 +36,7 @@ USAGE = "usage: report.py RESULT_DIR [--check]\n       report.py -h | --help"
 
 # The runs of a campaign, in their run order. Other run folders follow in
 # name order.
-RUN_ORDER = ("js-custom", "js-mixed", "ruby-custom", "ruby-mixed")
+RUN_ORDER = ("js-custom", "js-mixed", "js-status", "ruby-custom", "ruby-mixed")
 
 # The times of the coverage table in seconds
 COVERAGE_TIMES = (900, 3600, 7200, 14400)
@@ -92,6 +92,15 @@ CLEARS_TEXT = (
 # has them.
 OUTPUT_COLUMNS = ("fuzz_outputs", "dup_outputs", "big_outputs")
 OUTPUT_HEADINGS = ["Outputs", "Known", "Too big", "Dropped"]
+# The columns of the harness results (newer still). The report shows a table
+# of them only if a file has them.
+STATUS_COLUMNS = ("status_ok", "status_syntax", "status_error", "status_other", "status_none")
+STATUS_HEADINGS = ["Run", "Counted runs", "OK", "Syntax error", "Error", "Other", "No report"]
+STATUS_TEXT = (
+    "Harness results: the runs of the fuzz outputs, by the result that the "
+    "harness reported (see Harness Status in the README of the mutator), at "
+    "the last line of the statistics file."
+)
 OUTPUT_TEXT = (
     "Outputs: the outputs of the fuzz stage. Known and too big: the outputs "
     "that the mutator dropped, because AFL++ ran the same bytes before "
@@ -203,6 +212,11 @@ class StatsLine:
     fuzz_outputs: int | None = None
     dup_outputs: int | None = None
     big_outputs: int | None = None
+    status_ok: int | None = None
+    status_syntax: int | None = None
+    status_error: int | None = None
+    status_other: int | None = None
+    status_none: int | None = None
 
 
 @dataclass
@@ -276,6 +290,9 @@ def parse_cache(path: Path) -> list:
     outputs = [(name, names.index(name)) for name in OUTPUT_COLUMNS if name in names]
     if len(outputs) == len(OUTPUT_COLUMNS):
         pairs += outputs
+    status = [(name, names.index(name)) for name in STATUS_COLUMNS if name in names]
+    if len(status) == len(STATUS_COLUMNS):
+        pairs += status
     lines = []
     for number, line in enumerate(text[1:], 2):
         if not line.strip():
@@ -573,6 +590,17 @@ def cache_growth_row(run: Run) -> list:
     return [run.name, count(parses), states, heap, ref_states, ref_heap]
 
 
+def status_row(run: Run) -> list | None:
+    """The row of the harness results of a run, or None if its file has none."""
+    last = run.cache[-1] if run.cache else None
+    if last is None or last.status_ok is None:
+        return None
+    counts = [getattr(last, name) for name in STATUS_COLUMNS]
+    total = sum(counts)
+    shares = [f"{c * 100 / total:.1f}%" if total else NA for c in counts]
+    return [run.name, count(total)] + shares
+
+
 def render_cache(runs: list) -> tuple:
     show_own = any(
         line.pick_parses is not None for run in runs for line in run.cache or []
@@ -604,6 +632,9 @@ def render_cache(runs: list) -> tuple:
         line_table += "\n\n" + CLEARS_TEXT
     if show_outputs:
         line_table += "\n\n" + OUTPUT_TEXT
+    status_rows = [row for row in (status_row(run) for run in runs) if row]
+    if status_rows:
+        line_table += "\n\n" + table(STATUS_HEADINGS, status_rows) + "\n\n" + STATUS_TEXT
     growth_table = table(
         [
             "Run",

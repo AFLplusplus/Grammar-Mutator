@@ -360,7 +360,7 @@ A crash or a timeout before the report gives "no report". A report stays if the 
 
 [campaign/harness/jerry-status.c](campaign/harness/jerry-status.c) is a sample harness for JerryScript.
 It runs the files of its command line as the `jerry` shell does, and reports the `jerry_error_t` value of an unhandled exception as the error class.
-For a parse error, the stop offset is the location in the error message. For a run error, it is the location of the last throw. In top-level code, JerryScript can give the start of an earlier statement.
+For a parse error, the stop offset is the location in the error message. For a run error, it is the location of the last throw in the input. The line information of JerryScript makes this location exact only to the line: it can be a location in an earlier statement on the same line, and in top-level code it can be on an earlier line.
 
 ### Statistics File
 

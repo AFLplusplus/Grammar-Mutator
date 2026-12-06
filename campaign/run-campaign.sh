@@ -17,7 +17,9 @@ place of the fuzzing runs.
 Options:
   --seconds N      the time of each run in seconds (default: 14400)
   --runs LIST      the runs to do, separated by commas (default:
-                   js-custom,js-mixed,ruby-custom,ruby-mixed)
+                   js-custom,js-mixed,ruby-custom,ruby-mixed). js-status
+                   is like js-custom, but its target is the sample harness
+                   campaign/harness/jerry-status.c
   --ref REF        the git commit of the mutator (default: HEAD)
   --parallel CPUS  run the runs at the same time, each on its own CPU;
                    CPUS has one CPU number for each run, in the run order
@@ -123,14 +125,14 @@ case "$seconds" in
 esac
 for run in $(echo "$runs" | tr ',' ' '); do
   case "$run" in
-    js-custom|js-mixed|ruby-custom|ruby-mixed) ;;
+    js-custom|js-mixed|js-status|ruby-custom|ruby-mixed) ;;
     *) die "unknown run $run" ;;
   esac
 done
 
 # The selected runs in the run order, each once
 selected=
-for run in js-custom js-mixed ruby-custom ruby-mixed; do
+for run in js-custom js-mixed js-status ruby-custom ruby-mixed; do
   case ",$runs," in
     *",$run,"*) selected="${selected:+$selected }$run" ;;
   esac

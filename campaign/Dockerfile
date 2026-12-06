@@ -38,7 +38,8 @@ ENV PATH=/opt/aflplusplus:$PATH
 
 # Layer 3: JerryScript v3.0.0 with the build options of the JavaScript seed
 # recipe (doc/javascript-seeds.md). "--toolchain=" turns off the default
-# toolchain file of Linux aarch64, which sets its own C compiler.
+# toolchain file of Linux aarch64, which sets its own C compiler. A second
+# build (build-status) makes the libraries of the sample harness.
 RUN curl -fsSL -o /tmp/jerryscript.tar.gz \
       https://github.com/jerryscript-project/jerryscript/archive/refs/tags/v3.0.0.tar.gz \
  && echo "4d586d922ba575d95482693a45169ebe6cb539c4b5a0d256a6651a39e47bf0fc  /tmp/jerryscript.tar.gz" \
@@ -48,7 +49,11 @@ RUN curl -fsSL -o /tmp/jerryscript.tar.gz \
  && cd /opt/jerryscript-3.0.0 \
  && CC=afl-clang-fast python3 tools/build.py --toolchain= --profile=es.next \
       --lto=off --stack-limit=15 --error-messages=on \
- && test -x build/bin/jerry
+ && test -x build/bin/jerry \
+ && CC=afl-clang-fast python3 tools/build.py --toolchain= --profile=es.next \
+      --lto=off --stack-limit=15 --error-messages=on --line-info=on \
+      --vm-throw=on --jerry-cmdline=off --builddir=build-status \
+ && test -f build-status/lib/libjerry-core.a
 
 # Layer 4: mruby 4.0.0 with the default build configuration. "rake -m" builds
 # in parallel, as the mruby CI does.
@@ -94,6 +99,21 @@ RUN cp -a /opt/gm-src /opt/gm-js \
       G4_SUPPORT_DIR=grammars/g4/javascript/Cpp \
       ANTLR_JAR_LOCATION=/opt/antlr-4.13.2-complete.jar \
  && test -f libgrammarmutator-javascript.so && test -x grammar_parser-javascript
+
+# The sample harness of the js-status run, if the commit has it. The
+# JerryScript libraries of build-status have line information, so the harness
+# can report where a run stopped. The test checks the status records.
+RUN if [ -f /opt/gm-src/campaign/harness/jerry-status.c ]; then \
+      mkdir -p /opt/harness \
+   && cd /opt/jerryscript-3.0.0 \
+   && afl-clang-fast -O2 -I jerry-core/include -I jerry-ext/include \
+        -I /opt/gm-src/include -o /opt/harness/jerry-status \
+        /opt/gm-src/campaign/harness/jerry-status.c \
+        build-status/lib/libjerry-ext.a build-status/lib/libjerry-core.a \
+        build-status/lib/libjerry-port.a -lm \
+   && python3 /opt/gm-src/campaign/harness/test_jerry_status.py \
+        /opt/harness/jerry-status build/bin/jerry; \
+    fi
 
 # The campaign tools of the working tree
 COPY tools/ /opt/campaign/

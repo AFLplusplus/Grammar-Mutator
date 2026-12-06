@@ -48,6 +48,9 @@ done
 
 TOOLS=/opt/campaign
 JERRY=/opt/jerryscript-3.0.0/build/bin/jerry
+# The sample harness that reports the run status (js-status). An image of an
+# older commit has no harness.
+JERRY_STATUS=/opt/harness/jerry-status
 MRUBY=/opt/mruby-4.0.0/bin/mruby
 WORK=/work
 FETCH=$WORK/js-fetch
@@ -55,7 +58,7 @@ SEEDS=$WORK/seeds
 LOGS=$WORK/logs
 
 # The runs in their fixed order
-RUN_ORDER="js-custom js-mixed ruby-custom ruby-mixed"
+RUN_ORDER="js-custom js-mixed js-status ruby-custom ruby-mixed"
 
 # The time limit of the tree parse of the JavaScript seeds in seconds. A
 # seed without a tree file is parsed by the mutator instead.
@@ -156,6 +159,12 @@ for run in $RUN_ORDER; do
     *",$run,"*) selected+=("$run") ;;
   esac
 done
+case " ${selected[*]} " in
+  *" js-status "*)
+    [ -x "$JERRY_STATUS" ] ||
+      die "js-status needs the harness campaign/harness/jerry-status.c in the mutator commit"
+    ;;
+esac
 
 # The CPU of each run with --parallel
 declare -A RUN_CPU=()
@@ -375,6 +384,9 @@ start_run() {
       seeds=$SEEDS/js
       library=/opt/gm-js/libgrammarmutator-javascript.so
       target=("$JERRY" "$SEEDS/shims.js" @@)
+      if [ "$run" = js-status ]; then
+        target=("$JERRY_STATUS" "$SEEDS/shims.js" @@)
+      fi
       ;;
     ruby-*)
       seeds=$SEEDS/ruby
@@ -409,7 +421,7 @@ start_run() {
     bind=(-b "$cpu")
     log "$run: fuzz for $seconds s on CPU $cpu"
   fi
-  if [ "${run#*-}" = custom ]; then
+  if [ "${run#*-}" = custom ] || [ "$run" = js-status ]; then
     mode=(AFL_CUSTOM_MUTATOR_ONLY=1)
   fi
   # A custom mutator that hangs does not give control back to AFL++, so
