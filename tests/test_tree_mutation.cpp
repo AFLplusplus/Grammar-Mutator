@@ -301,6 +301,23 @@ TEST(TreeMutationTest, SplicingMutation) {
   tree_to_buf(tree4);
   EXPECT_MEMEQ(tree4->data_buf, "123", 3);
 
+  // The edit reads the chunk in the store; it does not copy it
+  tree_edit_t e;
+  tree_edit_init(&e);
+  ASSERT_TRUE(splicing_mutation(tree2, &e));
+  EXPECT_NE(e.node, FT_NONE);
+  EXPECT_TRUE(e.from_chunk);
+  EXPECT_EQ(e.scratch.n, 0u);
+
+  // The next mutation with the same edit does not keep the chunk donor
+  ASSERT_TRUE(random_mutation(tree2, &e));
+  EXPECT_FALSE(e.from_chunk);
+  tree_t *after = tree_edit_apply(tree2, &e);
+  ASSERT_NE(after, nullptr);
+  EXPECT_TRUE(tree_to_buf(after));
+  tree_free(after);
+  tree_edit_free(&e);
+
   chunk_store_clear();
   tree_free(tree1);
   tree_free(tree2);

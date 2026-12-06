@@ -29,6 +29,8 @@
 #include <vector>
 
 #include "tree.h"
+#include "chunk_store.h"
+#include "../src/chunk_store_internal.h"
 #include "tree_mutation.h"
 #include "f1_c_fuzz.h"
 #include "utils.h"
@@ -1507,6 +1509,65 @@ TEST(TreeEdit, EachNodeAndDonorGivesTheBytesOfTheAppliedTree) {
   e.root = 3;
   EXPECT_EQ(edit_bytes(base, &e), "{123}");
 
+  tree_edit_free(&e);
+  tree_free(base);
+
+}
+
+// A store chunk as the donor gives the bytes and the tree of the same donor
+// as a scratch tree, for every replaced node and every donor subtree
+TEST(TreeEdit, ChunkDonorGivesTheBytesOfTheScratchDonor) {
+
+  tree_t *base = edit_base();
+  ASSERT_NE(base, nullptr);
+  tree_edit_t e;
+  tree_edit_init(&e);
+  ASSERT_NO_FATAL_FAILURE(set_scratch_donor(&e));
+
+  chunk_store_init();
+  tree_t *donor = tree_create();
+  ASSERT_TRUE(ftree_clone(&donor->ft, &e.scratch));
+  chunk_store_add_tree(donor);
+
+  for (uint32_t i = 0; i < base->ft.n; ++i) {
+
+    for (uint32_t j = 0; j < donor->ft.n; ++j) {
+
+      uint32_t id = chunk_store_find(&donor->ft, j);
+      ASSERT_NE(id, CHUNK_NONE);
+      e.node = i;
+      e.root = j;
+      e.from_chunk = false;
+      std::string want = edit_bytes(base, &e);
+      tree_t     *want_tree = tree_edit_apply(base, &e);
+      ASSERT_NE(want_tree, nullptr);
+
+      e.root = id;
+      e.from_chunk = true;
+      EXPECT_EQ(edit_bytes(base, &e), want) << i << " " << j;
+      tree_t *got_tree = tree_edit_apply(base, &e);
+      ASSERT_NE(got_tree, nullptr);
+      EXPECT_TRUE(tree_equal(got_tree, want_tree)) << i << " " << j;
+      tree_free(got_tree);
+      tree_free(want_tree);
+
+    }
+
+  }
+
+  // A chunk id that the store does not have
+  uint8_t *buf = nullptr;
+  size_t   size = 0, len = 1;
+  e.node = 3;
+  e.root = (uint32_t)chunk_store_count();
+  e.from_chunk = true;
+  EXPECT_FALSE(tree_edit_bytes(base, &e, &buf, &size, &len));
+  EXPECT_EQ(len, 0u);
+  EXPECT_EQ(tree_edit_apply(base, &e), nullptr);
+  free(buf);
+
+  chunk_store_clear();
+  tree_free(donor);
   tree_edit_free(&e);
   tree_free(base);
 
