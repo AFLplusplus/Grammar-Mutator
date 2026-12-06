@@ -338,6 +338,8 @@ Two settings change this choice:
 - `SPLICE_RARE_DONORS=1` gives each subtree a weight of about 1/n (a pick tries at most 8 times). n counts the places in new queue entries where the store met the subtree, but not the places inside a larger subtree that it met before. A subtree that many entries share then comes less often.
 - `SPLICE_MAX_NODES=N` keeps only subtrees of at most N nodes in the store (Nautilus uses 30). The store is then smaller, and a splice inserts only small subtrees.
 
+Both settings are off by default. For each setting, two pairs of 1-hour smoke campaigns ran the default and the setting at the same time. In the first pair, the setting gave more edges in both targets. In the second pair, it gave the same number of edges or fewer.
+
 ### Harness Status
 
 A harness can tell the mutator how each run of the target ended: the input ran with no error, the parser of the target rejected it, or the run stopped at an error.
