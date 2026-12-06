@@ -22,6 +22,7 @@
 #include "mutator_stats.h"
 #include "output_hashes.h"
 #include "map.h"
+#include "grammar_mutator_status.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -74,6 +75,18 @@ typedef struct my_mutator {
   // The statistics file. NULL if GRAMMAR_MUTATOR_STATS_SECONDS does not turn
   // it on, or if the allocation failed.
   mutator_stats_t *stats;
+
+  // The status channel of the harness (grammar_mutator_status.h). `status` is
+  // the attached segment, or NULL if the mutator could not make it.
+  gm_status_t *status;
+  int          status_shm_id;
+  // True from an output of afl_custom_fuzz to the next afl_custom_post_run:
+  // the next run of AFL++ is the run of this output
+  bool status_pending;
+  // The record of the last run, as afl_custom_post_run read it
+  gm_status_t last_status;
+  // The results of the runs of the fuzz outputs, by GM_RESULT_* value
+  uint64_t status_counts[GM_RESULT_COUNT];
 
   const uint8_t *filename_cur;
   tree_t        *tree_cur;
@@ -169,6 +182,7 @@ size_t fuzz_steps_max_from_env(void);
 
 my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed);
 void          afl_custom_deinit(my_mutator_t *data);
+void          afl_custom_post_run(my_mutator_t *data);
 
 uint8_t afl_custom_queue_get(my_mutator_t *data, const uint8_t *filename);
 

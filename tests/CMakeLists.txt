@@ -188,6 +188,17 @@ add_test(
   NAME test_mutator_stats
   COMMAND test_mutator_stats)
 
+# Test suite: the status channel between a harness and the mutator
+add_executable(test_harness_status test_harness_status.cpp)
+target_link_libraries(test_harness_status
+  PRIVATE gtest_main
+  PRIVATE grammarmutator)
+target_include_directories(test_harness_status
+  PRIVATE ${CMAKE_SOURCE_DIR}/third_party/rxi_map)
+add_test(
+  NAME test_harness_status
+  COMMAND test_harness_status)
+
 # Test suite 12:
 # test the state limit of the parse cache
 add_executable(test_parse_cache test_parse_cache.cpp)

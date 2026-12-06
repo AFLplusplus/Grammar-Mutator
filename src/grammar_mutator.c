@@ -124,6 +124,90 @@ size_t fuzz_steps_max_from_env(void) {
 
 }
 
+/* The segments of the status channel that are still open. An exit handler
+  removes them if AFL++ exits without afl_custom_deinit. */
+#define STATUS_SEGMENTS_MAX 16
+static int  status_segments[STATUS_SEGMENTS_MAX];
+static int  status_segment_count = 0;
+static bool status_exit_handler_set = false;
+
+static void status_remove_open_segments(void) {
+
+  for (int i = 0; i < status_segment_count; ++i)
+    shmctl(status_segments[i], IPC_RMID, NULL);
+  status_segment_count = 0;
+
+}
+
+/* Make the segment of the status channel and put its id in GM_STATUS_ENV, so
+  that the target that AFL++ starts later finds it. On a failure, print a
+  warning and leave the channel off (data->status stays NULL). */
+static void status_open(my_mutator_t *data) {
+
+  data->status = NULL;
+  data->status_shm_id = -1;
+  if (status_segment_count == STATUS_SEGMENTS_MAX) goto fail;
+
+  int id = shmget(IPC_PRIVATE, GM_STATUS_SHM_SIZE, IPC_CREAT | IPC_EXCL | 0600);
+  if (id < 0) goto fail;
+
+  void *mem = shmat(id, NULL, 0);
+  if (mem == (void *)-1) {
+
+    shmctl(id, IPC_RMID, NULL);
+    goto fail;
+
+  }
+
+  char text[16];
+  snprintf(text, sizeof(text), "%d", id);
+  if (setenv(GM_STATUS_ENV, text, 1)) {
+
+    shmdt(mem);
+    shmctl(id, IPC_RMID, NULL);
+    goto fail;
+
+  }
+
+  gm_status_t *s = (gm_status_t *)mem;
+  memset(s, 0, sizeof(*s));
+  s->magic = GM_STATUS_MAGIC;
+  s->version = GM_STATUS_VERSION;
+
+  status_segments[status_segment_count++] = id;
+  if (!status_exit_handler_set && !atexit(status_remove_open_segments))
+    status_exit_handler_set = true;
+
+  data->status = s;
+  data->status_shm_id = id;
+  return;
+
+fail:
+  fprintf(stderr,
+          "[grammar mutator] warning: cannot make the shared memory of the "
+          "harness status. The mutator runs without it.\n");
+
+}
+
+/* Detach and remove the segment of the status channel */
+static void status_close(my_mutator_t *data) {
+
+  if (!data->status) return;
+  shmdt(data->status);
+  shmctl(data->status_shm_id, IPC_RMID, NULL);
+  for (int i = 0; i < status_segment_count; ++i) {
+
+    if (status_segments[i] != data->status_shm_id) continue;
+    status_segments[i] = status_segments[--status_segment_count];
+    break;
+
+  }
+
+  data->status = NULL;
+  data->status_shm_id = -1;
+
+}
+
 my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
   random_set_seed(seed);
@@ -162,6 +246,8 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   data->rules_mutation_once = rules_mutation_once_from_env();
   data->fuzz_steps_max = fuzz_steps_max_from_env();
 
+  status_open(data);
+
   data->output_hashes_size = output_hashes_size_from_env();
   if (data->output_hashes_size) {
 
@@ -185,6 +271,32 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   }
 
   return data;
+
+}
+
+/* AFL++ calls this after each run of the target. Keep the record of the run,
+  count its result if the run was of a fuzz output, and clear the result for
+  the next run. A run with no report reads as GM_RESULT_NONE. */
+void afl_custom_post_run(my_mutator_t *data) {
+
+  bool pending = data->status_pending;
+  data->status_pending = false;
+  if (unlikely(!data->status)) return;
+
+  volatile gm_status_t *s = data->status;
+  data->last_status.magic = s->magic;
+  data->last_status.version = s->version;
+  data->last_status.reports = s->reports;
+  data->last_status.result = s->result;
+  data->last_status.error = s->error;
+  data->last_status.stop = s->stop;
+  s->result = GM_RESULT_NONE;
+
+  if (!pending) return;
+  uint32_t result = data->last_status.result;
+  // A value that no version 1 harness writes counts as OTHER
+  if (result >= GM_RESULT_COUNT) result = GM_RESULT_OTHER;
+  ++data->status_counts[result];
 
 }
 
@@ -229,6 +341,7 @@ void afl_custom_deinit(my_mutator_t *data) {
   map_deinit(&data->rejected);
   map_deinit(&data->rules_done);
   mutator_stats_free(data->stats);
+  status_close(data);
 
   free(data->fuzz_buf);
   free(data);
@@ -469,6 +582,7 @@ uint8_t afl_custom_queue_get(my_mutator_t *data, const uint8_t *filename) {
     mutator_stats_tick(data->stats, parse_budget_now_ns());
   data->filename_cur = filename;
   data->rules_done_cur = NULL;
+  data->status_pending = false;
   data->pick_ready = false;
   // Free the previous tree. If the last output is an edit of it, keep it for
   // `afl_custom_queue_new_entry` (as `out_base`). drop_output frees it later.
@@ -522,6 +636,9 @@ uint8_t afl_custom_queue_get(my_mutator_t *data, const uint8_t *filename) {
 int32_t afl_custom_init_trim(my_mutator_t                    *data,
                              __attribute__((unused)) uint8_t *buf,
                              __attribute__((unused)) size_t   buf_size) {
+
+  // The trim runs are not runs of fuzz outputs
+  data->status_pending = false;
 
   /* The last output comes from the previous queue entry, so it is stale now.
     Drop it here. `afl_custom_queue_new_entry` uses an output only if it gives
@@ -1053,6 +1170,9 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
   if (unlikely(data->stats))
     mutator_stats_tick(data->stats, parse_budget_now_ns());
 
+  // Only an output that AFL++ runs sets the flag again
+  data->status_pending = false;
+
   /* The last output (of this stage or of a failed trim step) gave no new entry
     (`afl_custom_queue_new_entry` did not take it). Drop it. The new output
     takes the place of a trim step in `out_edit`. */
@@ -1205,6 +1325,7 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
   // Keep the edit for `afl_custom_queue_new_entry`
   data->out_base = tree;
   data->out_is_trim = false;
+  data->status_pending = true;
   *out_buf = data->fuzz_buf;
   return mutated_size;
 

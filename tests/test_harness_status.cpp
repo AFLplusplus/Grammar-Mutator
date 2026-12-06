@@ -1,0 +1,271 @@
+/*
+   american fuzzy lop++ - grammar mutator
+   --------------------------------------
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at:
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Tests of the status channel between a harness and the mutator.
+
+ */
+
+#include <sys/ipc.h>
+#include <sys/shm.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+
+#include "custom_mutator.h"
+#include "f1_c_fuzz.h"
+#include "grammar_mutator_status.h"
+#include "tree.h"
+#include "tree_mutation.h"
+#include "utils.h"
+
+#include "gtest/gtest.h"
+
+using namespace std;
+
+// Run `report` in a child process, as a harness that the forkserver starts.
+// The child attaches with the header, so it finds the segment through the
+// environment variable.
+template <typename F>
+static void run_child(F report) {
+
+  pid_t pid = fork();
+  ASSERT_GE(pid, 0);
+  if (pid == 0) {
+
+    report(gm_status_attach());
+    _exit(0);
+
+  }
+
+  int status = 0;
+  ASSERT_EQ(waitpid(pid, &status, 0), pid);
+  ASSERT_TRUE(WIFEXITED(status));
+  ASSERT_EQ(WEXITSTATUS(status), 0);
+
+}
+
+class HarnessStatusTest : public ::testing::Test {
+
+ protected:
+  my_mutator_t *data = nullptr;
+
+  void SetUp() override {
+
+    unsetenv(GM_STATUS_ENV);
+    data = afl_custom_init(nullptr, 0);
+    ASSERT_NE(data, nullptr);
+
+  }
+
+  void TearDown() override {
+
+    if (data) afl_custom_deinit(data);
+
+  }
+
+};
+
+TEST_F(HarnessStatusTest, InitMakesSegmentAndSetsVariable) {
+
+  ASSERT_NE(data->status, nullptr);
+  const char *id = getenv(GM_STATUS_ENV);
+  ASSERT_NE(id, nullptr);
+  EXPECT_EQ(string(id), to_string(data->status_shm_id));
+  EXPECT_EQ(data->status->magic, GM_STATUS_MAGIC);
+  EXPECT_EQ(data->status->version, (uint32_t)GM_STATUS_VERSION);
+  EXPECT_EQ(sizeof(gm_status_t), 64u);
+
+}
+
+TEST_F(HarnessStatusTest, ChildReportIsCountedForFuzzOutput) {
+
+  data->status_pending = true;
+  run_child([](gm_status_t *s) {
+
+    if (!s) _exit(1);
+    gm_status_report(s, GM_RESULT_ERROR, 4, 17);
+
+  });
+
+  afl_custom_post_run(data);
+
+  EXPECT_EQ(data->status_counts[GM_RESULT_ERROR], 1u);
+  EXPECT_EQ(data->last_status.result, (uint32_t)GM_RESULT_ERROR);
+  EXPECT_EQ(data->last_status.error, 4u);
+  EXPECT_EQ(data->last_status.stop, 17u);
+  EXPECT_EQ(data->last_status.reports, 1u);
+  EXPECT_EQ(data->status->result, (uint32_t)GM_RESULT_NONE);
+  EXPECT_FALSE(data->status_pending);
+
+}
+
+TEST_F(HarnessStatusTest, RunWithoutReportCountsNone) {
+
+  data->status_pending = true;
+  run_child([](gm_status_t *) {});
+  afl_custom_post_run(data);
+
+  EXPECT_EQ(data->status_counts[GM_RESULT_NONE], 1u);
+  for (int r = GM_RESULT_OK; r <= GM_RESULT_OTHER; ++r)
+    EXPECT_EQ(data->status_counts[r], 0u);
+
+}
+
+TEST_F(HarnessStatusTest, RunWithoutFuzzOutputIsNotCounted) {
+
+  run_child([](gm_status_t *s) { gm_status_report(s, GM_RESULT_OK, 0, 5); });
+  afl_custom_post_run(data);
+
+  for (int r = GM_RESULT_NONE; r <= GM_RESULT_OTHER; ++r)
+    EXPECT_EQ(data->status_counts[r], 0u);
+  EXPECT_EQ(data->status->result, (uint32_t)GM_RESULT_NONE);
+
+}
+
+// An output that the mutator drops gives AFL++ no run, so the next run must
+// not count as a fuzz output.
+TEST_F(HarnessStatusTest, DroppedFuzzOutputSetsNoFlag) {
+
+  string out_dir = "afl_test_status_out";
+  ASSERT_TRUE(create_directory(out_dir.c_str()));
+  ASSERT_TRUE(create_directory((out_dir + "/queue").c_str()));
+  ASSERT_TRUE(create_directory((out_dir + "/trees").c_str()));
+  string fn = out_dir + "/queue/entry";
+
+  tree_set_max_len(100);
+  random_set_seed(1234);
+  tree_t *tree = gen_init__(20);
+  ASSERT_NE(tree, nullptr);
+  ASSERT_TRUE(tree_to_buf(tree));
+  ASSERT_GT(tree->data_len, 2u);
+  ASSERT_TRUE(dump_tree_to_test_case(tree, fn.c_str()));
+  ASSERT_TRUE(write_tree_to_file(tree, (out_dir + "/trees/entry").c_str()));
+  tree_free(tree);
+
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)fn.c_str()), 1);
+  uint32_t count = grammar_mutator_fuzz_steps(data);
+  ASSERT_GT(count, 0u);
+  for (uint32_t i = 0; i < count; ++i) {
+
+    uint8_t *buf = nullptr;
+    // max_size 1: every output is too big, so the mutator drops it
+    EXPECT_EQ(afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1), 0u);
+    EXPECT_FALSE(data->status_pending);
+
+  }
+
+  remove_directory(out_dir.c_str());
+
+}
+
+TEST_F(HarnessStatusTest, FuzzOutputSetsFlagAndQueueGetClearsIt) {
+
+  string out_dir = "afl_test_status_out2";
+  ASSERT_TRUE(create_directory(out_dir.c_str()));
+  ASSERT_TRUE(create_directory((out_dir + "/queue").c_str()));
+  ASSERT_TRUE(create_directory((out_dir + "/trees").c_str()));
+  string fn = out_dir + "/queue/entry";
+
+  tree_set_max_len(100);
+  random_set_seed(1234);
+  tree_t *tree = gen_init__(20);
+  ASSERT_NE(tree, nullptr);
+  ASSERT_TRUE(tree_to_buf(tree));
+  ASSERT_TRUE(dump_tree_to_test_case(tree, fn.c_str()));
+  ASSERT_TRUE(write_tree_to_file(tree, (out_dir + "/trees/entry").c_str()));
+  tree_free(tree);
+
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)fn.c_str()), 1);
+  uint32_t count = grammar_mutator_fuzz_steps(data);
+  bool     got_output = false;
+  for (uint32_t i = 0; i < count && !got_output; ++i) {
+
+    uint8_t *buf = nullptr;
+    size_t   n = afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+    EXPECT_EQ(data->status_pending, n > 0);
+    got_output = n > 0;
+
+  }
+
+  ASSERT_TRUE(got_output);
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)fn.c_str()), 1);
+  EXPECT_FALSE(data->status_pending);
+
+  remove_directory(out_dir.c_str());
+
+}
+
+TEST_F(HarnessStatusTest, AttachFailsWithoutChannel) {
+
+  unsetenv(GM_STATUS_ENV);
+  EXPECT_EQ(gm_status_attach(), nullptr);
+  setenv(GM_STATUS_ENV, "x", 1);
+  EXPECT_EQ(gm_status_attach(), nullptr);
+  setenv(GM_STATUS_ENV, "", 1);
+  EXPECT_EQ(gm_status_attach(), nullptr);
+
+  // A removed segment
+  int id = shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0600);
+  ASSERT_GE(id, 0);
+  ASSERT_EQ(shmctl(id, IPC_RMID, nullptr), 0);
+  setenv(GM_STATUS_ENV, to_string(id).c_str(), 1);
+  EXPECT_EQ(gm_status_attach(), nullptr);
+
+  // A segment with no magic
+  id = shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0600);
+  ASSERT_GE(id, 0);
+  setenv(GM_STATUS_ENV, to_string(id).c_str(), 1);
+  EXPECT_EQ(gm_status_attach(), nullptr);
+  ASSERT_EQ(shmctl(id, IPC_RMID, nullptr), 0);
+
+  gm_status_report(nullptr, GM_RESULT_OK, 0, 0);  // does nothing
+
+}
+
+TEST_F(HarnessStatusTest, PostRunWithoutSegment) {
+
+  gm_status_t *keep = data->status;
+  data->status = nullptr;
+  data->status_pending = true;
+  afl_custom_post_run(data);
+  for (int r = GM_RESULT_NONE; r <= GM_RESULT_OTHER; ++r)
+    EXPECT_EQ(data->status_counts[r], 0u);
+  data->status = keep;
+
+}
+
+TEST_F(HarnessStatusTest, TwoInstances) {
+
+  my_mutator_t *other = afl_custom_init(nullptr, 0);
+  ASSERT_NE(other, nullptr);
+  ASSERT_NE(other->status, nullptr);
+  EXPECT_NE(other->status_shm_id, data->status_shm_id);
+  // The variable names the segment of the last instance
+  EXPECT_EQ(string(getenv(GM_STATUS_ENV)), to_string(other->status_shm_id));
+
+  // The first instance stops; the second still gets reports
+  afl_custom_deinit(data);
+  data = nullptr;
+  other->status_pending = true;
+  run_child([](gm_status_t *s) {
+
+    if (!s) _exit(1);
+    gm_status_report(s, GM_RESULT_SYNTAX, 5, 3);
+
+  });
+
+  afl_custom_post_run(other);
+  EXPECT_EQ(other->status_counts[GM_RESULT_SYNTAX], 1u);
+  afl_custom_deinit(other);
+
+}
