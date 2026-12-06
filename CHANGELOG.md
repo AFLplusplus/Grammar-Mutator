@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.0 (2026-12-06)
+
+<!-- Release notes generated using configuration in .github/release.yml at stable -->
+
+## What's Changed
+* feat: write tree files in a compact format by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/102
+* refactor: add a flat tree type by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/103
+* perf: keep each tree in a flat array of nodes by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/104
+* perf: keep the minimal trees of the generator as flat records by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/105
+* perf: write each output from byte ranges of the current tree by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/106
+* perf: pick a splice chunk in constant time by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/107
+* docs: add the performance results of the flat tree by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/108
+
+
+**Full Changelog**: https://github.com/AFLplusplus/Grammar-Mutator/compare/v1.4.0...v1.5.0
+
 ## 1.4.0 (2026-12-05)
 
 <!-- Release notes generated using configuration in .github/release.yml at stable -->
