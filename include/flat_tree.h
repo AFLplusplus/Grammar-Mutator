@@ -189,14 +189,17 @@ bool ftree_serialize(const ftree_t *t, uint8_t **buf, size_t *buf_size,
 // no children. On bad data or no memory, return false and leave `t` empty.
 bool ftree_deserialize(ftree_t *t, const uint8_t *buf, size_t len);
 
-// Read a tree file of format 1 or 2 and append its tree to the end of `t`,
-// under `parent`. `parent` is FT_NONE only if `t` is empty. Do not change the
-// size of `parent`; the caller calls ftree_close later. The value of a node
-// with children is dropped. Return the index of the new root. On bad data,
-// return FT_NONE and remove the new nodes. Also return FT_NONE if `oom` is set
-// or if `parent` is not valid. No memory sets `oom`.
-uint32_t ftree_append_file(ftree_t *t, uint32_t parent, const uint8_t *buf,
-                           size_t len);
+// Append a static tree to the end of `t`, under `parent`, with one copy of the
+// records and one of the values. The `n` records are in pre-order; the parent
+// of the first record is ignored, the other parents are relative to the first
+// record, and the value offsets are relative to `vals`. `parent` is FT_NONE
+// only if `t` is empty. Do not change the size of `parent`; the caller calls
+// ftree_close later. Return the index of the new root, or FT_NONE if `oom` is
+// set, if `parent` is not valid, if `n` is 0, or if memory runs out. A parent
+// that is not valid and no memory set `oom`.
+uint32_t ftree_append_records(ftree_t *t, uint32_t parent, const fnode_t *recs,
+                              uint32_t n, const uint8_t *vals,
+                              uint32_t vals_len);
 
 #ifdef __cplusplus
 

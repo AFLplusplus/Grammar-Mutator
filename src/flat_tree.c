@@ -988,27 +988,42 @@ bool ftree_deserialize(ftree_t *t, const uint8_t *buf, size_t len) {
 
 }
 
-uint32_t ftree_append_file(ftree_t *t, uint32_t parent, const uint8_t *buf,
-                           size_t len) {
+uint32_t ftree_append_records(ftree_t *t, uint32_t parent, const fnode_t *recs,
+                              uint32_t n, const uint8_t *vals,
+                              uint32_t vals_len) {
 
-  if (t->oom) return FT_NONE;
-  if (parent == FT_NONE ? t->n != 0 : parent >= t->n) return FT_NONE;
+  if (t->oom || !n) return FT_NONE;
+  if (parent == FT_NONE ? t->n != 0 : parent >= t->n) {
 
-  const uint32_t root = t->n, vals = t->vals_len;
-  ft_sink_t      s = {t, NULL, 0, 0, parent};
-  bool ok = tree_file_decode(buf, len, NULL, ft_sink_add, &s) && !t->oom &&
-            s.len == 0 && t->n != root;
-  free(s.open);
-
-  if (!ok) {
-
-    // Remove the new records. A failed decode may leave open nodes.
-    t->n = root;
-    t->vals_len = vals;
+    t->oom = true;
     return FT_NONE;
 
   }
 
-  return root;
+  if (!ftree_reserve(t, n, vals_len)) {
+
+    t->oom = true;
+    return FT_NONE;
+
+  }
+
+  // One copy of the records and one of the values, then move the parents
+  // and the value offsets
+  const uint32_t base = t->n, vbase = t->vals_len;
+  fnode_t       *dst = t->nodes + base;
+  memcpy(dst, recs, (size_t)n * sizeof(fnode_t));
+  dst[0].parent = parent;
+  for (uint32_t k = 0; k < n; ++k) {
+
+    if (k) dst[k].parent += base;
+    dst[k].val_off += vbase;
+    dst[k].byte_off = 0;
+
+  }
+
+  if (vals_len) memcpy(t->vals + vbase, vals, vals_len);
+  t->n += n;
+  t->vals_len += vals_len;
+  return base;
 
 }

@@ -53,6 +53,8 @@ RULE_ID_UNKNOWN = 0xFFFFFFFF
 _HEADER = struct.Struct("<4I")
 MARK = b"\x89GMT"
 VERSION = 2
+# The parent of the root in the flat records of src/flat_tree.h
+FT_NONE = 0xFFFFFFFF
 
 
 @dataclass(eq=False, repr=False)
@@ -220,6 +222,39 @@ def deserialize(data: bytes) -> Node:
     if pos != len(data):
         raise ValueError("tree file has bytes after the tree")
     return root
+
+
+def flat_records(root: Node) -> tuple[list[tuple[int, int, int, int, int, int]], bytes]:
+    """Return the flat records of a tree and its value bytes.
+
+    The records are in pre-order, as the records of src/flat_tree.h: type,
+    rule, size (the nodes of the subtree, itself included), parent (an index
+    relative to the first record; FT_NONE for the root), value offset, and
+    value length. Only a node with no children has a value; the value of a
+    node with children is dropped, as in format 2. A node object that appears
+    twice in the tree raises ValueError.
+    """
+    nodes = _pre_order(root)
+    index = {id(node): i for i, node in enumerate(nodes)}
+    if len(index) != len(nodes):
+        raise ValueError("a node object appears twice in the tree")
+    parent = [FT_NONE] * len(nodes)
+    for node in nodes:
+        for child in node.children:
+            parent[index[id(child)]] = index[id(node)]
+    size = [1] * len(nodes)
+    for i in range(len(nodes) - 1, 0, -1):
+        size[parent[i]] += size[i]
+    records = []
+    vals = bytearray()
+    for i, node in enumerate(nodes):
+        if node.children:
+            records.append((node.id, node.rule_id, size[i], parent[i], 0, 0))
+        else:
+            val = node.val.encode("utf-8", "surrogateescape")
+            records.append((node.id, node.rule_id, size[i], parent[i], len(vals), len(val)))
+            vals += val
+    return records, bytes(vals)
 
 
 def text(root: Node) -> str:
