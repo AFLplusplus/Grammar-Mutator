@@ -220,12 +220,11 @@ bool splicing_mutation(tree_t *tree, tree_edit_t *edit) {
 
     // pick a subtree, in which the root type is the same as the picked node,
     // from the chunk store. A try without a chunk also fails.
-    node_t *chunk =
-        chunk_store_peek_alternative_node(tree->ft.nodes[node].type);
-    if (!chunk) continue;
+    uint32_t chunk = chunk_store_pick(tree->ft.nodes[node].type);
+    if (chunk == CHUNK_NONE) continue;
 
     ftree_clear(&edit->scratch);
-    if (unlikely(!ftree_from_node(&edit->scratch, chunk))) {
+    if (unlikely(!chunk_store_to_ftree(chunk, &edit->scratch))) {
 
       // Out of memory: the output has the bytes of the input
       edit->node = FT_NONE;

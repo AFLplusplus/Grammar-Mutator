@@ -984,7 +984,7 @@ static int mode_run(const char *prog, int argc, char **argv) {
   }
 
   printf("store seeds=%zu chunks=%zu fill_ms=%.1f\n", trees,
-         (size_t)seen_chunks.base.nnodes, fill_us / 1e3);
+         chunk_store_count(), fill_us / 1e3);
 
   sort_seeds = &seeds;
   sort_infos = infos;

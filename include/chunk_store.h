@@ -1,6 +1,10 @@
 #ifndef __CHUNK_STORE_H__
 #define __CHUNK_STORE_H__
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
 #include "tree.h"
 
 #ifdef __cplusplus
@@ -8,35 +12,68 @@ extern "C" {
 
 #endif
 
-/**
- * Initialize the chunk store
- */
-void chunk_store_init();
+/*
+  The chunk store keeps each unique subtree of the added trees once, as a flat
+  record whose children are the ids of other records. The splicing mutation
+  picks a chunk of the node type of the replaced node. A chunk id stays valid
+  until chunk_store_clear.
+*/
 
-/**
- * Add all subtrees in a tree to the chunk store. The store keeps node_t
- * copies of the new subtrees.
- * @param tree A given tree
- */
+// The id of no chunk
+#define CHUNK_NONE UINT32_MAX
+
+// The default memory bound of the store in MiB (CHUNK_STORE_MAX_MB)
+#define CHUNK_STORE_DEFAULT_MAX_MB 1024
+
+// The largest value of CHUNK_STORE_MAX_MB (1 TiB)
+#define CHUNK_STORE_MAX_MAX_MB 1048576
+
+// Start an empty store with no memory bound
+void chunk_store_init(void);
+
+// Add the subtrees of a tree that the store does not have. A known root adds
+// nothing. If the add can pass the memory bound, it adds nothing.
 void chunk_store_add_tree(tree_t *tree);
 
-/**
- * Get a seen node from the chunk store, which has the same type as the given
- * `node`
- * @param node The given node
- * @return     An alternative node that has the same type as `node`
- */
-node_t *chunk_store_get_alternative_node(node_t *node);
+// Free the store
+void chunk_store_clear(void);
 
-// Pick a chunk of the node type `type` as `chunk_store_get_alternative_node`
-// does, but return the stored chunk, not a copy. Do not change or free it.
-// NULL if there is none.
-node_t *chunk_store_peek_alternative_node(uint32_t type);
+// Pick a random chunk of the node type `type`, in the order that the store
+// took the chunks. Return CHUNK_NONE, and draw no random number, if the type
+// has no chunk. Terminal leaves (type 0) have no chunks to pick.
+uint32_t chunk_store_pick(uint32_t type);
 
-/**
- * Clear all stored chunks
- */
-void chunk_store_clear();
+// The node type of a chunk
+uint32_t chunk_store_type(uint32_t id);
+
+// The number of bytes of the text of a chunk
+uint32_t chunk_store_text_len(uint32_t id);
+
+// Write the text of a chunk (chunk_store_text_len bytes) to `out`
+void chunk_store_write_text(uint32_t id, uint8_t *out);
+
+// Return true if the text of a chunk equals the text of the leaves of the
+// subtree `i` of `t`
+bool chunk_store_text_equal(uint32_t id, const ftree_t *t, uint32_t i);
+
+// Append the records of a chunk to the empty tree `out`. Return false if
+// memory runs out; `out` is then empty.
+bool chunk_store_to_ftree(uint32_t id, ftree_t *out);
+
+// Set the memory bound of the store in bytes; 0 means no bound
+void chunk_store_set_max_bytes(size_t bytes);
+
+// Return the bound in MiB from CHUNK_STORE_MAX_MB: unset or empty gives
+// CHUNK_STORE_DEFAULT_MAX_MB; "0" gives 0 (no bound). Any value other than a
+// whole number up to CHUNK_STORE_MAX_MAX_MB prints a warning and gives the
+// default.
+uint32_t chunk_store_max_mb_from_env(void);
+
+// The number of chunks, the allocated bytes of the store, and the number of
+// adds that the bound stopped
+size_t   chunk_store_count(void);
+size_t   chunk_store_bytes(void);
+uint64_t chunk_store_full_adds(void);
 
 #ifdef __cplusplus
 

@@ -378,7 +378,8 @@ TEST(TreeMutationTest, EditBytesOfGeneratedTrees) {
 class TreeMutationUniquenessTest : public ::testing::Test {
 
  protected:
-  std::set<std::array<char, 16 + 1>> tree_hash_set;
+  // The serialized trees: equal bytes mean equal types, rules, and values
+  std::set<std::string> tree_hash_set;
 
   TreeMutationUniquenessTest() = default;
 
@@ -402,22 +403,17 @@ class TreeMutationUniquenessTest : public ::testing::Test {
     auto tmp_tree = gen_init__(1000);
     tree_get_size(tmp_tree);
 
-    tree_t                  *tree;
-    std::array<char, 16 + 1> tree_root_hash = {};
+    tree_t *tree;
 
     for (size_t i = 0; i < mutation_num; ++i) {
 
       // mutate
       tree = func(tmp_tree);
 
-      // calculate hash
-      node_t *root = ftree_to_node(&tree->ft, 0);
-      ASSERT_NE(root, nullptr);
-      hash_node(root, tree_root_hash.data());
-      node_free(root);
-
-      // insert to the set
-      tree_hash_set.insert(tree_root_hash);
+      // insert the serialized tree into the set
+      ASSERT_TRUE(tree_serialize(tree));
+      tree_hash_set.insert(
+          std::string((const char *)tree->ser_buf, tree->ser_len));
 
       // free the tree
       tree_free(tree);
