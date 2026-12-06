@@ -706,6 +706,95 @@ TEST_F(ChunkStoreTest, BoundCountsOnlySmallNodes) {
 
 }
 
+// The bytes of the store on 200 generated trees, for each chunk. The table
+// keeps only the chunk ids (4 bytes for each slot) and the hashes are in an
+// array (8 bytes for each chunk). With slots of 16 bytes (a hash and an id),
+// the store takes 116 bytes for each chunk here (746 chunks, 2,048 slots), and
+// with the split 94. The limit sits between them.
+TEST_F(ChunkStoreTest, TableKeepsOnlyIds) {
+
+  random_set_seed(5);
+  for (int k = 0; k < 200; ++k) {
+
+    tree_t *tree = gen_init__(1000);
+    ASSERT_NE(tree, nullptr);
+    chunk_store_add_tree(tree);
+    tree_free(tree);
+
+  }
+
+  ASSERT_GT(chunk_store_count(), 0u);
+  EXPECT_LT(chunk_store_bytes(), 105u * chunk_store_count());
+
+}
+
+// chunk_store_bytes() counts all the memory of the store: on 20,000 small
+// trees (40,000 chunks, large arrays), the heap in use grows by that number
+// within 5%. A missing array (the hashes are 8 bytes for each chunk) would
+// show.
+TEST_F(ChunkStoreTest, BytesMatchTheHeap) {
+
+  vector<tree_t *> trees;
+  for (int k = 0; k < 20000; ++k) {
+
+    string v = "v" + to_string(k);
+    trees.push_back(make_one(1, v.c_str()));
+
+  }
+
+  long heap0 = heap_in_use_kb();
+  if (heap0 < 0) {
+
+    for (tree_t *t : trees)
+      tree_free(t);
+    GTEST_SKIP() << "the heap in use is not known (Valgrind)";
+
+  }
+
+  for (tree_t *t : trees)
+    chunk_store_add_tree(t);
+  double grown_kb = (double)(heap_in_use_kb() - heap0);
+  double store_kb = chunk_store_bytes() / 1024.0;
+  EXPECT_EQ(chunk_store_count(), 40000u);
+  EXPECT_NEAR(grown_kb, store_kb, store_kb * 0.05);
+  for (tree_t *t : trees)
+    tree_free(t);
+
+}
+
+// The table grows nine times; each subtree keeps the id of its add, and a
+// second add of the same trees adds nothing
+TEST_F(ChunkStoreTest, GrowthKeepsEveryId) {
+
+  vector<tree_t *> trees;
+  vector<uint32_t> ids;
+  for (int k = 0; k < 3000; ++k) {
+
+    string  v = "v" + to_string(k);
+    tree_t *t = make_one(1, v.c_str());
+    chunk_store_add_tree(t);
+    ids.push_back(chunk_store_find(&t->ft, 0));
+    ASSERT_NE(ids.back(), CHUNK_NONE);
+    trees.push_back(t);
+
+  }
+
+  size_t count = chunk_store_count();
+  EXPECT_EQ(count, 6000u);
+  EXPECT_EQ(chunk_store_table_slots(), 8192u);
+  for (size_t k = 0; k < trees.size(); ++k) {
+
+    EXPECT_EQ(chunk_store_find(&trees[k]->ft, 0), ids[k]);
+    chunk_store_add_tree(trees[k]);
+
+  }
+
+  EXPECT_EQ(chunk_store_count(), count);
+  for (tree_t *t : trees)
+    tree_free(t);
+
+}
+
 TEST(ChunkStoreEnv, SpliceSettingsWarn) {
 
   setenv("SPLICE_RARE_DONORS", "yes", 1);

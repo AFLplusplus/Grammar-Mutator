@@ -54,14 +54,6 @@ typedef struct {
 
 } pick_list_t;
 
-// One slot of the hash table. `id` is the chunk id plus 1; 0 is an empty slot.
-typedef struct {
-
-  uint64_t hash;
-  uint32_t id;
-
-} slot_t;
-
 // A frame of the walks over the children of a chunk
 typedef struct {
 
@@ -75,8 +67,12 @@ static chunk_t *chunks;
 static uint32_t n_chunks, cap_chunks;
 // The meetings of each chunk (chunk_store_seen). They are not in chunk_t, so
 // that the walks of the splice read records of 24 bytes.
-static uint32_t    *seens;
-static uint32_t     cap_seens;
+static uint32_t *seens;
+static uint32_t  cap_seens;
+// The hash of each chunk. The hash table keeps only chunk ids, and a probe
+// reads the hash here.
+static uint64_t    *chunk_hash;
+static uint32_t     cap_chunk_hash;
 static uint32_t    *kids;
 static uint32_t     n_kids, cap_kids;
 static uint8_t     *vals;
@@ -84,10 +80,11 @@ static uint32_t     n_vals, cap_vals;
 static pick_list_t *picks;
 static uint32_t     n_types;
 static size_t       pick_bytes;  // the bytes of all pick lists
-static slot_t      *table;
-static uint32_t     table_cap, table_used;
-static frame_t     *stack;
-static uint32_t     stack_cap;
+// The hash table: each slot is a chunk id plus 1; 0 is an empty slot
+static uint32_t *table;
+static uint32_t  table_cap, table_used;
+static frame_t  *stack;
+static uint32_t  stack_cap;
 
 static size_t   max_bytes;
 static uint64_t full_adds;
@@ -111,6 +108,8 @@ void chunk_store_init(void) {
   chunks = NULL;
   seens = NULL;
   cap_seens = 0;
+  chunk_hash = NULL;
+  cap_chunk_hash = 0;
   kids = NULL;
   vals = NULL;
   picks = NULL;
@@ -136,6 +135,7 @@ void chunk_store_clear(void) {
   free(picks);
   free(chunks);
   free(seens);
+  free(chunk_hash);
   free(kids);
   free(vals);
   free(table);
@@ -154,8 +154,9 @@ size_t chunk_store_bytes(void) {
 
   return (size_t)cap_chunks * sizeof(chunk_t) +
          (size_t)cap_seens * sizeof(uint32_t) +
+         (size_t)cap_chunk_hash * sizeof(uint64_t) +
          (size_t)cap_kids * sizeof(uint32_t) + (size_t)cap_vals +
-         (size_t)table_cap * sizeof(slot_t) +
+         (size_t)table_cap * sizeof(uint32_t) +
          (size_t)n_types * sizeof(pick_list_t) + pick_bytes +
          (size_t)stack_cap * sizeof(frame_t);
 
@@ -283,11 +284,11 @@ static bool reserve(void **arr, uint32_t *cap, size_t need, size_t elem) {
 
 // The slot of a hash: its slot if the table has it, else the empty slot where
 // it goes. The table must have an empty slot.
-static slot_t *find_slot(uint64_t hash) {
+static uint32_t *find_slot(uint64_t hash) {
 
   uint32_t mask = table_cap - 1;
   uint32_t i = (uint32_t)(hash ^ (hash >> 32)) & mask;
-  while (table[i].id && table[i].hash != hash)
+  while (table[i] && chunk_hash[table[i] - 1] != hash)
     i = (i + 1) & mask;
   return &table[i];
 
@@ -297,8 +298,8 @@ static slot_t *find_slot(uint64_t hash) {
 static uint32_t lookup(uint64_t hash) {
 
   if (!table_cap) return CHUNK_NONE;
-  slot_t *s = find_slot(hash);
-  return s->id ? s->id - 1 : CHUNK_NONE;
+  uint32_t *s = find_slot(hash);
+  return *s ? *s - 1 : CHUNK_NONE;
 
 }
 
@@ -316,14 +317,14 @@ static bool table_reserve(uint32_t need) {
   if (table_slots_for(need) <= table_cap) return true;
   size_t c = grown_cap(table_cap, table_slots_for(need));
   if (c > ((size_t)1 << 31)) return false;
-  slot_t *t = calloc(c, sizeof(slot_t));
+  uint32_t *t = calloc(c, sizeof(uint32_t));
   if (!t) return false;
-  slot_t  *old = table;
-  uint32_t old_cap = table_cap;
+  uint32_t *old = table;
+  uint32_t  old_cap = table_cap;
   table = t;
   table_cap = (uint32_t)c;
   for (uint32_t i = 0; i < old_cap; ++i)
-    if (old[i].id) *find_slot(old[i].hash) = old[i];
+    if (old[i]) *find_slot(chunk_hash[old[i] - 1]) = old[i];
   free(old);
   return true;
 
@@ -450,12 +451,13 @@ static void add_tree(tree_t *tree, bool entry) {
     size_t more =
         growth(cap_chunks, (size_t)n_chunks + n_small, sizeof(chunk_t)) +
         growth(cap_seens, (size_t)n_chunks + n_small, sizeof(uint32_t)) +
+        growth(cap_chunk_hash, (size_t)n_chunks + n_small, sizeof(uint64_t)) +
         growth(cap_kids, (size_t)n_kids + n_small, sizeof(uint32_t)) +
         growth(cap_vals, (size_t)n_vals + leaf_bytes, 1) +
         growth(stack_cap, n_small, sizeof(frame_t));
     size_t want = table_slots_for(table_used + n_small);
     if (want > table_cap)
-      more += (grown_cap(table_cap, want) - table_cap) * sizeof(slot_t);
+      more += (grown_cap(table_cap, want) - table_cap) * sizeof(uint32_t);
     if (max_type >= n_types)
       more += ((size_t)max_type + 1 - n_types) * sizeof(pick_list_t);
     for (uint32_t ty = 1; ty <= max_type; ++ty) {
@@ -481,6 +483,8 @@ static void add_tree(tree_t *tree, bool entry) {
                sizeof(chunk_t)) ||
       !reserve((void **)&seens, &cap_seens, (size_t)n_chunks + n_small,
                sizeof(uint32_t)) ||
+      !reserve((void **)&chunk_hash, &cap_chunk_hash,
+               (size_t)n_chunks + n_small, sizeof(uint64_t)) ||
       !reserve((void **)&kids, &cap_kids, (size_t)n_kids + n_small,
                sizeof(uint32_t)) ||
       !reserve((void **)&vals, &cap_vals, (size_t)n_vals + leaf_bytes, 1) ||
@@ -527,10 +531,10 @@ static void add_tree(tree_t *tree, bool entry) {
 
     }
 
-    slot_t *s = find_slot(hashes[i]);
-    if (s->id) {
+    uint32_t *s = find_slot(hashes[i]);
+    if (*s) {
 
-      ids[i] = s->id - 1;
+      ids[i] = *s - 1;
       if (entry && seens[ids[i]] < UINT32_MAX) ++seens[ids[i]];
       i += f->size;
       continue;
@@ -538,8 +542,8 @@ static void add_tree(tree_t *tree, bool entry) {
     }
 
     uint32_t id = n_chunks++;
-    s->hash = hashes[i];
-    s->id = id + 1;
+    chunk_hash[id] = hashes[i];
+    *s = id + 1;
     ++table_used;
     ids[i] = id;
     fresh[n_fresh++] = i;
