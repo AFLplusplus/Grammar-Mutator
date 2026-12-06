@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The byte level of the tree file format 2. The writers of tree.c and
-// flat_tree.c share these items, so that they give the same bytes.
+// The byte level of the tree file format 2. The reader of tree.c and the
+// writer of flat_tree.c share these items.
 
 // The mark at the start of a tree file of format 2 and later. A format 1 file
 // starts with the type of the root, a small number, so it never has this mark.

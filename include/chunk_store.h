@@ -14,7 +14,8 @@ extern "C" {
 void chunk_store_init();
 
 /**
- * Add all subtrees in a tree to the chunk store
+ * Add all subtrees in a tree to the chunk store. The store keeps node_t
+ * copies of the new subtrees.
  * @param tree A given tree
  */
 void chunk_store_add_tree(tree_t *tree);
@@ -27,9 +28,10 @@ void chunk_store_add_tree(tree_t *tree);
  */
 node_t *chunk_store_get_alternative_node(node_t *node);
 
-// Pick a chunk as `chunk_store_get_alternative_node` does, but return the
-// stored chunk, not a copy. Do not change or free it. NULL if there is none.
-node_t *chunk_store_peek_alternative_node(node_t *node);
+// Pick a chunk of the node type `type` as `chunk_store_get_alternative_node`
+// does, but return the stored chunk, not a copy. Do not change or free it.
+// NULL if there is none.
+node_t *chunk_store_peek_alternative_node(uint32_t type);
 
 /**
  * Clear all stored chunks

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "flat_tree.h"
+#include "tree.h"
 #include "node_stack.h"
 #include "tree_file_format.h"
 #include "utils.h"
@@ -518,6 +519,47 @@ bool ftree_replace(ftree_t *out, const ftree_t *t, uint32_t i, const ftree_t *d,
 
 }
 
+bool ftree_compact(ftree_t *t) {
+
+  uint64_t live = 0;
+  for (uint32_t i = 0; i < t->n; ++i)
+    if (t->nodes[i].size == 1) live += t->nodes[i].val_len;
+  if (live == t->vals_len) return true;  // no byte to drop
+
+  uint8_t *vals = malloc(live ? (size_t)live : 1);
+  if (!vals) {
+
+    perror("flat tree compact (malloc)");
+    return false;
+
+  }
+
+  // A node with children gets the offset of the next value and no bytes
+  uint32_t pos = 0;
+  for (uint32_t i = 0; i < t->n; ++i) {
+
+    fnode_t *f = &t->nodes[i];
+    if (f->size == 1 && f->val_len) {
+
+      memcpy(vals + pos, t->vals + f->val_off, f->val_len);
+      f->val_off = pos;
+      pos += f->val_len;
+
+    } else {
+
+      f->val_off = pos;
+
+    }
+
+  }
+
+  free(t->vals);
+  t->vals = vals;
+  t->vals_len = t->vals_cap = pos;
+  return true;
+
+}
+
 uint32_t ftree_append(ftree_t *t, uint32_t parent, const ftree_t *d,
                       uint32_t j) {
 
@@ -562,6 +604,108 @@ uint32_t ftree_append(ftree_t *t, uint32_t parent, const ftree_t *d,
 
   t->n += size;
   return base;
+
+}
+
+// Copy the subtree at `p` of `t` to the empty tree `out`, with the subtree at
+// its descendant `c` replaced by one leaf with no value (the type and rule of
+// `c`). Only the bytes of the other leaves are copied. Return false if memory
+// runs out.
+static bool ft_copy_part(ftree_t *out, const ftree_t *t, uint32_t p,
+                         uint32_t c) {
+
+  const uint32_t end = p + t->nodes[p].size;
+  const uint32_t cut = t->nodes[c].size - 1;  // the records that go
+
+  uint64_t vals = 0;
+  for (uint32_t k = p; k < end; k += k == c ? cut + 1 : 1)
+    if (k != c && t->nodes[k].size == 1) vals += t->nodes[k].val_len;
+  if (!ftree_grow(out, (uint64_t)t->nodes[p].size - cut, vals)) return false;
+
+  // A record after the subtree at `c` moves `cut` places to the front. No
+  // parent is in that subtree.
+  uint32_t i = 0;
+  for (uint32_t k = p; k < end; ++i) {
+
+    const fnode_t *src = &t->nodes[k];
+    fnode_t       *dst = &out->nodes[i];
+    *dst = *src;
+    dst->byte_off = 0;
+    if (k == p)
+      dst->parent = FT_NONE;
+    else
+      dst->parent = src->parent - p - (src->parent > c ? cut : 0);
+
+    if (k == c) {
+
+      dst->size = 1;
+      dst->val_off = out->vals_len;
+      dst->val_len = 0;
+      k += cut + 1;
+      continue;
+
+    }
+
+    // An ancestor of `c` loses the records that go
+    if (k < c && k + src->size > c) dst->size = src->size - cut;
+    if (src->size == 1) {
+
+      dst->val_off = out->vals_len;
+      if (src->val_len)
+        memcpy(out->vals + out->vals_len, t->vals + src->val_off, src->val_len);
+      out->vals_len += src->val_len;
+
+    }
+
+    ++k;
+
+  }
+
+  out->n = i;
+  return true;
+
+}
+
+bool ftree_repeat(ftree_t *out, const ftree_t *t, uint32_t p, uint32_t c,
+                  uint32_t n) {
+
+  if (out == t) return false;
+  ftree_clear(out);
+  if (p >= t->n || c <= p || c >= p + t->nodes[p].size || n > 31) return false;
+
+  // `part` is the subtree at `p` with a placeholder leaf in the place of the
+  // subtree at `c`. Each copy of `part` puts `tail` records before its
+  // placeholder. So in `chain`, which holds `copies` nested copies of `part`,
+  // the bottom placeholder is at `copies * tail`. A chain with its bottom
+  // placeholder replaced by a copy of itself has twice the copies. The
+  // placeholder has no bytes, so no copy keeps dead bytes, and the subtree at
+  // `c` is copied once, at the end.
+  const uint32_t tail = c - p;
+  ftree_t        part, chain, next;
+  ftree_init(&part);
+  ftree_init(&chain);
+  ftree_init(&next);
+  bool     ok = ft_copy_part(&part, t, p, c) && ftree_clone(&chain, &part);
+  uint32_t copies = 1;
+  for (uint32_t k = 0; ok && k < n; ++k) {
+
+    ok = ftree_replace(&next, &chain, copies * tail, &chain, 0);
+    ftree_t swap = chain;
+    chain = next;
+    next = swap;
+    copies *= 2;
+
+  }
+
+  // One more copy on top, then the subtree at `c` in place of the bottom
+  // placeholder
+  ok = ok && ftree_replace(&next, &part, tail, &chain, 0) &&
+       ftree_replace(out, &next, (copies + 1) * tail, t, c);
+  ftree_free(&part);
+  ftree_free(&chain);
+  ftree_free(&next);
+  if (!ok) ftree_clear(out);
+  return ok;
 
 }
 
@@ -775,6 +919,7 @@ typedef struct {
   ftree_t   *t;
   ft_open_t *open;
   size_t     len, cap;
+  uint32_t   base;  // the parent of the root
 
 } ft_sink_t;
 
@@ -782,7 +927,7 @@ static bool ft_sink_add(void *ctx, const tree_file_node_t *in) {
 
   ft_sink_t *s = ctx;
   ftree_t   *t = s->t;
-  uint32_t   parent = s->len ? s->open[s->len - 1].index : FT_NONE;
+  uint32_t   parent = s->len ? s->open[s->len - 1].index : s->base;
   uint32_t   i;
 
   // A node with children has no value in a flat tree. So drop it.
@@ -803,6 +948,7 @@ static bool ft_sink_add(void *ctx, const tree_file_node_t *in) {
       if (!p) {
 
         perror("flat tree file stack (realloc)");
+        t->oom = true;
         return false;
 
       }
@@ -832,12 +978,37 @@ bool ftree_deserialize(ftree_t *t, const uint8_t *buf, size_t len) {
 
   ftree_clear(t);
 
-  ft_sink_t s = {t, NULL, 0, 0};
+  ft_sink_t s = {t, NULL, 0, 0, FT_NONE};
   bool      ok = tree_file_decode(buf, len, NULL, ft_sink_add, &s) && !t->oom &&
                  s.len == 0 && t->n != 0;
   free(s.open);
 
   if (!ok) ftree_clear(t);
   return ok;
+
+}
+
+uint32_t ftree_append_file(ftree_t *t, uint32_t parent, const uint8_t *buf,
+                           size_t len) {
+
+  if (t->oom) return FT_NONE;
+  if (parent == FT_NONE ? t->n != 0 : parent >= t->n) return FT_NONE;
+
+  const uint32_t root = t->n, vals = t->vals_len;
+  ft_sink_t      s = {t, NULL, 0, 0, parent};
+  bool ok = tree_file_decode(buf, len, NULL, ft_sink_add, &s) && !t->oom &&
+            s.len == 0 && t->n != root;
+  free(s.open);
+
+  if (!ok) {
+
+    // Remove the new records. A failed decode may leave open nodes.
+    t->n = root;
+    t->vals_len = vals;
+    return FT_NONE;
+
+  }
+
+  return root;
 
 }

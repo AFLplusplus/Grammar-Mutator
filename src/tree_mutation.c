@@ -19,7 +19,6 @@
 #include "tree_mutation.h"
 #include "f1_c_fuzz.h"
 #include "chunk_store.h"
-#include "node_stack.h"
 
 static size_t max_tree_len = 1000;
 
@@ -34,208 +33,143 @@ void tree_set_max_len(size_t max_len) {
 // then has the bytes of the input.
 #define MUTATION_TRIES 8
 
+// Generate a subtree of the node type `type` into the empty tree `out`. Return
+// false if memory runs out.
+static bool generate(ftree_t *out, uint32_t type, int rule_id) {
+
+  ftree_clear(out);
+  int      consumed = 0;
+  uint32_t root =
+      gen_funcs[type](out, FT_NONE, (int)max_tree_len, &consumed, rule_id);
+  return root != FT_NONE && !out->oom;
+
+}
+
+// Return the output of a try: `tree` with the node `node` replaced by the root
+// of `d`. Below the root, a donor root of another type does not replace the
+// node, and the output is a copy of `tree`.
+static tree_t *try_output(tree_t *tree, uint32_t node, const ftree_t *d) {
+
+  if (node && d->nodes[0].type != tree->ft.nodes[node].type)
+    return tree_clone(tree);
+  return tree_replace(tree, node, d, 0);
+
+}
+
+// Pick a non-terminal node with the counts of tree_get_size. Return FT_NONE if
+// the tree has no counts or no such node.
+static uint32_t pick_node(tree_t *tree) {
+
+  if (unlikely(!tree->nt_size)) return FT_NONE;
+  return ftree_pick_non_term(&tree->ft, tree->nt_size);
+
+}
+
 tree_t *random_mutation(tree_t *tree) {
 
   if (unlikely(!tree)) return NULL;
 
-  tree_t *mutated_tree = tree_clone(tree);
-  if (unlikely(!mutated_tree)) return NULL;
-
+  ftree_t gen;
+  ftree_init(&gen);
   for (int i = 0; i < MUTATION_TRIES; ++i) {
 
     // Randomly pick a node in the tree
-    node_t *node = node_pick_non_term_subnode(mutated_tree->root);
-    if (unlikely(node == NULL)) {
+    uint32_t node = pick_node(tree);
+    if (unlikely(node == FT_NONE)) {
 
-      // The sizes of the tree are 0, for example after a failed size walk
+      // The tree has no counts, or its counts are 0
       fprintf(stderr, "The tree has no node to pick (%s)\n", __func__);
-      tree_free(mutated_tree);
+      ftree_free(&gen);
       return NULL;
 
     }
 
-    // Generate a new node
-    gen_func_t gen_func = gen_funcs[node->id];
-    int        consumed = 0;
-    node_t    *replace_node = gen_func(max_tree_len, &consumed, -1);
-    if (node_text_equal(node, replace_node)) {
+    // Generate a new subtree
+    if (unlikely(!generate(&gen, tree->ft.nodes[node].type, -1))) {
 
-      node_free(replace_node);
-      continue;
+      ftree_free(&gen);
+      return NULL;
 
     }
 
-    node_t *parent = node->parent;
-    if (!parent) {  // no parent, meaning that the picked node is the root node
+    if (ftree_text_equal(&tree->ft, node, &gen, 0)) continue;
 
-      // Destroy the original root node
-      node_free(node);
-      // Simply set the new root node
-      mutated_tree->root = replace_node;
-      return mutated_tree;
-
-    }
-
-    if (node_replace_subnode(parent, node, replace_node)) {
-
-      node_free(node);
-
-    } else {
-
-      node_free(replace_node);
-
-    }
-
+    tree_t *mutated_tree = try_output(tree, node, &gen);
+    ftree_free(&gen);
     return mutated_tree;
 
   }
 
-  // Each try gave the same text, so the copy has the bytes of the input
-  return mutated_tree;
+  // Each try gave the same text, so the output has the bytes of the input
+  ftree_free(&gen);
+  return tree_clone(tree);
 
 }
 
-tree_t *rules_mutation(tree_t *tree, node_t *node, uint32_t rule_id) {
+tree_t *rules_mutation(tree_t *tree, uint32_t node, uint32_t rule_id) {
 
   if (unlikely(!tree)) return NULL;
-  if (unlikely(!node)) return NULL;
-  if (unlikely(node->id == 0)) return NULL;
-  if (unlikely(rule_id >= node_num_rules[node->id])) return NULL;
+  if (unlikely(node >= tree->ft.n)) return NULL;
+  uint32_t type = tree->ft.nodes[node].type;
+  if (unlikely(type == 0)) return NULL;
+  if (unlikely(rule_id >= node_num_rules[type])) return NULL;
 
   // Note: this may not be an error case
-  if (unlikely(node->rule_id == rule_id)) return NULL;
+  if (unlikely(tree->ft.nodes[node].rule == rule_id)) return NULL;
 
+  // Generate a new subtree
+  ftree_t gen;
+  ftree_init(&gen);
   tree_t *mutated_tree = NULL;
-  node_t *parent = node->parent;
-
-  // Generate a new node
-  gen_func_t gen_func = gen_funcs[node->id];
-  int        consumed = 0;
-  node_t    *replace_node = gen_func(max_tree_len, &consumed, rule_id);
-
-  if (!parent) {
-
-    // no parent, meaning that the input node is the root node in the tree
-    mutated_tree = tree_create();
-    mutated_tree->root = replace_node;
-    return mutated_tree;
-
-  }
-
-  // detach `node` from `parent`
-  edge_t edge = node_get_parent_edge(node);
-  node->parent = NULL;
-
-  // attach `replace_node` to the original position of `node` in `parent`
-  parent->subnodes[edge.subnode_offset] = replace_node;
-  replace_node->parent = parent;
-
-  mutated_tree = tree_clone(tree);
-
-  // recover `tree`
-  parent->subnodes[edge.subnode_offset] = node;
-  node->parent = parent;
-
-  node_free(replace_node);
-
+  if (generate(&gen, type, (int)rule_id))
+    mutated_tree = tree_replace(tree, node, &gen, 0);
+  ftree_free(&gen);
   return mutated_tree;
-
-}
-
-size_t _node_rules_mutation_count(node_t *node) {
-
-  // If a push fails, the function returns 0: no rules mutation runs.
-  size_t       ret = 0;
-  node_stack_t stack = {0};
-  bool         ok = !node || node_stack_push(&stack, node, 0, 0);
-
-  while (ok && stack.len) {
-
-    node = node_stack_pop(&stack).node;
-    if (node->id == 0) continue;
-    if (unlikely(node_num_rules[node->id] <= 0)) continue;
-
-    // An unknown rule id has no skipped alternative, so count every rule.
-    ret += node->rule_id >= node_num_rules[node->id]
-               ? node_num_rules[node->id]
-               : node_num_rules[node->id] - 1;
-
-    ok = node_stack_push_children(&stack, node, 0);
-
-  }
-
-  node_stack_free(&stack);
-  return ok ? ret : 0;
 
 }
 
 size_t rules_mutation_count(tree_t *tree) {
 
   if (unlikely(!tree)) return 0;
-  return _node_rules_mutation_count(tree->root);
 
-}
+  const ftree_t *t = &tree->ft;
+  size_t         ret = 0;
+  for (uint32_t i = 0; i < t->n;) {
 
-// The number of bytes that a subtree serializes to
-static size_t node_data_len(node_t *node) {
+    const fnode_t *f = &t->nodes[i];
+    if (f->type == 0) {
 
-  // If a push fails, the function returns SIZE_MAX. The growth check then
-  // rejects the mutation.
-  size_t       data_len = 0;
-  node_stack_t stack = {0};
-  bool         ok = !node || node_stack_push(&stack, node, 0, 0);
-
-  while (ok && stack.len) {
-
-    node = node_stack_pop(&stack).node;
-    if (node->subnode_count == 0) {
-
-      data_len += node->val_len;
+      ++i;
       continue;
 
     }
 
-    ok = node_stack_push_children(&stack, node, 0);
+    // The count does not go into the subtree of a node type without rules
+    if (unlikely(node_num_rules[f->type] <= 0)) {
+
+      i += f->size;
+      continue;
+
+    }
+
+    // An unknown rule id has no skipped alternative, so count every rule.
+    ret += f->rule >= node_num_rules[f->type] ? node_num_rules[f->type]
+                                              : node_num_rules[f->type] - 1;
+    ++i;
 
   }
 
-  node_stack_free(&stack);
-  return ok ? data_len : SIZE_MAX;
+  return ret;
 
 }
 
-// Return the node at the place of "node" in a copy of its tree. The function
-// finds the position of "node" and of each parent in the parent's subnodes, and
-// follows the same positions down from "clone_root". Return NULL if the copy
-// has no node at that place, or if memory runs out.
-static node_t *node_at_same_place(const node_t *node, node_t *clone_root) {
+// The number of bytes that a subtree serializes to
+static size_t subtree_data_len(const ftree_t *t, uint32_t i) {
 
-  size_t depth = 0;
-  for (const node_t *cur = node; cur->parent; cur = cur->parent)
-    ++depth;
-  if (!depth) return clone_root;
-
-  uint32_t *positions = malloc(depth * sizeof(uint32_t));
-  if (unlikely(!positions)) return NULL;
-
-  size_t i = depth;
-  for (const node_t *cur = node; cur->parent; cur = cur->parent) {
-
-    const node_t *parent = cur->parent;
-    uint32_t      k = 0;
-    while (k < parent->subnode_count && parent->subnodes[k] != cur)
-      ++k;
-    positions[--i] = k;
-
-  }
-
-  node_t *cur = clone_root;
-  for (i = 0; i < depth && cur; ++i)
-    cur =
-        positions[i] < cur->subnode_count ? cur->subnodes[positions[i]] : NULL;
-
-  free(positions);
-  return cur;
+  size_t data_len = 0;
+  for (uint32_t k = i; k < i + t->nodes[i].size; ++k)
+    if (t->nodes[k].size == 1) data_len += t->nodes[k].val_len;
+  return data_len;
 
 }
 
@@ -245,97 +179,31 @@ tree_t *random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth) {
 
   // Pick the edge and check the growth on the original tree. A failed check
   // then costs no copy of the tree.
-  edge_t picked_edge = node_pick_recursion_edge(tree->root);
-  if (picked_edge.parent == NULL || picked_edge.subnode == NULL) {
+  uint32_t parent, child;
+  if (!tree->re_size ||
+      !ftree_pick_recursion_edge(&tree->ft, tree->re_size, &parent, &child)) {
 
     // no recursion edge, return a copy of the original one
     return tree_clone(tree);
 
   }
 
-  size_t offset = picked_edge.subnode_offset;
-  size_t num = 1 << n;
+  size_t num = (size_t)1 << n;
 
   // Every repetition adds the parent without the tail to the input. Check it
   // before the repetitions are built, which may need much memory.
-  size_t parent_len = node_data_len(picked_edge.parent);
-  size_t tail_len = node_data_len(picked_edge.subnode);
-  if (parent_len == SIZE_MAX || tail_len == SIZE_MAX ||
-      (parent_len - tail_len) * num > max_growth) {
+  size_t parent_len = subtree_data_len(&tree->ft, parent);
+  size_t tail_len = subtree_data_len(&tree->ft, child);
+  if ((parent_len - tail_len) * num > max_growth) return NULL;
 
-    return NULL;
-
-  }
-
-  tree_t *mutated_tree = tree_clone(tree);
-  if (unlikely(!mutated_tree)) return NULL;
-
-  // Use the same edge in the copy. If memory ran out during the copy, a node of
-  // the copy can have no subnodes, so check the tail too.
-  picked_edge.parent =
-      node_at_same_place(picked_edge.parent, mutated_tree->root);
-  if (unlikely(!picked_edge.parent ||
-               offset >= picked_edge.parent->subnode_count ||
-               !picked_edge.parent->subnodes[offset])) {
-
-    tree_free(mutated_tree);
-    return NULL;
-
-  }
-
-  picked_edge.subnode = picked_edge.parent->subnodes[offset];
-  node_t *parent = picked_edge.parent;
-  node_t *tail = picked_edge.subnode;
-
-  // detach the tail
-  tail->parent = NULL;
-  parent->subnodes[offset] = NULL;
-
-  node_t *cloned_part = NULL;
-  for (size_t i = 0; i < num; ++i) {
-
-    cloned_part = node_clone(parent);
-    if (unlikely(!cloned_part)) {
-
-      // Reattach the tail to `parent`, then drop the repetitions built so far.
-      // `tail` is the last one built, or the original tail.
-      if (tail != picked_edge.subnode) {
-
-        tail->parent = NULL;
-        parent->subnodes[offset] = picked_edge.subnode;
-        picked_edge.subnode->parent = parent;
-        // The chain from `tail` down to `picked_edge.subnode` is a copy.
-        // Detach the original tail from its deepest copy before the free.
-        node_t *cur = tail;
-        while (cur->subnodes[offset] != picked_edge.subnode)
-          cur = cur->subnodes[offset];
-        cur->subnodes[offset] = NULL;
-        node_free(tail);
-
-      } else {
-
-        picked_edge.subnode->parent = parent;
-        parent->subnodes[offset] = picked_edge.subnode;
-
-      }
-
-      tree_free(mutated_tree);
-      return NULL;
-
-    }
-
-    // attach the tail to the cloned part
-    tail->parent = cloned_part;
-    cloned_part->subnodes[offset] = tail;
-
-    tail = cloned_part;
-
-  }
-
-  // attach the tail to the parent
-  tail->parent = parent;
-  parent->subnodes[offset] = tail;
-
+  // The subtree of `num + 1` copies of the parent, each one in the place of
+  // the tail of the one before, and the tail at the bottom
+  ftree_t repeated;
+  ftree_init(&repeated);
+  tree_t *mutated_tree = ftree_repeat(&repeated, &tree->ft, parent, child, n)
+                             ? tree_replace(tree, parent, &repeated, 0)
+                             : NULL;
+  ftree_free(&repeated);
   return mutated_tree;
 
 }
@@ -344,57 +212,47 @@ tree_t *splicing_mutation(tree_t *tree) {
 
   if (unlikely(!tree)) return NULL;
 
-  tree_t *mutated_tree = tree_clone(tree);
-  if (unlikely(!mutated_tree)) return NULL;
-
+  ftree_t donor;
+  ftree_init(&donor);
   for (int i = 0; i < MUTATION_TRIES; ++i) {
 
     // randomly pick a node in the tree
-    node_t *node = node_pick_non_term_subnode(mutated_tree->root);
-    if (unlikely(node == NULL)) {
+    uint32_t node = pick_node(tree);
+    if (unlikely(node == FT_NONE)) {
 
-      // The sizes of the tree are 0, for example after a failed size walk
+      // The tree has no counts, or its counts are 0
       fprintf(stderr, "The tree has no node to pick (%s)\n", __func__);
-      tree_free(mutated_tree);
+      ftree_free(&donor);
       return NULL;
 
     }
 
     // pick a subtree, in which the root type is the same as the picked node,
     // from the chunk store. A try without a chunk also fails.
-    node_t *chunk = chunk_store_peek_alternative_node(node);
-    if (!chunk || node_text_equal(node, chunk)) continue;
+    node_t *chunk =
+        chunk_store_peek_alternative_node(tree->ft.nodes[node].type);
+    if (!chunk) continue;
 
-    node_t *replace_node = node_clone(chunk);
-    if (unlikely(!replace_node)) return mutated_tree;
+    ftree_clear(&donor);
+    if (unlikely(!ftree_from_node(&donor, chunk))) {
 
-    node_t *parent = node->parent;
-    if (!parent) {  // no parent, meaning that the picked node is the root node
-
-      // Destroy the original root node
-      node_free(node);
-      // Simply set the new root node
-      mutated_tree->root = replace_node;
-      return mutated_tree;
+      // Out of memory: the output has the bytes of the input
+      ftree_free(&donor);
+      return tree_clone(tree);
 
     }
 
-    if (node_replace_subnode(parent, node, replace_node)) {
+    if (ftree_text_equal(&tree->ft, node, &donor, 0)) continue;
 
-      node_free(node);
-
-    } else {
-
-      node_free(replace_node);
-
-    }
-
+    tree_t *mutated_tree = try_output(tree, node, &donor);
+    ftree_free(&donor);
     return mutated_tree;
 
   }
 
-  // Each try gave the same text or no chunk, so the copy has the bytes of the
+  // Each try gave the same text or no chunk, so the output has the bytes of the
   // input
-  return mutated_tree;
+  ftree_free(&donor);
+  return tree_clone(tree);
 
 }

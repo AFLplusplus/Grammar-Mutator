@@ -142,6 +142,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
   data->afl = afl;
   data->described_stage = UINT8_MAX;
+  data->cur_rules_mutation_node = FT_NONE;
   map_init(&data->rejected);
   map_init(&data->rules_done);
 
@@ -198,7 +199,7 @@ void afl_custom_deinit(my_mutator_t *data) {
   data->total_random_recursive_mutation_steps = 0;
   data->total_splicing_mutation_steps = 0;
 
-  data->cur_rules_mutation_node = NULL;
+  data->cur_rules_mutation_node = FT_NONE;
   data->cur_rules_mutation_rule_id = 0;
 
   data->cur_trimming_stage = 0;
@@ -537,13 +538,12 @@ int32_t afl_custom_init_trim(my_mutator_t                    *data,
   // step has a node or an edge, also if the sizes are stale.
   data->cur_subtree_trimming_step = 0;
   data->finished_subtree_trimming_nodes = 0;
-  data->total_subtree_trimming_steps =
-      data->tree_cur->non_terminal_node_list->size;
+  data->total_subtree_trimming_steps = tree_non_terminals_left(data->tree_cur);
 
   data->cur_recursive_trimming_step = 0;
   data->finished_recursive_trimming_edges = 0;
   data->total_recursive_trimming_steps =
-      data->tree_cur->recursion_edge_list->size;
+      tree_recursion_edges_left(data->tree_cur);
 
   return data->total_subtree_trimming_steps +
          data->total_recursive_trimming_steps;
@@ -578,8 +578,8 @@ size_t afl_custom_trim(my_mutator_t *data, uint8_t **out_buf) {
   if (data->cur_trimming_stage == 0) {
 
     // subtree trimming
-    node_t *node = (node_t *)list_pop_front(tree_cur->non_terminal_node_list);
-    if (unlikely(!node)) {
+    uint32_t node = tree_pop_non_terminal(tree_cur);
+    if (unlikely(node == FT_NONE)) {
 
       // should not reach here: the step count is the list size
       *out_buf = NULL;
@@ -593,8 +593,8 @@ size_t afl_custom_trim(my_mutator_t *data, uint8_t **out_buf) {
   } else if (data->cur_trimming_stage == 1) {
 
     // recursive trimming
-    edge_t *edge = (edge_t *)list_pop_front(tree_cur->recursion_edge_list);
-    if (unlikely(!edge)) {
+    uint32_t child = tree_pop_recursion_edge(tree_cur);
+    if (unlikely(child == FT_NONE)) {
 
       // should not reach here: the step count is the list size
       *out_buf = NULL;
@@ -603,8 +603,7 @@ size_t afl_custom_trim(my_mutator_t *data, uint8_t **out_buf) {
 
     }
 
-    trimmed_tree = recursive_trimming(tree_cur, *edge);
-    free(edge);
+    trimmed_tree = recursive_trimming(tree_cur, child);
 
   } else {
 
@@ -653,34 +652,54 @@ size_t afl_custom_trim(my_mutator_t *data, uint8_t **out_buf) {
 
 }
 
+// Move the read position of the node list `n` nodes on. Stop at the end of the
+// list.
+static void skip_non_terminals(tree_t *tree, size_t n) {
+
+  size_t left = tree_non_terminals_left(tree);
+  tree->nt_pos += (uint32_t)(n < left ? n : left);
+
+}
+
+// Move the read position of the edge list `n` edges on. Stop at the end of the
+// list.
+static void skip_recursion_edges(tree_t *tree, size_t n) {
+
+  size_t left = tree_recursion_edges_left(tree);
+  tree->re_pos += (uint32_t)(n < left ? n : left);
+
+}
+
 // After a successful trim, remove the tried nodes and edges from the new lists
 // and set the progress to match the lists
 static void skip_tried_trimming_steps(my_mutator_t *data) {
 
   // The idea here is that the results that we've already tried are always at
-  // the start of the non_terminal_node_list, because whenever we get a "yes"
+  // the start of the node list, because whenever we get a "yes"
   // result the nodes get trimmed out and they are always the last thing we've
   // popped off the list.
   //
   // So to avoid repeating the previous attempts, just pop them out of the
   // list right away:
-  for (uint32_t i = 0; i < data->finished_subtree_trimming_nodes; ++i)
-    list_pop_front(data->tree_cur->non_terminal_node_list);
+  tree_t *tree = data->tree_cur;
+  skip_non_terminals(tree, data->finished_subtree_trimming_nodes);
 
   // We are now pointing *at* the node we just replaced.
-  // So we want to skip it and its children!
-  node_t *node = list_pop_front(data->tree_cur->non_terminal_node_list);
-  if (node) {
+  // So we want to skip it and its children! afl_custom_trim gave the trimmed
+  // tree its counts.
+  uint32_t node = tree_pop_non_terminal(tree);
+  if (node != FT_NONE) {
+
+    size_t non_term_size = tree->nt_size ? tree->nt_size[node] : 0;
 
     // Remember to skip these next time as well:
-    data->finished_subtree_trimming_nodes += 1 + node->non_term_size;
+    data->finished_subtree_trimming_nodes += 1 + non_term_size;
 
-    for (uint32_t i = 0; i < node->non_term_size; ++i)
-      list_pop_front(data->tree_cur->non_terminal_node_list);
+    skip_non_terminals(tree, non_term_size);
 
   }
 
-  size_t new_node_size = data->tree_cur->non_terminal_node_list->size;
+  size_t new_node_size = tree_non_terminals_left(tree);
 
   // Set our progress equal to the remaining un-tested nodes in the list. The
   // remaining steps must not be more than the list size.
@@ -689,11 +708,9 @@ static void skip_tried_trimming_steps(my_mutator_t *data) {
           ? data->total_subtree_trimming_steps - new_node_size
           : 0;
 
-  // Avoid repeating work by skipping edges that we have already tried. The
-  // list owns its edges, so free them.
-  for (uint32_t i = 0; i < data->finished_recursive_trimming_edges; ++i)
-    free(list_pop_front(data->tree_cur->recursion_edge_list));
-  size_t new_edge_size = data->tree_cur->recursion_edge_list->size;
+  // Avoid repeating work by skipping edges that we have already tried.
+  skip_recursion_edges(tree, data->finished_recursive_trimming_edges);
+  size_t new_edge_size = tree_recursion_edges_left(tree);
 
   // Set our progress equal to the remaining un-tested edges in the list:
   data->cur_recursive_trimming_step =
@@ -715,6 +732,11 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
     // Swap in the trimmed tree as our current tree:
     tree_free(data->tree_cur);
     data->tree_cur = data->trimmed_tree;
+
+    // The trimmed tree keeps the bytes of the subtree that the trim replaced.
+    // Drop them once here, so that the later trim steps and outputs of the
+    // entry do not copy them. Without memory, the tree stays as it is.
+    (void)ftree_compact(&data->tree_cur->ft);
 
     // The trimmed tree has other rules pairs. AFL++ can trim an entry again
     // after its fuzz stage (value profiling), so start its rules stage again,
@@ -800,14 +822,16 @@ int32_t afl_custom_post_trim(my_mutator_t *data, int success) {
   caller then ends the stage. */
 static bool next_rules_mutation_pair(my_mutator_t *data) {
 
+  const fnode_t *nodes = data->tree_cur->ft.nodes;
   while (true) {
 
-    node_t *node = data->cur_rules_mutation_node;
-    if (!node || data->cur_rules_mutation_rule_id >= node_num_rules[node->id]) {
+    uint32_t node = data->cur_rules_mutation_node;
+    if (node == FT_NONE ||
+        data->cur_rules_mutation_rule_id >= node_num_rules[nodes[node].type]) {
 
       // next node
-      node = (node_t *)list_pop_front(data->tree_cur->non_terminal_node_list);
-      if (unlikely(!node)) return false;
+      node = tree_pop_non_terminal(data->tree_cur);
+      if (unlikely(node == FT_NONE)) return false;
       data->cur_rules_mutation_node = node;
       // next rule id
       data->cur_rules_mutation_rule_id = 0;
@@ -815,7 +839,7 @@ static bool next_rules_mutation_pair(my_mutator_t *data) {
     }
 
     // The first pairs were done in earlier picks of the entry
-    if (data->cur_rules_mutation_rule_id != node->rule_id) {
+    if (data->cur_rules_mutation_rule_id != nodes[node].rule) {
 
       if (!data->rules_skip) return true;
       --data->rules_skip;
@@ -866,7 +890,7 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
       left < default_rules_mutation_steps ? left : default_rules_mutation_steps;
   data->rules_skip = left ? done : 0;
   data->total_random_mutation_steps = default_random_mutation_steps;
-  if (data->tree_cur->recursion_edge_list->size > 0) {
+  if (tree_recursion_edges_left(data->tree_cur) > 0) {
 
     data->total_random_recursive_mutation_steps =
         default_random_recursive_mutation_steps;
@@ -880,7 +904,7 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
   data->total_splicing_mutation_steps = default_splicing_mutation_steps;
 
   // find `node` and `rule_id`
-  data->cur_rules_mutation_node = NULL;
+  data->cur_rules_mutation_node = FT_NONE;
   data->cur_rules_mutation_rule_id = 0;
   if (data->total_rules_mutation_steps > 0 && !next_rules_mutation_pair(data)) {
 
@@ -1139,8 +1163,8 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   }
 
-  // The output tree keeps the node sizes of `tree_cur`, which can be stale.
-  // Nothing reads them: a tree gets new sizes when it becomes `tree_cur`.
+  // The output tree has no counts. A tree gets its counts when it becomes
+  // `tree_cur`.
   data->mutated_tree = tree;
   data->mutated_tree_is_trim = false;
   mutated_size = tree->data_len;

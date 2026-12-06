@@ -28,57 +28,57 @@
 
 using namespace antlr4;
 
-node_t *node_from_parse_tree(antlr4::tree::ParseTree *t) {
-  node_t *node = nullptr;
-
+// Append the ANTLR tree `t` to the flat tree `ft`, under `parent`, in
+// pre-order. Return false if `t` is not a rule or a terminal, or if memory
+// runs out.
+static bool append_parse_tree(ftree_t *ft, uint32_t parent,
+                              antlr4::tree::ParseTree *t) {
   if (antlrcpp::is<antlr4::tree::ErrorNode *>(t)) {
     // error - treat the error portion as a terminal node
     // we do not want to lose test case information
     auto terminal_node = dynamic_cast<antlr4::tree::TerminalNode *>(t);
-    node = node_create(0);
     // ANTLR can make up a token in recovery (its text is "<missing X>"). Such
     // a token has no start index and is not in the input. Give it no value,
     // so that the tree bytes stay the input bytes.
     auto symbol = terminal_node->getSymbol();
-    if (symbol && symbol->getStartIndex() == INVALID_INDEX) return node;
-    auto terminal_node_text = terminal_node->getText();
-    node_set_val(node, terminal_node_text.c_str(), terminal_node_text.length());
-    return node;
+    if (symbol && symbol->getStartIndex() == INVALID_INDEX) {
+      return ftree_leaf(ft, parent, 0, 0, nullptr, 0) != FT_NONE;
+    }
+    auto text = terminal_node->getText();
+    return ftree_leaf(ft, parent, 0, 0, text.c_str(),
+                      (uint32_t)text.length()) != FT_NONE;
   }
 
   // terminal node
   if (antlrcpp::is<antlr4::tree::TerminalNode *>(t)) {
     auto terminal_node = dynamic_cast<antlr4::tree::TerminalNode *>(t);
-    auto terminal_node_text = terminal_node->getText();
-    node = node_create(0);
-    node_set_val(node, terminal_node_text.c_str(), terminal_node_text.length());
-    return node;
+    auto text = terminal_node->getText();
+    return ftree_leaf(ft, parent, 0, 0, text.c_str(),
+                      (uint32_t)text.length()) != FT_NONE;
   }
 
   if (!antlrcpp::is<antlr4::ParserRuleContext *>(t)) {
-    // error
-    return nullptr;
+    // No parse tree has a child that is neither a rule nor a terminal. The
+    // check guards against a future ANTLR node type.
+    return false;
   }
 
   // non-terminal node
   auto non_terminal_node = dynamic_cast<antlr4::ParserRuleContext *>(t);
-  node = node_create_with_rule_id(non_terminal_node->getRuleIndex(),
-                                  non_terminal_node->getAltNumber() - 1);
-  node_init_subnodes(node, t->children.size());
-  node_t *subnode;
-  for (uint32_t i = 0; i < node->subnode_count; ++i) {
-    auto &child = t->children[i];
-    subnode = node_from_parse_tree(child);
-    node->subnodes[i] = subnode;
-    subnode->parent = node;
+  uint32_t i = ftree_open(ft, parent, non_terminal_node->getRuleIndex(),
+                          non_terminal_node->getAltNumber() - 1);
+  if (i == FT_NONE) return false;
+  for (auto &child : t->children) {
+    if (!append_parse_tree(ft, i, child)) return false;
   }
+  ftree_close(ft, i);
 
-  return node;
+  return true;
 }
 
 tree_t *tree_parse(const uint8_t *data_buf, size_t data_size,
                    parse_budget_t *budget, parse_status_t *status) {
-  node_t  *root;
+  tree_t  *tree = nullptr;
   uint64_t start = parse_budget_now_ns();
   uint64_t elapsed = 0;
   size_t   token_count = 0;
@@ -132,7 +132,31 @@ tree_t *tree_parse(const uint8_t *data_buf, size_t data_size,
       return nullptr;
     }
 
-    root = node_from_parse_tree(parse_tree->children[0]);
+    // A root that is not a rule gives no tree. Neither does a rule with the
+    // index 0, which would be a terminal node (type 0). Such a tree has no
+    // non-terminal node and breaks every mutation that picks one.
+    // For a grammar with one entry key (`entry : start EOF`), error recovery
+    // gives a rule root for every input, so no test input reaches this
+    // return. A grammar with more entry keys can reach it.
+    auto root = dynamic_cast<antlr4::ParserRuleContext *>(
+        parse_tree->children[0]);
+    if (!root || root->getRuleIndex() == 0) return nullptr;
+    tree = tree_create();
+    if (!tree) return nullptr;
+    // No memory makes append_parse_tree throw std::bad_alloc or return false.
+    // A test input cannot cause this, so no test covers it.
+    bool appended = false;
+    try {
+      appended = append_parse_tree(&tree->ft, FT_NONE, root);
+    } catch (...) {
+      tree_free(tree);  // an exception must not leak the tree
+      throw;
+    }
+    if (!appended) {
+      // The caller reports this as a syntax error.
+      tree_free(tree);
+      return nullptr;
+    }
   } catch (const parse_clock::StopParse &) {
     if (status) *status = PARSE_LIMIT;
     return nullptr;
@@ -144,27 +168,17 @@ tree_t *tree_parse(const uint8_t *data_buf, size_t data_size,
 #endif
     return nullptr;
   } catch (std::exception &e) {
+    // This includes std::bad_alloc. The status stays PARSE_SYNTAX_ERROR, so
+    // the caller sees no memory as a syntax error.
 #ifdef DEBUG_BUILD
     fprintf(stderr, "ANTLR4 parsing error: %s\n", e.what());
 #endif
     return nullptr;
   }
 
-  if (!root) return nullptr;  // parse error
-
-  // Reject degenerate trees whose root is a terminal/error node (id==0).
-  // Such trees have non_term_size==0 and break every mutation that picks a
-  // non-terminal node.
-  if (root->id == 0) {
-    node_free(root);
-    return nullptr;
-  }
-
   // Record the speed of a successful parse
   if (budget) parse_budget_record(budget, elapsed, token_count);
 
-  tree_t *tree = tree_create();
-  tree->root = root;
   if (status) *status = PARSE_OK;
   return tree;
 }

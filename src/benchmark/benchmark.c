@@ -32,7 +32,6 @@
 
 #include "custom_mutator.h"
 #include "chunk_store_internal.h"
-#include "node_stack.h"
 #include "parse_budget.h"
 #include "parse_cache.h"
 #include "mutants.h"
@@ -138,24 +137,10 @@ static void print_value(FILE *out, const char *s) {
 
 }
 
-// The number of all nodes in a tree. It walks with a stack, so a deep tree is
-// safe. Return false if the stack cannot grow.
-static bool count_nodes(node_t *root, size_t *out) {
+// The number of all nodes in a tree
+static size_t count_nodes(const tree_t *tree) {
 
-  node_stack_t stack = {0};
-  size_t       count = 0;
-  bool         ok = node_stack_push(&stack, root, 0, 0);
-  while (ok && stack.len > 0) {
-
-    node_frame_t frame = node_stack_pop(&stack);
-    ++count;
-    ok = node_stack_push_children(&stack, frame.node, 0);
-
-  }
-
-  node_stack_free(&stack);
-  if (ok) *out = count;
-  return ok;
+  return tree->ft.n;
 
 }
 
@@ -252,13 +237,9 @@ static int mode_parse(int argc, char **argv) {
     double  begin = now_us();
     tree_t *tree = tree_from_buf(buf, len);
     double  elapsed = now_us() - begin;
-    size_t  nodes = 0;
-    bool    counted = !tree || count_nodes(tree->root, &nodes);
+    size_t  nodes = tree ? count_nodes(tree) : 0;
     printf(" bytes=%zu nodes=%zu us=%.1f result=%s\n", len, nodes, elapsed,
-           !counted ? "error"
-           : tree   ? "ok"
-                    : "fail");
-    if (!counted) status = 1;
+           tree ? "ok" : "fail");
     if (tree) tree_free(tree);
     free(buf);
 
@@ -814,7 +795,6 @@ static bool measure_entry(my_mutator_t *data, const char *queue,
 
   }
 
-  size_t nodes = 0;
   if (!data->tree_cur) {
 
     fprintf(stderr, "No tree for %s\n", name);
@@ -822,12 +802,7 @@ static bool measure_entry(my_mutator_t *data, const char *queue,
 
   }
 
-  if (!count_nodes(data->tree_cur->root, &nodes)) {
-
-    fprintf(stderr, "Cannot count the nodes of %s\n", name);
-    return false;
-
-  }
+  size_t nodes = count_nodes(data->tree_cur);
 
   size_t rules_pairs = rules_mutation_count(data->tree_cur);
   begin = now_us();

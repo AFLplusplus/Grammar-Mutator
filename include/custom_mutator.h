@@ -116,8 +116,9 @@ typedef struct my_mutator {
   size_t total_random_recursive_mutation_steps;
   size_t total_splicing_mutation_steps;
 
-  // Rules mutation
-  node_t  *cur_rules_mutation_node;
+  // Rules mutation: the index of the node in `tree_cur` (FT_NONE for none),
+  // and the rule id
+  uint32_t cur_rules_mutation_node;
   uint32_t cur_rules_mutation_rule_id;
   // The value of the current entry in `rules_done`. NULL with
   // RULES_MUTATION_ONCE=0, or if the map has no memory.

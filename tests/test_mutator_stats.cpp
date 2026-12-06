@@ -722,7 +722,7 @@ static tree_t *big_tree() {
     random_set_seed(seed);
     tree_t *tree = gen_init__(200);
     if (tree && tree_get_non_terminal_nodes(tree) &&
-        tree->non_terminal_node_list->size >= 10)
+        tree_non_terminals_left(tree) >= 10)
       return tree;
     tree_free(tree);
 

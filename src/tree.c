@@ -589,139 +589,6 @@ edge_t node_pick_recursion_edge(node_t *node) {
 
 }
 
-edge_t node_get_parent_edge(node_t *node) {
-
-  edge_t ret = {NULL, NULL, 0};
-  if (!node) return ret;
-  if (!node->parent) return ret;
-
-  ret.parent = node->parent;
-  ret.subnode = node;
-
-  node_t *parent = node->parent;
-  for (uint32_t i = 0; i < parent->subnode_count; ++i) {
-
-    if (node == parent->subnodes[i]) {
-
-      ret.subnode_offset = i;
-      break;
-
-    }
-
-  }
-
-  return ret;
-
-}
-
-bool _node_to_buf(tree_t *tree, node_t *node) {
-
-  if (!tree || !node) return true;
-
-  node_stack_t stack = {0};
-  bool         ok = node_stack_push(&stack, node, 0, 0);
-
-  while (ok && stack.len) {
-
-    node = node_stack_pop(&stack).node;
-
-    // dump `val` if this is a leaf node
-    if (node->subnode_count == 0) {
-
-      if (node->val_len == 0) continue;
-
-      size_t   data_len = tree->data_len;
-      uint8_t *data_buf =
-          maybe_grow(BUF_PARAMS(tree, data), data_len + node->val_len);
-      if (!data_buf) {
-
-        perror("tree output buffer allocation (maybe_grow)");
-        ok = false;
-        break;
-
-      }
-
-      memcpy(data_buf + data_len, node->val_buf, node->val_len);
-      tree->data_len += node->val_len;
-      continue;
-
-    }
-
-    ok = node_stack_push_children(&stack, node, 0);
-
-  }
-
-  node_stack_free(&stack);
-  return ok;
-
-}
-
-bool _node_get_recursion_edges(tree_t *tree, node_t *node) {
-
-  if (!tree || !node) return true;
-
-  // Visit the nodes in pre-order; the edge of a node comes with the node.
-  // If an allocation fails, the walk stops and returns false. The list is then
-  // short, and the caller must not use it.
-  node_stack_t stack = {0};
-  bool         ok = node_stack_push(&stack, node, 0, 0);
-  node_t      *root = node;
-
-  while (ok && stack.len) {
-
-    node_frame_t f = node_stack_pop(&stack);
-    node = f.node;
-
-    if (node != root && node->parent && node->parent->id == node->id) {
-
-      edge_t *edge = malloc(sizeof(edge_t));
-      if (!edge || !list_append(tree->recursion_edge_list, edge)) {
-
-        free(edge);
-        ok = false;
-        break;
-
-      }
-
-      edge->parent = node->parent;
-      edge->subnode = node;
-      edge->subnode_offset = f.idx;
-
-    }
-
-    ok = node_stack_push_children(&stack, node, 0);
-
-  }
-
-  node_stack_free(&stack);
-  return ok;
-
-}
-
-bool _node_get_non_terminal_nodes(tree_t *tree, node_t *node) {
-
-  if (!tree || !node) return true;
-
-  // If an allocation fails, the walk stops and returns false. The list is then
-  // short, and the caller must not use it.
-  node_stack_t stack = {0};
-  bool         ok = node_stack_push(&stack, node, 0, 0);
-
-  while (ok && stack.len) {
-
-    node = node_stack_pop(&stack).node;
-    if (node->id == 0) continue;
-
-    ok = list_append(tree->non_terminal_node_list, node) != NULL &&
-         node_stack_push_children(&stack, node, 0);
-
-  }
-
-  node_stack_free(&stack);
-  return ok;
-
-}
-
 // The child counts of the open nodes during a decode. The top is the node that
 // gets the next child.
 typedef struct {
@@ -897,174 +764,44 @@ bool tree_file_decode(const uint8_t *buf, size_t len, size_t *consumed,
 
 }
 
-// The sink that builds `node_t` nodes. Each frame is an open node and the
-// index of its next child.
-typedef struct {
+tree_t *tree_create() {
 
-  node_t      *root;
-  node_stack_t open;
-
-} node_sink_t;
-
-static bool node_sink_add(void *ctx, const tree_file_node_t *in) {
-
-  node_sink_t *s = ctx;
-  node_t      *node = node_create_with_rule_id(in->type, in->rule_id);
-  if (!node) return false;
-  if (in->val_len) {
-
-    node_set_val(node, in->val, in->val_len);
-    if (node->val_len != in->val_len) {
-
-      node_free(node);
-      return false;
-
-    }
-
-  }
-
-  if (in->child_count) {
-
-    node_init_subnodes(node, in->child_count);
-    if (!node->subnodes) {
-
-      node_free(node);
-      return false;
-
-    }
-
-  }
-
-  if (!s->root) {
-
-    s->root = node;
-
-  } else {
-
-    node_frame_t *top = &s->open.items[s->open.len - 1];
-    node_set_subnode(top->node, top->idx++, node);
-
-  }
-
-  if (in->child_count && !node_stack_push(&s->open, node, 0, 0)) return false;
-  while (s->open.len && s->open.items[s->open.len - 1].idx ==
-                            s->open.items[s->open.len - 1].node->subnode_count)
-    --s->open.len;
-  return true;
+  tree_t *tree = calloc(1, sizeof(tree_t));
+  if (!tree) perror("tree_create (calloc)");
+  return tree;
 
 }
 
-node_t *_node_deserialize(const uint8_t *data_buf, size_t data_size,
-                          size_t *consumed_size) {
+tree_t *tree_from_nodes(node_t *root) {
 
-  // Decode from the offset in `*consumed_size`, as the callers expect
-  size_t start = consumed_size ? *consumed_size : 0;
-  if (!data_buf || start > data_size) return NULL;
-  node_sink_t sink = {0};
-  size_t      used = 0;
-  bool        ok = tree_file_decode(data_buf + start, data_size - start, &used,
-                                    node_sink_add, &sink);
-  node_stack_free(&sink.open);
-  if (!ok) {
+  if (!root) return NULL;
 
-    // The children that the decode did not reach are NULL
-    node_free(sink.root);
+  tree_t *tree = tree_create();
+  if (!tree || !ftree_from_node(&tree->ft, root)) {
+
+    node_free(root);
+    tree_free(tree);
     return NULL;
 
   }
 
-  if (consumed_size) *consumed_size += used;
-  return sink.root;
+  node_free(root);
+  return tree;
 
 }
 
-// Write the tree in format 2. Two walks: the first finds the size, the second
-// writes the bytes.
-static bool _node_serialize(tree_t *tree, node_t *root) {
+// Free the counts and the lists of the walks (`nt_*` and `re_*`). They are
+// separate arrays. A flat tree free does not release them.
+static void tree_free_walks(tree_t *tree) {
 
-  if (!tree || !root) return true;
-
-  size_t total = 0, count = 0;
-  for (int pass = 0; pass < 2; ++pass) {
-
-    uint8_t *p = NULL;
-    if (pass == 1) {
-
-      size_t header = sizeof(tree_file_mark) + 1 + varint_len((uint32_t)count);
-      uint8_t *ser_buf = maybe_grow(BUF_PARAMS(tree, ser), header + total);
-      if (!ser_buf) {
-
-        perror("tree serialization buffer allocation (maybe_grow)");
-        return false;
-
-      }
-
-      p = ser_buf;
-      memcpy(p, tree_file_mark, sizeof(tree_file_mark));
-      p += sizeof(tree_file_mark);
-      *p++ = TREE_FILE_VERSION;
-      p = put_varint(p, (uint32_t)count);
-
-    }
-
-    node_stack_t stack = {0};
-    bool         ok = node_stack_push(&stack, root, 0, 0);
-    while (ok && stack.len) {
-
-      node_t *node = node_stack_pop(&stack).node;
-      // A child can be NULL after a parse error. The file has only the
-      // children that exist.
-      uint32_t children = 0;
-      for (uint32_t i = 0; node->id && i < node->subnode_count; ++i)
-        children += node->subnodes[i] != NULL;
-      uint32_t rule = node->rule_id == RULE_ID_UNKNOWN ? 0 : node->rule_id + 1;
-      bool     has_val = children == 0;
-      // A node with subnodes prints no value, so the file keeps none.
-      uint32_t val_len = node->subnode_count ? 0 : node->val_len;
-      if (pass == 0) {
-
-        total += varint_len(node->id);
-        if (node->id) total += varint_len(rule) + varint_len(children);
-        if (has_val) total += varint_len(val_len) + val_len;
-        ++count;
-
-      } else {
-
-        p = put_varint(p, node->id);
-        if (node->id) {
-
-          p = put_varint(p, rule);
-          p = put_varint(p, children);
-
-        }
-
-        if (has_val) {
-
-          p = put_varint(p, val_len);
-          if (val_len) memcpy(p, node->val_buf, val_len);
-          p += val_len;
-
-        }
-
-      }
-
-      ok = node_stack_push_children(&stack, node, 0);
-
-    }
-
-    node_stack_free(&stack);
-    if (!ok) return false;
-    if (pass == 1) tree->ser_len = p - tree->ser_buf;
-
-  }
-
-  return true;
-
-}
-
-inline tree_t *tree_create() {
-
-  return calloc(1, sizeof(tree_t));
+  free(tree->nt_size);
+  free(tree->re_size);
+  free(tree->nt_list);
+  free(tree->re_list);
+  tree->nt_size = tree->re_size = NULL;
+  tree->nt_list = tree->re_list = NULL;
+  tree->nt_count = tree->nt_pos = 0;
+  tree->re_count = tree->re_pos = 0;
 
 }
 
@@ -1072,46 +809,20 @@ void tree_free(tree_t *tree) {
 
   if (!tree) return;
 
-  // root node
-  node_free(tree->root);
-  tree->root = NULL;
+  ftree_free(&tree->ft);
+  tree_free_walks(tree);
 
   // data buf
-  if (tree->data_buf) {
-
-    free(tree->data_buf);
-    tree->data_buf = NULL;
-    tree->data_size = 0;
-    tree->data_len = 0;
-
-  }
+  free(tree->data_buf);
+  tree->data_buf = NULL;
+  tree->data_size = 0;
+  tree->data_len = 0;
 
   // ser buf
-  if (tree->ser_buf) {
-
-    free(tree->ser_buf);
-    tree->ser_buf = NULL;
-    tree->ser_size = 0;
-    tree->ser_len = 0;
-
-  }
-
-  // non-ternimal node list
-  if (tree->non_terminal_node_list) {
-
-    // no need to free the data for each node
-    list_free(tree->non_terminal_node_list);
-    tree->non_terminal_node_list = NULL;
-
-  }
-
-  // recursion edge list
-  if (tree->recursion_edge_list) {
-
-    list_free_with_data_free_func(tree->recursion_edge_list, free);
-    tree->recursion_edge_list = NULL;
-
-  }
+  free(tree->ser_buf);
+  tree->ser_buf = NULL;
+  tree->ser_size = 0;
+  tree->ser_len = 0;
 
   free(tree);
 
@@ -1122,9 +833,8 @@ bool tree_to_buf(tree_t *tree) {
   if (!tree) return false;
 
   maybe_grow(BUF_PARAMS(tree, data), TREE_BUF_PREALLOC_SIZE);
-  tree->data_len = 0;
-
-  if (!_node_to_buf(tree, tree->root)) {
+  if (!ftree_to_buf(&tree->ft, &tree->data_buf, &tree->data_size,
+                    &tree->data_len)) {
 
     // Do not leave a short buffer that looks complete.
     tree->data_len = 0;
@@ -1141,9 +851,8 @@ bool tree_serialize(tree_t *tree) {
   if (!tree) return false;
 
   maybe_grow(BUF_PARAMS(tree, ser), TREE_BUF_PREALLOC_SIZE);
-  tree->ser_len = 0;
-
-  if (!_node_serialize(tree, tree->root)) {
+  if (!ftree_serialize(&tree->ft, &tree->ser_buf, &tree->ser_size,
+                       &tree->ser_len)) {
 
     tree->ser_len = 0;
     return false;
@@ -1156,18 +865,17 @@ bool tree_serialize(tree_t *tree) {
 
 tree_t *tree_deserialize(const uint8_t *data_buf, size_t data_size) {
 
-  size_t  consumed_size = 0;
-  node_t *root = _node_deserialize(data_buf, data_size, &consumed_size);
-  if (!root) return NULL;
-  if (consumed_size > data_size) {
+  if (!data_buf) return NULL;
 
-    node_free(root);
+  tree_t *tree = tree_create();
+  if (!tree) return NULL;
+  if (!ftree_deserialize(&tree->ft, data_buf, data_size)) {
+
+    tree_free(tree);
     return NULL;
 
   }
 
-  tree_t *tree = tree_create();
-  tree->root = root;
   return tree;
 
 }
@@ -1175,36 +883,86 @@ tree_t *tree_deserialize(const uint8_t *data_buf, size_t data_size) {
 tree_t *tree_clone(tree_t *tree) {
 
   tree_t *new_tree = tree_create();
-  new_tree->root = node_clone(tree->root);
-  if (tree->root && !new_tree->root) {
+  if (!new_tree) return NULL;
+
+  // Do not clone the data buffer, the counts, or the lists, as the cloned tree
+  // is likely for mutations
+  if (!ftree_clone(&new_tree->ft, &tree->ft)) {
 
     tree_free(new_tree);
     return NULL;
 
   }
 
-  // Do not clone the data buffer, as the cloned tree is likely for mutations
-  new_tree->data_buf = NULL;
-  new_tree->data_size = 0;
-  new_tree->data_len = 0;
-
   return new_tree;
 
 }
 
-inline bool tree_equal(tree_t *tree_a, tree_t *tree_b) {
+tree_t *tree_replace(tree_t *tree, uint32_t i, const ftree_t *d, uint32_t j) {
 
-  if (tree_a == tree_b) return true;
-  if (!tree_a || !tree_b) return false;
-  return node_equal(tree_a->root, tree_b->root);
+  tree_t *out = tree_create();
+  if (!out) return NULL;
+
+  // At the root, the output is a copy of the donor subtree
+  bool ok = i == 0 ? ftree_append(&out->ft, FT_NONE, d, j) != FT_NONE
+                   : ftree_replace(&out->ft, &tree->ft, i, d, j);
+  if (!ok) {
+
+    tree_free(out);
+    return NULL;
+
+  }
+
+  return out;
 
 }
 
-inline size_t tree_get_size(tree_t *tree) {
+bool tree_equal(tree_t *tree_a, tree_t *tree_b) {
 
-  if (tree->root->id == 0) return 0;
-  if (!node_get_size(tree->root)) return 0;
-  return tree->root->non_term_size;
+  if (tree_a == tree_b) return true;
+  if (!tree_a || !tree_b) return false;
+  if (!tree_a->ft.n || !tree_b->ft.n) return tree_a->ft.n == tree_b->ft.n;
+  return ftree_equal(&tree_a->ft, 0, &tree_b->ft, 0);
+
+}
+
+// Make `*arr` an array of `n` entries. Keep the old array if it has the same
+// size. Return false if memory runs out. `*arr` is then NULL.
+static bool tree_array(uint32_t **arr, uint32_t n) {
+
+  uint32_t *p = realloc(*arr, (n ? n : 1) * sizeof(uint32_t));
+  if (!p) {
+
+    perror("tree walk array (realloc)");
+    free(*arr);
+    *arr = NULL;
+    return false;
+
+  }
+
+  *arr = p;
+  return true;
+
+}
+
+size_t tree_get_size(tree_t *tree) {
+
+  if (!tree) return 0;
+  if (!tree_array(&tree->nt_size, tree->ft.n) ||
+      !tree_array(&tree->re_size, tree->ft.n)) {
+
+    // Without the counts, the picks find no node, and the random and splicing
+    // mutations return NULL. grammar_mutator_fuzz_steps calls this function
+    // again and plans no mutation if it fails.
+    free(tree->nt_size);
+    free(tree->re_size);
+    tree->nt_size = tree->re_size = NULL;
+    return 0;
+
+  }
+
+  ftree_count(&tree->ft, tree->nt_size, tree->re_size);
+  return tree->ft.n ? tree->nt_size[0] : 0;
 
 }
 
@@ -1212,17 +970,10 @@ bool tree_get_recursion_edges(tree_t *tree) {
 
   if (!tree) return false;
 
-  if (tree->recursion_edge_list)
-    list_free_with_data_free_func(tree->recursion_edge_list, free);
-  tree->recursion_edge_list = list_create();
-  if (!tree->recursion_edge_list) return false;
-
-  if (_node_get_recursion_edges(tree, tree->root)) return true;
-
-  // Leave an empty list, so that no caller uses a short one
-  list_free_with_data_free_func(tree->recursion_edge_list, free);
-  tree->recursion_edge_list = list_create();
-  return false;
+  tree->re_count = tree->re_pos = 0;
+  if (!tree_array(&tree->re_list, tree->ft.n)) return false;
+  tree->re_count = ftree_recursion_edges(&tree->ft, tree->re_list);
+  return true;
 
 }
 
@@ -1230,16 +981,36 @@ bool tree_get_non_terminal_nodes(tree_t *tree) {
 
   if (!tree) return false;
 
-  if (tree->non_terminal_node_list) list_free(tree->non_terminal_node_list);
-  tree->non_terminal_node_list = list_create();
-  if (!tree->non_terminal_node_list) return false;
+  tree->nt_count = tree->nt_pos = 0;
+  if (!tree_array(&tree->nt_list, tree->ft.n)) return false;
+  tree->nt_count = ftree_non_terminals(&tree->ft, tree->nt_list);
+  return true;
 
-  if (_node_get_non_terminal_nodes(tree, tree->root)) return true;
+}
 
-  // Leave an empty list, so that no caller uses a short one
-  list_free(tree->non_terminal_node_list);
-  tree->non_terminal_node_list = list_create();
-  return false;
+uint32_t tree_pop_non_terminal(tree_t *tree) {
+
+  if (tree->nt_pos >= tree->nt_count) return FT_NONE;
+  return tree->nt_list[tree->nt_pos++];
+
+}
+
+uint32_t tree_pop_recursion_edge(tree_t *tree) {
+
+  if (tree->re_pos >= tree->re_count) return FT_NONE;
+  return tree->re_list[tree->re_pos++];
+
+}
+
+uint32_t tree_non_terminals_left(const tree_t *tree) {
+
+  return tree->nt_count - tree->nt_pos;
+
+}
+
+uint32_t tree_recursion_edges_left(const tree_t *tree) {
+
+  return tree->re_count - tree->re_pos;
 
 }
 

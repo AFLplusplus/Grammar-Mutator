@@ -5,12 +5,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "tree.h"
-
 #ifdef __cplusplus
 extern "C" {
 
 #endif
+
+// The node_t tree of tree.h. tree.h includes this file, so it cannot be
+// included here. This typedef is the same as the one in tree.h.
+typedef struct tree_node node_t;
 
 // A flat tree keeps all nodes in one array, in pre-order. A node has the
 // records of its subtree right after it. So the subtree of node `i` is the
@@ -125,6 +127,12 @@ bool ftree_text_equal(const ftree_t *a, uint32_t i, const ftree_t *b,
 bool ftree_replace(ftree_t *out, const ftree_t *t, uint32_t i, const ftree_t *d,
                    uint32_t j);
 
+// Drop the value bytes that no leaf uses (for example the bytes of a subtree
+// that ftree_replace replaced): copy the values of the leaves in record order
+// to a new buffer, and set each `val_off` again. The records and the output
+// bytes do not change. On failure, return false and leave `t` as it was.
+bool ftree_compact(ftree_t *t);
+
 // Copy the subtree at `j` of `d` to the end of `t`, under `parent`. `parent`
 // is FT_NONE only if `t` is empty. `d` must not be `t`. Do not change the size
 // of `parent`; the caller calls ftree_close later. Return the index of the
@@ -132,6 +140,15 @@ bool ftree_replace(ftree_t *out, const ftree_t *t, uint32_t i, const ftree_t *d,
 // runs out. The last two cases set `oom`.
 uint32_t ftree_append(ftree_t *t, uint32_t parent, const ftree_t *d,
                       uint32_t j);
+
+// Set `out` to the subtree at `p` of `t` with the subtree of its descendant
+// `c` repeated: 2^n + 1 copies of the part of the subtree at `p` outside the
+// subtree at `c`, each copy in the place of `c` in the copy above it, and the
+// subtree at `c` at the bottom. `out` must not be `t`. The old arrays of `out`
+// are reused. On failure (bad arguments, a result that is too large, or no
+// memory), return false and leave `out` empty.
+bool ftree_repeat(ftree_t *out, const ftree_t *t, uint32_t p, uint32_t c,
+                  uint32_t n);
 
 // Set nt[i] to the number of non-terminal nodes in the subtree of `i` (0 for a
 // terminal). Set re[i] to the number of recursion edges in it (a parent and a
@@ -171,6 +188,15 @@ bool ftree_serialize(const ftree_t *t, uint8_t **buf, size_t *buf_size,
 // node with children is dropped, as a flat tree has values only on nodes with
 // no children. On bad data or no memory, return false and leave `t` empty.
 bool ftree_deserialize(ftree_t *t, const uint8_t *buf, size_t len);
+
+// Read a tree file of format 1 or 2 and append its tree to the end of `t`,
+// under `parent`. `parent` is FT_NONE only if `t` is empty. Do not change the
+// size of `parent`; the caller calls ftree_close later. The value of a node
+// with children is dropped. Return the index of the new root. On bad data,
+// return FT_NONE and remove the new nodes. Also return FT_NONE if `oom` is set
+// or if `parent` is not valid. No memory sets `oom`.
+uint32_t ftree_append_file(ftree_t *t, uint32_t parent, const uint8_t *buf,
+                           size_t len);
 
 #ifdef __cplusplus
 

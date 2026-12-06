@@ -21,10 +21,10 @@ void tree_set_max_len(size_t max_len);
  */
 /**
  * Pick a random node of a tree and replace it with a randomly-generated new
- * subtree rooted in the same type.
+ * subtree rooted in the same type. The pick uses the counts of tree_get_size.
  * @param  tree A parsing tree
  * @return      A mutated parsing tree, or NULL if the tree has no node to pick
- *              (its sizes are 0) or if there is not sufficient memory
+ *              (no counts, or counts of 0) or if there is not sufficient memory
  */
 tree_t *random_mutation(tree_t *tree);
 
@@ -32,11 +32,13 @@ tree_t *random_mutation(tree_t *tree);
  * Sequentially replace each node of the input tree with one subtree generated
  * by all other possible rules.
  * @param  tree    A parsing tree
- * @param  node    A non-terminal node in the tree
+ * @param  node    The index of a non-terminal node in the tree
  * @param  rule_id A possible rule index to replace the non-terminal node
- * @return         A mutated parsing tree
+ * @return         A mutated parsing tree. NULL if `node` is not a non-terminal
+ *                 node of the tree, if `rule_id` is not a rule of the node
+ *                 type or is the rule of the node, or if memory ran out.
  */
-tree_t *rules_mutation(tree_t *tree, node_t *node, uint32_t rule_id);
+tree_t *rules_mutation(tree_t *tree, uint32_t node, uint32_t rule_id);
 
 /**
  * Calculate the total number of possible rules mutations.
@@ -47,12 +49,15 @@ size_t rules_mutation_count(tree_t *tree);
 
 /**
  * Pick a random recursion of a tree and repeats that recursion 2^n times
- * (0 < n < 16). This creates trees with higher degree of nesting.
+ * (0 < n < 16). This creates trees with higher degree of nesting. The pick
+ * uses the counts of tree_get_size.
  * @param  tree       A parsing tree
  * @param  n          Recursion factor
  * @param  max_growth The most bytes that the repetition may add to the input
  * @return            A mutated parsing tree, or NULL if the repetition would
- *                    add more than `max_growth` bytes
+ *                    add more than `max_growth` bytes or if memory ran out. A
+ *                    copy of the tree if it has no edge to pick (no counts,
+ *                    or counts of 0).
  */
 tree_t *random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth);
 
@@ -62,10 +67,11 @@ tree_t *random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth);
  * subtrees with a “fitting” subtree from another tree in the queue. To do so,
  * it picks a random internal node, which becomes the root of the subtree to be
  * replaced. Then it picks from a tree in the queue a random subtree that is
- * rooted in the same nonterminal to replace the old subtree.
+ * rooted in the same nonterminal to replace the old subtree. The pick uses
+ * the counts of tree_get_size.
  * @param  tree A parsing tree
  * @return      A mutated parsing tree, or NULL if the tree has no node to pick
- *              (its sizes are 0) or if there is not sufficient memory
+ *              (no counts, or counts of 0) or if there is not sufficient memory
  */
 tree_t *splicing_mutation(tree_t *tree);
 

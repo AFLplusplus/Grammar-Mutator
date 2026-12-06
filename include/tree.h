@@ -11,6 +11,7 @@
 #include "helpers.h"
 #include "list.h"
 #include "parse_budget.h"
+#include "flat_tree.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -177,16 +178,27 @@ node_t *node_pick_non_term_subnode(node_t *node);
  */
 edge_t node_pick_recursion_edge(node_t *node);
 
-/**
- * Find the edge between the given `node` and its parent `node->parent`, if any
- * @param node The root node of a tree
- * @return     The edge between the given node and its parent; otherwise, NULL
- */
-edge_t node_get_parent_edge(node_t *node);
-
+// A parse tree. The nodes are records of a flat tree, in pre-order. A node is
+// an index of `ft.nodes`, and the root is the index 0.
 typedef struct tree {
 
-  node_t *root;
+  ftree_t ft;  // the nodes and the values
+
+  // The number of non-terminal nodes and of recursion edges in the subtree of
+  // each node (ft.n entries each, see ftree_count). tree_get_size sets them.
+  // NULL before, or if memory ran out.
+  uint32_t *nt_size, *re_size;
+
+  // The non-terminal nodes in pre-order (tree_get_non_terminal_nodes), and
+  // the read position of tree_pop_non_terminal
+  uint32_t *nt_list;
+  uint32_t  nt_count, nt_pos;
+
+  // The child index of each recursion edge in pre-order
+  // (tree_get_recursion_edges), and the read position of
+  // tree_pop_recursion_edge. The parent is ft.nodes[child].parent.
+  uint32_t *re_list;
+  uint32_t  re_count, re_pos;
 
   // uint8_t *data_buf;
   // size_t   data_size;
@@ -198,16 +210,22 @@ typedef struct tree {
   BUF_VAR(uint8_t, ser);
   size_t ser_len;  // ser_len <= ser_size
 
-  list_t *non_terminal_node_list;
-  list_t *recursion_edge_list;
-
 } tree_t;
 
 /**
- * Create a tree and allocate the memory
- * @return A newly created tree
+ * Create an empty tree and allocate the memory
+ * @return A newly created tree, or NULL if memory ran out
  */
 tree_t *tree_create();
+
+/**
+ * Create a tree from a node_t tree. The function frees `root`. NULL children
+ * are skipped.
+ * @param  root The root of a node_t tree
+ * @return      A newly created tree, or NULL if `root` is NULL or if memory ran
+ *              out
+ */
+tree_t *tree_from_nodes(node_t *root);
 
 /**
  * Destroy the tree and free all memory
@@ -336,6 +354,18 @@ tree_t *tree_deserialize(const uint8_t *data_buf, size_t data_size);
 tree_t *tree_clone(tree_t *tree);
 
 /**
+ * Make a new tree: `tree` with the subtree of node `i` replaced by the subtree
+ * of node `j` of `d`. `d` can be the flat tree of `tree`. If `i` is the root,
+ * the new tree is a copy of the subtree of `j`.
+ * @param  tree The tree
+ * @param  i    A node of `tree`
+ * @param  d    The donor tree
+ * @param  j    A node of `d`
+ * @return      A newly created tree, or NULL if memory ran out
+ */
+tree_t *tree_replace(tree_t *tree, uint32_t i, const ftree_t *d, uint32_t j);
+
+/**
  * Compare whether two parsing trees have the same architecture, and
  * corresponding nodes have the same values
  * @param  tree_a One paring tree
@@ -346,28 +376,45 @@ bool tree_equal(tree_t *tree_a, tree_t *tree_b);
 
 /**
  * Calculate the size of a given tree (i.e., the total number of non-terminal
- * nodes in a tree).
+ * nodes in a tree). Also set the counts `nt_size` and `re_size` of each node.
  * @param  tree A given tree
  * @return      The total number of non-terminal nodes in this tree. 0 if the
- *              root is a terminal node or if the walk ran out of memory.
+ *              root is a terminal node, if the tree is empty, or if memory ran
+ *              out. In the last case, `nt_size` and `re_size` are NULL.
  */
 size_t tree_get_size(tree_t *tree);
 
 /**
- * Get all recursion edges in the tree, and store them in a linked list
+ * Get all recursion edges in the tree, and store their child indices in
+ * `re_list` in pre-order. The read position starts at the first edge.
  * @param tree A given tree
- * @return     True on success. False if the walk ran out of memory. The list is
- *             then empty or NULL, and the caller must not take steps from it.
+ * @return     True on success. False if memory ran out. The list is then
+ *             empty, and the caller must not take steps from it.
  */
 bool tree_get_recursion_edges(tree_t *tree);
 
 /**
- * Get all non-terminal nodes in the tree, and store them in a linked list
+ * Get all non-terminal nodes in the tree, and store their indices in
+ * `nt_list` in pre-order. The read position starts at the first node.
  * @param tree A given tree
- * @return     True on success. False if the walk ran out of memory. The list is
- *             then empty or NULL, and the caller must not take steps from it.
+ * @return     True on success. False if memory ran out. The list is then
+ *             empty, and the caller must not take steps from it.
  */
 bool tree_get_non_terminal_nodes(tree_t *tree);
+
+// Return the next node of `nt_list` and move the read position. Return FT_NONE
+// at the end of the list.
+uint32_t tree_pop_non_terminal(tree_t *tree);
+
+// Return the child index of the next edge of `re_list` and move the read
+// position. Return FT_NONE at the end of the list.
+uint32_t tree_pop_recursion_edge(tree_t *tree);
+
+// The number of nodes of `nt_list` after the read position
+uint32_t tree_non_terminals_left(const tree_t *tree);
+
+// The number of edges of `re_list` after the read position
+uint32_t tree_recursion_edges_left(const tree_t *tree);
 
 /**
  * Read/Deserialize a tree from a file
