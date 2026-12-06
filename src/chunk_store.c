@@ -237,12 +237,19 @@ static uint32_t lookup(uint64_t hash) {
 
 }
 
-// Make the table hold `need` entries at most half full. Return false if
-// memory runs out; the table is then unchanged.
+// The slots that hold `need` entries at most three quarters full
+static size_t table_slots_for(uint32_t need) {
+
+  return ((size_t)need * 4 + 2) / 3;
+
+}
+
+// Make the table hold `need` entries at most three quarters full. Return false
+// if memory runs out; the table is then unchanged.
 static bool table_reserve(uint32_t need) {
 
-  if ((uint64_t)need * 2 <= table_cap) return true;
-  size_t c = grown_cap(table_cap, (size_t)need * 2);
+  if (table_slots_for(need) <= table_cap) return true;
+  size_t c = grown_cap(table_cap, table_slots_for(need));
   if (c > ((size_t)1 << 31)) return false;
   slot_t *t = calloc(c, sizeof(slot_t));
   if (!t) return false;
@@ -362,7 +369,7 @@ static void add_tree(tree_t *tree, bool entry) {
                   growth(cap_kids, (size_t)n_kids + n, sizeof(uint32_t)) +
                   growth(cap_vals, (size_t)n_vals + leaf_bytes, 1) +
                   growth(stack_cap, n, sizeof(frame_t));
-    size_t want = (size_t)(table_used + n) * 2;
+    size_t want = table_slots_for(table_used + n);
     if (want > table_cap)
       more += (grown_cap(table_cap, want) - table_cap) * sizeof(slot_t);
     if (max_type >= n_types)
@@ -711,5 +718,11 @@ fail:
   ftree_clear(out);
   out->oom = false;
   return false;
+
+}
+
+uint32_t chunk_store_table_slots(void) {
+
+  return table_cap;
 
 }

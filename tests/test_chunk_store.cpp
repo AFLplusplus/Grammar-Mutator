@@ -448,6 +448,43 @@ TEST_F(ChunkStoreTest, ChunkLimitRefusesQuietly) {
 
 }
 
+// The hash table fills to three quarters before it doubles: 12 chunks fit in
+// 16 slots, and the 13th makes 32
+TEST_F(ChunkStoreTest, TableFillsToThreeQuarters) {
+
+  // A chain of k nodes over one leaf has k + 1 unique subtrees
+  auto chain = [](uint32_t k, const char *leaf) {
+
+    TreeBuilder      b;
+    vector<uint32_t> opened;
+    uint32_t         parent = FT_NONE;
+    for (uint32_t i = 0; i < k; ++i) {
+
+      parent = b.open(parent, 1);
+      opened.push_back(parent);
+
+    }
+
+    b.leaf(parent, leaf);
+    for (auto it = opened.rbegin(); it != opened.rend(); ++it)
+      b.close(*it);
+    return b.tree;
+
+  };
+
+  tree_t *t11 = chain(11, "a");  // 12 chunks
+  chunk_store_add_tree(t11);
+  EXPECT_EQ(chunk_store_count(), 12u);
+  EXPECT_EQ(chunk_store_table_slots(), 16u);
+  tree_t *t0 = chain(0, "b");  // 1 more chunk
+  chunk_store_add_tree(t0);
+  EXPECT_EQ(chunk_store_count(), 13u);
+  EXPECT_EQ(chunk_store_table_slots(), 32u);
+  tree_free(t11);
+  tree_free(t0);
+
+}
+
 TEST(ChunkStoreEnv, MaxMbFromEnv) {
 
   unsetenv("CHUNK_STORE_MAX_MB");
