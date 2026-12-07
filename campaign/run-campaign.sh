@@ -226,7 +226,8 @@ mkdir "$context/tools" "$context/tools/python" "$context/tools/harness"
 cp campaign/in-container.sh src/benchmark/platform.sh "$context/tools/"
 cp pyproject.toml uv.lock .python-version "$context/tools/python/"
 tar -cf - --exclude=__pycache__ tools | tar -xf - -C "$context/tools/python"
-cp campaign/harness/*.c include/grammar_mutator_status.h "$context/tools/harness/"
+cp campaign/harness/*.c campaign/harness/*.h include/grammar_mutator_status.h \
+  "$context/tools/harness/"
 if [ -d campaign/seeds ]; then
   cp -R campaign/seeds "$context/tools/seeds"
 fi

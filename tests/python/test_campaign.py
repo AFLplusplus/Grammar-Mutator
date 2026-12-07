@@ -1210,6 +1210,8 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/python/tools/grammar_mutator/campaign/harness_check.py",
             "tools/python/tools/grammar_mutator/seeds/shims.js",
             "tools/harness/jerry-status.c",
+            "tools/harness/mruby-status.c",
+            "tools/harness/harness-common.h",
             "tools/harness/grammar_mutator_status.h",
         ]:
             with self.subTest(path=path):

@@ -1,0 +1,328 @@
+/*
+   A sample harness for mruby 4.0.0 that reports the run status to the
+   grammar mutator (see doc/harness-status.md of the mutator).
+
+   Usage: mruby-status FILE...
+
+   The harness runs one file as the `mruby` command runs its program file:
+   ARGV is empty, $0 is the file name, and $DEBUG is false. A compiled mruby
+   file (RITE) runs as compiled code. More files run in order in the same
+   state, each with its own top-level local variables, as the -r option of
+   `mruby` loads them. The harness reports on the last file:
+
+   - a parse error or a code generation error of the last file:
+     GM_RESULT_SYNTAX;
+   - an exception of the run of the last file: GM_RESULT_ERROR;
+   - an error of an earlier file: GM_RESULT_OTHER (the run stops there);
+   - else GM_RESULT_OK. A call of `exit` also gives GM_RESULT_OK.
+
+   `error` is the number of the exception class in error_classes below (the
+   most specific class that matches), or 0 if there is no exception. `stop`
+   is a byte offset in the last file. For a parse error, it is the last byte
+   that the lexer read when it found the first error (mruby counts the
+   column in bytes). For a single-byte token, this is the bad token. For a run
+   error and for a call of `exit`, it is the start of the line of the
+   innermost frame of the last file in the backtrace, because mruby keeps no
+   columns. For a run with no error, it is the length of the last file. Else
+   it is GM_STOP_NONE. The exit code is that of `mruby`: 1 for an error, the
+   status of `exit`, else 0.
+
+   Build it with the flags of `mruby-config --cflags`, and link it with the
+   flags of `mruby-config --ldflags --libs`.
+
+ */
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <mruby.h>
+#include <mruby/array.h>
+#include <mruby/compile.h>
+#include <mruby/dump.h>
+#include <mruby/error.h>
+#include <mruby/internal.h>
+#include <mruby/irep.h>
+#include <mruby/presym.h>
+#include <mruby/proc.h>
+#include <mruby/string.h>
+#include <mruby/variable.h>
+
+#include "grammar_mutator_status.h"
+#include "harness-common.h"
+
+// The exception classes of `error`: the value is the index plus 1. A class
+// comes before its superclasses, so the first class that matches is the most
+// specific.
+static const char *const error_classes[] = {
+
+    "SyntaxError",
+    "NotImplementedError",
+    "ScriptError",
+    "NoMethodError",
+    "NameError",
+    "FrozenError",
+    "RuntimeError",
+    "KeyError",
+    "StopIteration",
+    "IndexError",
+    "FloatDomainError",
+    "RangeError",
+    "ZeroDivisionError",
+    "ArgumentError",
+    "TypeError",
+    "LocalJumpError",
+    "FiberError",
+    "IOError",
+    "StandardError",
+    "SystemStackError",
+    "NoMemoryError",
+    "Exception"
+
+};
+
+#define ERROR_CLASS_COUNT (sizeof(error_classes) / sizeof(error_classes[0]))
+
+// The classes of error_classes, NULL for a class that mruby does not have.
+// The harness gets them before it runs a file, so the input cannot change
+// them.
+static struct RClass *error_class_ptr[ERROR_CLASS_COUNT];
+
+// The value of `error` for a parse error
+#define ERROR_SYNTAX 1
+
+// How a file ended. RAN_OTHER: the parser could not start (no memory).
+enum { RAN_OK, RAN_SYNTAX, RAN_ERROR, RAN_OTHER };
+
+static void find_error_classes(mrb_state *mrb) {
+
+  for (size_t i = 0; i < ERROR_CLASS_COUNT; ++i)
+    if (mrb_class_defined(mrb, error_classes[i]))
+      error_class_ptr[i] = mrb_class_get(mrb, error_classes[i]);
+
+}
+
+// The error class of an exception
+static uint32_t error_class(mrb_state *mrb, struct RObject *exc) {
+
+  for (size_t i = 0; i < ERROR_CLASS_COUNT; ++i)
+    if (error_class_ptr[i] &&
+        mrb_obj_is_kind_of(mrb, mrb_obj_value(exc), error_class_ptr[i]))
+      return (uint32_t)(i + 1);
+  return 0;
+
+}
+
+// The byte offset of the start of a line (from 1). mruby ends a line only at
+// LF; a CR before it is a byte of the line. The result is at most `len`.
+static size_t line_start(const uint8_t *src, size_t len, uint32_t line) {
+
+  size_t off = 0;
+  for (uint32_t l = 1; l < line && off < len; ++off)
+    if (src[off] == '\n') ++l;
+  return off;
+
+}
+
+// The start of the line of the innermost frame of the file `name` in the
+// backtrace of the exception, or GM_STOP_NONE. A frame is "name:line" or
+// "name:line:in method".
+static uint32_t backtrace_offset(mrb_state *mrb, struct RObject *exc,
+                                 const char *name, const uint8_t *src,
+                                 size_t len) {
+
+  mrb_value trace = mrb_exc_backtrace(mrb, mrb_obj_value(exc));
+  if (!mrb_array_p(trace)) return GM_STOP_NONE;
+  size_t name_len = strlen(name);
+  for (mrb_int i = 0; i < RARRAY_LEN(trace); ++i) {
+
+    mrb_value frame = RARRAY_PTR(trace)[i];
+    if (!mrb_string_p(frame)) continue;
+    const char *text = RSTRING_PTR(frame);
+    size_t      size = (size_t)RSTRING_LEN(frame);
+    if (size <= name_len + 1 || memcmp(text, name, name_len) ||
+        text[name_len] != ':')
+      continue;
+    uint32_t line = 0;
+    size_t   at = name_len + 1;
+    while (at < size && text[at] >= '0' && text[at] <= '9' &&
+           line < UINT32_MAX / 10)
+      line = line * 10 + (uint32_t)(text[at++] - '0');
+    if (at == name_len + 1 || (at < size && text[at] != ':') || !line) continue;
+    return stop_at(line_start(src, len, line));
+
+  }
+
+  return GM_STOP_NONE;
+
+}
+
+// True if mruby runs the bytes as a compiled file, as
+// mrb_load_detect_file_cxt decides it
+static bool is_compiled(const uint8_t *src, size_t len) {
+
+  size_t head = len < 64 ? len : 64;
+  return len >= sizeof(struct rite_binary_header) &&
+         memcmp(src, RITE_BINARY_IDENT, sizeof(RITE_BINARY_IDENT) - 1) == 0 &&
+         memchr(src, '\0', head) != NULL;
+
+}
+
+// Parse and run one file. For a parse error, set `stop` from the location of
+// the first error. The parser keeps the errors (capture_errors), and the
+// harness prints them as `mruby` prints them.
+static int run_file(mrb_state *mrb, mrb_ccontext *c, const char *name,
+                    const uint8_t *src, size_t len, uint32_t *stop) {
+
+  *stop = GM_STOP_NONE;
+  if (is_compiled(src, len)) {
+
+    mrb_load_irep_buf_cxt(mrb, src, len, c);
+    return mrb->exc ? RAN_ERROR : RAN_OK;
+
+  }
+
+  c->capture_errors = TRUE;
+  struct mrb_parser_state *p =
+      mrb_parse_nstring(mrb, (const char *)src, len, c);
+  if (!p) return RAN_OTHER;
+  if (!p->tree || p->nerr) {
+
+    size_t kept = sizeof(p->error_buffer) / sizeof(p->error_buffer[0]);
+    for (size_t i = 0; i < p->nerr && i < kept; ++i)
+      fprintf(stderr, "%s:%d:%d: %s\n", name, p->error_buffer[i].lineno,
+              p->error_buffer[i].column, p->error_buffer[i].message);
+    if (p->nerr) {
+
+      // The column is the count of bytes that the lexer read on the line, so
+      // the last byte that it read is at column - 1
+      int    column = p->error_buffer[0].column;
+      size_t off = line_start(src, len, p->error_buffer[0].lineno) +
+                   (column > 0 ? (size_t)column - 1 : 0);
+      *stop = stop_at(off < len ? off : len);
+
+    }
+
+    mrb_parser_free(p);
+    return RAN_SYNTAX;
+
+  }
+
+  // mrb_load_exec frees the parser. It gives undef if the code generation
+  // failed, and then the code did not run.
+  mrb_value v = mrb_load_exec(mrb, p, c);
+  if (!mrb->exc) return RAN_OK;
+  if (mrb_undef_p(v)) return RAN_SYNTAX;
+  return RAN_ERROR;
+
+}
+
+int main(int argc, char **argv) {
+
+  if (argc < 2) {
+
+    fprintf(stderr, "Usage: %s FILE...\n", argv[0]);
+    return 1;
+
+  }
+
+  gm_status_t *status = gm_status_attach();
+  mrb_state   *mrb = mrb_open();
+  if (MRB_OPEN_FAILURE(mrb)) {
+
+    mrb_print_error(mrb);
+    mrb_close(mrb);
+    gm_status_report(status, GM_RESULT_OTHER, 0, GM_STOP_NONE);
+    return 1;
+
+  }
+
+  find_error_classes(mrb);
+
+  // As the mruby command sets them
+  int ai = mrb_gc_arena_save(mrb);
+  mrb_define_global_const(mrb, "ARGV", mrb_ary_new(mrb));
+  mrb_gv_set(mrb, mrb_intern_lit(mrb, "$DEBUG"), mrb_false_value());
+  mrb_gv_set(mrb, mrb_intern_lit(mrb, "$0"),
+             mrb_str_new_cstr(mrb, argv[argc - 1]));
+  mrb_ccontext *c = mrb_ccontext_new(mrb);
+
+  uint32_t result = GM_RESULT_OK, error = 0, stop = GM_STOP_NONE;
+  int      code = 0;
+  uint8_t *src = NULL;
+
+  for (int i = 1; i < argc; ++i) {
+
+    bool   last = i == argc - 1;
+    size_t len = 0;
+    free(src);
+    src = read_file(argv[i], &len);
+    if (!src) {
+
+      fprintf(stderr, "%s: cannot read %s\n", argv[0], argv[i]);
+      result = GM_RESULT_OTHER;
+      code = 1;
+      break;
+
+    }
+
+    mrb_ccontext_filename(mrb, c, argv[i]);
+    // As mruby: the program file needs no return value
+    c->no_return_value = last;
+    int ran = run_file(mrb, c, argv[i], src, len, &stop);
+    if (ran == RAN_OK) {
+
+      if (last) stop = stop_at(len);
+      // As mruby after each file of -r: a new top-level scope
+      mrb_vm_ci_env_clear(mrb, mrb->c->cibase);
+      mrb_ccontext_cleanup_local_variables(c);
+      continue;
+
+    }
+
+    struct RObject *exc = mrb->exc;
+    if (exc && MRB_EXC_EXIT_P(exc)) {
+
+      // A call of exit ends the run with its status, as in mruby
+      code = MRB_EXC_EXIT_STATUS(mrb, exc);
+      stop =
+          last ? backtrace_offset(mrb, exc, argv[i], src, len) : GM_STOP_NONE;
+      break;
+
+    }
+
+    code = 1;
+    error = exc ? error_class(mrb, exc) : ran == RAN_SYNTAX ? ERROR_SYNTAX : 0;
+    if (!last || ran == RAN_OTHER) {
+
+      result = GM_RESULT_OTHER;
+      stop = GM_STOP_NONE;
+
+    } else if (ran == RAN_SYNTAX) {
+
+      result = GM_RESULT_SYNTAX;
+
+    } else {
+
+      result = GM_RESULT_ERROR;
+      stop = backtrace_offset(mrb, exc, argv[i], src, len);
+
+    }
+
+    // mruby prints a run error. The parser and the code generator print
+    // their errors.
+    if (ran == RAN_ERROR) mrb_print_error(mrb);
+    break;
+
+  }
+
+  gm_status_report(status, result, error, stop);
+  mrb_gc_arena_restore(mrb, ai);
+  mrb_ccontext_free(mrb, c);
+  mrb_close(mrb);
+  free(src);
+  return code;
+
+}
