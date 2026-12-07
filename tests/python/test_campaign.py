@@ -1063,6 +1063,18 @@ class RunCampaignOptionsTest(TempDirTest):
                 ["--env", "TRIMMING_STEPS=1", "--env", "TRIMMING_STEPS=2"],
                 "TRIMMING_STEPS is set more than once",
             ),
+            # A setting that takes a word or a path: no space, no pattern
+            # character, not empty
+            (["--env", "STAGE_WEIGHTS="], "the value of STAGE_WEIGHTS must be a word or a path"),
+            (["--env", "STAGE_WEIGHTS=a b"], "the value of STAGE_WEIGHTS must be a word or a path"),
+            (["--env", "ALTERNATIVE_WEIGHTS=/x/*.json"], "the value of ALTERNATIVE_WEIGHTS must be a word or a path"),
+            (["--env", "ALTERNATIVE_WEIGHTS=$HOME"], "the value of ALTERNATIVE_WEIGHTS must be a word or a path"),
+            (
+                ["--env", "STAGE_WEIGHTS=a", "--env", "STAGE_WEIGHTS=adaptive"],
+                "STAGE_WEIGHTS is set more than once",
+            ),
+            # A numeric setting still needs a whole number
+            (["--env", "SPLICE_MAX_NODES=/x"], "the value of SPLICE_MAX_NODES must be a whole number"),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -1077,6 +1089,7 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--parallel", "1"], "--parallel"),
             (["--env", "TRIMMING_STEPS=1"], "--env"),
             (["--new-seed-sets"], "--new-seed-sets"),
+            (["--repeat", "2"], "--repeat"),
         ]
         for args, name in cases:
             for argv in (["--validity", *args], [*args, "--validity"]):
@@ -1103,6 +1116,11 @@ class RunCampaignOptionsTest(TempDirTest):
                 ["--runs", "js-custom,js-custom", "--parallel", "1,2"],
                 "--parallel needs one CPU for each run (runs: 1, CPUs: 2)",
             ),
+            # Each repeat of a run needs its own CPU
+            (
+                ["--runs", "js-custom", "--repeat", "3", "--parallel", "1,2"],
+                "--parallel needs one CPU for each run (runs: 3, CPUs: 2)",
+            ),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -1123,6 +1141,41 @@ class RunCampaignOptionsTest(TempDirTest):
                 result = self.run_script(*args)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
+
+    def test_repeat_option_errors(self) -> None:
+        message = "--repeat must be a whole number greater than 0"
+        cases = [
+            (["--repeat"], "--repeat needs a value"),
+            (["--repeat", ""], message),
+            (["--repeat", "0"], message),
+            (["--repeat", "02"], message),
+            (["--repeat", "x"], message),
+        ]
+        for args, text in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(text, result.stderr)
+
+    def test_cpuset_option_errors(self) -> None:
+        message = "--cpuset-cpus needs CPU numbers or ranges separated by commas, for example 0-3"
+        cases = [
+            (["--cpuset-cpus"], "--cpuset-cpus needs a value"),
+            (["--cpuset-cpus", ""], message),
+            (["--cpuset-cpus", "a"], message),
+            (["--cpuset-cpus", "0-"], message),
+            (["--cpuset-cpus", "0,,1"], message),
+        ]
+        for args, text in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(text, result.stderr)
+
+    def test_ruby_status_run_accepted(self) -> None:
+        result = self.run_script("--runs", "ruby-status", "--repeat", "2", "--cpuset-cpus", "0-1,4")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
 
     def test_js_status_run_accepted(self) -> None:
         # The run is known, so the script stops at the repository check
@@ -1311,6 +1364,12 @@ class RunCampaignEnvTest(TempDirTest):
     def test_fuzz_steps_max_reaches_the_container(self) -> None:
         self.check_env_reaches_the_container("FUZZ_STEPS_MAX=700")
 
+    def test_path_value_reaches_the_container(self) -> None:
+        self.check_env_reaches_the_container("ALTERNATIVE_WEIGHTS=/opt/gm-js/grammars/g4/javascript/w-1.json")
+
+    def test_word_value_reaches_the_container(self) -> None:
+        self.check_env_reaches_the_container("STAGE_WEIGHTS=adaptive")
+
     def check_env_reaches_the_container(self, setting: str) -> None:
         name, value = setting.split("=", 1)
         bin_dir = self.dir / "bin"
@@ -1460,6 +1519,75 @@ class RunCampaignValidityTest(TempDirTest):
         self.assertEqual(self.default_folder_run(""), (0, False))
         self.assertEqual(self.default_folder_run("results-js.tsv"), (0, False))
         self.assertEqual(self.default_folder_run("settings.txt"), (0, True))
+
+
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and os.getuid() != 0,
+    "run-campaign.sh gives the files back only to a user other than root on Linux",
+)
+class RunCampaignRepeatTest(TempDirTest):
+    """run-campaign.sh --repeat and --cpuset-cpus with a fake docker."""
+
+    def run_campaign(self, *args: str) -> tuple:
+        """Run the script; return the docker calls and versions.txt."""
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER)
+        (bin_dir / "docker").chmod(0o755)
+        out = self.dir / "result"
+        for name in ["README.md", "js-status-1/run.txt", "ruby-status-2/run.txt", "js-status/run.txt"]:
+            write(out / name, "x\n")
+        log = self.dir / "docker.log"
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--seconds", "60", "--out", str(out), *args],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return log.read_text().splitlines(), (out / "versions.txt").read_text()
+
+    def test_repeats_reach_the_container(self) -> None:
+        calls, versions = self.run_campaign(
+            "--runs", "ruby-status,js-status", "--repeat", "2", "--parallel", "0,1,2,3", "--cpuset-cpus", "0-3"
+        )
+        runs = [c for c in calls if "in-container.sh" in c]
+        self.assertEqual(len(runs), 1, runs)
+        self.assertIn(" --runs ruby-status,js-status ", runs[0])
+        self.assertIn(" --repeat 2 ", runs[0])
+        # The CPUs go to the repeats in the run order
+        self.assertIn(" --parallel js-status-1@0,js-status-2@1,ruby-status-1@2,ruby-status-2@3", runs[0])
+        self.assertTrue(runs[0].startswith("run --rm --init --cpuset-cpus 0-3 "), runs[0])
+        command = [line for line in versions.splitlines() if line.startswith("command: ")]
+        self.assertEqual(len(command), 1)
+        self.assertIn(" --repeat 2", command[0])
+        self.assertIn(" --cpuset-cpus 0-3", command[0])
+        # The result folders of the repeats change owner; js-status is not
+        # a folder of this campaign
+        chowns = [c.split() for c in calls if " chown " in c]
+        self.assertEqual(len(chowns), 1, chowns)
+        self.assertEqual(
+            chowns[0][chowns[0].index("chown") + 3 :],
+            ["/result/README.md", "/result/versions.txt", "/result/js-status-1", "/result/ruby-status-2"],
+        )
+
+    def test_one_repeat_keeps_the_run_names(self) -> None:
+        calls, versions = self.run_campaign("--runs", "js-status", "--parallel", "5")
+        runs = [c for c in calls if "in-container.sh" in c]
+        self.assertEqual(len(runs), 1, runs)
+        self.assertNotIn("--repeat", runs[0])
+        self.assertNotIn("--cpuset-cpus", runs[0])
+        self.assertIn(" --parallel js-status@5", runs[0])
+        self.assertNotIn("--repeat", versions)
 
 
 # A fake docker that also writes the file FAKE_RESULT_FILE into the host

@@ -6,16 +6,19 @@
 #
 # Usage: in-container.sh [--seconds N] [--runs LIST] [--new-seed-sets]
 #                        [--result DIR] [--env NAME=VALUE]...
-#                        [--parallel MAP]
+#                        [--repeat N] [--parallel MAP]
 #        in-container.sh --validity [--result DIR]
 #
 # With --validity, the script makes and checks the seeds as for a campaign,
 # and then runs the validity check in place of the fuzzing runs.
 #
+# With --repeat N (N > 1), each selected run runs N times. Repeat i of a run
+# has the name <run>-<i>, for example js-status-2, for its result folder.
+#
 # Without --parallel, the runs go one after another, and AFL++ picks the CPU
 # of each run. With --parallel, the runs go at the same time. MAP holds
-# run@cpu pairs, separated by commas, for example js-custom@1,js-mixed@4.
-# run-campaign.sh makes MAP and checks it.
+# run@cpu pairs (with the names of the repeats), separated by commas, for
+# example js-custom@1,js-mixed@4. run-campaign.sh makes MAP and checks it.
 set -eu
 
 seconds=14400
@@ -26,6 +29,7 @@ RESULT=/result
 envs=()
 parallel=
 validity=no
+repeat=1
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -40,6 +44,7 @@ while [ $# -gt 0 ]; do
     --result) RESULT=$2; shift ;;
     --env) envs+=("$2"); shift ;;
     --parallel) parallel=$2; shift ;;
+    --repeat) repeat=$2; shift ;;
     --validity) validity=yes ;;
     *) die "unknown option $1" ;;
   esac
@@ -52,9 +57,10 @@ TOOLS=/opt/campaign
 # and SIGTERM to Python.
 PY=(uv run --project "$TOOLS/python" --frozen --no-default-groups --quiet python)
 JERRY=/opt/jerryscript-3.0.0/build/bin/jerry
-# The sample harness that reports the run status (js-status), from the
-# campaign files of the working tree
+# The sample harnesses that report the run status (js-status and
+# ruby-status), from the campaign files of the working tree
 JERRY_STATUS=/opt/harness/jerry-status
+MRUBY_STATUS=/opt/harness/mruby-status
 MRUBY=/opt/mruby-4.0.0/bin/mruby
 WORK=/work
 FETCH=$WORK/js-fetch
@@ -62,7 +68,7 @@ SEEDS=$WORK/seeds
 LOGS=$WORK/logs
 
 # The runs in their fixed order
-RUN_ORDER="js-custom js-mixed js-status ruby-custom ruby-mixed"
+RUN_ORDER="js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status"
 
 # The time limit of the tree parse of the JavaScript seeds in seconds. A
 # seed without a tree file is parsed by the mutator instead.
@@ -86,8 +92,11 @@ collect() {
 
 # The process of the long step that is active now
 step_pid=
-# The process and the AFL++ output folder of each active run
+# The process and the AFL++ output folder of each active run (by the name of
+# the repeat)
 declare -A RUN_PID=() RUN_OUT=()
+# The names of the repeats of the selected runs, in their order (set below)
+instances=()
 report_failed=no
 
 report() {
@@ -127,7 +136,7 @@ on_stop() {
   for run in "${!RUN_PID[@]}"; do
     kill -INT "${RUN_PID[$run]}" 2>/dev/null || true
   done
-  for run in $RUN_ORDER; do
+  for run in "${instances[@]}"; do
     [ -n "${RUN_PID[$run]:-}" ] || continue
     status=0
     wait "${RUN_PID[$run]}" || status=$?
@@ -169,6 +178,32 @@ case " ${selected[*]} " in
       die "js-status needs the harness $JERRY_STATUS (campaign/harness/jerry-status.c)"
     ;;
 esac
+case " ${selected[*]} " in
+  *" ruby-status "*)
+    [ -x "$MRUBY_STATUS" ] ||
+      die "ruby-status needs the harness $MRUBY_STATUS (campaign/harness/mruby-status.c)"
+    ;;
+esac
+
+# The repeats of the selected runs, in the run order: the run name, or
+# <run>-1 to <run>-N with --repeat N. INSTANCE_RUN gives the run of a repeat.
+case "$repeat" in
+  ''|*[!0-9]*|0*) die "--repeat must be a whole number greater than 0" ;;
+esac
+declare -A INSTANCE_RUN=() INSTANCE_REPEAT=()
+for run in "${selected[@]}"; do
+  if [ "$repeat" -eq 1 ]; then
+    instances+=("$run")
+    INSTANCE_RUN[$run]=$run
+    INSTANCE_REPEAT[$run]=1
+  else
+    for ((i = 1; i <= repeat; i++)); do
+      instances+=("$run-$i")
+      INSTANCE_RUN[$run-$i]=$run
+      INSTANCE_REPEAT[$run-$i]=$i
+    done
+  fi
+done
 
 # The CPU of each run with --parallel
 declare -A RUN_CPU=()
@@ -179,7 +214,7 @@ if [ -n "$parallel" ]; then
   for pair in "${pairs[@]}"; do
     RUN_CPU[${pair%@*}]=${pair#*@}
   done
-  for run in "${selected[@]}"; do
+  for run in "${instances[@]}"; do
     [ -n "${RUN_CPU[$run]:-}" ] || die "--parallel has no CPU for $run"
   done
   # Stop before the long steps if the container cannot use a CPU
@@ -378,17 +413,18 @@ case " ${selected[*]} " in
     ;;
 esac
 
-# Start one run in the background. CPU is a CPU number, or "any" to let
-# AFL++ pick the CPU.
+# Start one run in the background. RUN is the name of a repeat (see
+# instances). CPU is a CPU number, or "any" to let AFL++ pick the CPU.
 start_run() {
-  local run=$1 cpu=$2 seeds library out dest trees=0
+  local run=$1 cpu=$2 base seeds library out dest trees=0
   local -a target bind=() mode=()
-  case "$run" in
+  base=${INSTANCE_RUN[$run]}
+  case "$base" in
     js-*)
       seeds=$SEEDS/js
       library=/opt/gm-js/libgrammarmutator-javascript.so
       target=("$JERRY" "$SEEDS/shims.js" @@)
-      if [ "$run" = js-status ]; then
+      if [ "$base" = js-status ]; then
         target=("$JERRY_STATUS" "$SEEDS/shims.js" @@)
       fi
       ;;
@@ -396,6 +432,9 @@ start_run() {
       seeds=$SEEDS/ruby
       library=/opt/gm-ruby/libgrammarmutator-ruby.so
       target=("$MRUBY" @@)
+      if [ "$base" = ruby-status ]; then
+        target=("$MRUBY_STATUS" @@)
+      fi
       ;;
   esac
   out=$RUNS_DIR/$run
@@ -417,6 +456,10 @@ start_run() {
     echo "cpu: $cpu"
     echo "mutator_commit: ${GM_MUTATOR_COMMIT:-unknown}"
     echo "image_id: ${GM_IMAGE_ID:-unknown}"
+    if [ "$repeat" -gt 1 ]; then
+      echo "repeat: ${INSTANCE_REPEAT[$run]}"
+      echo "repeats: $repeat"
+    fi
   } > "$dest/run.txt"
 
   if [ "$cpu" = any ]; then
@@ -425,9 +468,10 @@ start_run() {
     bind=(-b "$cpu")
     log "$run: fuzz for $seconds s on CPU $cpu"
   fi
-  if [ "${run#*-}" = custom ] || [ "$run" = js-status ]; then
-    mode=(AFL_CUSTOM_MUTATOR_ONLY=1)
-  fi
+  # The status runs are custom-only runs with a harness
+  case "${base#*-}" in
+    custom|status) mode=(AFL_CUSTOM_MUTATOR_ONLY=1) ;;
+  esac
   # A custom mutator that hangs does not give control back to AFL++, so
   # SIGINT alone cannot stop the run. --kill-after sends SIGKILL then.
   env AFL_CUSTOM_MUTATOR_LIBRARY="$library" AFL_TMPDIR="/afl-tmp/$run" \
@@ -449,7 +493,7 @@ wait_run() {
   log "$run: done, exit status $status"
 }
 
-for run in "${selected[@]}"; do
+for run in "${instances[@]}"; do
   if [ "$run_mode" = sequential ]; then
     start_run "$run" any
     wait_run "$run"
@@ -458,7 +502,7 @@ for run in "${selected[@]}"; do
   fi
 done
 if [ "$run_mode" != sequential ]; then
-  for run in "${selected[@]}"; do
+  for run in "${instances[@]}"; do
     wait_run "$run"
   done
 fi
