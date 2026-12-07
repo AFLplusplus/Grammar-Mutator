@@ -53,10 +53,11 @@ the build or gives wrong trees. A warning is a probable mistake.
 | Finding | Level | What it means |
 |---|---|---|
 | `empty` | error | The rule has no alternatives. The build fails. |
+| `empty-terminal` | error | An alternative has the terminal `""`. The build writes it as `''` into the ANTLR grammar, and ANTLR stops (error 174). |
 | `no-end` | error | Each alternative needs a rule that never ends, so the rule has no finite expansion. The build fails. |
 | `left-recursion` | error | The rule can start with itself. ANTLR rewrites direct left recursion, so the parse gives wrong rule ids (issue #28). For indirect left recursion, or left recursion after symbols that can be empty, the ANTLR step of the build fails. |
 | `undefined` | warning | A symbol looks like a rule name (`<name>`), but the grammar has no such rule. The generator writes the symbol as text. |
-| `unreachable` | warning | The start rule cannot reach the rule. The generator never makes it, but the parser accepts it as another start rule. |
+| `unreachable` | warning | The start rule cannot reach the rule. The generator never makes it. If no rule refers to it, the parser also accepts it as another start rule. |
 | `duplicate` | warning | An alternative is the same as an earlier alternative of its rule. The parser never selects the second one. |
 
 - The start rule is the first rule of the file, as for the generator. Use
@@ -68,9 +69,10 @@ the build or gives wrong trees. A warning is a probable mistake.
   grammar, and 0 in all other cases.
 - The CI checks each JSON grammar in `grammars/` and `tests/json/`. An error
   fails the CI. A warning does not.
-- You can also check the JSON grammar of a `.g4` build
-  (`grammars/g4_grammar.json`). It can have direct left recursion, because
-  the parse uses the `.g4` files and not the JSON grammar.
+- To check the JSON grammar of a `.g4` build (`grammars/g4_grammar.json`),
+  add `--g4`. The parse of a `.g4` build uses the `.g4` files and not the
+  JSON grammar. So the check then does not report direct left recursion,
+  empty terminals, or other start rules of the parser.
 
 The check does not find an ambiguous grammar (see
 [Parse Time Limit and Ambiguous Grammars](#parse-time-limit-and-ambiguous-grammars)).

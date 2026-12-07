@@ -52,7 +52,12 @@ class CheckGrammarTest(unittest.TestCase):
     def test_unreachable_nonterminal(self) -> None:
         # <C> is reachable only from <B>, and nothing reaches <B>
         grammar = {"<A>": [["a"]], "<B>": [["<C>"]], "<C>": [["c"]]}
-        self.assertEqual(kinds(check_grammar(grammar)), [("unreachable", "<B>"), ("unreachable", "<C>")])
+        findings = check_grammar(grammar)
+        self.assertEqual(kinds(findings), [("unreachable", "<B>"), ("unreachable", "<C>")])
+        # Only a rule that no rule refers to becomes another start rule of
+        # the parser (the entry rule of the translated grammar)
+        self.assertIn("another start rule", findings[0].message)
+        self.assertNotIn("another start rule", findings[1].message)
 
     def test_start_option(self) -> None:
         grammar = {"<A>": [["a"]], "<B>": [["<A>"]]}
@@ -94,9 +99,51 @@ class CheckGrammarTest(unittest.TestCase):
         self.assertEqual(kinds(findings), [("left-recursion", "<A>")])
         self.assertNotIn("direct", findings[0].message)
 
+    def test_empty_terminal(self) -> None:
+        # The translated grammar has '', and ANTLR stops with error 174
+        findings = check_grammar({"<A>": [["a"], ["", "a"]]})
+        self.assertEqual(kinds(findings), [("empty-terminal", "<A>")])
+        self.assertEqual(findings[0].level, "error")
+        self.assertIn("alternative 2", findings[0].message)
+
     def test_empty_terminal_is_an_empty_prefix(self) -> None:
         grammar = {"<A>": [["", "<A>", "x"], ["y"]]}
+        self.assertEqual(kinds(check_grammar(grammar)), [("empty-terminal", "<A>"), ("left-recursion", "<A>")])
+
+    def test_nullable_needs_more_than_one_pass(self) -> None:
+        # <M> can be empty only through <N>, which comes after it. ANTLR
+        # stops with error 119.
+        grammar = {"<A>": [["<M>", "<A>", "x"], ["a"]], "<M>": [["<N>"]], "<N>": [[]]}
         self.assertEqual(kinds(check_grammar(grammar)), [("left-recursion", "<A>")])
+
+    def test_indirect_left_recursion_after_an_empty_prefix(self) -> None:
+        grammar = {
+            "<A>": [["<N>", "<B>", "x"], ["a"]],
+            "<N>": [[]],
+            "<B>": [["<A>", "z"]],
+        }
+        findings = check_grammar(grammar)
+        self.assertEqual(kinds(findings), [("left-recursion", "<A>")])
+        self.assertIn("<A> -> <B> -> <A>", findings[0].message)
+
+    def test_g4_build(self) -> None:
+        # The JSON grammar of a .g4 build: the parse uses the .g4 files, so
+        # direct left recursion, empty terminals, and extra start rules do
+        # not matter. Indirect left recursion still counts.
+        grammar = {
+            "<S>": [["", "<A>"], ["<B>"]],
+            "<A>": [["<A>", "x"], ["y"]],
+            "<B>": [["<C>", "z"]],
+            "<C>": [["<B>", "w"], ["v"]],
+            "<D>": [["d"]],
+        }
+        self.assertEqual(
+            kinds(check_grammar(grammar)),
+            [("empty-terminal", "<S>"), ("left-recursion", "<A>"), ("left-recursion", "<B>"), ("unreachable", "<D>")],
+        )
+        findings = check_grammar(grammar, g4_build=True)
+        self.assertEqual(kinds(findings), [("left-recursion", "<B>"), ("unreachable", "<D>")])
+        self.assertNotIn("another start rule", findings[1].message)
 
     def test_indirect_left_recursion(self) -> None:
         grammar = {
@@ -179,7 +226,10 @@ class MainTest(unittest.TestCase):
                     "error: left-recursion: <A>: alternative 1 starts with <A> (direct left recursion: "
                     "ANTLR rewrites it, so the parse of a JSON grammar build gives wrong rule ids)"
                 ),
-                "warning: unreachable: <B>: no path from the start rule <A>",
+                (
+                    "warning: unreachable: <B>: no path from the start rule <A>; no rule refers to it, "
+                    "so the parser also accepts it as another start rule"
+                ),
                 "1 error, 1 warning",
             ],
         )
@@ -192,6 +242,11 @@ class MainTest(unittest.TestCase):
     def test_clean_grammar(self) -> None:
         status, out, _ = self.run_main([self.write({"<A>": [["a"]]})])
         self.assertEqual((status, out), (0, "0 errors, 0 warnings\n"))
+
+    def test_g4_option(self) -> None:
+        path = self.write({"<S>": [["", "<A>"]], "<A>": [["<A>", "x"], ["y"]]})
+        self.assertEqual(self.run_main([path])[0], 1)
+        self.assertEqual(self.run_main(["--g4", path])[:2], (0, "0 errors, 0 warnings\n"))
 
     def test_start_option(self) -> None:
         path = self.write({"<A>": [["a"]], "<B>": [["<A>"]]})

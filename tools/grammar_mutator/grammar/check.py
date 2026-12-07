@@ -10,25 +10,31 @@
 #
 """Check a JSON grammar for problems that break the build or the parse.
 
-Usage: python -m grammar_mutator.grammar.check [--start KEY] GRAMMAR.json
+Usage: python -m grammar_mutator.grammar.check [--start KEY] [--g4] GRAMMAR.json
 
 The check finds these problems. An error breaks the build or gives wrong
 trees. A warning is a probable mistake.
 
 - empty (error): a rule with no alternatives. The build fails.
+- empty-terminal (error): an alternative with the terminal "". The build
+  writes it as '' into the ANTLR grammar, and ANTLR stops (error 174).
 - no-end (error): a rule that has no finite expansion, because each
   alternative needs a rule that never ends. The build fails.
 - left-recursion (error): a rule that can start with itself. ANTLR rewrites
   direct left recursion, so the parse gives wrong rule ids (issue #28). For
   other left recursion (indirect, or after symbols that can be empty), the
-  ANTLR step of the build fails. The JSON grammar of a .g4 build can have
-  direct left recursion, because the parse uses the .g4 files.
+  ANTLR step of the build fails.
 - undefined (warning): a symbol that looks like a rule name (`<name>`) but is
   not a rule. The generator writes it as text.
 - unreachable (warning): a rule that the start rule cannot reach. The
-  generator never makes it. The parser accepts it as another start rule.
+  generator never makes it. If no rule refers to it, the parser of the build
+  also accepts it as another start rule.
 - duplicate (warning): an alternative that is the same as an earlier
   alternative of its rule. The parser never selects the second one.
+
+With --g4, the file is the JSON grammar of a .g4 build. Its parse uses the
+.g4 files, so the check does not report direct left recursion, empty
+terminals, or extra start rules of the parser.
 
 The start rule is the first rule of the file, as for the generator. The
 alternative numbers in the messages count from 1, in the order of the file.
@@ -56,7 +62,7 @@ Grammar = Dict[str, List[List[str]]]
 RULE_NAME = re.compile(r"<[A-Za-z_][A-Za-z0-9_.:-]*>")
 
 # The kinds in the order of the output
-KINDS = ["empty", "no-end", "left-recursion", "undefined", "unreachable", "duplicate"]
+KINDS = ["empty", "empty-terminal", "no-end", "left-recursion", "undefined", "unreachable", "duplicate"]
 
 
 class GrammarError(Exception):
@@ -201,7 +207,7 @@ def _cycle(start: str, members: set[str], edges: dict[str, list[tuple[str, int, 
     return [start, start]
 
 
-def _left_recursion(grammar: Grammar) -> list[Finding]:
+def _left_recursion(grammar: Grammar, g4_build: bool) -> list[Finding]:
     nullable = _nullable(grammar)
     edges = _left_edges(grammar, nullable)
     order = {key: i for i, key in enumerate(grammar)}
@@ -224,6 +230,9 @@ def _left_recursion(grammar: Grammar) -> list[Finding]:
         if not loops:
             continue
         number, direct = loops[0]
+        if direct and g4_build:
+            # The parse of a .g4 build uses the .g4 files
+            continue
         if direct:
             message = (
                 f"alternative {number} starts with {first} (direct left recursion: "
@@ -250,8 +259,11 @@ def _reachable(grammar: Grammar, start: str) -> set[str]:
     return seen
 
 
-def check_grammar(grammar: Grammar, start: str | None = None) -> list[Finding]:
-    """Check a grammar. Return the findings in the order of KINDS."""
+def check_grammar(grammar: Grammar, start: str | None = None, g4_build: bool = False) -> list[Finding]:
+    """Check a grammar. Return the findings in the order of KINDS.
+
+    `g4_build` is True for the JSON grammar of a .g4 build (see --g4).
+    """
     if start is None:
         start = next(iter(grammar))
     elif start not in grammar:
@@ -260,6 +272,19 @@ def check_grammar(grammar: Grammar, start: str | None = None) -> list[Finding]:
 
     empty = [key for key, alternatives in grammar.items() if not alternatives]
     findings += [Finding("error", "empty", key, "the rule has no alternatives") for key in empty]
+
+    if not g4_build:
+        findings += [
+            Finding(
+                "error",
+                "empty-terminal",
+                key,
+                f'alternative {number} has the empty terminal "" (ANTLR stops at the empty literal, error 174)',
+            )
+            for key, alternatives in grammar.items()
+            for number, alternative in enumerate(alternatives, 1)
+            if "" in alternative
+        ]
 
     # A rule with no finite cost never ends (the cost of the generator)
     finite = LimitFuzzer(grammar).key_cost
@@ -279,7 +304,7 @@ def check_grammar(grammar: Grammar, start: str | None = None) -> list[Finding]:
             )
         )
 
-    findings += _left_recursion(grammar)
+    findings += _left_recursion(grammar, g4_build)
 
     undefined: dict[str, list[str]] = {}
     for key, alternatives in grammar.items():
@@ -294,12 +319,17 @@ def check_grammar(grammar: Grammar, start: str | None = None) -> list[Finding]:
         for symbol, users in undefined.items()
     ]
 
+    # The translator of a JSON grammar build makes each rule that no rule
+    # refers to a start rule of the parser (f1_g4_translate.get_entry_key)
     reachable = _reachable(grammar, start)
-    findings += [
-        Finding("warning", "unreachable", key, f"no path from the start rule {start}")
-        for key in grammar
-        if key not in reachable
-    ]
+    referenced = {symbol for alternatives in grammar.values() for alt in alternatives for symbol in alt}
+    for key in grammar:
+        if key in reachable:
+            continue
+        message = f"no path from the start rule {start}"
+        if not g4_build and key not in referenced:
+            message += "; no rule refers to it, so the parser also accepts it as another start rule"
+        findings.append(Finding("warning", "unreachable", key, message))
 
     for key, alternatives in grammar.items():
         first_number: dict[tuple[str, ...], int] = {}
@@ -327,10 +357,11 @@ def _plural(count: int, word: str) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--start", help="the start rule (default: the first rule of the file)")
+    parser.add_argument("--g4", action="store_true", help="the file is the JSON grammar of a .g4 build")
     parser.add_argument("grammar", help="the JSON grammar file")
     args = parser.parse_args(argv)
     try:
-        findings = check_grammar(load_grammar(args.grammar), args.start)
+        findings = check_grammar(load_grammar(args.grammar), args.start, args.g4)
     except GrammarError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
