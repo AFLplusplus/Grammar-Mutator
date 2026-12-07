@@ -62,6 +62,23 @@ run, as the other status runs. Select them with `--runs`, for example
 `--runs qjs-custom,qjs-status`. QuickJS is a held-out
 target: use it to check a change, not to tune one.
 
+The campaign can also run the other fuzzers: Fuzzilli, Nautilus, and AFL++
+with a dictionary of the grammar. These runs are not in the default runs.
+See [../baselines.md](../baselines.md).
+
+| Run | Tool | Target |
+|---|---|---|
+| `js-afl-dict`, `ruby-afl-dict`, `qjs-afl-dict` | AFL++ with `-x`, no custom mutator | the target builds of the campaign |
+| `js-nautilus`, `ruby-nautilus`, `qjs-nautilus` | Nautilus with its own grammars | builds with the classic AFL instrumentation |
+| `js-fuzzilli`, `qjs-fuzzilli` | Fuzzilli, no seeds | builds with the Fuzzilli patches |
+| `js-fuzzilli-seeded`, `qjs-fuzzilli-seeded` | Fuzzilli with the seeds, compiled to FuzzIL | builds with the Fuzzilli patches |
+
+A Nautilus or Fuzzilli run needs a second image,
+`campaign/baselines/Dockerfile`. The script builds it from the campaign
+image when a selected run needs it. The table "Other fuzzers" of the report
+shows the Nautilus and Fuzzilli runs. The AFL++ runs with a dictionary are
+in the tables of the AFL++ runs.
+
 Each run fuzzes for 4 hours by default, so a full campaign takes 16 hours, or
 4 hours with `--parallel`.
 Before the time starts, the campaign parses the JavaScript seeds into trees
@@ -384,17 +401,17 @@ Options:
 | Option | Default | Description |
 |---|---|---|
 | `--seconds N` | 14400 | The time of each run in seconds. |
-| `--runs LIST` | the four runs of the table | The runs to do, separated by commas, for example `ruby-custom,ruby-mixed`. The extra runs are `js-status`, `ruby-status`, `qjs-custom`, `qjs-mixed`, and `qjs-status`. |
+| `--runs LIST` | the four runs of the table | The runs to do, separated by commas, for example `ruby-custom,ruby-mixed`. The extra runs are `js-status`, `ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`, and the runs of the other fuzzers (see [../baselines.md](../baselines.md)). |
 | `--repeat N` | 1 | Run each selected run N times. See [Repeat the runs](#repeat-the-runs). |
 | `--ref REF` | `HEAD` | The git commit of the mutator. |
-| `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, `ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`, separated by commas. With `--repeat`, give one CPU for each repeat. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
+| `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, `ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`, `js-afl-dict`, `js-nautilus`, `js-fuzzilli`, `js-fuzzilli-seeded`, `ruby-afl-dict`, `ruby-nautilus`, `qjs-afl-dict`, `qjs-nautilus`, `qjs-fuzzilli`, `qjs-fuzzilli-seeded`, separated by commas. With `--repeat`, give one CPU for each repeat. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
 | `--cpuset-cpus LIST` | all CPUs | The CPUs that the container can use (`docker run --cpuset-cpus`), for example `0-3` or `2,3,8,9`. The CPUs of `--parallel` must be in this list. |
 | `--new-seed-sets` | off | Make new seed sets (see above). |
 | `--allow-network` | off | Give the container of the runs the default Docker network. By default, it has no network (see [How it works](#how-it-works)). |
 | `--ruby-seeds SET` | `mruby` | The Ruby seed set of the Ruby runs and of the validity check: `mruby` (`campaign/seeds/ruby.txt`) or `generated` (`campaign/seeds/ruby-generated/`). See [Seeds](#seeds). |
 | `--ruby-grammar G` | `g4` | The grammar of the Ruby mutator of the Ruby runs and of the validity check: `g4` (the Ruby `.g4` grammar in `grammars/g4/ruby/`) or `json` (`grammars/ruby.json`). See [The Ruby grammar](#the-ruby-grammar). |
-| `--build-only` | off | Build the image and stop. |
-| `--jobs N` | the number of CPUs | The number of parallel make jobs of the coverage builds and the mutator builds in the image. |
+| `--build-only` | off | Build the image and stop. With a Nautilus or Fuzzilli run in `--runs`, also build the image of the other fuzzers. |
+| `--jobs N` | the number of CPUs | The number of parallel make jobs of the builds in the images: the coverage builds, the mutator builds, and the other fuzzers. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. With `--replay DIR`, the default is `DIR/coverage`. |
 | `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, or `--new-seed-sets`. |
@@ -419,8 +436,10 @@ the volume, so a second campaign with the same volume stops at once.
 With `--parallel`, the runs go at the same time, and `afl-fuzz -b` keeps each
 run on one CPU. The first CPU of the list goes to the first run in the run
 order (`js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`,
-`ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`), the second CPU to
-the second run, and so on. With `--runs`, only the selected runs count. With
+`ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`, and then the runs
+of the other fuzzers in the order of the option table), the second CPU to
+the second run, and so on. A Nautilus or Fuzzilli run uses `taskset` in
+place of `afl-fuzz -b`. With `--runs`, only the selected runs count. With
 `--repeat`, each repeat counts, and the repeats of one run are next to each
 other. Without `--parallel`, AFL++ picks the CPU of each run.
 
@@ -507,6 +526,8 @@ docker run --rm -v grammar-mutator-campaign:/work ubuntu:24.04 \
 docker volume rm grammar-mutator-campaign
 docker images --format '{{.Repository}}:{{.Tag}}' grammar-mutator-campaign \
   | xargs docker rmi
+docker images --format '{{.Repository}}:{{.Tag}}' grammar-mutator-baselines \
+  | xargs docker rmi
 ```
 
 On a Linux host, the container writes its files as root. At the end, the
@@ -530,19 +551,28 @@ already, and the script does not change them.
   package versions, the image ID, the command (without `--out`), the run
   mode (`run_mode: sequential`, or `run_mode: parallel` and the CPU of each
   run, for example `js-custom@1`), the mutator settings of `--env`
-  (`env_<NAME>` lines), and the SHA-256 of each seed set.
+  (`env_<NAME>` lines), and the SHA-256 of each seed set. With the image of
+  the other fuzzers, also the Fuzzilli and Nautilus commits, the Swift,
+  Rust, and Node.js versions, and the ID of the campaign image that it
+  starts from (`campaign_image_id`).
 - One folder for each run (for each repeat with `--repeat`):
   - `run.txt`: the start time, the planned time, the seed and tree counts,
     the run mode, the CPU (`any` if AFL++ picks it), the mutator commit and
-    image ID, the repeat (only with `--repeat`), the exit code, the number
-    of seeds that timed out (`seed_timeouts`), and the queue entries by
-    stage;
+    image ID, the folder of the corpus in the volume (`corpus_path`), the
+    repeat (only with `--repeat`), the exit code, the number of seeds that
+    timed out (`seed_timeouts`), and the queue entries by stage;
   - `fuzzer_stats` and `plot_data` of AFL++;
   - `queue.tar.gz`: the test cases of the AFL++ queue (`queue/<name>`),
     without the tree files, for the coverage replay (see
     [Replay the queues](#replay-the-queues));
   - `grammar_mutator_stats` of the mutator;
-  - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed.
+  - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed;
+  - `grammar.dict`: the dictionary of an AFL++ run with a dictionary;
+  - for a Nautilus or Fuzzilli run, in place of the AFL++ files:
+    `stats.txt` (the last statistics of the tool) and `tool-end.txt` (the
+    end of the output of the tool, only if the run failed). See
+    [../baselines.md](../baselines.md#result-files) for the lines that
+    such a run adds to `run.txt`.
 - `seed-sets/`: only with `--new-seed-sets`.
 - `coverage/`: the coverage reports of `--replay` (see
   [Replay the queues](#replay-the-queues)).

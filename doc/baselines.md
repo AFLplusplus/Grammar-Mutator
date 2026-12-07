@@ -1,0 +1,304 @@
+# Other fuzzers
+
+The smoke campaign can run three other fuzzers next to the mutator:
+Fuzzilli, Nautilus, and AFL++ with a dictionary of the grammar. They are the
+baselines of the comparison of the mutator with other tools. This page tells
+what each baseline is, how the campaign builds and runs it, which options it
+uses, and what its limits are.
+
+`campaign/run-campaign.sh` runs a baseline as a run of a campaign (see
+[campaigns/README.md](campaigns/README.md)). No baseline run is in the default
+runs. Select the runs with `--runs`, for example:
+
+```bash
+campaign/run-campaign.sh --seconds 600 --jobs 4 \
+  --runs js-afl-dict,js-nautilus,js-fuzzilli,js-fuzzilli-seeded \
+  --parallel 1,2,4,5
+```
+
+## The runs
+
+| Run | Tool | Target build | Grammar | Seeds |
+|---|---|---|---|---|
+| `js-afl-dict` | AFL++ | JerryScript v3.0.0 of the campaign image | dictionary of the JavaScript `.g4` grammar | the JavaScript seed set |
+| `ruby-afl-dict` | AFL++ | mruby 4.0.0 of the campaign image | dictionary of `ruby.json` | the Ruby seed set |
+| `qjs-afl-dict` | AFL++ | QuickJS `2788d71e` of the campaign image | dictionary of the JavaScript `.g4` grammar | the QuickJS seed set |
+| `js-nautilus` | Nautilus | JerryScript v3.0.0, classic AFL instrumentation | `javascript_new.py` of Nautilus | none |
+| `ruby-nautilus` | Nautilus | mruby 4.0.0, classic AFL instrumentation | `ruby_custom.py` of Nautilus | none |
+| `qjs-nautilus` | Nautilus | QuickJS `2788d71e`, classic AFL instrumentation | `javascript_new.py` of Nautilus | none |
+| `js-fuzzilli` | Fuzzilli | JerryScript v3.0.0 with the Fuzzilli patch | none (FuzzIL) | none |
+| `js-fuzzilli-seeded` | Fuzzilli | JerryScript v3.0.0 with the Fuzzilli patch | none (FuzzIL) | the JavaScript seed set, compiled to FuzzIL |
+| `qjs-fuzzilli` | Fuzzilli | QuickJS `2788d71e` with the Fuzzilli patch | none (FuzzIL) | none |
+| `qjs-fuzzilli-seeded` | Fuzzilli | QuickJS `2788d71e` with the Fuzzilli patch | none (FuzzIL) | the QuickJS seed set, compiled to FuzzIL |
+
+Fuzzilli has no Ruby support, so there is no `ruby-fuzzilli` run.
+
+## Fair comparison
+
+These rules come from the roadmap of the efficacy phase:
+
+- All tools fuzz the same engine revision: JerryScript v3.0.0, mruby 4.0.0,
+  and QuickJS `2788d71e`. Each target build starts from the source tarball
+  of the campaign image, with the same SHA-256.
+- Each tool runs in its documented setup. The sections below list each
+  option that is not the default of the tool, and the reason.
+- Each run has the same time. The time of a seeded Fuzzilli run starts after
+  the corpus import. The report gives the import times.
+- The counts that a tool gives (the AFL++ edges, the coverage of Fuzzilli)
+  do not compare between tools, because each tool has its own build. The
+  comparison uses the coverage of a replay of each corpus through one
+  source coverage build. So each run keeps its corpus as files (see
+  [Corpus for the replay](#corpus-for-the-replay)).
+
+Fuzzilli's JerryScript target names the revision `38e05b45`. This commit is
+29 commits before v3.0.0 (`50200152`). Its patch changes only
+`jerry-main/`, and it applies to v3.0.0 with no offset. So the Fuzzilli
+build uses v3.0.0, as the other tools do. The image build checks that the
+tarball holds the commit of the tag (`git get-tar-commit-id`).
+
+## The image
+
+`campaign/baselines/Dockerfile` makes the image of the baselines. It starts
+from the campaign image of the same mutator commit, so it has the same AFL++,
+target builds, seeds, and campaign tools. `run-campaign.sh` builds it when a
+selected run is a Nautilus or Fuzzilli run, with the tag
+`grammar-mutator-baselines:<commit>`. The AFL++ runs with a dictionary need
+only the campaign image. To build the image only:
+
+```bash
+campaign/run-campaign.sh --build-only --runs js-fuzzilli --jobs 4
+```
+
+The image fetches each tool at a fixed commit from its public repository,
+and checks the commit. The build has three stages:
+
+1. Fuzzilli `ebad433f` with Swift 6.3.3 (the official image, pinned by its
+   digest). `campaign/baselines/fuzzilli/Package.resolved` fixes the
+   versions of the Swift packages. `--static-swift-stdlib` puts the Swift
+   runtime in the programs, so the last stage needs no Swift toolchain.
+2. Nautilus `90f92f5` with Rust 1.99.0 (rustup 1.29.3, pinned by its
+   checksum), on the campaign image, so that it links the Python 3.12 of the
+   image. `Cargo.lock` of Nautilus fixes the crates. It names the old
+   version 0.3.0 of the Nautilus crates, so `cargo update --workspace` sets
+   their version first, and a check stops the build if another line
+   changes. The Python bindings of Nautilus (pyo3 0.18) know Python 3.11 at
+   most, so the build sets `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1`.
+3. The image of the runs, from the campaign image. It adds:
+   - Node.js (the Ubuntu package) and the packages of the JavaScript parser
+     of Fuzzilli (`@babel/parser` and `protobufjs`) at the versions of
+     `campaign/baselines/fuzzilli-parser/package-lock.json`;
+   - the Fuzzilli builds of JerryScript and QuickJS;
+   - the Nautilus builds of JerryScript, QuickJS, and mruby;
+   - Nautilus, its `config.ron`, and its grammars.
+
+The build checks each part: FuzzILTool compiles a small program, a short
+Fuzzilli run on each Fuzzilli build passes the start-up tests of Fuzzilli,
+the map of each Nautilus build is 64 KiB or smaller, and the Nautilus
+generator reads both grammars. On a Ryzen 5 3600X with 4 make jobs, the
+Fuzzilli stage takes about 7 minutes.
+
+### Fuzzilli builds of the targets
+
+As the `Targets/` folder of Fuzzilli says: the patch, then the build.
+
+- JerryScript: `Targets/Jerryscript/Patches/jerryscript.patch`, then the
+  options of `fuzzbuild.sh` with `CC=clang-18`, and `--toolchain=` as in
+  the campaign builds of JerryScript.
+- QuickJS: `Targets/QJS/Patches/*.patch`, then `make qjs` with
+  `CC=clang-18`. The patch turns on the clang options and the coverage
+  instrumentation. Link time optimization stays on, the default of the
+  QuickJS makefile.
+
+The patches add the REPRL interface and the edge coverage of Fuzzilli. The
+image installs `libclang-rt-18-dev`, because clang links its runtime for
+`-fsanitize-coverage`.
+
+### Nautilus builds of the targets
+
+The fork server of Nautilus speaks the old AFL protocol, and it reads a
+fixed map of 65,536 bytes. So Nautilus gets its own builds of the three
+targets: the build options of the campaign image, with
+`AFL_LLVM_INSTRUMENT=CLASSIC`. Nautilus starts a target with only its own
+two variables (`__AFL_SHM_ID` and `ASAN_OPTIONS`). So the target command
+starts with `campaign/baselines/old-forkserver.sh`, which sets
+`AFL_OLD_FORKSERVER=1` and then runs the target.
+
+## How each run works
+
+The target command of an AFL++ or Nautilus run is the command of the
+campaign runs of the same language: `jerry shims.js @@`,
+`qjs --script -I shims.js @@`, or `mruby @@`.
+
+### AFL++ with a dictionary
+
+The module `grammar_mutator.grammar.afl_dict` writes the dictionary from the
+literals of the JSON grammar of the mutator build: the grammar that the
+`.g4` build writes (`grammars/g4_grammar.json`) for JavaScript, and
+`grammars/ruby.json` for Ruby. A literal is a rule symbol that is not a
+nonterminal. Each different literal that is not empty becomes one token, in
+its UTF-8 bytes:
+
+```bash
+uv run python -m grammar_mutator.grammar.afl_dict grammars/ruby.json ruby.dict
+```
+
+The module follows the dictionary reader of AFL++: one `"value"` line for
+each token, with the escapes `\\`, `\"`, and `\xNN` for each byte outside
+the printable ASCII range. AFL++ drops a token above 128 bytes, so the
+module leaves it out and counts it. With more than 256 tokens, AFL++ uses
+the tokens at random and not in the deterministic stage.
+
+The run is plain AFL++, with no custom mutator, on the target build of the
+campaign:
+
+```
+afl-fuzz -i SEEDS -o OUT -V SECONDS -t 1000 -x grammar.dict -- TARGET
+```
+
+The options are those of the campaign runs, plus `-x`. The result folder of
+the run holds `grammar.dict`, and `run.txt` holds the token count
+(`dictionary_tokens`).
+
+### Nautilus
+
+```
+fuzzer -c /opt/nautilus/config.ron -g GRAMMAR -o WORKDIR -- old-forkserver.sh TARGET
+```
+
+The command sets only the paths: the grammar, the work folder, and the
+target. All other settings are those of `config.ron` of Nautilus: 1 thread,
+a time limit of 200 ms for each run, a bitmap of 65,536 bytes, trees of at
+most 1,000 nodes, and 100 generated inputs at the start of each round.
+Nautilus keeps its input file in `TMPDIR`, which the run sets to the tmpfs
+of the run. Nautilus takes no seeds.
+
+Nautilus has no time limit. The run step
+(`grammar_mutator.campaign.baselines run`) stops it with SIGINT after the
+time of the run. Nautilus writes its queue to `WORKDIR/outputs/queue`, the
+crashes to `outputs/signaled`, and the time-outs to `outputs/timeout`. The
+collect step reads the last status screen of Nautilus for the execution
+count.
+
+### Fuzzilli
+
+```
+FuzzilliCli --profile=PROFILE --storagePath=STORAGE [--resume] TARGET
+```
+
+`PROFILE` is `jerryscript` or `qjs`. All other settings are the defaults of
+Fuzzilli and of its profile: 1 job, the mutation engine, the basic corpus,
+and the time limit of the profile (250 ms). The options that are not
+defaults:
+
+- `--storagePath`: Fuzzilli writes its corpus, its crashes, and its
+  settings there. Without it, Fuzzilli keeps no corpus for the replay.
+- `--resume` (seeded runs only): Fuzzilli first imports the corpus in the
+  storage folder, which is a copy of the seed import (see below).
+
+The run step stops Fuzzilli with SIGINT at the end of the time. `stdbuf -oL`
+makes Fuzzilli write each output line at once.
+
+#### Seeded runs
+
+A seeded run gets the seeds through the JavaScript compiler of Fuzzilli.
+The campaign does two steps before the first run:
+
+1. The seed compile, once for each campaign. The step
+   `grammar_mutator.campaign.baselines compile` compiles each JavaScript
+   seed with `FuzzILTool --compile`, which runs the Babel parser of
+   Fuzzilli in Node.js. A campaign runs a seed after `shims.js`, so the
+   compiled program is `shims.js` and then the seed. A seed that the
+   compiler cannot read is left out; `compile.tsv` in the work folder names
+   each such seed and the reason. The QuickJS seeds are a part of the
+   JavaScript seeds, so one compile serves both targets.
+2. The seed import, once for each target:
+
+   ```
+   FuzzilliCli --profile=PROFILE --storagePath=IMPORT --importCorpus=PROGRAMS
+     --corpusImportMode=MODE --shutdownAfterImport --jobs=N --parallelImport TARGET
+   ```
+
+   The default import mode of Fuzzilli keeps the programs that find new
+   coverage and minimizes them, so that the corpus holds small programs.
+   The minimization needs many executions: about 7 s for each seed program
+   on one CPU of a Ryzen 5 3600X, so about 10 CPU hours for the 5,574
+   JavaScript seeds. So the import uses all CPUs of the container (`N`, the
+   parallel import of Fuzzilli), and it runs only once for each target.
+   The import time is not run time. The step stops the campaign if the
+   import takes more than 12 hours.
+
+Each seeded run then starts from a copy of the imported corpus (`--resume`).
+Fuzzilli imports it again with no minimization, which takes seconds. The
+time of the run starts at the log line `Corpus import after resume took ...`
+of Fuzzilli, so this import does not count as run time either.
+
+`run-campaign.sh --fuzzilli-import-mode MODE` selects another import mode
+of Fuzzilli for the seed import: `unminimized` (keep the programs with new
+coverage, and do not minimize them) or `full` (keep all programs that run
+with no error). Both take minutes, not hours. A quick check can use them,
+but the comparison uses the default mode. The report notes another mode.
+
+## Result files
+
+A Nautilus or Fuzzilli run has no AFL++ files. The collect step
+(`grammar_mutator.campaign.baselines collect`) adds these lines to its
+`run.txt`:
+
+| Key | Value |
+|---|---|
+| `tool` | `nautilus` or `fuzzilli` (`afl++` for an AFL++ run with a dictionary) |
+| `stop` | why the run stopped: `deadline` (the time ran out), `signal`, `exit` (the tool stopped), `start-limit`, or `no-start` (the tool stopped before the end of the import) |
+| `import_seconds` | the time from the start of the run to the end of its import of the imported corpus (seeded Fuzzilli runs) |
+| `fuzz_seconds` | the run time after the import |
+| `execs` | all executions of the tool, also those of the import |
+| `corpus` | the number of corpus files for the replay |
+| `crashes` | the crash files that the tool kept (Fuzzilli: the unique crashes) |
+| `crashes_total` | the crashes that the tool counted |
+| `timeouts` | the time-outs (Fuzzilli: its count; Nautilus: its time-out files) |
+| `tool_coverage`, `correctness_rate`, `timeout_rate`, `tool_corpus`, `interesting_samples`, `tool_import_seconds` | the values of the last statistics of Fuzzilli |
+| `seeds_compiled`, `compile_seconds` | the compiled seeds of the target, and the time of the seed compile (seeded Fuzzilli runs) |
+| `seeds_imported`, `seed_import_seconds`, `fuzzilli_import_mode` | the programs that the seed import kept, its time, and its import mode (seeded Fuzzilli runs) |
+| `tool_queue`, `tool_chunks`, `asan_crashes` | the values of the last status screen of Nautilus |
+
+Each run folder also has `stats.txt` (the last statistics of the tool) and,
+if the run failed, `tool-end.txt` (the end of the output of the tool). The
+campaign report shows these runs in the table "Other fuzzers". The AFL++
+runs with a dictionary are AFL++ runs, so they are in the tables of the
+AFL++ runs.
+
+## Corpus for the replay
+
+Each `run.txt` has the line `corpus_path`: the corpus folder of the run in
+the Docker volume, relative to its root.
+
+| Tool | Corpus folder |
+|---|---|
+| AFL++ (mutator and dictionary runs) | `runs/<UTC time>/<run>/default/queue`, as AFL++ writes it |
+| Nautilus | `runs/<UTC time>/<run>/workdir/outputs/queue` |
+| Fuzzilli | `runs/<UTC time>/<run>/corpus`: links to the JavaScript files of the corpus of Fuzzilli (`storage/corpus/*.js`) |
+
+Fuzzilli writes each corpus program as JavaScript, lifted from FuzzIL. So
+all corpus files run in the targets of the campaign with the target
+commands above.
+
+## Limits
+
+- The JavaScript compiler of Fuzzilli does not read all JavaScript. A seed
+  that it cannot read does not reach the seeded runs.
+- The executions of a seeded Fuzzilli run include the executions of its
+  import of the imported corpus. The report divides them by the import
+  time plus the run time.
+- The seed import in the default mode takes hours, and all runs of the
+  campaign wait for it. Put the seeded Fuzzilli runs in their own campaign.
+- The seed import and the seeded runs find the end of an import from a log
+  line of Fuzzilli. A new Fuzzilli release that changes these lines stops
+  the import or the run with `stop: no-start` or `stop: start-limit`.
+- The Nautilus builds and the Fuzzilli builds have another instrumentation
+  than the campaign builds. So their speed can differ a little. Only the
+  replay gives coverage that compares.
+- The Fuzzilli build of QuickJS keeps link time optimization (the QuickJS
+  default); the campaign build turns it off for AFL++.
+- The Nautilus grammars are small. They make programs with few kinds of
+  statements, and they take no seeds by design.
+- The image has the rustup checksum for aarch64, but only an x86_64 build
+  has run.
