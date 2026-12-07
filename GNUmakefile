@@ -191,15 +191,17 @@ GEN_FILES = \
 all: build
 
 # Generation. f1_c_gen writes the header first and then the source file.
-# Only the rule of the header runs it: a rule with the two targets runs it
-# twice under make -j, and make 3.81 has no grouped targets. The rule of the
-# source file runs the generator again only if the source file is missing.
+# The rule of the header runs it: a rule with the two targets runs it twice
+# under make -j, and make 3.81 has no grouped targets. The rule of the source
+# file runs the generator only if the source file is missing.
+F1_GEN = $(PYTHON) -m grammar_mutator.grammar.f1_c_gen $(GRAMMAR_JSON) $(CURDIR)
+
 include/f1_c_fuzz.h: $(GRAMMAR_TOOLS)/f1_c_gen.py $(GRAMMAR_TOOLS)/f1_common.py \
                      $(GRAMMAR_TOOLS)/tree_file.py .grammar $(GRAMMAR_JSON)
-	$(PYTHON) -m grammar_mutator.grammar.f1_c_gen $(GRAMMAR_JSON) $(CURDIR)
+	$(F1_GEN)
 
 src/f1_c_fuzz.c: include/f1_c_fuzz.h
-	@test -f $@ || { rm -f $<; $(MAKE) $<; }
+	@test -f $@ || $(F1_GEN)
 
 # The Python parser for .g4 files, from the ANTLR 4 meta-grammar. A build
 # finds the jar (ANTLR_JAR_LOCATION). "make test-python" does not, so it uses
