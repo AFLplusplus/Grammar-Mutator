@@ -20,16 +20,20 @@ Options:
                    js-custom,js-mixed,ruby-custom,ruby-mixed). js-status
                    and ruby-status are like js-custom and ruby-custom, but
                    their targets are the sample harnesses
-                   campaign/harness/jerry-status.c and mruby-status.c
+                   campaign/harness/jerry-status.c and mruby-status.c.
+                   qjs-custom, qjs-mixed, and qjs-status are the
+                   JavaScript runs on QuickJS; qjs-status runs
+                   campaign/harness/qjs-status.c
   --repeat N       run each run N times (default: 1); repeat i of a run
                    has the result folder <run>-<i>, for example js-status-2
   --ref REF        the git commit of the mutator (default: HEAD)
   --parallel CPUS  run the runs at the same time, each on its own CPU;
                    CPUS has one CPU number for each run, in the run order
                    js-custom, js-mixed, js-status, ruby-custom, ruby-mixed,
-                   ruby-status, separated by commas (for example 1,4,2,5);
-                   with --repeat, one CPU for each repeat, the repeats of
-                   a run next to each other
+                   ruby-status, qjs-custom, qjs-mixed, qjs-status,
+                   separated by commas (for example 1,4,2,5); with
+                   --repeat, one CPU for each repeat, the repeats of a run
+                   next to each other
   --cpuset-cpus LIST
                    the CPUs of the campaign container (docker run
                    --cpuset-cpus), for example 0-3
@@ -43,9 +47,9 @@ Options:
                    or doc/validity/<UTC date> with --validity, then -2,
                    -3, ... if it exists)
   --validity       run the validity check: write the outputs of each stage
-                   for a fixed sample of seeds, run them in JerryScript and
-                   mruby, and count the results (not with --runs,
-                   --seconds, --parallel, --env, --repeat, or
+                   for a fixed sample of seeds, run them in JerryScript,
+                   mruby, and QuickJS, and count the results (not with
+                   --runs, --seconds, --parallel, --env, --repeat, or
                    --new-seed-sets)
   --env NAME=VALUE set a mutator setting for each run (once each). These
                    names take a whole number: RULES_MUTATION_STEPS,
@@ -183,13 +187,15 @@ fi
 for run in $(echo "$runs" | tr ',' ' '); do
   case "$run" in
     js-custom|js-mixed|js-status|ruby-custom|ruby-mixed|ruby-status) ;;
+    qjs-custom|qjs-mixed|qjs-status) ;;
     *) die "unknown run $run" ;;
   esac
 done
 
 # The selected runs in the run order, each once
 selected=
-for run in js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status; do
+for run in js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status \
+           qjs-custom qjs-mixed qjs-status; do
   case ",$runs," in
     *",$run,"*) selected="${selected:+$selected }$run" ;;
   esac

@@ -67,6 +67,10 @@ JERRY=/opt/jerryscript-3.0.0/build/bin/jerry
 # ruby-status), from the campaign files of the working tree
 JERRY_STATUS=/opt/harness/jerry-status
 MRUBY_STATUS=/opt/harness/mruby-status
+# QuickJS and its sample harness (qjs-status). qjs runs the -I file first.
+# --script turns off its module detection, as in the harness.
+QJS=/opt/quickjs-2788d71e/qjs
+QJS_STATUS=/opt/harness/qjs-status
 MRUBY=/opt/mruby-4.0.0/bin/mruby
 WORK=/work
 FETCH=$WORK/js-fetch
@@ -74,7 +78,7 @@ SEEDS=$WORK/seeds
 LOGS=$WORK/logs
 
 # The runs in their fixed order
-RUN_ORDER="js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status"
+RUN_ORDER="js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status qjs-custom qjs-mixed qjs-status"
 
 # The time limit of the tree parse of the JavaScript seeds in seconds. A
 # seed without a tree file is parsed by the mutator instead.
@@ -235,6 +239,14 @@ plan_run() {
         RUN_TARGET=("$MRUBY_STATUS" @@)
       fi
       ;;
+    qjs-*)
+      RUN_SEEDS=$SEEDS/qjs
+      RUN_LIBRARY=/opt/gm-js/libgrammarmutator-javascript.so
+      RUN_TARGET=("$QJS" --script -I "$SEEDS/shims.js" @@)
+      if [ "$RUN_BASE" = qjs-status ]; then
+        RUN_TARGET=("$QJS_STATUS" "$SEEDS/shims.js" @@)
+      fi
+      ;;
   esac
   # The status runs are custom-only runs with a harness
   case "${RUN_BASE#*-}" in
@@ -288,6 +300,12 @@ case " ${selected[*]} " in
   *" ruby-status "*)
     [ -x "$MRUBY_STATUS" ] ||
       die "ruby-status needs the harness $MRUBY_STATUS (campaign/harness/mruby-status.c)"
+    ;;
+esac
+case " ${selected[*]} " in
+  *" qjs-status "*)
+    [ -x "$QJS_STATUS" ] ||
+      die "qjs-status needs the harness $QJS_STATUS (campaign/harness/qjs-status.c)"
     ;;
 esac
 
@@ -348,6 +366,16 @@ if [ "$new_seed_sets" = yes ]; then
   find "$new/cmin" -maxdepth 1 -type f ! -name '.*' -exec basename {} \; \
     | LC_ALL=C sort > "$RESULT/seed-sets/javascript.txt"
 
+  # One run for each CPU of the container: the default counts all CPUs of
+  # the host, and more runs give more timeouts
+  log "keep the new JavaScript seeds that QuickJS runs"
+  step "${PY[@]}" -m grammar_mutator.seeds.javascript filter -j "$(nproc)" \
+    --cmd "$QJS --script -I {shims} {seed}" --shims "$FETCH/shims.js" \
+    "$new/cmin" "$new/qjs" > "$LOGS/filter-qjs.log" 2>&1 \
+    || { tail -20 "$LOGS/filter-qjs.log"; die "the QuickJS seed filter failed"; }
+  find "$new/qjs" -type f -exec basename {} \; \
+    | LC_ALL=C sort > "$RESULT/seed-sets/quickjs.txt"
+
   log "make the Ruby seeds"
   /opt/gm-ruby/grammar_generator-ruby 100 1000 "$new/ruby" "$new/ruby-trees" 1 \
     > "$LOGS/generator.log" 2>&1 \
@@ -355,13 +383,15 @@ if [ "$new_seed_sets" = yes ]; then
   cp -R "$new/ruby" "$RESULT/seed-sets/ruby"
 
   js_list=$RESULT/seed-sets/javascript.txt
+  qjs_list=$RESULT/seed-sets/quickjs.txt
   ruby_set=$RESULT/seed-sets/ruby
   seed_sets=new
 else
   js_list=$TOOLS/seeds/javascript.txt
+  qjs_list=$TOOLS/seeds/quickjs.txt
   ruby_set=$TOOLS/seeds/ruby
   seed_sets=committed
-  if [ ! -f "$js_list" ] || [ ! -d "$ruby_set" ] \
+  if [ ! -f "$js_list" ] || [ ! -f "$qjs_list" ] || [ ! -d "$ruby_set" ] \
      || [ ! -f "$TOOLS/seeds/hashes.txt" ]; then
     die "no committed seed sets in campaign/seeds; use --new-seed-sets"
   fi
@@ -369,14 +399,15 @@ fi
 
 log "select the seed sets"
 collect select "$js_list" "$FETCH/seeds" "$SEEDS/js" > /dev/null
+collect select "$qjs_list" "$FETCH/seeds" "$SEEDS/qjs" > /dev/null
 rm -rf "${SEEDS:?}/ruby"
 cp -R "$ruby_set" "$SEEDS/ruby"
 cp "$FETCH/shims.js" "$SEEDS/shims.js"
-collect hashes "$SEEDS/js" "$SEEDS/ruby" "$SEEDS/shims.js" > "$WORK/hashes.txt"
+collect hashes "$SEEDS/js" "$SEEDS/ruby" "$SEEDS/shims.js" "$SEEDS/qjs" > "$WORK/hashes.txt"
 if [ "$seed_sets" = new ]; then
   cp "$WORK/hashes.txt" "$RESULT/seed-sets/hashes.txt"
 elif ! collect check-hashes "$TOOLS/seeds/hashes.txt" \
-    "$SEEDS/js" "$SEEDS/ruby" "$SEEDS/shims.js"; then
+    "$SEEDS/js" "$SEEDS/ruby" "$SEEDS/shims.js" "$SEEDS/qjs"; then
   # The seed names are the same, but the seed tool or shims.js changed the
   # content. A campaign with other seeds cannot be compared with the
   # baseline.
@@ -476,10 +507,12 @@ RUNS_DIR=$WORK/runs/$stamp
 mkdir -p "$RUNS_DIR"
 
 # The JavaScript runs get the tree files of the seeds. The parse takes
-# minutes, so it runs once for each campaign, before the first run.
+# minutes, so it runs once for each campaign, before the first run. The
+# QuickJS seeds are a part of the JavaScript seeds, so the qjs runs use the
+# same trees.
 js_trees=$RUNS_DIR/js-trees
 case " ${selected[*]} " in
-  *" js-"*)
+  *" js-"*|*" qjs-"*)
     log "parse the JavaScript seeds into trees"
     step timeout "$PARSE_LIMIT" /opt/gm-js/grammar_parser-javascript \
       "$SEEDS/js" "$js_trees.tmp" > "$RUNS_DIR/parse.log" 2>&1 || true
@@ -491,8 +524,8 @@ esac
 # Start one run in the background. RUN is the name of a repeat (see
 # instances). CPU is a CPU number, or "any" to let AFL++ pick the CPU.
 start_run() {
-  local run=$1 cpu=$2 out dest trees=0
-  local -a bind=()
+  local run=$1 cpu=$2 out dest trees=0 path
+  local -a bind=() tree_files=()
   plan_run "$run"
   out=$RUNS_DIR/$run
   dest=$RESULT/$run
@@ -502,6 +535,18 @@ start_run() {
   if [ "${run%%-*}" = js ]; then
     cp -R "$js_trees" "$out/default/trees"
     trees=$(find "$out/default/trees" -type f | wc -l)
+  elif [ "${run%%-*}" = qjs ]; then
+    # Only the trees of the QuickJS seeds
+    mkdir -p "$out/default/trees"
+    for path in "$RUN_SEEDS"/*; do
+      if [ -f "$js_trees/${path##*/}" ]; then
+        tree_files+=("$js_trees/${path##*/}")
+      fi
+    done
+    if [ "${#tree_files[@]}" -gt 0 ]; then
+      printf '%s\0' "${tree_files[@]}" | xargs -0 cp -t "$out/default/trees" --
+    fi
+    trees=${#tree_files[@]}
   fi
   run_header "$run" "$cpu" "$(find "$RUN_SEEDS" -type f | wc -l)" "$trees" \
     > "$dest/run.txt"
