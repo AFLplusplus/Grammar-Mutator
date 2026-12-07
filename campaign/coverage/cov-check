@@ -1,0 +1,12 @@
+#!/bin/sh
+# Check a source coverage build: run the binary once with its arguments,
+# merge the profile, and print the totals line of "llvm-cov report". The
+# campaign image runs this check after each coverage build.
+#
+# Usage: cov-check BINARY [ARGUMENT]...
+set -eu
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+LLVM_PROFILE_FILE="$dir/check.profraw" "$@" > /dev/null
+llvm-profdata merge -sparse -o "$dir/check.profdata" "$dir/check.profraw"
+llvm-cov report -instr-profile="$dir/check.profdata" "$1" | tail -n 1
