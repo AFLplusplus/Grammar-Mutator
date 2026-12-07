@@ -202,9 +202,17 @@ def main(argv: list) -> int:
     split = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:split])
     cmd = argv[split + 1 :]
+    if args.jobs < 1:
+        parser.error("--jobs must be 1 or more")
+    if args.timeout_ms < 1:
+        parser.error("--timeout-ms must be 1 or more")
+    if not args.corpus.is_dir():
+        parser.error(f"{args.corpus} is not a folder")
     if not any(MARKER in arg for arg in cmd):
         parser.error(f'give the command after "--", with "{MARKER}" for the test case')
-    if shutil.which(cmd[0]) is None:
+    # llvm-cov needs the path of the binary, not the name that PATH finds
+    binary = shutil.which(cmd[0])
+    if binary is None:
         parser.error(f"cannot run {cmd[0]}")
     files = corpus_files(args.corpus)
     if not files:
@@ -219,7 +227,7 @@ def main(argv: list) -> int:
             jobs=args.jobs,
             llvm_profdata=args.llvm_profdata,
         )
-        sums = totals(cmd[0], args.profdata, args.llvm_cov)
+        sums = totals(binary, args.profdata, args.llvm_cov)
     except CoverageError as error:
         print(f"coverage.profile: {error}", file=sys.stderr)
         return 1

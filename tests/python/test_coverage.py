@@ -23,9 +23,11 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from grammar_mutator.coverage import profile as p
 
@@ -151,6 +153,20 @@ class CorpusTest(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("@@", err)
 
+    def test_bad_inputs_are_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = str(Path(tmp) / "out.profdata")
+            cmd = ["--", sys.executable, "@@"]
+            cases = {
+                "--jobs": [tmp, out, "--jobs", "0", *cmd],
+                "--timeout-ms": [tmp, out, "--timeout-ms", "0", *cmd],
+                "missing": [str(Path(tmp) / "missing"), out, *cmd],
+            }
+            for word, argv in cases.items():
+                status, _out, err = run_cli(argv)
+                self.assertEqual(status, 2, word)
+                self.assertIn(word, err)
+
 
 @unittest.skipIf(llvm_bindir() is None, "clang, llvm-profdata, or llvm-cov is missing")
 class ProfileTest(unittest.TestCase):
@@ -260,6 +276,16 @@ class ProfileTest(unittest.TestCase):
     def test_cov_check_fails_without_coverage_mapping(self) -> None:
         result = self.cov_check(str(self.probe), str(self.corpus("a") / "id:000000"))
         self.assertNotEqual(result.returncode, 0, result.stdout)
+
+    def test_cli_finds_the_binary_on_the_path(self) -> None:
+        # llvm-cov gets the path of the binary, not its name
+        path = f"{self.tmp}{os.pathsep}{os.environ.get('PATH', '')}"
+        argv = [str(self.corpus("a")), str(self.tmp / "path.profdata")]
+        argv += ["--llvm-profdata", self.profdata_tool, "--llvm-cov", self.cov_tool, "--", "target", "@@"]
+        with mock.patch.dict(os.environ, {"PATH": path}):
+            status, stdout, err = run_cli(argv)
+        self.assertEqual(status, 0, err)
+        self.assertIn("functions: 2 of 4 (50.00%)", stdout.splitlines())
 
     def test_cli_prints_the_runs_and_the_totals(self) -> None:
         corpus = self.corpus("a", "b", "e")
