@@ -233,6 +233,7 @@ and the profile steps.
 |---|---|---|
 | JerryScript v3.0.0 | `/opt/coverage/jerryscript/jerry` | `jerry shims.js @@` |
 | mruby 4.0.0 | `/opt/coverage/mruby/mruby` | `mruby @@` |
+| QuickJS 2021-03-27 | `/opt/coverage/quickjs/qjs` | `qjs --script -I shims.js @@` |
 
 Each build has the build options of its campaign binary. `llvm-profdata`
 and `llvm-cov` of the same LLVM are on the PATH of the image.

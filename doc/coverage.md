@@ -16,6 +16,7 @@ The campaign image ([campaign/Dockerfile](../campaign/Dockerfile)) has a source 
 |---|---|---|---|
 | JerryScript v3.0.0 | `/opt/coverage/jerryscript/jerry` | `/opt/jerryscript-3.0.0` | the options of the campaign `jerry`: `--profile=es.next --lto=off --stack-limit=15 --error-messages=on` |
 | mruby 4.0.0 | `/opt/coverage/mruby/mruby` | `/opt/mruby-4.0.0`, and the generated sources in `/opt/coverage/mruby/build` | the default build configuration, as the campaign `mruby` |
+| QuickJS 2021-03-27 (commit `2788d71e`) | `/opt/coverage/quickjs/qjs` | `/opt/coverage/quickjs/src`, a copy of `/opt/quickjs-2788d71e` with the generated `repl.c` and `qjscalc.c` | the options of the campaign `qjs`: `CONFIG_CLANG=y CONFIG_LTO=` |
 
 Each build uses clang source-based coverage (`-fprofile-instr-generate -fcoverage-mapping`).
 It has no AFL++ instrumentation.
@@ -26,7 +27,7 @@ Only the compiler is different: [campaign/coverage/cov-clang](../campaign/covera
 `afl-clang-fast` also adds `-g`, `-funroll-loops`, `-fPIC`, and the macros of AFL++ (for example `FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION`).
 The coverage builds do not add them.
 These flags change the speed, the machine code, and the debug information.
-The two targets do not use the macros, so the program behavior stays the same.
+The three targets do not use the macros, so the program behavior stays the same.
 Only the stack use can be different: the coverage counters and the flags change the size of the stack frames.
 So a deep recursion can stop at another depth.
 This can occur near the stack limit of JerryScript (`--stack-limit=15`, in KB).
@@ -104,6 +105,7 @@ llvm-cov show -instr-profile=/out/js.profdata /opt/coverage/jerryscript/jerry \
 ```
 
 For mruby, the command is `/opt/coverage/mruby/mruby @@`, and the seed folder is `/work/seeds/ruby`.
+For QuickJS, the command is `/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@`, and the seed folder is `/work/seeds/qjs`.
 
 The campaign runs use `afl-fuzz -t 1000`, so a queue entry ran in less than 1 s in the campaign build.
 The default time limit of the module is 5000 ms, so that a slower coverage run does not stop at the limit.

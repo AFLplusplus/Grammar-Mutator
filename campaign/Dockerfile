@@ -161,6 +161,22 @@ RUN cd /opt/mruby-4.0.0 \
  && find /opt/coverage/mruby/build -type d -empty -delete \
  && /opt/coverage/bin/cov-check /opt/coverage/mruby/mruby --version
 
+# QuickJS: the options of the campaign qjs. QuickJS builds in its source
+# folder, so the build runs in a copy with no files of the campaign build.
+# The copy keeps the sources that llvm-cov shows, also the generated repl.c
+# and qjscalc.c. "qjs -h" exits with 1, so cov-check runs a short script.
+RUN mkdir -p /opt/coverage/quickjs \
+ && cp -a /opt/quickjs-2788d71e /opt/coverage/quickjs/src \
+ && cd /opt/coverage/quickjs/src \
+ && make clean >/dev/null \
+ && LLVM_PROFILE_FILE=/dev/null make -j"${MAKE_JOBS:-$(nproc)}" \
+      CC=/opt/coverage/bin/cov-clang CONFIG_CLANG=y CONFIG_LTO= qjs \
+      >/tmp/quickjs-cov-build.log 2>&1 \
+    || { tail -40 /tmp/quickjs-cov-build.log; exit 1; } \
+ && mv qjs /opt/coverage/quickjs/ \
+ && rm -rf .obj qjsc /tmp/quickjs-cov-build.log \
+ && /opt/coverage/bin/cov-check /opt/coverage/quickjs/qjs -e 'print(1)'
+
 # Layer 9: the mutator of one commit, built for ruby.json and for the
 # JavaScript .g4 grammar. The JavaScript build reuses the ANTLR C++ runtime of
 # the ruby.json build. A commit with the Python package (pyproject.toml and
