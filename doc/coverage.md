@@ -249,6 +249,13 @@ An entry names only code that no test case can change, for one of these reasons:
 - No test case can reach the code through the campaign command line. The build turns the feature off, or only another option of the tool calls the code, or no code of the tool calls it.
 - For mruby only: the code is the start code of the command line tool, or start code that the build generates. It runs the same way for each test case. Only `main` of the tool branches on the result of the script (an exception, or a call of `exit`).
 
+One exception applies to both reasons.
+A test case can start the coverage build itself as a child process, and give it other options: `os.exec` in QuickJS, and `IO.popen` or `system` in mruby.
+The child writes its own raw profile (`%p` in the file name), so its coverage also counts.
+So an excluded entry, for example the help text of `qjs`, can get counts.
+The effect is very small.
+JerryScript has no function that starts a process.
+
 Code that only some test cases reach stays in the scope `included`, also outside the engine.
 Examples are the `print` handler of the JerryScript shell and its printer for an uncaught error.
 Another example is the port function that stops JerryScript when it has no memory.

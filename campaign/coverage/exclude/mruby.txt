@@ -1,8 +1,11 @@
 # The exclude list of the mruby 4.0.0 coverage build
 # (/opt/coverage/mruby/mruby). It names start code that runs the same way
-# for each test case of the campaign command line "mruby FILE". The coverage
-# reports give the totals of all code, and of the code that this list does
-# not name ("included").
+# for each test case of the campaign command line "mruby FILE". One
+# exception: a test case can start the coverage build itself as a child
+# process with IO.popen or system, and give it options. The child writes its
+# own profile, so other branches of the start code also count. The effect is
+# very small. The coverage reports give the totals of all code, and of the
+# code that this list does not name ("included").
 #
 # An entry is a path prefix: all code of the file or folder. Or it is a
 # file and a function name: one function of a file with other code. The

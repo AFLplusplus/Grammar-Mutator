@@ -4,8 +4,11 @@
 # For each entry, only an option of qjs that this command line does not
 # give calls the code. A test case can import the modules std and os, and
 # it can start a worker. So the list names no code of these modules that a
-# script can call. The coverage reports give the totals of all code, and of
-# the code that this list does not name ("included").
+# script can call. One exception: a test case can start the coverage build
+# itself as a child process with os.exec, and give it other options. The
+# child writes its own profile, so its option branches also count. The
+# effect is very small. The coverage reports give the totals of all code,
+# and of the code that this list does not name ("included").
 #
 # An entry is a path prefix: all code of the file or folder. Or it is a
 # file and a function name: one function of a file with other code. The
