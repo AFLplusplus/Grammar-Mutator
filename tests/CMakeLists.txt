@@ -234,6 +234,15 @@ add_test(
   NAME test_output_hashes
   COMMAND test_output_hashes)
 
+# Test suite: the weights of the fuzz stages
+add_executable(test_stage_weights test_stage_weights.cpp)
+target_link_libraries(test_stage_weights
+  PRIVATE gtest_main
+  PRIVATE grammarmutator)
+add_test(
+  NAME test_stage_weights
+  COMMAND test_stage_weights)
+
 # Test suite 14:
 # test the flat tree
 add_executable(test_flat_tree test_flat_tree.cpp)

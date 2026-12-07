@@ -305,6 +305,14 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   data->rules_mutation_once = rules_mutation_once_from_env();
   data->fuzz_steps_max = fuzz_steps_max_from_env();
 
+  // The configured weights. The fixed mode uses them as before.
+  const size_t configured[STAGE_WEIGHTS_COUNT] = {
+
+      default_random_mutation_steps, default_random_recursive_mutation_steps,
+      default_splicing_mutation_steps};
+  stage_weights_init(&data->stage_weights, configured);
+  data->stage_weights_mode = stage_weights_mode_from_env();
+
   status_open(data);
 
   data->output_hashes_size = output_hashes_size_from_env();
@@ -363,6 +371,9 @@ void afl_custom_post_run(my_mutator_t *data) {
   // The last output is the output of this run
   if (data->described_stage < MUTATOR_STAGE_COUNT)
     ++data->stage_status_counts[data->described_stage][result];
+  if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE &&
+      result == GM_RESULT_OK)
+    stage_weights_count_ok(&data->stage_weights, data->described_stage);
   if (unlikely(data->stats))
     mutator_stats_set_status(data->stats, data->status_counts,
                              data->stage_status_counts);
@@ -1151,15 +1162,13 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
 
 }
 
-// The largest weight of a stage. A larger step count counts as this value, so
-// that the sum of the three weights fits random_below.
-#define STAGE_WEIGHT_MAX (UINT32_MAX / 4)
-
 /* Pick the stage of the next fuzz step. While the pick has rules pairs left,
   every second step is a rules step (0). The other steps pick the random (1),
   random recursive (2), or splicing (3) mutation, with their step counts as
-  weights. If one side has no step, the other side takes the step. Return -1
-  if neither side has one. */
+  weights. In the adaptive mode, the current weight of a stage takes the place
+  of a step count that is not 0. A weight above STAGE_WEIGHT_MAX counts as
+  STAGE_WEIGHT_MAX, so that the sum fits random_below. If one side has no
+  step, the other side takes the step. Return -1 if neither side has one. */
 static int pick_fuzz_stage(my_mutator_t *data) {
 
   bool     rules = data->rules_steps_pick < data->total_rules_mutation_steps;
@@ -1169,6 +1178,8 @@ static int pick_fuzz_stage(my_mutator_t *data) {
   uint64_t sum = 0;
   for (int i = 0; i < 3; ++i) {
 
+    if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE && weights[i])
+      weights[i] = data->stage_weights.current[i];
     if (weights[i] > STAGE_WEIGHT_MAX) weights[i] = STAGE_WEIGHT_MAX;
     sum += weights[i];
 
@@ -1389,6 +1400,9 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
     result = MUTATOR_OUTPUT_DUP;
   if (unlikely(data->stats))
     mutator_stats_count_output(data->stats, data->described_stage, result);
+  if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE)
+    stage_weights_count_output(&data->stage_weights, data->described_stage,
+                               result == MUTATOR_OUTPUT_RUN);
   if (result != MUTATOR_OUTPUT_RUN) {
 
     *out_buf = NULL;
@@ -1445,6 +1459,10 @@ uint8_t afl_custom_queue_new_entry(my_mutator_t  *data,
       data->out_is_trim ? MUTATOR_TREE_TRIM : MUTATOR_TREE_FUZZ;
   if (data->out_base) tree = output_tree_of_file(data, fn);
   drop_output(data);
+  // A find of the last fuzz output counts for the stage of the output
+  if (tree && source == MUTATOR_TREE_FUZZ &&
+      data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE)
+    stage_weights_count_find(&data->stage_weights, data->described_stage);
 
   if (unlikely(!get_tree_fn(fn, data->new_tree_fn))) {
 

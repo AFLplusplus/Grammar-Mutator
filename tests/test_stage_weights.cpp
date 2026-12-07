@@ -1,0 +1,331 @@
+/*
+   american fuzzy lop++ - grammar mutator
+   --------------------------------------
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at:
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+ */
+
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+
+#include "gtest/gtest.h"
+#include "stage_weights.h"
+
+using std::string;
+
+static const char *kVar = "STAGE_WEIGHTS";
+
+// The fuzz stages of the weighted mutations
+static const uint8_t kRandom = 1, kRecursive = 2, kSplice = 3;
+
+// Return the mode for STAGE_WEIGHTS=value, and the text on stderr
+static stage_weights_mode_t mode_from(const char *value, string *err) {
+
+  setenv(kVar, value, 1);
+  testing::internal::CaptureStderr();
+  stage_weights_mode_t mode = stage_weights_mode_from_env();
+  *err = testing::internal::GetCapturedStderr();
+  unsetenv(kVar);
+  return mode;
+
+}
+
+TEST(StageWeightsEnv, Mode) {
+
+  string err;
+  unsetenv(kVar);
+  EXPECT_EQ(stage_weights_mode_from_env(), STAGE_WEIGHTS_FIXED);
+  EXPECT_EQ(mode_from("", &err), STAGE_WEIGHTS_FIXED);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(mode_from("fixed", &err), STAGE_WEIGHTS_FIXED);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(mode_from("adaptive", &err), STAGE_WEIGHTS_ADAPTIVE);
+  EXPECT_EQ(err, "");
+
+  const string warning =
+      "[grammar mutator] warning: STAGE_WEIGHTS must be fixed or adaptive. "
+      "The mutator uses fixed.\n";
+  for (const char *value :
+       {"Adaptive", "ADAPTIVE", "adaptive ", " adaptive", "adapt", "1", "0"}) {
+
+    EXPECT_EQ(mode_from(value, &err), STAGE_WEIGHTS_FIXED) << value;
+    EXPECT_EQ(err, warning) << value;
+
+  }
+
+}
+
+// Weights of 1000 for each stage, and the counts of "n" events for each stage
+class StageWeightsTest : public ::testing::Test {
+
+ protected:
+  stage_weights_t w;
+
+  void SetUp() override {
+
+    const size_t configured[STAGE_WEIGHTS_COUNT] = {1000, 1000, 1000};
+    stage_weights_init(&w, configured);
+
+  }
+
+  // Count "n" runs of "stage", with "finds" finds and "ok" OK reports. The
+  // period does not end.
+  void count(uint8_t stage, int n, int finds, int ok) {
+
+    for (int i = 0; i < n; ++i) {
+
+      w.outputs = 0;
+      stage_weights_count_output(&w, stage, true);
+
+    }
+
+    for (int i = 0; i < finds; ++i)
+      stage_weights_count_find(&w, stage);
+    for (int i = 0; i < ok; ++i)
+      stage_weights_count_ok(&w, stage);
+    w.outputs = 0;
+
+  }
+
+};
+
+TEST_F(StageWeightsTest, InitKeepsTheConfiguredWeights) {
+
+  for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
+
+    EXPECT_EQ(w.configured[i], 1000u) << i;
+    EXPECT_EQ(w.current[i], 1000u) << i;
+    EXPECT_EQ(w.runs[i], 0u) << i;
+
+  }
+
+  // A larger configured weight counts as STAGE_WEIGHT_CONFIGURED_MAX
+  const size_t huge[STAGE_WEIGHTS_COUNT] = {SIZE_MAX, 0, 7};
+  stage_weights_init(&w, huge);
+  EXPECT_EQ(w.configured[0], (uint64_t)STAGE_WEIGHT_CONFIGURED_MAX);
+  EXPECT_EQ(w.current[0], (uint64_t)STAGE_WEIGHT_CONFIGURED_MAX);
+  EXPECT_EQ(w.current[1], 0u);
+  EXPECT_EQ(w.current[2], 7u);
+
+}
+
+// The counts of a stage go to its index. The rules stage and other values
+// count nothing.
+TEST_F(StageWeightsTest, CountsGoToTheirStage) {
+
+  stage_weights_count_output(&w, kRecursive, true);
+  stage_weights_count_output(&w, kRecursive, false);  // a dropped output
+  stage_weights_count_find(&w, kSplice);
+  stage_weights_count_ok(&w, kRandom);
+  stage_weights_count_output(&w, 0, true);
+  stage_weights_count_find(&w, 0);
+  stage_weights_count_ok(&w, UINT8_MAX);
+  stage_weights_count_output(&w, 4, true);
+
+  EXPECT_EQ(w.runs[0], 0u);
+  EXPECT_EQ(w.runs[1], STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.runs[2], 0u);
+  EXPECT_EQ(w.finds[0] + w.finds[1], 0u);
+  EXPECT_EQ(w.finds[2], STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.ok[0], STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.ok[1] + w.ok[2], 0u);
+  // Each output of each stage counts for the period
+  EXPECT_EQ(w.outputs, 4u);
+
+}
+
+// The finds per run move the weights. Shares 1/6, 1/6, 4/6 of the find rates
+// give 3 * 1000 * share.
+TEST_F(StageWeightsTest, MoreFindsRaiseAWeight) {
+
+  count(kRandom, 1000, 10, 0);
+  count(kRecursive, 1000, 10, 0);
+  count(kSplice, 1000, 40, 0);
+  stage_weights_update(&w);
+  EXPECT_NEAR((double)w.current[0], 500, 2);
+  EXPECT_NEAR((double)w.current[1], 500, 2);
+  EXPECT_NEAR((double)w.current[2], 2000, 2);
+
+  // The rate counts, not the number of finds: half the runs of the random
+  // mutation with the same finds double its rate
+  SetUp();
+  count(kRandom, 500, 10, 0);
+  count(kRecursive, 1000, 10, 0);
+  count(kSplice, 1000, 10, 0);
+  stage_weights_update(&w);
+  EXPECT_NEAR((double)w.current[0], 1500, 2);
+  EXPECT_NEAR((double)w.current[1], 750, 2);
+  EXPECT_NEAR((double)w.current[2], 750, 2);
+
+}
+
+// With a harness, the OK share of the runs also moves the weights. The score
+// is the mean of the two shares.
+TEST_F(StageWeightsTest, ValidOutputsRaiseAWeight) {
+
+  // Only OK reports: shares 1/4, 1/4, 2/4
+  count(kRandom, 1000, 0, 100);
+  count(kRecursive, 1000, 0, 100);
+  count(kSplice, 1000, 0, 200);
+  stage_weights_update(&w);
+  EXPECT_NEAR((double)w.current[0], 750, 2);
+  EXPECT_NEAR((double)w.current[1], 750, 2);
+  EXPECT_NEAR((double)w.current[2], 1500, 2);
+
+  // Finds: shares 2/4, 1/4, 1/4. OK: shares 1/4, 1/4, 2/4. Means: 3/8, 2/8,
+  // 3/8.
+  SetUp();
+  count(kRandom, 1000, 20, 100);
+  count(kRecursive, 1000, 10, 100);
+  count(kSplice, 1000, 10, 200);
+  stage_weights_update(&w);
+  EXPECT_NEAR((double)w.current[0], 1125, 2);
+  EXPECT_NEAR((double)w.current[1], 750, 2);
+  EXPECT_NEAR((double)w.current[2], 1125, 2);
+
+}
+
+// A stage with no finds and no valid output keeps a tenth of its configured
+// weight, and at least 1
+TEST_F(StageWeightsTest, FloorKeepsEachStage) {
+
+  count(kRandom, 1000, 0, 0);
+  count(kRecursive, 1000, 30, 0);
+  count(kSplice, 1000, 30, 0);
+  stage_weights_update(&w);
+  EXPECT_EQ(w.current[0], 100u);
+  EXPECT_NEAR((double)w.current[1], 1500, 2);
+  EXPECT_NEAR((double)w.current[2], 1500, 2);
+
+  const size_t small[STAGE_WEIGHTS_COUNT] = {5, 5, 5};
+  stage_weights_init(&w, small);
+  count(kRandom, 1000, 0, 0);
+  count(kRecursive, 1000, 30, 0);
+  count(kSplice, 1000, 0, 0);
+  stage_weights_update(&w);
+  EXPECT_EQ(w.current[0], 1u);
+  EXPECT_EQ(w.current[1], 15u);
+  EXPECT_EQ(w.current[2], 1u);
+
+}
+
+// A stage with the configured weight 0 stays 0, also with counts. The other
+// stages share the mean of the two active stages.
+TEST_F(StageWeightsTest, ZeroConfiguredWeightStaysZero) {
+
+  const size_t configured[STAGE_WEIGHTS_COUNT] = {1000, 0, 3000};
+  stage_weights_init(&w, configured);
+  count(kRandom, 1000, 10, 50);
+  count(kRecursive, 1000, 500, 900);
+  count(kSplice, 1000, 10, 50);
+  stage_weights_update(&w);
+  EXPECT_EQ(w.current[1], 0u);
+  EXPECT_NEAR((double)w.current[0], 1000, 2);
+  EXPECT_NEAR((double)w.current[2], 3000, 2);
+
+}
+
+// With no finds and no OK report, the weights stay as they are
+TEST_F(StageWeightsTest, NoSignalKeepsTheWeights) {
+
+  w.current[0] = 123;
+  count(kRandom, 1000, 0, 0);
+  count(kRecursive, 1000, 0, 0);
+  stage_weights_update(&w);
+  EXPECT_EQ(w.current[0], 123u);
+  EXPECT_EQ(w.current[1], 1000u);
+  EXPECT_EQ(w.current[2], 1000u);
+
+}
+
+// The weights change after each STAGE_WEIGHTS_PERIOD outputs
+TEST_F(StageWeightsTest, UpdateAtTheEndOfEachPeriod) {
+
+  for (int i = 0; i < 10; ++i)
+    stage_weights_count_find(&w, kSplice);
+  for (int i = 1; i < STAGE_WEIGHTS_PERIOD; ++i)
+    ASSERT_FALSE(stage_weights_count_output(&w, (uint8_t)(i % 4), true)) << i;
+  EXPECT_EQ(w.current[2], 1000u);
+  EXPECT_TRUE(stage_weights_count_output(&w, kRandom, true));
+  EXPECT_EQ(w.outputs, 0u);
+  EXPECT_GT(w.current[2], 1000u);
+  EXPECT_LT(w.current[0], 1000u);
+  EXPECT_FALSE(stage_weights_count_output(&w, kRandom, true));
+
+}
+
+// After an update, each count loses 1/32 (rounded up, so that a count can
+// reach 0)
+TEST_F(StageWeightsTest, UpdateDecaysTheCounts) {
+
+  count(kRandom, 64, 32, 1);
+  w.ok[1] = 1;
+  stage_weights_update(&w);
+  EXPECT_EQ(w.runs[0], 62 * STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.finds[0], 31 * STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.ok[0], STAGE_WEIGHTS_ONE - STAGE_WEIGHTS_ONE / 32);
+  EXPECT_EQ(w.ok[1], 0u);
+
+}
+
+// Huge counts and weights give no overflow: the counts stop at the largest
+// value, and the rates stay right
+TEST_F(StageWeightsTest, HugeCountsDoNotOverflow) {
+
+  const size_t configured[STAGE_WEIGHTS_COUNT] = {SIZE_MAX, SIZE_MAX, SIZE_MAX};
+  stage_weights_init(&w, configured);
+  w.runs[0] = UINT64_MAX;
+  w.finds[0] = UINT64_MAX / 2;
+  w.ok[0] = UINT64_MAX;
+  w.runs[1] = UINT64_MAX;
+  w.finds[1] = UINT64_MAX / 4;
+  w.ok[1] = UINT64_MAX;
+  w.runs[2] = UINT64_MAX;
+  w.finds[2] = UINT64_MAX / 4;
+  w.ok[2] = UINT64_MAX;
+  stage_weights_count_output(&w, kRandom, true);
+  stage_weights_count_ok(&w, kRandom);
+  EXPECT_EQ(w.runs[0], UINT64_MAX);
+  EXPECT_EQ(w.ok[0], UINT64_MAX);
+
+  w.outputs = 0;
+  w.runs[0] = UINT64_MAX;
+  w.ok[0] = UINT64_MAX;
+  stage_weights_update(&w);
+  // Finds: shares 2/4, 1/4, 1/4. OK: shares 1/3 each.
+  const double c = STAGE_WEIGHT_CONFIGURED_MAX;
+  EXPECT_NEAR(w.current[0] / c, 3 * (0.5 + 1.0 / 3) / 2, 1e-4);
+  EXPECT_NEAR(w.current[1] / c, 3 * (0.25 + 1.0 / 3) / 2, 1e-4);
+  EXPECT_NEAR(w.current[2] / c, 3 * (0.25 + 1.0 / 3) / 2, 1e-4);
+
+  // All finds in one stage give the largest factor, 3
+  w.finds[0] = UINT64_MAX;
+  w.finds[1] = w.finds[2] = 0;
+  w.ok[0] = UINT64_MAX;
+  w.ok[1] = w.ok[2] = 0;
+  stage_weights_update(&w);
+  EXPECT_LE(w.current[0], (uint64_t)STAGE_WEIGHT_MAX);
+  EXPECT_GE(w.current[0], (uint64_t)STAGE_WEIGHT_MAX - 3);
+  EXPECT_EQ(w.current[1], STAGE_WEIGHT_CONFIGURED_MAX / 10);
+
+}
+
+// A count above the runs of its stage counts as the runs: the rate is at
+// most 1
+TEST_F(StageWeightsTest, RateIsAtMostOne) {
+
+  count(kRandom, 10, 1000, 0);
+  count(kRecursive, 10, 10, 0);
+  count(kSplice, 10, 0, 0);
+  stage_weights_update(&w);
+  EXPECT_NEAR((double)w.current[0], 1500, 2);
+  EXPECT_NEAR((double)w.current[1], 1500, 2);
+  EXPECT_EQ(w.current[2], 100u);
+
+}
