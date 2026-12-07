@@ -80,8 +80,7 @@ and checks the commit. The build has three stages:
    checksum), on the campaign image, so that it links the Python 3.12 of the
    image. `Cargo.lock` of Nautilus fixes the crates. It names the old
    version 0.3.0 of the Nautilus crates, so `cargo update --workspace` sets
-   their version first, and a check stops the build if another line
-   changes. The Python bindings of Nautilus (pyo3 0.18) know Python 3.11 at
+   their version first. A check stops the build if another line changes. The Python bindings of Nautilus (pyo3 0.18) know Python 3.11 at
    most, so the build sets `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1`.
 3. The image of the runs, from the campaign image. It adds:
    - Node.js (the Ubuntu package) and the packages of the JavaScript parser
@@ -91,11 +90,16 @@ and checks the commit. The build has three stages:
    - the Nautilus builds of JerryScript, QuickJS, and mruby;
    - Nautilus, its `config.ron`, and its grammars.
 
-The build checks each part: FuzzILTool compiles a small program, a short
-Fuzzilli run on each Fuzzilli build passes the start-up tests of Fuzzilli,
-the map of each Nautilus build is 64 KiB or smaller, and the Nautilus
-generator reads both grammars. On a Ryzen 5 3600X with 4 make jobs, the
-Fuzzilli stage takes about 7 minutes.
+The build checks each part:
+
+- FuzzILTool compiles a small program.
+- A short Fuzzilli run on each Fuzzilli build passes the start-up tests of
+  Fuzzilli.
+- The map of each Nautilus build is 64 KiB or smaller.
+- The Nautilus generator reads both grammars.
+
+On a Ryzen 5 3600X with 4 make jobs, the Fuzzilli stage takes about 7
+minutes.
 
 ### Fuzzilli builds of the targets
 
@@ -166,9 +170,14 @@ fuzzer -c /opt/nautilus/config.ron -g GRAMMAR -o WORKDIR -- old-forkserver.sh TA
 ```
 
 The command sets only the paths: the grammar, the work folder, and the
-target. All other settings are those of `config.ron` of Nautilus: 1 thread,
-a time limit of 200 ms for each run, a bitmap of 65,536 bytes, trees of at
-most 1,000 nodes, and 100 generated inputs at the start of each round.
+target. All other settings are those of `config.ron` of Nautilus:
+
+- 1 thread;
+- a time limit of 200 ms for each run;
+- a bitmap of 65,536 bytes;
+- trees of at most 1,000 nodes;
+- 100 generated inputs at the start of each round.
+
 Nautilus keeps its input file in `TMPDIR`, which the run sets to the tmpfs
 of the run. Nautilus takes no seeds.
 
@@ -186,9 +195,9 @@ FuzzilliCli --profile=PROFILE --storagePath=STORAGE [--resume] TARGET
 ```
 
 `PROFILE` is `jerryscript` or `qjs`. All other settings are the defaults of
-Fuzzilli and of its profile: 1 job, the mutation engine, the basic corpus,
-and the time limit of the profile (250 ms). The options that are not
-defaults:
+Fuzzilli and of its profile. For example, Fuzzilli runs 1 job with the
+mutation engine and the basic corpus. The time limit of the profile is
+250 ms. The options that are not defaults:
 
 - `--storagePath`: Fuzzilli writes its corpus, its crashes, and its
   settings there. Without it, Fuzzilli keeps no corpus for the replay.
@@ -220,9 +229,9 @@ The campaign does two steps before the first run:
 
    The default import mode of Fuzzilli keeps the programs that find new
    coverage and minimizes them, so that the corpus holds small programs.
-   The minimization needs many executions: about 7 s for each seed program
-   on one CPU of a Ryzen 5 3600X, so about 10 CPU hours for the 5,574
-   JavaScript seeds. So the import uses all CPUs of the container (`N`, the
+   The minimization needs many executions. On one CPU of a Ryzen 5 3600X,
+   it takes about 7 s for each seed program. So the 5,574 JavaScript seeds
+   need about 10 CPU hours. So the import uses all CPUs of the container (`N`, the
    parallel import of Fuzzilli), and it runs only once for each target.
    The import time is not run time. The step stops the campaign if the
    import takes more than 12 hours.
@@ -230,12 +239,15 @@ The campaign does two steps before the first run:
 Each seeded run then starts from a copy of the imported corpus (`--resume`).
 Fuzzilli imports it again with no minimization, which takes seconds. The
 time of the run starts at the log line `Corpus import after resume took ...`
-of Fuzzilli, so this import does not count as run time either.
+of Fuzzilli. So this import does not count as run time either.
 
 `run-campaign.sh --fuzzilli-import-mode MODE` selects another import mode
-of Fuzzilli for the seed import: `unminimized` (keep the programs with new
-coverage, and do not minimize them) or `full` (keep all programs that run
-with no error). Both take minutes, not hours. A quick check can use them,
+of Fuzzilli for the seed import:
+
+- `unminimized`: keep the programs with new coverage, with no minimization;
+- `full`: keep all programs that run with no error.
+
+Both take minutes, not hours. A quick check can use them,
 but the comparison uses the default mode. The report notes another mode.
 
 ## Result files
