@@ -1803,6 +1803,25 @@ class CampaignFilesTest(unittest.TestCase):
         for line in ("+                ctx = JS_NewCustomContext(rt);", "+                JS_FreeContext(ctx);"):
             self.assertIn(line, patch)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the fake uv runs on Linux")
+    def test_failed_reprl_check_of_any_build_stops_the_image_build(self) -> None:
+        # The check loop of the Dockerfile runs under sh. A failed check of
+        # the first build must stop it, also when the last check passes.
+        text = (CAMPAIGN_DIR / "baselines" / "Dockerfile").read_text(encoding="utf-8")
+        start = text.index("for command in")
+        end = text.index("done", text.index("grammar_mutator.campaign.reprl check")) + len("done")
+        loop = text[start:end].replace("\\\n", " ")
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "uv"
+            fake.write_text('#!/bin/sh\ncase "$*" in *jerry*) exit 1 ;; esac\nexit 0\n', encoding="utf-8")
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}")
+            result = subprocess.run(["sh", "-c", loop], env=env, capture_output=True, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0, loop)
+            fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            result = subprocess.run(["sh", "-c", loop], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_nautilus_builds_on_the_ubuntu_image_of_the_campaign_image(self) -> None:
         # Nautilus links the Python library of the image of the runs
         main = re.findall(r"^FROM (ubuntu:\S+)", (CAMPAIGN_DIR / "Dockerfile").read_text(), re.M)
