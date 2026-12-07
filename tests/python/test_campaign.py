@@ -1046,6 +1046,14 @@ class ReportTest(TempDirTest):
         self.assertEqual(self.row(out, "Other fuzzers", "ruby-nautilus")[-1], "stopped early; exit code 1; stop exit")
         self.assertEqual(self.row(out, "Other fuzzers", "qjs-fuzzilli-seeded")[-1], "stopped early; stop start-limit")
 
+    def test_other_fuzzers_note_another_commit_and_run_mode(self) -> None:
+        write(self.dir / "versions.txt", "mutator_commit: abc\nrun_mode: parallel js-nautilus@1\n")
+        self.make_tool_run("js-nautilus", mutator_commit="abc", run_mode="parallel js-nautilus@1")
+        self.make_tool_run("qjs-nautilus", mutator_commit="def", run_mode="sequential")
+        out = self.render()
+        self.assertEqual(self.row(out, "Other fuzzers", "js-nautilus")[-1], "")
+        self.assertEqual(self.row(out, "Other fuzzers", "qjs-nautilus")[-1], "mutator commit def; run mode sequential")
+
     def test_afl_dict_run_is_an_afl_run(self) -> None:
         self.make_run("js-afl-dict", run_text("js-afl-dict", tool="afl++", seed_trees=0))
         out = self.render()

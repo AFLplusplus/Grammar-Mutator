@@ -538,6 +538,21 @@ def rate(run: Run) -> float | None:
     return execs / seconds if execs is not None and seconds else None
 
 
+def version_notes(run: Run, versions: dict) -> list:
+    """The notes of a run of another mutator commit or of another run mode
+    than versions.txt."""
+    notes = []
+    commit = versions.get("mutator_commit")
+    run_commit = run.info.get("mutator_commit")
+    if run_commit and commit and run_commit != commit:
+        notes.append(f"mutator commit {run_commit}")
+    mode = versions.get("run_mode")
+    run_mode = run.info.get("run_mode")
+    if run_mode and mode and run_mode != mode:
+        notes.append(f"run mode {run_mode}")
+    return notes
+
+
 def run_rows(runs: list, versions: dict) -> list:
     """Return the rows of the runs table.
 
@@ -545,8 +560,6 @@ def run_rows(runs: list, versions: dict) -> list:
     commit or of another run mode gets a note. "Run one run again" writes
     versions.txt again, so the other runs can differ from it.
     """
-    commit = versions.get("mutator_commit")
-    mode = versions.get("run_mode")
     rows = []
     for run in runs:
         seconds = run_time(run)
@@ -567,12 +580,7 @@ def run_rows(runs: list, versions: dict) -> list:
         elif exit_code != 0:
             notes.append(f"exit code {exit_code}")
         notes += [f"bad {name}" for name in run.bad_files if name != "fuzzer_stats"]
-        run_commit = run.info.get("mutator_commit")
-        if run_commit and commit and run_commit != commit:
-            notes.append(f"mutator commit {run_commit}")
-        run_mode = run.info.get("run_mode")
-        if run_mode and mode and run_mode != mode:
-            notes.append(f"run mode {run_mode}")
+        notes += version_notes(run, versions)
         timeouts = number(run.info.get("seed_timeouts"))
         if timeouts:
             notes.append(f"{count(timeouts)} seeds timed out")
@@ -602,7 +610,7 @@ def is_afl_run(run: Run) -> bool:
     return run.info.get("tool", AFL_TOOL) == AFL_TOOL
 
 
-def other_rows(runs: list) -> list:
+def other_rows(runs: list, versions: dict) -> list:
     """Return the rows of the table of the other fuzzers."""
     rows = []
     for run in runs:
@@ -635,6 +643,7 @@ def other_rows(runs: list) -> list:
         mode = info.get("fuzzilli_import_mode")
         if mode and mode != "default":
             notes.append(f"import mode {mode}")
+        notes += version_notes(run, versions)
         rows.append(
             [
                 run.name,
@@ -658,11 +667,11 @@ def other_rows(runs: list) -> list:
     return rows
 
 
-def render_other(runs: list) -> str:
+def render_other(runs: list, versions: dict) -> str:
     """Return the section of the other fuzzers, or nothing without such a run."""
     if not runs:
         return ""
-    return f"## Other fuzzers\n\n{table(OTHER_HEADINGS, other_rows(runs))}\n\n{OTHER_TEXT}\n\n"
+    return f"## Other fuzzers\n\n{table(OTHER_HEADINGS, other_rows(runs, versions))}\n\n{OTHER_TEXT}\n\n"
 
 
 def coverage_times(runs: list) -> list:
@@ -1000,7 +1009,7 @@ def render(folder: Path) -> str:
             run_rows(runs, versions),
         ),
         repeats=render_repeats(runs),
-        other=render_other(others),
+        other=render_other(others, versions),
         coverage=render_coverage(runs),
         finds=render_finds(runs),
         stages=render_stages(runs),
