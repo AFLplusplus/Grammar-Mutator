@@ -24,8 +24,9 @@
 #
 # With --dry-run, the script prints the plan of each run and stops: the
 # first lines of its run.txt, the target, the mutator library, the seeds, the
-# mode, and the working folder of the target. It needs no container. The
-# tests use it.
+# mode, and the working folder of the target. With --replay, it prints the
+# replay plan of each run folder: the target, the exclude list, and the
+# command. It needs no container. The tests use it.
 #
 # With --replay, the script makes and checks the seeds as for a campaign.
 # Then it replays the seed sets and the queues of the campaign result folder
@@ -307,6 +308,47 @@ plan_run() {
   esac
 }
 
+# Set the replay plan of the run folder RUN. REPLAY_TARGET is the seed set in
+# $SEEDS, and REPLAY_LIST is the exclude list. REPLAY_CMD is the command line
+# of the campaign target, with the coverage build. Return 1 for a run with no
+# coverage build.
+replay_plan() {
+  case "$1" in
+    js-*)
+      REPLAY_TARGET=js
+      REPLAY_LIST=$EXCLUDE/jerryscript.txt
+      REPLAY_CMD=("$COVERAGE/jerryscript/jerry" "$SEEDS/shims.js" @@)
+      ;;
+    ruby-*)
+      REPLAY_TARGET=ruby
+      REPLAY_LIST=$EXCLUDE/mruby.txt
+      REPLAY_CMD=("$COVERAGE/mruby/mruby" @@)
+      ;;
+    qjs-*)
+      REPLAY_TARGET=qjs
+      REPLAY_LIST=$EXCLUDE/quickjs.txt
+      REPLAY_CMD=("$COVERAGE/quickjs/qjs" --script -I "$SEEDS/shims.js" @@)
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# The run folders of the campaign result $replay that have a queue archive,
+# in REPLAY_RUNS. A run folder without the archive gets a log line.
+replay_runs() {
+  local folder run
+  REPLAY_RUNS=()
+  for folder in "$replay"/*/; do
+    run=$(basename "$folder")
+    if [ -f "$folder/queue.tar.gz" ]; then
+      REPLAY_RUNS+=("$run")
+    elif [ -f "$folder/run.txt" ]; then
+      log "$run: no queue.tar.gz (the run failed, or it is older than the queue archive); skip it"
+    fi
+  done
+  [ "${#REPLAY_RUNS[@]}" -gt 0 ] || die "no run folder in $replay has queue.tar.gz"
+}
+
 # Print the first lines of the run.txt of one run: RUN is the name of a
 # repeat, CPU its CPU (or "any"), and SEEDS and TREES the counts
 run_header() {
@@ -326,6 +368,20 @@ run_header() {
   fi
 }
 
+if [ "$dry_run" = yes ] && [ -n "$replay" ]; then
+  replay_runs
+  for run in "${REPLAY_RUNS[@]}"; do
+    echo "== $run"
+    if replay_plan "$run"; then
+      echo "target: $REPLAY_TARGET"
+      echo "exclude: $REPLAY_LIST"
+      echo "command: ${REPLAY_CMD[*]}"
+    else
+      echo "target: none"
+    fi
+  done
+  exit 0
+fi
 if [ "$dry_run" = yes ]; then
   for run in "${instances[@]}"; do
     plan_run "$run"
@@ -594,42 +650,24 @@ replay_corpus() {
 # volume, in replay/<stamp>. The result folder gets README.md only at the
 # end.
 replay_queues() {
-  local stamp dir folder run target list
-  local -a runs=() cmd=()
+  local stamp dir run target list
+  local -a cmd=()
   local -A replayed=()
   # The campaign used the seeds that the steps above made
   collect check-hashes "$replay/versions.txt" "$SEEDS/js" "$SEEDS/ruby" "$SEEDS/shims.js" \
     || die "the seeds are not the seeds of the campaign in $replay"
-  for folder in "$replay"/*/; do
-    run=$(basename "$folder")
-    if [ -f "$folder/queue.tar.gz" ]; then
-      runs+=("$run")
-    elif [ -f "$folder/run.txt" ]; then
-      log "$run: no queue.tar.gz (the run failed, or it is older than the queue archive); skip it"
-    fi
-  done
-  [ "${#runs[@]}" -gt 0 ] || die "no run folder in $replay has queue.tar.gz"
+  replay_runs
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
   dir=$WORK/replay/$stamp
   mkdir -p "$dir"
-  for run in "${runs[@]}"; do
-    # The command line of the campaign target, with the coverage build
-    case "$run" in
-      js-*)
-        target=js
-        list=$EXCLUDE/jerryscript.txt
-        cmd=("$COVERAGE/jerryscript/jerry" "$SEEDS/shims.js" @@)
-        ;;
-      ruby-*)
-        target=ruby
-        list=$EXCLUDE/mruby.txt
-        cmd=("$COVERAGE/mruby/mruby" @@)
-        ;;
-      *)
-        log "$run: no coverage build for this run; skip it"
-        continue
-        ;;
-    esac
+  for run in "${REPLAY_RUNS[@]}"; do
+    if ! replay_plan "$run"; then
+      log "$run: no coverage build for this run; skip it"
+      continue
+    fi
+    target=$REPLAY_TARGET
+    list=$REPLAY_LIST
+    cmd=("${REPLAY_CMD[@]}")
     if [ -z "${replayed[$target]:-}" ]; then
       log "$target: replay the seed set ($(find "$SEEDS/$target" -type f | wc -l) seeds)"
       replay_corpus "seeds-$target" "$SEEDS/$target" --exclude "$list" -- "${cmd[@]}"

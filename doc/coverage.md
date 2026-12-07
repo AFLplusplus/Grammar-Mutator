@@ -284,6 +284,21 @@ mruby:
 | `/opt/mruby-4.0.0/mrbgems/mruby-bin-mruby/` | file | The command line tool `mruby`: the option parser and the main function. |
 | `/opt/coverage/mruby/build/` | file | The sources that the mruby build generates: the gem initialization functions. Each run calls them at the start. |
 
+QuickJS (`/opt/coverage/quickjs/src/` in front of each path).
+A test case can import the modules `std` and `os`, and it can start a worker.
+So the list names no code of these modules that a script can call:
+
+| Path | Functions | Reason |
+|---|---|---|
+| `qjs.c` | `help` | Only the option `-h` and an unknown option print the help. |
+| `qjs.c` | `js_trace_malloc_init`, `js_trace_malloc`, `js_trace_free`, `js_trace_realloc`, `js_trace_malloc_printf`, `js_trace_malloc_ptr_offset`, `js_trace_malloc_usable_size` | The memory trace allocator. Only the option `-T` uses it. |
+| `quickjs.c` | `JS_DetectModule` | With the option `--script`, `qjs` does not call it. |
+| `quickjs.c` | `JS_AddIntrinsicBigFloat`, `JS_AddIntrinsicBigDecimal`, `JS_AddIntrinsicOperators`, `JS_EnableBignumExt` | The bignum extensions. Only the options `--bignum` and `--qjscalc` add them. |
+| `quickjs.c` | `JS_SetMemoryLimit`, `JS_SetMaxStackSize` | Only the options `--memory-limit` and `--stack-size` set the limits. |
+| `quickjs.c` | `JS_ComputeMemoryUsage`, `JS_DumpMemoryUsage` | The memory usage dump. Only the option `-d` calls it. |
+| `quickjs-libc.c` | `js_std_eval_binary` | The bytecode loader of the REPL and of qjscalc. Only the option `-i`, a run with no file, and the option `--qjscalc` call it. |
+| `quickjs-libc.c` | `js_std_promise_rejection_tracker` | Only the option `--unhandled-rejection` installs it. |
+
 In the exit check of the replay, the queues cover no region of the excluded code above the seeds.
 
 ### The Markdown Report

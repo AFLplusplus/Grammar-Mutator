@@ -1435,6 +1435,7 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/seeds/quickjs.txt",
             "tools/coverage-exclude/jerryscript.txt",
             "tools/coverage-exclude/mruby.txt",
+            "tools/coverage-exclude/quickjs.txt",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(path in files, f"{path} is not in the build context")
@@ -1965,6 +1966,42 @@ class InContainerPlanTest(TempDirTest):
         for name, run in runs.items():
             with self.subTest(run=name):
                 self.assertEqual(run["work_dir"], f"/work/runs/{stamp}/{name}/work")
+
+    def test_replay_plan(self) -> None:
+        campaign = self.dir / "campaign"
+        write(campaign / "versions.txt", "ruby_seeds: mruby\n")
+        for run in ("js-status-2", "other-run", "qjs-custom", "ruby-mixed"):
+            write(campaign / run / "queue.tar.gz", b"")
+        # A folder with no queue archive and no run.txt is not a run
+        write(campaign / "coverage" / "README.md", "x\n")
+        result = self.plan("--replay", str(campaign))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertEqual(list(runs), ["js-status-2", "other-run", "qjs-custom", "ruby-mixed"])
+        self.assertEqual(
+            runs["js-status-2"],
+            {
+                "target": "js",
+                "exclude": "/opt/campaign/coverage-exclude/jerryscript.txt",
+                "command": "/opt/coverage/jerryscript/jerry /work/seeds/shims.js @@",
+            },
+        )
+        # qjs runs only its first file argument, so shims.js comes with -I
+        self.assertEqual(
+            runs["qjs-custom"],
+            {
+                "target": "qjs",
+                "exclude": "/opt/campaign/coverage-exclude/quickjs.txt",
+                "command": "/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@",
+            },
+        )
+        self.assertEqual(runs["ruby-mixed"]["command"], "/opt/coverage/mruby/mruby @@")
+        self.assertEqual(runs["other-run"], {"target": "none"})
+        # Each exclude list is a file of campaign/coverage/exclude
+        for name in ("js-status-2", "qjs-custom", "ruby-mixed"):
+            with self.subTest(run=name):
+                list_name = Path(runs[name]["exclude"]).name
+                self.assertTrue((CAMPAIGN_DIR / "coverage" / "exclude" / list_name).is_file())
 
     def test_qjs_runs(self) -> None:
         result = self.plan("--runs", "qjs-status,qjs-mixed,qjs-custom")

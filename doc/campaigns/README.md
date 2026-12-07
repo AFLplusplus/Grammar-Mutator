@@ -278,7 +278,8 @@ working tree. The replay does these steps:
    without the archive gets a log line.
 4. For a run, it uses the command of the campaign target with the coverage
    build. The command is `jerry shims.js @@` for the `js-` runs. It is
-   `mruby @@` for the `ruby-` runs.
+   `mruby @@` for the `ruby-` runs, and `qjs --script -I shims.js @@` for
+   the `qjs-` runs.
 5. It stops each run of the replay after 5000 ms.
 6. It writes the reports and a summary table.
 
