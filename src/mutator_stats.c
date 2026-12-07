@@ -47,6 +47,8 @@ struct mutator_stats {
   // The outputs and the harness results of each stage
   uint64_t stage_outputs[MUTATOR_STAGE_COUNT];
   uint64_t stage_status[MUTATOR_STAGE_COUNT][GM_RESULT_COUNT];
+  // The weights of the random, random recursive, and splicing mutations
+  uint64_t weights[STAGE_WEIGHTS_COUNT];
 
 };
 
@@ -145,6 +147,14 @@ void mutator_stats_set_status(
 
 }
 
+void mutator_stats_set_weights(mutator_stats_t *stats,
+                               const uint64_t   weights[STAGE_WEIGHTS_COUNT]) {
+
+  if (!stats) return;
+  memcpy(stats->weights, weights, sizeof(stats->weights));
+
+}
+
 // Write one line with the current values
 static void write_line(mutator_stats_t *stats) {
 
@@ -194,6 +204,9 @@ static void write_line(mutator_stats_t *stats) {
 
   }
 
+  // The stage weights
+  for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i)
+    fprintf(stats->file, ", %llu", (unsigned long long)stats->weights[i]);
   fputc('\n', stats->file);
   fflush(stats->file);
 
@@ -247,7 +260,9 @@ void mutator_stats_open(mutator_stats_t *stats, const char *instance_dir,
         "random_syntax, random_error, random_other, random_none, "
         "recursive_outputs, recursive_ok, recursive_syntax, recursive_error, "
         "recursive_other, recursive_none, splice_outputs, splice_ok, "
-        "splice_syntax, splice_error, splice_other, splice_none\n",
+        "splice_syntax, splice_error, splice_other, splice_none, "
+        "random_weight, "
+        "recursive_weight, splice_weight\n",
         stats->file);
   write_line(stats);
   stats->next_ns = now_ns + stats->interval_ns;

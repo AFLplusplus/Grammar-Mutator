@@ -334,6 +334,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
       fprintf(stderr,
               "[grammar mutator] warning: out of memory. The mutator writes no "
               "statistics file.\n");
+    mutator_stats_set_weights(data->stats, data->stage_weights.current);
 
   }
 
@@ -1400,9 +1401,10 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
     result = MUTATOR_OUTPUT_DUP;
   if (unlikely(data->stats))
     mutator_stats_count_output(data->stats, data->described_stage, result);
-  if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE)
-    stage_weights_count_output(&data->stage_weights, data->described_stage,
-                               result == MUTATOR_OUTPUT_RUN);
+  if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE &&
+      stage_weights_count_output(&data->stage_weights, data->described_stage,
+                                 result == MUTATOR_OUTPUT_RUN))
+    mutator_stats_set_weights(data->stats, data->stage_weights.current);
   if (result != MUTATOR_OUTPUT_RUN) {
 
     *out_buf = NULL;
