@@ -261,6 +261,15 @@ static void status_close(my_mutator_t *data) {
 
 }
 
+// Give the statistics file the stage weights (see stage_weights_shown)
+static void set_stats_weights(my_mutator_t *data) {
+
+  uint64_t weights[STAGE_WEIGHTS_COUNT];
+  stage_weights_shown(&data->stage_weights, weights);
+  mutator_stats_set_weights(data->stats, weights);
+
+}
+
 my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
   random_set_seed(seed);
@@ -334,7 +343,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
       fprintf(stderr,
               "[grammar mutator] warning: out of memory. The mutator writes no "
               "statistics file.\n");
-    mutator_stats_set_weights(data->stats, data->stage_weights.current);
+    set_stats_weights(data);
 
   }
 
@@ -1166,8 +1175,8 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
 /* Pick the stage of the next fuzz step. While the pick has rules pairs left,
   every second step is a rules step (0). The other steps pick the random (1),
   random recursive (2), or splicing (3) mutation, with their step counts as
-  weights. In the adaptive mode, the current weight of a stage takes the place
-  of a step count that is not 0. A weight above STAGE_WEIGHT_MAX counts as
+  weights. In the adaptive mode, the draw weight of a stage takes the place of
+  a step count that is not 0. A weight above STAGE_WEIGHT_MAX counts as
   STAGE_WEIGHT_MAX, so that the sum fits random_below. If one side has no
   step, the other side takes the step. Return -1 if neither side has one. */
 static int pick_fuzz_stage(my_mutator_t *data) {
@@ -1180,7 +1189,7 @@ static int pick_fuzz_stage(my_mutator_t *data) {
   for (int i = 0; i < 3; ++i) {
 
     if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE && weights[i])
-      weights[i] = data->stage_weights.current[i];
+      weights[i] = data->stage_weights.draw[i];
     if (weights[i] > STAGE_WEIGHT_MAX) weights[i] = STAGE_WEIGHT_MAX;
     sum += weights[i];
 
@@ -1403,7 +1412,7 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
     mutator_stats_count_output(data->stats, data->described_stage, result);
   if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE &&
       stage_weights_count_output(&data->stage_weights, data->described_stage))
-    mutator_stats_set_weights(data->stats, data->stage_weights.current);
+    set_stats_weights(data);
   if (result != MUTATOR_OUTPUT_RUN) {
 
     *out_buf = NULL;

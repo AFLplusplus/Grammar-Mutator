@@ -82,8 +82,11 @@ The [campaign report](campaigns/README.md) shows a table of these values when th
 ## Stage Weights
 
 The last 3 values are the weights of the random, random recursive, and splicing mutations.
-With `STAGE_WEIGHTS=fixed` (the default), they are the configured weights, and they do not change.
+With `STAGE_WEIGHTS=fixed` (the default), they are the weights of the draw, and they do not change.
+These are the step variables, but a value above 1,073,741,823 shows as 1,073,741,823.
 With `STAGE_WEIGHTS=adaptive`, they are the current weights, which change after each 1,000 fuzz outputs (see [Adaptive Weights](mutations.md#adaptive-weights)).
+The file shows them rounded to the nearest whole number, and at least 1 for a mutation that is not off.
+The mutator keeps 16 more bits for the draw.
 In a tree with no recursion, the random recursive mutation has the weight 0, but its column does not show this.
 The campaign report shows the weights of the runs whose weights changed.
 

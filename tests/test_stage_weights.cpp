@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "stage_weights.h"
@@ -95,6 +96,22 @@ class StageWeightsTest : public ::testing::Test {
 
   }
 
+  // The current weight of index "i" in step variables
+  double weight(int i) {
+
+    return (double)w.current[i] / STAGE_WEIGHTS_ONE;
+
+  }
+
+  // The weights that the statistics file shows
+  std::vector<uint64_t> shown() {
+
+    uint64_t out[STAGE_WEIGHTS_COUNT];
+    stage_weights_shown(&w, out);
+    return std::vector<uint64_t>(out, out + STAGE_WEIGHTS_COUNT);
+
+  }
+
 };
 
 TEST_F(StageWeightsTest, InitKeepsTheConfiguredWeights) {
@@ -102,19 +119,24 @@ TEST_F(StageWeightsTest, InitKeepsTheConfiguredWeights) {
   for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
 
     EXPECT_EQ(w.configured[i], 1000u) << i;
-    EXPECT_EQ(w.current[i], 1000u) << i;
+    EXPECT_EQ(w.current[i], 1000 * STAGE_WEIGHTS_ONE) << i;
+    EXPECT_EQ(w.draw[i], 1000 * STAGE_WEIGHTS_ONE) << i;
     EXPECT_EQ(w.outputs[i], 0u) << i;
     EXPECT_EQ(w.runs[i], 0u) << i;
 
   }
 
-  // A larger configured weight counts as STAGE_WEIGHT_CONFIGURED_MAX
+  // A larger configured weight counts as STAGE_WEIGHT_MAX, as in the fixed
+  // mode. The draw weights keep the ratios, at most STAGE_WEIGHT_MAX each.
   const size_t huge[STAGE_WEIGHTS_COUNT] = {SIZE_MAX, 0, 7};
   stage_weights_init(&w, huge);
-  EXPECT_EQ(w.configured[0], (uint64_t)STAGE_WEIGHT_CONFIGURED_MAX);
-  EXPECT_EQ(w.current[0], (uint64_t)STAGE_WEIGHT_CONFIGURED_MAX);
+  EXPECT_EQ(w.configured[0], (uint64_t)STAGE_WEIGHT_MAX);
+  EXPECT_EQ(w.current[0], STAGE_WEIGHT_MAX * STAGE_WEIGHTS_ONE);
   EXPECT_EQ(w.current[1], 0u);
-  EXPECT_EQ(w.current[2], 7u);
+  EXPECT_EQ(w.current[2], 7 * STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.draw[0], (uint64_t)STAGE_WEIGHT_MAX);
+  EXPECT_EQ(w.draw[1], 0u);
+  EXPECT_EQ(w.draw[2], 7u);
 
 }
 
@@ -156,9 +178,9 @@ TEST_F(StageWeightsTest, MoreFindsRaiseAWeight) {
   count(kRecursive, 1000, 10, 0);
   count(kSplice, 1000, 40, 0);
   stage_weights_update(&w);
-  EXPECT_NEAR((double)w.current[0], 500, 2);
-  EXPECT_NEAR((double)w.current[1], 500, 2);
-  EXPECT_NEAR((double)w.current[2], 2000, 2);
+  EXPECT_NEAR(weight(0), 500, 2);
+  EXPECT_NEAR(weight(1), 500, 2);
+  EXPECT_NEAR(weight(2), 2000, 2);
 
   // The rate counts, not the number of finds: half the outputs of the random
   // mutation with the same finds double its rate
@@ -167,9 +189,9 @@ TEST_F(StageWeightsTest, MoreFindsRaiseAWeight) {
   count(kRecursive, 1000, 10, 0);
   count(kSplice, 1000, 10, 0);
   stage_weights_update(&w);
-  EXPECT_NEAR((double)w.current[0], 1500, 2);
-  EXPECT_NEAR((double)w.current[1], 750, 2);
-  EXPECT_NEAR((double)w.current[2], 750, 2);
+  EXPECT_NEAR(weight(0), 1500, 2);
+  EXPECT_NEAR(weight(1), 750, 2);
+  EXPECT_NEAR(weight(2), 750, 2);
 
 }
 
@@ -182,9 +204,9 @@ TEST_F(StageWeightsTest, ValidOutputsRaiseAWeight) {
   count(kRecursive, 1000, 0, 100);
   count(kSplice, 1000, 0, 200);
   stage_weights_update(&w);
-  EXPECT_NEAR((double)w.current[0], 750, 2);
-  EXPECT_NEAR((double)w.current[1], 750, 2);
-  EXPECT_NEAR((double)w.current[2], 1500, 2);
+  EXPECT_NEAR(weight(0), 750, 2);
+  EXPECT_NEAR(weight(1), 750, 2);
+  EXPECT_NEAR(weight(2), 1500, 2);
 
   // Finds: shares 2/4, 1/4, 1/4. OK: shares 1/4, 1/4, 2/4. Means: 3/8, 2/8,
   // 3/8.
@@ -193,9 +215,9 @@ TEST_F(StageWeightsTest, ValidOutputsRaiseAWeight) {
   count(kRecursive, 1000, 10, 100);
   count(kSplice, 1000, 10, 200);
   stage_weights_update(&w);
-  EXPECT_NEAR((double)w.current[0], 1125, 2);
-  EXPECT_NEAR((double)w.current[1], 750, 2);
-  EXPECT_NEAR((double)w.current[2], 1125, 2);
+  EXPECT_NEAR(weight(0), 1125, 2);
+  EXPECT_NEAR(weight(1), 750, 2);
+  EXPECT_NEAR(weight(2), 1125, 2);
 
 }
 
@@ -209,9 +231,9 @@ TEST_F(StageWeightsTest, DroppedOutputsLowerTheFindRate) {
   count(kRecursive, 1000, 20, 0, 750);
   count(kSplice, 1000, 10, 0);
   stage_weights_update(&w);
-  EXPECT_NEAR((double)w.current[0], 750, 2);
-  EXPECT_NEAR((double)w.current[1], 1500, 2);
-  EXPECT_NEAR((double)w.current[2], 750, 2);
+  EXPECT_NEAR(weight(0), 750, 2);
+  EXPECT_NEAR(weight(1), 1500, 2);
+  EXPECT_NEAR(weight(2), 750, 2);
 
 }
 
@@ -224,23 +246,23 @@ TEST_F(StageWeightsTest, OkRateIsPerRun) {
   count(kRecursive, 1000, 0, 125, 750);
   count(kSplice, 1000, 0, 250);
   stage_weights_update(&w);
-  EXPECT_NEAR((double)w.current[0], 750, 2);
-  EXPECT_NEAR((double)w.current[1], 1500, 2);
-  EXPECT_NEAR((double)w.current[2], 750, 2);
+  EXPECT_NEAR(weight(0), 750, 2);
+  EXPECT_NEAR(weight(1), 1500, 2);
+  EXPECT_NEAR(weight(2), 750, 2);
 
 }
 
 // A stage with no finds and no valid output keeps a tenth of its configured
-// weight, and at least 1
+// weight
 TEST_F(StageWeightsTest, FloorKeepsEachStage) {
 
   count(kRandom, 1000, 0, 0);
   count(kRecursive, 1000, 30, 0);
   count(kSplice, 1000, 30, 0);
   stage_weights_update(&w);
-  EXPECT_EQ(w.current[0], 100u);
-  EXPECT_NEAR((double)w.current[1], 1500, 2);
-  EXPECT_NEAR((double)w.current[2], 1500, 2);
+  EXPECT_EQ(w.current[0], 100 * STAGE_WEIGHTS_ONE);
+  EXPECT_NEAR(weight(1), 1500, 2);
+  EXPECT_NEAR(weight(2), 1500, 2);
 
   const size_t small[STAGE_WEIGHTS_COUNT] = {5, 5, 5};
   stage_weights_init(&w, small);
@@ -248,9 +270,9 @@ TEST_F(StageWeightsTest, FloorKeepsEachStage) {
   count(kRecursive, 1000, 30, 0);
   count(kSplice, 1000, 0, 0);
   stage_weights_update(&w);
-  EXPECT_EQ(w.current[0], 1u);
-  EXPECT_EQ(w.current[1], 15u);
-  EXPECT_EQ(w.current[2], 1u);
+  EXPECT_EQ(w.current[0], STAGE_WEIGHTS_ONE / 2);
+  EXPECT_EQ(w.current[1], 15 * STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.current[2], STAGE_WEIGHTS_ONE / 2);
 
 }
 
@@ -265,8 +287,8 @@ TEST_F(StageWeightsTest, ZeroConfiguredWeightStaysZero) {
   count(kSplice, 1000, 10, 50);
   stage_weights_update(&w);
   EXPECT_EQ(w.current[1], 0u);
-  EXPECT_NEAR((double)w.current[0], 1000, 2);
-  EXPECT_NEAR((double)w.current[2], 3000, 2);
+  EXPECT_NEAR(weight(0), 1000, 2);
+  EXPECT_NEAR(weight(2), 3000, 2);
 
 }
 
@@ -278,8 +300,8 @@ TEST_F(StageWeightsTest, NoSignalKeepsTheWeights) {
   count(kRecursive, 1000, 0, 0);
   stage_weights_update(&w);
   EXPECT_EQ(w.current[0], 123u);
-  EXPECT_EQ(w.current[1], 1000u);
-  EXPECT_EQ(w.current[2], 1000u);
+  EXPECT_EQ(w.current[1], 1000 * STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.current[2], 1000 * STAGE_WEIGHTS_ONE);
 
 }
 
@@ -290,11 +312,11 @@ TEST_F(StageWeightsTest, UpdateAtTheEndOfEachPeriod) {
     stage_weights_count_find(&w, kSplice);
   for (int i = 1; i < STAGE_WEIGHTS_PERIOD; ++i)
     ASSERT_FALSE(stage_weights_count_output(&w, (uint8_t)(i % 4))) << i;
-  EXPECT_EQ(w.current[2], 1000u);
+  EXPECT_EQ(weight(2), 1000);
   EXPECT_TRUE(stage_weights_count_output(&w, kRandom));
   EXPECT_EQ(w.period_outputs, 0u);
-  EXPECT_GT(w.current[2], 1000u);
-  EXPECT_LT(w.current[0], 1000u);
+  EXPECT_GT(weight(2), 1000);
+  EXPECT_LT(weight(0), 1000);
   EXPECT_FALSE(stage_weights_count_output(&w, kRandom));
 
 }
@@ -342,10 +364,17 @@ TEST_F(StageWeightsTest, HugeCountsDoNotOverflow) {
   w.finds[0] = UINT64_MAX / 2;
   stage_weights_update(&w);
   // Finds: shares 2/4, 1/4, 1/4. OK: shares 1/3 each.
-  const double c = STAGE_WEIGHT_CONFIGURED_MAX;
-  EXPECT_NEAR(w.current[0] / c, 3 * (0.5 + 1.0 / 3) / 2, 1e-4);
-  EXPECT_NEAR(w.current[1] / c, 3 * (0.25 + 1.0 / 3) / 2, 1e-4);
-  EXPECT_NEAR(w.current[2] / c, 3 * (0.25 + 1.0 / 3) / 2, 1e-4);
+  const double c = STAGE_WEIGHT_MAX;
+  const double f[STAGE_WEIGHTS_COUNT] = {3 * (0.5 + 1.0 / 3) / 2,
+                                         3 * (0.25 + 1.0 / 3) / 2,
+                                         3 * (0.25 + 1.0 / 3) / 2};
+  for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
+
+    EXPECT_NEAR(weight(i) / c, f[i], 1e-4) << i;
+    EXPECT_LE(w.draw[i], (uint64_t)STAGE_WEIGHT_MAX) << i;
+    EXPECT_NEAR((double)w.draw[i] / w.draw[1], f[i] / f[1], 1e-4) << i;
+
+  }
 
   // All finds in one stage give the largest factor, 3
   w.finds[0] = UINT64_MAX;
@@ -353,9 +382,10 @@ TEST_F(StageWeightsTest, HugeCountsDoNotOverflow) {
   w.ok[0] = UINT64_MAX;
   w.ok[1] = w.ok[2] = 0;
   stage_weights_update(&w);
-  EXPECT_LE(w.current[0], (uint64_t)STAGE_WEIGHT_MAX);
-  EXPECT_GE(w.current[0], (uint64_t)STAGE_WEIGHT_MAX - 3);
-  EXPECT_EQ(w.current[1], STAGE_WEIGHT_CONFIGURED_MAX / 10);
+  EXPECT_EQ(w.current[0], 3 * STAGE_WEIGHT_MAX * STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.current[1], STAGE_WEIGHT_MAX * STAGE_WEIGHTS_ONE / 10);
+  EXPECT_LE(w.draw[0], (uint64_t)STAGE_WEIGHT_MAX);
+  EXPECT_NEAR((double)w.draw[0] / w.draw[1], 30, 1e-3);
 
 }
 
@@ -366,8 +396,62 @@ TEST_F(StageWeightsTest, RateIsAtMostOne) {
   count(kRecursive, 10, 10, 0);
   count(kSplice, 10, 0, 0);
   stage_weights_update(&w);
-  EXPECT_NEAR((double)w.current[0], 1500, 2);
-  EXPECT_NEAR((double)w.current[1], 1500, 2);
-  EXPECT_EQ(w.current[2], 100u);
+  EXPECT_NEAR(weight(0), 1500, 2);
+  EXPECT_NEAR(weight(1), 1500, 2);
+  EXPECT_EQ(weight(2), 100);
+
+}
+
+// Small configured weights adapt too: the weights keep 16 fraction bits.
+// Shares 4/6, 1/6, 1/6 give 2, 0.5, 0.5 (a draw of 4:1:1).
+TEST_F(StageWeightsTest, SmallWeightsAdapt) {
+
+  const size_t ones[STAGE_WEIGHTS_COUNT] = {1, 1, 1};
+  stage_weights_init(&w, ones);
+  count(kRandom, 1000, 40, 0);
+  count(kRecursive, 1000, 10, 0);
+  count(kSplice, 1000, 10, 0);
+  stage_weights_update(&w);
+  EXPECT_NEAR(weight(0), 2, 1e-3);
+  EXPECT_NEAR(weight(1), 0.5, 1e-3);
+  EXPECT_NEAR(weight(2), 0.5, 1e-3);
+  EXPECT_NEAR((double)w.draw[0] / w.draw[1], 4, 1e-3);
+  EXPECT_NEAR((double)w.draw[0] / w.draw[2], 4, 1e-3);
+
+  // Shares 2/4, 1/4, 1/4 give 3, 1.5, 1.5 (a draw of 2:1:1)
+  const size_t twos[STAGE_WEIGHTS_COUNT] = {2, 2, 2};
+  stage_weights_init(&w, twos);
+  count(kRandom, 1000, 20, 0);
+  count(kRecursive, 1000, 10, 0);
+  count(kSplice, 1000, 10, 0);
+  stage_weights_update(&w);
+  EXPECT_NEAR(weight(0), 3, 1e-3);
+  EXPECT_NEAR(weight(1), 1.5, 1e-3);
+  EXPECT_NEAR(weight(2), 1.5, 1e-3);
+  EXPECT_NEAR((double)w.draw[0] / w.draw[1], 2, 1e-3);
+
+}
+
+// The statistics file shows the weights in step variables, rounded to the
+// nearest whole number, and at least 1 for a stage that is not off. In the
+// fixed mode, these are the weights of the draw.
+TEST_F(StageWeightsTest, ShownWeights) {
+
+  const size_t configured[STAGE_WEIGHTS_COUNT] = {500000000, 0, SIZE_MAX};
+  stage_weights_init(&w, configured);
+  EXPECT_EQ(shown(),
+            std::vector<uint64_t>({500000000, 0, (uint64_t)STAGE_WEIGHT_MAX}));
+
+  const size_t small[STAGE_WEIGHTS_COUNT] = {1, 1, 3};
+  stage_weights_init(&w, small);
+  count(kRandom, 1000, 40, 0);
+  count(kRecursive, 1000, 0, 0);
+  count(kSplice, 1000, 10, 0);
+  stage_weights_update(&w);
+  // 2.4, 0.1 (the floor), and 1.8 (the floor 0.3 is lower)
+  EXPECT_NEAR(weight(0), 2.4, 1e-3);
+  EXPECT_NEAR(weight(1), 0.1, 1e-3);
+  EXPECT_NEAR(weight(2), 1.8, 1e-3);
+  EXPECT_EQ(shown(), std::vector<uint64_t>({2, 1, 2}));
 
 }

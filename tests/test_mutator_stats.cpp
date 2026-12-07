@@ -770,8 +770,9 @@ TEST_F(MutatorStatsMutator, FuzzCountsTheOutputsByStage) {
 
 }
 
-// The file shows the configured weights in the fixed mode, and the current
-// weights after each update in the adaptive mode
+// The file shows the weights of the draw in the fixed mode, also a large
+// weight. In the adaptive mode, it shows the current weights after each
+// update.
 TEST_F(MutatorStatsMutator, StageWeightsReachTheFile) {
 
   // afl_custom_init sets the global weight from RANDOM_MUTATION_STEPS. Set it
@@ -789,8 +790,9 @@ TEST_F(MutatorStatsMutator, StageWeightsReachTheFile) {
 
   for (const char *mode : {"fixed", "adaptive"}) {
 
+    bool     fixed = string(mode) == "fixed";
     fs::path instance = dir / mode / "default";
-    setenv("RANDOM_MUTATION_STEPS", "300", 1);
+    setenv("RANDOM_MUTATION_STEPS", fixed ? "500000000" : "300", 1);
     setenv("STAGE_WEIGHTS", mode, 1);
     ASSERT_NO_FATAL_FAILURE(start("3600", instance));
     unsetenv("RANDOM_MUTATION_STEPS");
@@ -805,7 +807,9 @@ TEST_F(MutatorStatsMutator, StageWeightsReachTheFile) {
     w.finds[2] = 10 * STAGE_WEIGHTS_ONE;
     uint8_t *buf = nullptr;
     afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
-    vector<uint64_t> want(w.current, w.current + STAGE_WEIGHTS_COUNT);
+    uint64_t shown[STAGE_WEIGHTS_COUNT];
+    stage_weights_shown(&w, shown);
+    vector<uint64_t> want(shown, shown + STAGE_WEIGHTS_COUNT);
     stop();
 
     vector<string> lines = read_lines(stats_file(instance));
@@ -814,14 +818,15 @@ TEST_F(MutatorStatsMutator, StageWeightsReachTheFile) {
     vector<string> last = split_fields(lines.back());
     ASSERT_EQ(first.size(), kColumns);
     ASSERT_EQ(last.size(), kColumns);
+    const string random = fixed ? "500000000" : "300";
     EXPECT_EQ(vector<string>(first.begin() + kWeightColumn, first.end()),
-              vector<string>({"300", "1000", "1000"}))
+              vector<string>({random, "1000", "1000"}))
         << mode;
-    if (string(mode) == "fixed") {
+    if (fixed) {
 
-      EXPECT_EQ(want, vector<uint64_t>({300, 1000, 1000}));
+      EXPECT_EQ(want, vector<uint64_t>({500000000, 1000, 1000}));
       EXPECT_EQ(vector<string>(last.begin() + kWeightColumn, last.end()),
-                vector<string>({"300", "1000", "1000"}));
+                vector<string>({random, "1000", "1000"}));
 
     } else {
 

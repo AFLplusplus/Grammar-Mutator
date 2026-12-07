@@ -18,18 +18,15 @@ extern "C" {
 // mutation. The rules stage has no weight.
 #define STAGE_WEIGHTS_COUNT 3
 
-// The largest weight of a stage. A larger weight counts as this value, so
-// that the sum of the three weights fits random_below.
+// The largest weight of a stage in a draw. A larger weight counts as this
+// value, so that the sum of the three weights fits random_below.
 #define STAGE_WEIGHT_MAX (UINT32_MAX / 4)
-
-// The largest configured weight of the adaptive mode. An adaptive weight is
-// at most 3 times the configured weight, so it stays at most STAGE_WEIGHT_MAX.
-#define STAGE_WEIGHT_CONFIGURED_MAX (STAGE_WEIGHT_MAX / STAGE_WEIGHTS_COUNT)
 
 // The adaptive weights change after this many fuzz outputs
 #define STAGE_WEIGHTS_PERIOD 1000
 
-// One event in a count (fixed point with 16 fraction bits)
+// One event in a count, and one step variable in a current weight (fixed
+// point with 16 fraction bits)
 #define STAGE_WEIGHTS_ONE (1ull << 16)
 
 // At each update, the counts lose this part: 1/32
@@ -48,14 +45,19 @@ stage_weights_mode_t stage_weights_mode_from_env(void);
 
 typedef struct {
 
-  // The configured weights (at most STAGE_WEIGHT_CONFIGURED_MAX), and the
-  // weights now
+  // The configured weights, at most STAGE_WEIGHT_MAX
   uint64_t configured[STAGE_WEIGHTS_COUNT];
+  // The weights now, in units of 1 / STAGE_WEIGHTS_ONE step variable. The
+  // fraction bits let a small configured weight adapt.
   uint64_t current[STAGE_WEIGHTS_COUNT];
-  // The counts of each stage since the start, with a decay at each update,
-  // in units of STAGE_WEIGHTS_ONE: the outputs (also the dropped outputs),
-  // the new queue entries from these outputs, the runs of the outputs, and
-  // the runs that the harness reported as OK
+  // The weights of the draw: the current weights, all shifted right by the
+  // same number of bits, so that each is at most STAGE_WEIGHT_MAX. A weight
+  // above 0 stays above 0.
+  uint64_t draw[STAGE_WEIGHTS_COUNT];
+  // The counts of each stage, in units of STAGE_WEIGHTS_ONE. They start at
+  // 0 and decay at each update. The counts are the outputs (also the dropped
+  // outputs) and the new queue entries from them. They are also the runs of
+  // the outputs and the runs that the harness reported as OK.
   uint64_t outputs[STAGE_WEIGHTS_COUNT];
   uint64_t finds[STAGE_WEIGHTS_COUNT];
   uint64_t runs[STAGE_WEIGHTS_COUNT];
@@ -70,6 +72,13 @@ typedef struct {
 // are 0.
 void stage_weights_init(stage_weights_t *w,
                         const size_t     configured[STAGE_WEIGHTS_COUNT]);
+
+// Put into "out" the weights for the statistics file: the current weights in
+// step variables, rounded to the nearest whole number. A stage with a
+// configured weight above 0 shows at least 1. Before the first update, these
+// are the configured weights, which the fixed mode draws with.
+void stage_weights_shown(const stage_weights_t *w,
+                         uint64_t               out[STAGE_WEIGHTS_COUNT]);
 
 // The functions below take the fuzz stage of an output: 0 rules, 1 random,
 // 2 random recursive, 3 splicing. They ignore the rules stage and any other
@@ -87,7 +96,8 @@ void stage_weights_count_find(stage_weights_t *w, uint8_t stage);
 // reported as OK
 void stage_weights_count_run(stage_weights_t *w, uint8_t stage, bool ok);
 
-// Compute the current weights from the counts, then decay the counts
+// Compute the current and the draw weights from the counts, then decay the
+// counts
 void stage_weights_update(stage_weights_t *w);
 
 #ifdef __cplusplus

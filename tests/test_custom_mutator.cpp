@@ -2975,17 +2975,18 @@ TEST_F(StageWeightsMutatorTest, FixedModeIgnoresTheAdaptiveWeights) {
     EXPECT_EQ(weights().outputs[s], 0u) << s;
 
   ASSERT_NO_FATAL_FAILURE(restart("fixed", true));
-  mutator->data->stage_weights.current[0] = 1;
-  mutator->data->stage_weights.current[1] = 1;
-  mutator->data->stage_weights.current[2] = 1000000;
+  stage_weights_t &w = mutator->data->stage_weights;
+  w.current[0] = w.draw[0] = 1;
+  w.current[1] = w.draw[1] = 1;
+  w.current[2] = w.draw[2] = 1000000;
   random_set_seed(99);
   EXPECT_EQ(stages_of_pick(mutator->data, fn, 300), want);
 
 }
 
-// The adaptive mode draws the stages with the current weights. A stage with
-// the weight 0 in the pick stays 0.
-TEST_F(StageWeightsMutatorTest, AdaptiveModeUsesTheCurrentWeights) {
+// The adaptive mode draws the stages with the draw weights of the module. A
+// stage with the weight 0 in the pick stays 0.
+TEST_F(StageWeightsMutatorTest, AdaptiveModeUsesTheDrawWeights) {
 
   ASSERT_NO_FATAL_FAILURE(restart("adaptive", true));
   random_set_seed(1234);
@@ -2995,7 +2996,7 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeUsesTheCurrentWeights) {
   for (int big = 0; big < STAGE_WEIGHTS_COUNT; ++big) {
 
     for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s)
-      w.current[s] = s == big ? 100000 : 1;
+      w.draw[s] = s == big ? 100000 : 1;
     w.period_outputs = 0;  // no update in this test
     size_t count = 0;
     for (int stage : stages_of_pick(mutator->data, fn, 200))
@@ -3006,9 +3007,9 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeUsesTheCurrentWeights) {
 
   // The splicing mutation has the weight 0 in the next picks
   default_splicing_mutation_steps = 0;
-  w.current[0] = 1;
-  w.current[1] = 1;
-  w.current[2] = 100000;
+  w.draw[0] = 1;
+  w.draw[1] = 1;
+  w.draw[2] = 100000;
   w.period_outputs = 0;
   std::vector<int> stages = stages_of_pick(mutator->data, fn, 200);
   std::set<int>    seen(stages.begin(), stages.end());

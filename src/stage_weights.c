@@ -22,6 +22,10 @@
 // bits
 #define SHARE_SHIFT 16
 
+// c * n * score then gives a weight in units of 1 / STAGE_WEIGHTS_ONE
+_Static_assert((1ull << SHARE_SHIFT) == STAGE_WEIGHTS_ONE,
+               "a share and a weight have the same fraction bits");
+
 stage_weights_mode_t stage_weights_mode_from_env(void) {
 
   const char *ptr = getenv("STAGE_WEIGHTS");
@@ -35,6 +39,26 @@ stage_weights_mode_t stage_weights_mode_from_env(void) {
 
 }
 
+/* Set the draw weights: shift the current weights right by the smallest
+  number of bits that puts each at most STAGE_WEIGHT_MAX. The same shift
+  keeps the ratios. */
+static void set_draw(stage_weights_t *w) {
+
+  uint64_t max = 0;
+  for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i)
+    if (w->current[i] > max) max = w->current[i];
+  int shift = 0;
+  while ((max >> shift) > STAGE_WEIGHT_MAX)
+    ++shift;
+  for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
+
+    w->draw[i] = w->current[i] >> shift;
+    if (w->current[i] && !w->draw[i]) w->draw[i] = 1;
+
+  }
+
+}
+
 void stage_weights_init(stage_weights_t *w,
                         const size_t     configured[STAGE_WEIGHTS_COUNT]) {
 
@@ -42,9 +66,23 @@ void stage_weights_init(stage_weights_t *w,
   for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
 
     uint64_t c = configured[i];
-    if (c > STAGE_WEIGHT_CONFIGURED_MAX) c = STAGE_WEIGHT_CONFIGURED_MAX;
+    if (c > STAGE_WEIGHT_MAX) c = STAGE_WEIGHT_MAX;
     w->configured[i] = c;
-    w->current[i] = c;
+    w->current[i] = c * STAGE_WEIGHTS_ONE;
+
+  }
+
+  set_draw(w);
+
+}
+
+void stage_weights_shown(const stage_weights_t *w,
+                         uint64_t               out[STAGE_WEIGHTS_COUNT]) {
+
+  for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
+
+    out[i] = (w->current[i] + STAGE_WEIGHTS_ONE / 2) / STAGE_WEIGHTS_ONE;
+    if (w->configured[i] && !out[i]) out[i] = 1;
 
   }
 
@@ -112,8 +150,17 @@ static uint64_t rate(uint64_t part, uint64_t all) {
 
 }
 
-/* Put into "shares" the share of each active stage in the sum of the rates
-  parts / alls, from 0 to 1 << SHARE_SHIFT. Return false if the sum is 0. */
+// True if the stage gets a new weight at an update: its configured weight is
+// above 0
+static bool gets_weight(const stage_weights_t *w, int i) {
+
+  return w->configured[i] != 0;
+
+}
+
+/* Put into "shares" the share of each stage that gets a weight in the sum of
+  the rates parts / alls, from 0 to 1 << SHARE_SHIFT. Return false if the sum
+  is 0. */
 static bool rate_shares(const stage_weights_t *w, const uint64_t *parts,
                         const uint64_t *alls,
                         uint64_t        shares[STAGE_WEIGHTS_COUNT]) {
@@ -122,7 +169,7 @@ static bool rate_shares(const stage_weights_t *w, const uint64_t *parts,
   uint64_t sum = 0;
   for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
 
-    if (w->configured[i]) rates[i] = rate(parts[i], alls[i]);
+    if (gets_weight(w, i)) rates[i] = rate(parts[i], alls[i]);
     sum += rates[i];
 
   }
@@ -143,46 +190,46 @@ static void decay(uint64_t *count) {
 
 }
 
-/* The weight of an active stage is c * n * s, at least c / 10 and at least 1:
-  c is the configured weight, n the number of active stages (configured
-  weight above 0), and s the score. The score is the mean of the share of the
-  stage in the find rates and its share in the OK rates. The find rate is the
-  finds over the outputs of the stage, because each output uses a step, also
-  a dropped output. The OK rate is the OK runs over the runs, because only a
-  run can be valid. Without finds, or without OK reports (no harness), the
-  score is the other share. Without both, the weights stay. The scores of
-  the active stages add up to 1, so equal scores keep the configured
-  weights. */
+/* The new weight of a stage is c * n * s, and at least c / 10. c is the
+  configured weight, and n is the number of stages that get a weight. s is the
+  score: the mean of the share of the stage in the find rates and its share
+  in the OK rates.
+
+  The find rate is the finds over the outputs, because each output uses a
+  step. The OK rate is the OK runs over the runs, because only a run can be
+  valid. Without finds, or without OK reports (no harness), the score is the
+  other share. Without both, the weights stay.
+
+  The scores of the stages that get a weight add up to 1. So equal scores keep
+  the configured weights. A stage with the configured weight 0 keeps the
+  weight 0. */
 void stage_weights_update(stage_weights_t *w) {
 
   uint64_t finds[STAGE_WEIGHTS_COUNT], ok[STAGE_WEIGHTS_COUNT];
   bool     has_finds = rate_shares(w, w->finds, w->outputs, finds);
   bool     has_ok = rate_shares(w, w->ok, w->runs, ok);
-  uint64_t active = 0;
+  uint64_t n = 0;
   for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i)
-    if (w->configured[i]) ++active;
+    if (gets_weight(w, i)) ++n;
 
   if (has_finds || has_ok) {
 
     for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
 
+      if (!gets_weight(w, i)) continue;
       uint64_t c = w->configured[i];
-      if (!c) {
-
-        w->current[i] = 0;
-        continue;
-
-      }
-
       uint64_t score = has_finds && has_ok ? (finds[i] + ok[i]) / 2
                        : has_finds         ? finds[i]
                                            : ok[i];
-      // At most 2^30 * 3 * 2^16: no overflow
-      uint64_t weight = (c * active * score) >> SHARE_SHIFT;
-      uint64_t floor = c / 10 ? c / 10 : 1;
+      // The weight in units of 1 / STAGE_WEIGHTS_ONE (score has SHARE_SHIFT
+      // fraction bits too). At most 2^30 * 3 * 2^16: no overflow.
+      uint64_t weight = c * n * score;
+      uint64_t floor = c * STAGE_WEIGHTS_ONE / 10;
       w->current[i] = weight > floor ? weight : floor;
 
     }
+
+    set_draw(w);
 
   }
 
