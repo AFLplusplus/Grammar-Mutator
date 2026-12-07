@@ -173,8 +173,22 @@ class ClassifyTest(unittest.TestCase):
     def test_classify_qjs_thrown_values(self) -> None:
         # A thrown value that is not an error object has no stack trace, so
         # it has no error name, also if its text looks like one
-        for text in ("5\n", "[object Object]\n", "Test262Error: bad value\n", "    at f (r:1)\n"):
+        for text in (
+            "5\n",
+            "[object Object]\n",
+            "Test262Error: bad value\n",
+            "ERROR: bad result\n",
+            "    at f (r:1)\n",
+        ):
             self.assertEqual(v.classify("qjs", 1, False, text)[0], "error-other", text)
+
+    def test_classify_qjs_error_without_a_stack(self) -> None:
+        # The parser of QuickJS throws some syntax errors with no stack
+        # trace. A line with the name of an error class of QuickJS still
+        # names the error.
+        text = "SyntaxError: unparenthesized unary expression can't appear on the left-hand side of '**'\n\n"
+        self.assertEqual(v.classify("qjs", 1, False, text), ("SyntaxError", text.strip()))
+        self.assertEqual(v.classify("qjs", 1, False, "Note: one\nInternalError: out of memory\n")[0], "InternalError")
 
     def test_qjs_command(self) -> None:
         # qjs runs the -I file first; --script turns off its module detection

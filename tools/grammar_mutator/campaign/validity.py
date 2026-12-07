@@ -112,6 +112,12 @@ RUBY_POSITION = re.compile(r"^\S+?:\d+(?::\d+)?: ")
 # lines of its stack trace follow. A message can have more than one line.
 QJS_EXCEPTION = re.compile(r"^([A-Z]\w*)(?=:|\s*$)")
 QJS_STACK = "    at "
+# The error classes of QuickJS. The parser throws some syntax errors with no
+# stack trace.
+QJS_CLASS = re.compile(
+    r"^(Error|EvalError|RangeError|ReferenceError|SyntaxError|TypeError|URIError|AggregateError|InternalError)"
+    r"(?=:|\s*$)"
+)
 
 
 def js_error(lines: list) -> tuple | None:
@@ -153,7 +159,8 @@ def ruby_normalize(message: str) -> str:
 
 def qjs_error(lines: list) -> tuple | None:
     # The name is on the last line with a name before the first stack line.
-    # A thrown value of another kind has no stack trace.
+    # With no stack trace, only the name of an error class of QuickJS
+    # counts. A thrown value of another kind has no stack trace.
     for end, line in enumerate(lines):
         if line.startswith(QJS_STACK):
             for name_line in reversed(lines[:end]):
@@ -161,6 +168,10 @@ def qjs_error(lines: list) -> tuple | None:
                 if match:
                     return match.group(1), name_line
             return None
+    for line in lines:
+        match = QJS_CLASS.match(line)
+        if match:
+            return match.group(1), line
     return None
 
 
