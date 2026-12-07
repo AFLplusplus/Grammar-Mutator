@@ -59,16 +59,19 @@ The mutator counts these values for each of the three mutations:
 A find of another AFL++ stage, of a trim step, or of the rules mutation does not count.
 After each 1,000 outputs of the fuzz stage, the mutator calculates the new weights:
 
-1. The find rate of a mutation is its finds divided by its outputs. The OK rate is its OK runs divided by its runs.
+1. The find rate of a mutation is its finds divided by its outputs. The OK rate is its OK runs divided by its runs. A mutation with outputs but no runs has the OK rate 0.
 2. The find share of a mutation is its find rate divided by the sum of the find rates. The OK share is the same for the OK rates.
 3. The score of a mutation is the mean of its two shares. With no finds, the score is the OK share. With no OK runs (for example, with no harness), the score is the find share. With neither, the weights do not change.
-4. The new weight is the configured weight × n × the score. n is the number of mutations with a configured weight above 0. So equal scores keep the configured weights.
+4. The new weight is the configured weight × n × the score. n is the number of mutations with outputs in the counts and a configured weight above 0. So equal scores keep the configured weights.
 5. The new weight is at least a tenth of the configured weight. So each mutation still gets steps, and its rates stay current.
 
 The find rate is for each output, because each output uses a step of the pick, also a dropped output (see `FUZZ_STEPS_MAX`).
 So a mutation that gives many dropped outputs does not get a larger weight for its few runs.
 The OK rate is for each run, because only a run can be valid.
-A mutation with the configured weight 0 keeps the weight 0, and the scores of the other mutations add up to 1.
+A mutation with no outputs in the counts has no rates (0 divided by 0), so it keeps its weight.
+This occurs, for example, for the random recursive mutation when the picked trees have no recursion.
+A mutation with the configured weight 0 keeps the weight 0.
+The scores of the other mutations add up to 1.
 After each calculation, each count loses 1/32 of its value.
 So the counts show approximately the last 32,000 outputs, and the weights follow the rates as they change during the run.
 A new weight applies from the next step, also in the middle of a pick.

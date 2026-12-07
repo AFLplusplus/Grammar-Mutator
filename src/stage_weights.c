@@ -151,10 +151,10 @@ static uint64_t rate(uint64_t part, uint64_t all) {
 }
 
 // True if the stage gets a new weight at an update: its configured weight is
-// above 0
+// above 0, and it has outputs in the window
 static bool gets_weight(const stage_weights_t *w, int i) {
 
-  return w->configured[i] != 0;
+  return w->configured[i] && w->outputs[i];
 
 }
 
@@ -201,8 +201,8 @@ static void decay(uint64_t *count) {
   other share. Without both, the weights stay.
 
   The scores of the stages that get a weight add up to 1. So equal scores keep
-  the configured weights. A stage with the configured weight 0 keeps the
-  weight 0. */
+  the configured weights. A stage with no outputs in the window keeps its
+  weight. A stage with the configured weight 0 keeps the weight 0. */
 void stage_weights_update(stage_weights_t *w) {
 
   uint64_t finds[STAGE_WEIGHTS_COUNT], ok[STAGE_WEIGHTS_COUNT];

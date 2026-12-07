@@ -432,6 +432,21 @@ TEST_F(StageWeightsTest, SmallWeightsAdapt) {
 
 }
 
+// A stage with no outputs in the window has no rates (0/0). It keeps its
+// weight, and the other stages share the scores.
+TEST_F(StageWeightsTest, StageWithNoOutputsKeepsItsWeight) {
+
+  w.current[1] = 777 * STAGE_WEIGHTS_ONE;
+  count(kRandom, 1000, 10, 100);
+  count(kSplice, 1000, 30, 300);
+  stage_weights_update(&w);
+  EXPECT_EQ(w.current[1], 777 * STAGE_WEIGHTS_ONE);
+  // Shares 1/4 and 3/4 of the two stages with outputs
+  EXPECT_NEAR(weight(0), 500, 2);
+  EXPECT_NEAR(weight(2), 1500, 2);
+
+}
+
 // The statistics file shows the weights in step variables, rounded to the
 // nearest whole number, and at least 1 for a stage that is not off. In the
 // fixed mode, these are the weights of the draw.
