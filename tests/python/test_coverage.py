@@ -1,0 +1,232 @@
+#
+# american fuzzy lop++ - grammar mutator
+# --------------------------------------
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+"""Unit tests for grammar_mutator.coverage.profile and campaign/coverage/cov-clang.
+
+Run them with `make test-python`. The profile tests need clang with the
+profile runtime, and llvm-profdata and llvm-cov in the folder of clang. They
+skip if one of these is missing.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from grammar_mutator.coverage import profile as p
+
+ROOT = Path(__file__).resolve().parents[2]
+COV_CLANG = ROOT / "campaign" / "coverage" / "cov-clang"
+
+
+def run_cli(argv: list) -> tuple:
+    """Run main() and return the status, stdout, and stderr."""
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            status = p.main(argv)
+        except SystemExit as stop:
+            status = stop.code
+    return status, out.getvalue(), err.getvalue()
+
+
+def llvm_bindir() -> Path | None:
+    """Return the folder of clang if it also holds llvm-profdata and llvm-cov."""
+    clang = shutil.which("clang")
+    if clang is None:
+        return None
+    bindir = Path(clang).resolve().parent
+    tools = [bindir / "clang", bindir / "llvm-profdata", bindir / "llvm-cov"]
+    if all(os.access(tool, os.X_OK) for tool in tools):
+        return bindir
+    return None
+
+
+# A target with one function for each of the inputs a, b, and c. The input e
+# exits with 1, the input k stops with SIGABRT, and the input h never stops.
+TARGET = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+static int on_a(void) { return 1; }
+static int on_b(void) { return 2; }
+static int on_c(void) { return 3; }
+int main(int argc, char **argv) {
+  FILE *f = fopen(argv[1], "rb");
+  if (!f) return 2;
+  int c = fgetc(f);
+  fclose(f);
+  if (c == 'a') return on_a() - 1;
+  if (c == 'b') return on_b() - 2;
+  if (c == 'c') return on_c() - 3;
+  if (c == 'e') exit(1);
+  if (c == 'k') abort();
+  if (c == 'h') for (;;) sleep(1);
+  return 0;
+}
+"""
+
+
+class TotalsTest(unittest.TestCase):
+    def test_parse_totals_reads_covered_and_count(self) -> None:
+        # The shape of "llvm-cov export -summary-only"
+        text = json.dumps(
+            {
+                "data": [
+                    {
+                        "files": [],
+                        "totals": {
+                            "branches": {"count": 8, "covered": 1, "notcovered": 7, "percent": 12.5},
+                            "functions": {"count": 40, "covered": 10, "percent": 25.0},
+                            "instantiations": {"count": 40, "covered": 10, "percent": 25.0},
+                            "lines": {"count": 300, "covered": 30, "percent": 10.0},
+                            "regions": {"count": 200, "covered": 50, "notcovered": 150, "percent": 25.0},
+                        },
+                    }
+                ],
+                "type": "llvm.coverage.json.export",
+                "version": "2.0.1",
+            }
+        )
+        self.assertEqual(
+            p.parse_totals(text),
+            {"lines": (30, 300), "regions": (50, 200), "functions": (10, 40)},
+        )
+
+
+class CorpusTest(unittest.TestCase):
+    def test_corpus_files_skips_hidden_files_and_folders(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            queue = Path(tmp)
+            (queue / ".state" / "auto_extras").mkdir(parents=True)
+            (queue / ".cur_input").write_text("x")
+            (queue / "sub").mkdir()
+            (queue / "id:000001,orig:b").write_text("b")
+            (queue / "id:000000,orig:a").write_text("a")
+            self.assertEqual(
+                [f.name for f in p.corpus_files(queue)],
+                ["id:000000,orig:a", "id:000001,orig:b"],
+            )
+
+    def test_command_for_puts_the_file_in_place_of_the_marker(self) -> None:
+        self.assertEqual(
+            p.command_for(["/bin/jerry", "shims.js", "@@"], Path("/q/id:1")),
+            ["/bin/jerry", "shims.js", "/q/id:1"],
+        )
+        self.assertEqual(p.command_for(["t", "--file=@@"], Path("x")), ["t", "--file=x"])
+
+    def test_command_without_marker_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            status, _out, err = run_cli([tmp, str(Path(tmp) / "out.profdata"), "--", "/bin/true"])
+        self.assertEqual(status, 2)
+        self.assertIn("@@", err)
+
+
+@unittest.skipIf(llvm_bindir() is None, "clang, llvm-profdata, or llvm-cov is missing")
+class ProfileTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        bindir = llvm_bindir()
+        assert bindir is not None
+        self.profdata_tool = str(bindir / "llvm-profdata")
+        self.cov_tool = str(bindir / "llvm-cov")
+        source = self.tmp / "target.c"
+        source.write_text(TARGET, encoding="utf-8")
+        # Without the profile runtime, clang cannot link a coverage build
+        probe = subprocess.run(
+            [str(bindir / "clang"), "-fprofile-instr-generate", "-o", str(self.tmp / "probe"), str(source)],
+            capture_output=True,
+            check=False,
+        )
+        if probe.returncode != 0:
+            self.skipTest("clang has no profile runtime")
+        self.target = self.tmp / "target"
+        env = {**os.environ, "COV_LLVM_BINDIR": str(bindir)}
+        subprocess.run([str(COV_CLANG), "-o", str(self.target), str(source)], env=env, check=True)
+
+    def corpus(self, *inputs: str) -> Path:
+        folder = self.tmp / "corpus"
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir()
+        for i, data in enumerate(inputs):
+            (folder / f"id:{i:06d}").write_text(data, encoding="utf-8")
+        return folder
+
+    def make_profile(self, corpus: Path, batch: int, timeout_ms: int = 10000) -> tuple:
+        out = self.tmp / "out.profdata"
+        counts = p.make_profile(
+            [str(self.target), "@@"],
+            p.corpus_files(corpus),
+            out,
+            timeout_ms=timeout_ms,
+            jobs=2,
+            llvm_profdata=self.profdata_tool,
+            batch=batch,
+        )
+        return counts, p.totals(str(self.target), out, self.cov_tool)
+
+    def test_each_run_adds_its_coverage(self) -> None:
+        # Batches of 2: the second batch merges into the profile of the first
+        counts, totals = self.make_profile(self.corpus("a", "b", "c"), batch=2)
+        self.assertEqual(counts["ok"], 3)
+        self.assertEqual(totals["functions"], (4, 4))
+
+    def test_coverage_follows_the_corpus(self) -> None:
+        _counts, totals = self.make_profile(self.corpus("a"), batch=2)
+        self.assertEqual(totals["functions"], (2, 4))
+
+    def test_counts_exit_codes_and_signals(self) -> None:
+        counts, totals = self.make_profile(self.corpus("a", "e", "k"), batch=10)
+        self.assertEqual((counts["ok"], counts["exit"], counts["signal"], counts["timeout"]), (1, 1, 1, 0))
+        # A run that exits with an error code still writes its profile
+        self.assertEqual(totals["functions"], (2, 4))
+
+    def test_no_profile_is_an_error(self) -> None:
+        # A signal and the time limit stop the runs before they write their
+        # profiles. Each run leaves an empty file.
+        with self.assertRaises(p.CoverageError):
+            self.make_profile(self.corpus("k", "h"), batch=10, timeout_ms=300)
+
+    def test_cli_prints_the_runs_and_the_totals(self) -> None:
+        corpus = self.corpus("a", "b", "e")
+        # The folder of the profile does not exist yet
+        out = self.tmp / "new" / "cli.profdata"
+        status, stdout, err = run_cli(
+            [
+                str(corpus),
+                str(out),
+                "--llvm-profdata",
+                self.profdata_tool,
+                "--llvm-cov",
+                self.cov_tool,
+                "--",
+                str(self.target),
+                "@@",
+            ]
+        )
+        self.assertEqual(status, 0, err)
+        self.assertTrue(out.is_file())
+        lines = stdout.splitlines()
+        self.assertEqual(lines[0], "runs: 3 (ok 2, exit 1, timeout 0, signal 0)")
+        self.assertIn("functions: 3 of 4 (75.00%)", lines)
+
+
+if __name__ == "__main__":
+    unittest.main()

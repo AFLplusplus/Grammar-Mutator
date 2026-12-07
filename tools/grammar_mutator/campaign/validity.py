@@ -243,11 +243,13 @@ def normalize(target: str, message: str) -> str:
     return TARGETS[target].normalize(message)
 
 
-def run_output(cmd: list, timeout_ms: int, cwd: Path | None = None) -> tuple:
+def run_output(cmd: list, timeout_ms: int, cwd: Path | None = None, env: dict | None = None) -> tuple:
     """Run one command in its own process group, in the folder CWD.
 
-    Return the exit code (negative for a signal, None after the time limit),
-    whether the time limit stopped it, and the start of its output.
+    ENV is the environment of the command (default: the environment of
+    this process). Return the exit code (negative for a signal, None after
+    the time limit), whether the time limit stopped it, and the start of its
+    output.
     """
     proc = subprocess.Popen(
         cmd,
@@ -256,6 +258,7 @@ def run_output(cmd: list, timeout_ms: int, cwd: Path | None = None) -> tuple:
         stderr=subprocess.STDOUT,
         start_new_session=True,
         cwd=cwd,
+        env=env,
     )
     kept = bytearray()
     stdout = proc.stdout
