@@ -1124,6 +1124,30 @@ TEST_F(PoolFirstTest, HookPicksAgain) {
 
 }
 
+// A limit below 0 admits no chunk. The hook then makes no random draw.
+TEST_F(PoolFirstTest, HookRejectsANegativeLimit) {
+
+  tree_t *donor = one_leaf_tree(1, 0, "");
+  ASSERT_NE(donor, nullptr);
+  chunk_store_add_tree(donor);
+  tree_set_pool_first_percent(50);
+
+  ftree_t t;
+  ftree_init(&t);
+  uint32_t root = ftree_open(&t, FT_NONE, 2, 0);
+  int      consumed = -7;
+  random_set_seed(6);
+  EXPECT_FALSE(tree_pool_child(&t, root, 1, -1, &consumed));
+  uint32_t next = random_below(1000);
+  random_set_seed(6);
+  EXPECT_EQ(next, random_below(1000));
+  EXPECT_EQ(t.n, 1u);
+  EXPECT_EQ(consumed, -7);
+  ftree_free(&t);
+  tree_free(donor);
+
+}
+
 // The setting 0: the mutation does not use the store. Its new subtree is the
 // one of a generator call with the same draws.
 TEST_F(PoolFirstTest, OffKeepsTheGeneratorOutput) {

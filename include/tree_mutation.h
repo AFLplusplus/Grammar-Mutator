@@ -62,6 +62,7 @@ void tree_set_pool_first_percent(uint32_t percent);
  * POOL_FIRST_PERCENT. In that share of the calls, it picks a chunk of the type
  * `type` from the chunk store. It picks at most 8 times, until the text of a
  * chunk fits in `max_len`. It adds the first chunk that fits under `parent`.
+ * A limit below 0 gives false, with no random draw.
  * @param  t        The tree that the generator builds
  * @param  parent   The parent of the child in `t`
  * @param  type     The node type of the child

@@ -87,6 +87,8 @@ void tree_set_pool_first_percent(uint32_t percent) {
 bool tree_pool_child(ftree_t *t, uint32_t parent, uint32_t type, int max_len,
                      int *consumed) {
 
+  // No chunk fits in a limit below 0. Stop before any random draw.
+  if (max_len < 0) return false;
   if (pool_first_percent < 100 && random_below(100) >= pool_first_percent)
     return false;
 
@@ -95,7 +97,7 @@ bool tree_pool_child(ftree_t *t, uint32_t parent, uint32_t type, int max_len,
     uint32_t chunk = chunk_store_pick(type);
     if (chunk == CHUNK_NONE) return false;
     uint32_t len = chunk_store_text_len(chunk);
-    if (max_len < 0 || len > (uint32_t)max_len) continue;
+    if (len > (uint32_t)max_len) continue;
 
     // If memory runs out, the append sets `oom`, and generate() fails
     chunk_store_append(chunk, t, parent);
