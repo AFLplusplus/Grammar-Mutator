@@ -60,9 +60,10 @@ class Segment:
         ctypes.memmove(self.addr, struct.pack("<6I", GM_STATUS_MAGIC, 1, 0, 0, 0, 0), 24)
 
     def read(self) -> tuple:
-        """The result, error, and stop of the record; then clear the result."""
+        """The result, error, and stop of the record; then clear them as the
+        mutator does, so that a run with no report reads (NONE, 0, STOP_NONE)."""
         _, _, _, result, error, stop = struct.unpack("<6I", ctypes.string_at(self.addr, 24))
-        ctypes.memmove(self.addr + 12, struct.pack("<I", NONE), 4)
+        ctypes.memmove(self.addr + 12, struct.pack("<3I", NONE, 0, STOP_NONE), 12)
         return result, error, stop
 
     def close(self) -> None:
@@ -267,6 +268,11 @@ def qjs_cases(case: Case, other: Other) -> None:
     case("thrown value that is not an error", [b"throw 5;\n"], ERROR, ERROR_NONE, STOP_NONE, 1)
 
     case("rejected promise", [b"Promise.reject(1);\n"], OK, ERROR_NONE, len(b"Promise.reject(1);\n"), 0)
+
+    # The jobs run after the last file, as in qjs. std.exit() in a job ends
+    # the process with its code, before the harness can report.
+    text = b'import("std").then(function (s) { s.exit(3); });\n'
+    case("exit in a job", [text], NONE, ERROR_NONE, STOP_NONE, 3)
 
     # Bytes that are not valid JavaScript text: a result, no crash
     other("NUL byte", b"var a = 1;\x00\n")
