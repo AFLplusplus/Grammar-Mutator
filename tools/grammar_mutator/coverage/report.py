@@ -279,7 +279,12 @@ def kinds_json(sums: dict) -> dict:
 
 
 def scope_totals(coverage: Coverage, keep: Callable) -> dict:
-    """Return the llvm-cov totals of the kept files."""
+    """Return the llvm-cov totals of the kept files.
+
+    The totals of llvm-cov are the sums of its file totals.
+    """
+    if keep is keep_all:
+        return kinds_json(coverage.totals)
     sums = {kind: [0, 0] for kind in KINDS}
     for name, summary in coverage.files.items():
         if keep(name):
