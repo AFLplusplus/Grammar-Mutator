@@ -472,6 +472,12 @@ def run_time(run: Run) -> int | None:
     return number(stat(run, "run_time"))
 
 
+def rate(run: Run) -> float | None:
+    """The executions per second of a run."""
+    execs, seconds = number(stat(run, "execs_done")), run_time(run)
+    return execs / seconds if execs is not None and seconds else None
+
+
 def run_rows(runs: list, versions: dict) -> list:
     """Return the rows of the runs table.
 
@@ -486,9 +492,7 @@ def run_rows(runs: list, versions: dict) -> list:
         seconds = run_time(run)
         planned = number(run.info.get("planned_seconds"))
         execs = number(stat(run, "execs_done"))
-        rate = NA
-        if execs is not None and seconds:
-            rate = f"{execs / seconds:,.1f}"
+        per_second = rate(run)
         notes = []
         if run.stats is None:
             if "fuzzer_stats" in run.bad_files:
@@ -521,7 +525,7 @@ def run_rows(runs: list, versions: dict) -> list:
                 count(number(run.info.get("seeds"))),
                 count(number(run.info.get("seed_trees"))),
                 count(execs),
-                rate,
+                NA if per_second is None else f"{per_second:,.1f}",
                 count(number(stat(run, "edges_found"))),
                 stat(run, "bitmap_cvg") or NA,
                 count(number(stat(run, "corpus_count"))),
@@ -661,34 +665,45 @@ def cache_growth_row(run: Run) -> list:
     return [run.name, count(parses), states, heap, ref_states, ref_heap]
 
 
-def status_row(run: Run) -> list | None:
-    """The row of the harness results of a run, or None if its file has none
-    or if the harness of the run never reported (a target with no harness)."""
-    last = run.cache[-1] if run.cache else None
-    if last is None or last.status_ok is None:
-        return None
-    counts = [getattr(last, name) for name in STATUS_COLUMNS]
-    total = sum(counts)
-    if total == last.status_none:
-        return None
-    shares = [f"{c * 100 / total:.1f}%" for c in counts]
-    return [run.name, count(total), *shares]
-
-
 def share(part: int, total: int) -> str:
     return f"{part * 100 / total:.1f}%" if total else NA
 
 
+def reported(counts: list | tuple) -> bool:
+    """True if a harness reported a result. COUNTS are in the order ok,
+    syntax, error, other, none; a target with no harness counts only none."""
+    return sum(counts) != counts[-1]
+
+
+def harness_counts(run: Run) -> list | None:
+    """The harness results of the last line of a run, in the order of
+    STATUS_COLUMNS. None if its file has none or if no harness reported."""
+    last = run.cache[-1] if run.cache else None
+    if last is None or last.status_ok is None:
+        return None
+    counts = [getattr(last, name) for name in STATUS_COLUMNS]
+    return counts if reported(counts) else None
+
+
+def status_row(run: Run) -> list | None:
+    """The row of the harness results of a run, or None (see harness_counts)."""
+    counts = harness_counts(run)
+    if counts is None:
+        return None
+    total = sum(counts)
+    return [run.name, count(total), *(share(c, total) for c in counts)]
+
+
 def stage_rows(run: Run) -> list:
-    """The rows of the validity table of a run: one row for each stage. None
-    if its file has no stage columns or if its harness never reported."""
+    """The rows of the validity table of a run: one row for each stage. An
+    empty list if its file has no stage columns or if no harness reported."""
     last = run.cache[-1] if run.cache else None
     if last is None or last.stages is None:
         return []
     width = len(STAGE_PARTS)
+    # Each stage: outputs, ok, syntax, error, other, none
     stages = [last.stages[i * width : (i + 1) * width] for i in range(len(STAGES))]
-    # outputs, ok, syntax, error, other, none
-    if all(sum(values[1:5]) == 0 for values in stages):
+    if not any(reported(values[1:]) for values in stages):
         return []
     rows = []
     for name, values in zip(STAGES, stages):
@@ -739,19 +754,8 @@ def median_text(value: float | None) -> str:
 
 def ok_share(run: Run) -> float | None:
     """The share of the counted runs that the harness reported as OK."""
-    last = run.cache[-1] if run.cache else None
-    if last is None or last.status_ok is None:
-        return None
-    total = sum(getattr(last, name) for name in STATUS_COLUMNS)
-    if total == last.status_none:
-        return None
-    return last.status_ok * 100 / total
-
-
-def rate(run: Run) -> float | None:
-    """The executions per second of a run."""
-    execs, seconds = number(stat(run, "execs_done")), run_time(run)
-    return execs / seconds if execs is not None and seconds else None
+    counts = harness_counts(run)
+    return None if counts is None else counts[0] * 100 / sum(counts)
 
 
 def render_repeats(runs: list) -> str:
