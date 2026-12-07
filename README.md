@@ -84,7 +84,9 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 A JSON grammar does not need uv.
+With uv, a JSON grammar build installs only the package, so it needs no network access.
 Without uv, the build runs the Python tools with `python3`.
+To use `python3` when uv is installed, add `UV=` to the make command (`-DUV=` for CMake).
 
 The grammar mutator uses the latest custom mutator APIs of AFL++.
 Use the latest `stable` or `dev` branch of [AFL++](https://github.com/AFLplusplus/AFLplusplus):

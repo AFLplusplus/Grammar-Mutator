@@ -152,14 +152,20 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_configure_scri
 
 # Python: the package grammar_mutator in tools/ (see pyproject.toml). With uv,
 # the build makes a Python environment in the build folder from uv.lock. A
-# JSON grammar build also works without uv, because it needs only the
-# standard library: python3 then runs the package from tools/.
+# JSON grammar build needs only the standard library. So with uv, it installs
+# only the package (no download), and without uv (or with -DUV=), python3
+# runs the package from tools/. A .g4 build also installs the ANTLR runtime
+# (the dependency group g4).
 find_program(UV NAMES uv DOC "uv, the Python package manager")
 if (UV)
   set(GRAMMAR_VENV ${CMAKE_BINARY_DIR}/venv)
+  set(_uv_groups --no-default-groups)
+  if (_g4_file_count GREATER 0)
+    list(APPEND _uv_groups --group g4)
+  endif ()
   execute_process(
     COMMAND ${CMAKE_COMMAND} -E env UV_PROJECT_ENVIRONMENT=${GRAMMAR_VENV}
-            ${UV} sync --project ${CMAKE_SOURCE_DIR} --frozen --no-dev
+            ${UV} sync --project ${CMAKE_SOURCE_DIR} --frozen ${_uv_groups}
     RESULT_VARIABLE result)
   if (result)
     message(FATAL_ERROR "Unable to make the Python environment with uv: ${result}")

@@ -10,9 +10,7 @@ name = "grammar-mutator"
 version = "0.0.0"
 description = "The Python tools of the Grammar Mutator"
 requires-python = ">=3.8"
-dependencies = [
-    "antlr4-python3-runtime==4.13.2",
-]
+dependencies = []
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
@@ -29,6 +27,16 @@ dev = [
     "ruff>=0.17.6",
     "ty>=1.2.0",
 ]
+g4 = [
+    "antlr4-python3-runtime==4.13.2",
+]
+
+# The development tools and the ANTLR runtime of the .g4 tools. "uv run" and
+# "uv sync" install both groups. A JSON grammar build installs only the
+# package (--no-default-groups), so it needs no download from PyPI. A .g4
+# build adds --group g4.
+[tool.uv]
+default-groups = ["dev", "g4"]
 
 [tool.ruff]
 line-length = 120

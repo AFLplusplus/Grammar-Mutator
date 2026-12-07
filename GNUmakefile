@@ -157,19 +157,21 @@ endif
 
 # The Python tools are the package grammar_mutator in tools/ (see
 # pyproject.toml). uv runs them in .venv with the versions of uv.lock. A JSON
-# grammar build also works without uv, because it needs only the standard
-# library: python3 then runs the package from tools/. Set UV= to use python3
-# when uv is installed.
+# grammar build needs only the standard library. So with uv, it installs only
+# the package (no download), and without uv, python3 runs the package from
+# tools/. Set UV= to use python3 when uv is installed. A .g4 build also
+# installs the ANTLR runtime (the dependency group g4).
 ifeq "$(origin UV)" "undefined"
   UV := $(shell command -v uv 2> /dev/null)
 endif
 GRAMMAR_TOOLS = tools/grammar_mutator/grammar
 UV_RUN = "$(UV)" run --project "$(CURDIR)" --frozen
 ifneq "$(UV)" ""
-  PYTHON = $(UV_RUN) --no-dev python
+  PYTHON = $(UV_RUN) --no-default-groups python
 else
   PYTHON = PYTHONPATH="$(CURDIR)/tools$${PYTHONPATH:+:$$PYTHONPATH}" python3
 endif
+G4_PYTHON = $(UV_RUN) --no-default-groups --group g4 python
 # Stop a target that needs uv (a .g4 build, test-python, deps)
 NEED_UV = $(if $(UV),,$(error This target needs uv. See https://docs.astral.sh/uv/))
 C_FLAGS_OPT =
@@ -207,7 +209,7 @@ ifneq "$(G4_FILES)" ""
 # A .g4 build needs uv: g4_to_json needs the antlr4 package
 $(GRAMMAR_JSON): .grammar $(GRAMMAR_TOOLS)/g4_to_json.py $(META_PARSER) $(G4_FILES)
 	$(NEED_UV)
-	$(PYTHON) -m grammar_mutator.grammar.g4_to_json $(if $(GRAMMAR_START),--start $(GRAMMAR_START)) \
+	$(G4_PYTHON) -m grammar_mutator.grammar.g4_to_json $(if $(GRAMMAR_START),--start $(GRAMMAR_START)) \
 	     --parse-map $(PARSE_MAP) -o $@ $(G4_FILES)
 
 # g4_to_json writes the parse map with the JSON grammar
@@ -288,8 +290,9 @@ test-python: $(META_PARSER) $(META_ANTLR_JAR)
 	$(NEED_UV)
 	ANTLR_JAR=$(abspath $(META_ANTLR_JAR)) $(UV_RUN) python -m unittest discover -s tests/python
 
-# The Python tools in .venv, with the versions of uv.lock. The uv commands of
-# the other targets also install them when necessary.
+# The Python tools in .venv (the package and the dependency groups dev and
+# g4), with the versions of uv.lock. The uv commands of the other targets also
+# install them when necessary.
 .PHONY: deps
 deps:
 	$(NEED_UV)

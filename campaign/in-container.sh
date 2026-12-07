@@ -50,7 +50,7 @@ TOOLS=/opt/campaign
 # Run a module of the Python package of the campaign tools (the package
 # grammar_mutator of the working tree, in $TOOLS/python). uv passes SIGINT
 # and SIGTERM to Python.
-PY=(uv run --project "$TOOLS/python" --frozen --no-dev --quiet python)
+PY=(uv run --project "$TOOLS/python" --frozen --no-default-groups --quiet python)
 JERRY=/opt/jerryscript-3.0.0/build/bin/jerry
 # The sample harness that reports the run status (js-status), from the
 # campaign files of the working tree

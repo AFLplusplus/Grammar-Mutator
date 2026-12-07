@@ -40,9 +40,7 @@ wheels = [
 name = "grammar-mutator"
 version = "0.0.0"
 source = { editable = "." }
-dependencies = [
-    { name = "antlr4-python3-runtime" },
-]
+default-groups = ["dev", "g4"]
 
 [package.dev-dependencies]
 dev = [
@@ -50,9 +48,11 @@ dev = [
     { name = "ruff" },
     { name = "ty" },
 ]
+g4 = [
+    { name = "antlr4-python3-runtime" },
+]
 
 [package.metadata]
-requires-dist = [{ name = "antlr4-python3-runtime", specifier = "==4.13.2" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -60,6 +60,7 @@ dev = [
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "ty", specifier = ">=1.2.0" },
 ]
+g4 = [{ name = "antlr4-python3-runtime", specifier = "==4.13.2" }]
 
 [[package]]
 name = "ruff"

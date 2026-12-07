@@ -33,7 +33,7 @@ root=$(pwd)
 
 # Run the Python package. tree_file needs only the standard library.
 if command -v uv > /dev/null 2>&1; then
-  py() { uv run --project "$root" --frozen --no-dev --quiet python "$@"; }
+  py() { uv run --project "$root" --frozen --no-default-groups --quiet python "$@"; }
 else
   py() { PYTHONPATH="$root/tools${PYTHONPATH:+:$PYTHONPATH}" python3 "$@"; }
 fi

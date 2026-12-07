@@ -10,8 +10,9 @@
 #
 """Unit tests for the Python command of the GNUmakefile.
 
-A JSON grammar build runs the package with uv, or with python3 if uv is
-missing. A .g4 build needs uv. The tests run "make -n" in a temporary folder
+A JSON grammar build runs the package with uv and no dependency group (so it
+downloads nothing), or with python3 if uv is missing. A .g4 build needs uv and
+the dependency group g4 (the ANTLR runtime). The tests run "make -n" in a temporary folder
 with links to the files of the repository that the rules use, so the build
 state of the repository does not change. They need make, java, and the ANTLR
 jar (see g4_helpers.py), and skip if one is missing.
@@ -69,15 +70,26 @@ class MakePythonTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(
             result.stdout,
-            r'"/opt/uv/bin/uv" run --project "[^"]+" --frozen --no-dev python -m grammar_mutator\.grammar\.f1_c_gen ',
+            r'"/opt/uv/bin/uv" run --project "[^"]+" --frozen --no-default-groups python '
+            r"-m grammar_mutator\.grammar\.f1_c_gen ",
         )
         self.assertNotIn("python3", result.stdout)
+        self.assertNotIn("--group", result.stdout)
 
     def test_json_build_without_uv_runs_the_package_with_python3(self) -> None:
         result = self.make_n("", "grammars/json.json", "src/f1_c_fuzz.c")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stdout, r'PYTHONPATH="[^"]+/tools[^"]*" python3 -m grammar_mutator\.grammar\.f1_c_gen ')
         self.assertNotIn(" run --project", result.stdout)
+
+    def test_g4_build_runs_g4_to_json_with_the_g4_group(self) -> None:
+        result = self.make_n("/opt/uv/bin/uv", "grammars/g4/JSON.g4", "{tmp}/grammars/g4_grammar.json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(
+            result.stdout,
+            r'"/opt/uv/bin/uv" run --project "[^"]+" --frozen --no-default-groups --group g4 python '
+            r"-m grammar_mutator\.grammar\.g4_to_json ",
+        )
 
     def test_g4_build_without_uv_stops(self) -> None:
         # The rule of the JSON grammar of a .g4 build has the full path

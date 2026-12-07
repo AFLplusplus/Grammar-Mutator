@@ -116,7 +116,7 @@ RUN cp -a /opt/gm-src /opt/gm-js \
 # The campaign tools of the working tree, and the environment of their
 # Python package
 COPY tools/ /opt/campaign/
-RUN uv sync --project /opt/campaign/python --frozen --no-dev
+RUN uv sync --project /opt/campaign/python --frozen --no-default-groups
 
 # The sample harness of the js-status run, from the campaign files of the
 # working tree. The JerryScript libraries of build-status have line
@@ -129,6 +129,6 @@ RUN mkdir -p /opt/harness \
       /opt/campaign/harness/jerry-status.c \
       build-status/lib/libjerry-ext.a build-status/lib/libjerry-core.a \
       build-status/lib/libjerry-port.a -lm \
- && uv run --project /opt/campaign/python --frozen --no-dev \
+ && uv run --project /opt/campaign/python --frozen --no-default-groups \
       python -m grammar_mutator.campaign.harness_check \
       /opt/harness/jerry-status build/bin/jerry
