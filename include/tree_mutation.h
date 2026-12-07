@@ -16,12 +16,16 @@ void tree_set_max_len(size_t max_len);
 
 /**
  * Set the size factor of the regeneration. With a factor above 0, the random
- * and rules mutations limit a new subtree to the factor times the bytes of
- * the replaced subtree (see regen_limit). The default is 0: the max tree
- * length is the limit.
+ * and rules mutations size the limit of a new subtree by the replaced
+ * subtree (see regen_limit). The default is 0: the max tree length is the
+ * limit.
  * @param factor The size factor
  */
 void tree_set_regen_factor(size_t factor);
+
+// The smallest generation limit of a sized regeneration, in bytes. It lets
+// an empty node get a subtree.
+#define REGEN_MIN_LIMIT 32
 
 /**
  * Calculate the generation limit for a replaced node.
@@ -29,7 +33,8 @@ void tree_set_regen_factor(size_t factor);
  * @param  min_cost The minimal cost of the node type (node_min_lens)
  * @param  factor   The size factor. 0 gives `global`.
  * @param  bytes    The bytes of the replaced subtree
- * @return          min(global, max(min_cost, factor * bytes)), or `global` if
+ * @return          min(global, max(min_cost, REGEN_MIN_LIMIT, factor * bytes)),
+ *                  or `global` if
  *                  `factor` is 0
  */
 size_t regen_limit(size_t global, size_t min_cost, size_t factor, size_t bytes);

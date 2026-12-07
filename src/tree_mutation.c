@@ -29,6 +29,16 @@ void tree_set_max_len(size_t max_len) {
 
 }
 
+// The number of bytes that a subtree serializes to
+static size_t subtree_data_len(const ftree_t *t, uint32_t i) {
+
+  size_t data_len = 0;
+  for (uint32_t k = i; k < i + t->nodes[i].size; ++k)
+    if (t->nodes[k].size == 1) data_len += t->nodes[k].val_len;
+  return data_len;
+
+}
+
 void tree_set_regen_factor(size_t factor) {
 
   regen_factor = factor;
@@ -41,6 +51,7 @@ size_t regen_limit(size_t global, size_t min_cost, size_t factor,
   if (!factor) return global;
   size_t limit = bytes > SIZE_MAX / factor ? SIZE_MAX : factor * bytes;
   if (limit < min_cost) limit = min_cost;
+  if (limit < REGEN_MIN_LIMIT) limit = REGEN_MIN_LIMIT;
   return limit < global ? limit : global;
 
 }
@@ -61,9 +72,7 @@ static bool generate(ftree_t *out, const ftree_t *tree, uint32_t node,
   size_t   limit = max_tree_len;
   if (regen_factor) {
 
-    size_t bytes = 0;
-    for (uint32_t i = node; i < node + tree->nodes[node].size; ++i)
-      bytes += tree->nodes[i].val_len;
+    size_t bytes = subtree_data_len(tree, node);
     limit = regen_limit(max_tree_len, node_min_lens[type], regen_factor, bytes);
 
   }
@@ -181,16 +190,6 @@ size_t rules_mutation_count(tree_t *tree) {
   }
 
   return ret;
-
-}
-
-// The number of bytes that a subtree serializes to
-static size_t subtree_data_len(const ftree_t *t, uint32_t i) {
-
-  size_t data_len = 0;
-  for (uint32_t k = i; k < i + t->nodes[i].size; ++k)
-    if (t->nodes[k].size == 1) data_len += t->nodes[k].val_len;
-  return data_len;
 
 }
 

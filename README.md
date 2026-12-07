@@ -274,7 +274,7 @@ All of them are optional.
 | `RULES_MUTATION_STEPS` | 1000 | The largest number of rules mutations in one pick of an entry. `0` turns the rules mutation off. | [Rules Mutation](doc/mutations.md#rules-mutation) |
 | `RULES_MUTATION_ONCE` | 1 | `1`: the rules mutation of an entry goes on in its next pick. `0`: it starts again at each pick. | [Rules Mutation](doc/mutations.md#rules-mutation) |
 | `FUZZ_STEPS_MAX` | 700 | The largest number of fuzz steps in one pick of an entry. `0` removes the limit. | [Fuzz Steps](doc/mutations.md#fuzz-steps) |
-| `REGEN_SIZE_FACTOR` | 0 (off) | With a value F above 0, a generated subtree has at most F times the bytes of the node that it replaces (and at least the minimal cost of its type). | [Sized Regeneration](doc/mutations.md#sized-regeneration) |
+| `REGEN_SIZE_FACTOR` | 0 (off) | With a value F above 0, the limit of a new subtree is F × the bytes of the replaced node, from 32 to 1000. A forced rule can go above it. | [Sized Regeneration](doc/mutations.md#sized-regeneration) |
 | `TRIMMING_STEPS` | 30 | The largest number of trimming steps for each queue entry. `0` turns trimming off. | [Trimming](doc/mutations.md#trimming) |
 | `OUTPUT_HASHES` | 1048576 (8 MiB) | The number of output hashes that the duplicate check keeps. `0` turns the check off. | [Dropped Outputs](doc/mutations.md#dropped-outputs) |
 | `SPLICE_RARE_DONORS` | 0 | `1` makes the splicing mutation prefer subtrees that the queue repeats less. | [Picking a Donor](doc/chunk-store.md#picking-a-donor) |

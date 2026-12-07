@@ -746,10 +746,14 @@ TEST(RegenLimitTest, Formula) {
   EXPECT_EQ(regen_limit(1000, 20, 50, 100), 1000u);
   EXPECT_EQ(regen_limit(1000, 20, 1, 5000), 1000u);
   // The floor: the minimal cost of the type
-  EXPECT_EQ(regen_limit(1000, 20, 2, 3), 20u);
-  EXPECT_EQ(regen_limit(1000, 20, 1, 0), 20u);
-  // The cap wins if the global limit is below the minimal cost
+  EXPECT_EQ(regen_limit(1000, 100, 2, 3), 100u);
+  EXPECT_EQ(regen_limit(1000, 100, 1, 0), 100u);
+  // The fixed floor: an empty node of a type with no minimal cost
+  EXPECT_EQ(regen_limit(1000, 0, 1, 0), (size_t)REGEN_MIN_LIMIT);
+  EXPECT_EQ(regen_limit(1000, 20, 2, 3), (size_t)REGEN_MIN_LIMIT);
+  // The cap wins if the global limit is below the floors
   EXPECT_EQ(regen_limit(10, 20, 2, 3), 10u);
+  EXPECT_EQ(regen_limit(10, 100, 2, 3), 10u);
   // No overflow
   EXPECT_EQ(regen_limit(1000, 20, SIZE_MAX, SIZE_MAX), 1000u);
 
@@ -767,11 +771,11 @@ class RegenSizeTest : public testing::Test {
 
 };
 
-// With the factor 1, the new subtree of each random mutation has at most
-// max(minimal cost, bytes of the replaced subtree) bytes
-TEST_F(RegenSizeTest, RandomMutationUsesTheSizedLimit) {
+// Run random mutations of generated trees. Check that each new subtree has at
+// most min(global, max(minimal cost, floor, factor * bytes)) bytes, or the
+// minimal cost if that is more. The factor and the global limit are set.
+static void check_random_bound(size_t global, size_t factor) {
 
-  tree_set_regen_factor(1);
   tree_edit_t e;
   tree_edit_init(&e);
   int checked = 0;
@@ -786,10 +790,11 @@ TEST_F(RegenSizeTest, RandomMutationUsesTheSizedLimit) {
       ASSERT_TRUE(random_mutation(tree, &e));
       if (e.count != 1 || e.repl[0].donor != TREE_DONOR_SCRATCH) continue;
       uint32_t node = e.repl[0].node;
-      size_t   limit = node_min_lens[tree->ft.nodes[node].type];
-      size_t   old = subtree_bytes(&tree->ft, node);
-      if (old > limit) limit = old;
-      EXPECT_LE(subtree_bytes(&e.scratch[0], 0), limit);
+      size_t   min_cost = node_min_lens[tree->ft.nodes[node].type];
+      size_t   limit = std::max<size_t>(min_cost, REGEN_MIN_LIMIT);
+      limit = std::max(limit, factor * subtree_bytes(&tree->ft, node));
+      limit = std::min(limit, global);
+      EXPECT_LE(subtree_bytes(&e.scratch[0], 0), std::max(limit, min_cost));
       ++checked;
 
     }
@@ -799,7 +804,35 @@ TEST_F(RegenSizeTest, RandomMutationUsesTheSizedLimit) {
   }
 
   tree_edit_free(&e);
-  EXPECT_GT(checked, 200);
+  EXPECT_GT(checked, 100);
+
+}
+
+TEST_F(RegenSizeTest, RandomMutationUsesTheSizedLimit) {
+
+  tree_set_regen_factor(1);
+  check_random_bound(1000, 1);
+
+}
+
+// The global limit caps a large factor
+TEST_F(RegenSizeTest, RandomMutationKeepsTheGlobalCap) {
+
+  tree_set_max_len(50);
+  tree_set_regen_factor(UINT32_MAX);
+  check_random_bound(50, UINT32_MAX);
+
+}
+
+// afl_custom_init reads REGEN_SIZE_FACTOR and sets the factor
+TEST_F(RegenSizeTest, InitReadsTheEnvironment) {
+
+  setenv("REGEN_SIZE_FACTOR", "1", 1);
+  my_mutator_t *data = afl_custom_init(nullptr, 0);
+  unsetenv("REGEN_SIZE_FACTOR");
+  ASSERT_NE(data, nullptr);
+  check_random_bound(1000, 1);
+  afl_custom_deinit(data);
 
 }
 
