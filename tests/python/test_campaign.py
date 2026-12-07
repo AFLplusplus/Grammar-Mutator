@@ -1165,6 +1165,10 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--cpuset-cpus", "a"], message),
             (["--cpuset-cpus", "0-"], message),
             (["--cpuset-cpus", "0,,1"], message),
+            # A second line or a space must not reach docker run as an option
+            (["--cpuset-cpus", "0\n--privileged"], message),
+            (["--cpuset-cpus", "0 --privileged"], message),
+            (["--cpuset-cpus", "--privileged\n0"], message),
         ]
         for args, text in cases:
             with self.subTest(args=args):

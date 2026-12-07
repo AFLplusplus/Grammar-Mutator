@@ -123,6 +123,7 @@ jobs_set=no
 repeat=1
 repeat_set=no
 cpuset=
+cpuset_set=no
 # The options that --validity cannot go with, as they were given
 run_options=
 
@@ -133,9 +134,7 @@ while [ $# -gt 0 ]; do
     --ref) [ $# -ge 2 ] || die "--ref needs a value"; ref=$2; shift ;;
     --parallel) [ $# -ge 2 ] && [ -n "$2" ] || die "--parallel needs a value"; parallel=$2; run_options="$run_options --parallel"; shift ;;
     --repeat) [ $# -ge 2 ] || die "--repeat needs a value"; repeat=$2; repeat_set=yes; run_options="$run_options --repeat"; shift ;;
-    --cpuset-cpus) [ $# -ge 2 ] || die "--cpuset-cpus needs a value"; cpuset=$2; shift
-      printf '%s\n' "$cpuset" | grep -Eqx '[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*' \
-        || die "--cpuset-cpus needs CPU numbers or ranges separated by commas, for example 0-3" ;;
+    --cpuset-cpus) [ $# -ge 2 ] || die "--cpuset-cpus needs a value"; cpuset=$2; cpuset_set=yes; shift ;;
     --new-seed-sets) new_seed_sets=yes; run_options="$run_options --new-seed-sets" ;;
     --validity) validity=yes ;;
     --build-only) build_only=yes ;;
@@ -162,6 +161,18 @@ if [ "$jobs_set" = yes ]; then
   case "$jobs" in
     ''|*[!0-9]*|0*) die "--jobs must be a whole number greater than 0" ;;
   esac
+fi
+# The CPU list goes to docker run: only digits, commas, and dashes (no line
+# end, no space), in the form 0-3,5
+if [ "$cpuset_set" = yes ]; then
+  case "$cpuset" in
+    ''|*[!0-9,-]*) cpuset_ok=no ;;
+    *) cpuset_ok=yes ;;
+  esac
+  if [ "$cpuset_ok" = no ] \
+     || ! printf '%s\n' "$cpuset" | grep -Eqx '[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*'; then
+    die "--cpuset-cpus needs CPU numbers or ranges separated by commas, for example 0-3"
+  fi
 fi
 if [ "$repeat_set" = yes ]; then
   case "$repeat" in
@@ -400,9 +411,7 @@ fi
 # to stop.
 trap 'echo "run-campaign.sh: stopping the campaign" >&2' INT HUP
 status=0
-# The CPU list has no space, so it splits into the option and its value
-# shellcheck disable=SC2086
-docker run --rm --init ${cpuset:+--cpuset-cpus $cpuset} --stop-timeout 120 --name "$volume" \
+docker run --rm --init ${cpuset:+--cpuset-cpus "$cpuset"} --stop-timeout 120 --name "$volume" \
   -v "$volume:/work" -v "$out:/results/$name" \
   --tmpfs /afl-tmp:rw,size=256m \
   -e GM_DOCKER_CPUS="$(docker info --format '{{.NCPU}}')" \
