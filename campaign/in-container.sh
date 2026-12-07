@@ -22,8 +22,9 @@
 # has the name <run>-<i>, for example js-status-2, for its result folder.
 #
 # With --dry-run, the script prints the plan of each run and stops: the
-# first lines of its run.txt, the target, the mutator library, the seeds, and
-# the mode. It needs no container. The tests use it.
+# first lines of its run.txt, the target, the mutator library, the seeds, the
+# mode, and the working folder of the target. It needs no container. The
+# tests use it.
 #
 # Without --parallel, the runs go one after another, and AFL++ picks the CPU
 # of each run. With --parallel, the runs go at the same time. MAP holds
@@ -248,11 +249,20 @@ if [ -n "$parallel" ]; then
   done
 fi
 
+# The folder of the AFL++ output folders of this campaign
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+RUNS_DIR=$WORK/runs/$stamp
+
 # Set the plan of one run. RUN is the name of a repeat (see instances). The
 # function sets RUN_BASE (the run), RUN_SEEDS, RUN_LIBRARY, RUN_TARGET (the
-# command of afl-fuzz), and RUN_MODE (the AFL++ settings of the mode).
+# command of afl-fuzz), and RUN_MODE (the AFL++ settings of the mode). It
+# also sets RUN_DIR (the AFL++ output folder) and RUN_WORK (the working
+# folder of the target). Some seeds and outputs write files to the current
+# folder (see doc/ruby-seeds.md), so each run has its own working folder.
 plan_run() {
   RUN_BASE=${INSTANCE_RUN[$1]}
+  RUN_DIR=$RUNS_DIR/$1
+  RUN_WORK=$RUN_DIR/work
   RUN_MODE=()
   case "$RUN_BASE" in
     js-*)
@@ -313,6 +323,7 @@ if [ "$dry_run" = yes ]; then
     echo "target: ${RUN_TARGET[*]}"
     echo "library: $RUN_LIBRARY"
     echo "seeds_dir: $RUN_SEEDS"
+    echo "work_dir: $RUN_WORK"
     if [ "${#RUN_MODE[@]}" -gt 0 ]; then
       echo "mode: ${RUN_MODE[*]}"
     else
@@ -563,8 +574,6 @@ for pair in "${envs[@]}"; do
   log "mutator setting $pair"
 done
 
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
-RUNS_DIR=$WORK/runs/$stamp
 mkdir -p "$RUNS_DIR"
 
 # The JavaScript runs get the tree files of the seeds. The parse takes
@@ -588,13 +597,11 @@ start_run() {
   local run=$1 cpu=$2 out dest trees=0 path
   local -a bind=() tree_files=()
   plan_run "$run"
-  out=$RUNS_DIR/$run
+  out=$RUN_DIR
   dest=$RESULT/$run
   rm -rf "${dest:?}"
-  # Each run has its own AFL_TMPDIR, because AFL++ writes .cur_input there.
-  # The target runs in the folder work/ of its run: some seeds and outputs
-  # write files to the current folder (see doc/ruby-seeds.md).
-  mkdir -p "$out/default" "$out/work" "$dest" "/afl-tmp/$run"
+  # Each run has its own AFL_TMPDIR, because AFL++ writes .cur_input there
+  mkdir -p "$out/default" "$RUN_WORK" "$dest" "/afl-tmp/$run"
   if [ "${run%%-*}" = js ]; then
     cp -R "$js_trees" "$out/default/trees"
     trees=$(find "$out/default/trees" -type f | wc -l)
@@ -622,7 +629,7 @@ start_run() {
   fi
   # A custom mutator that hangs does not give control back to AFL++, so
   # SIGINT alone cannot stop the run. --kill-after sends SIGKILL then.
-  env -C "$out/work" AFL_CUSTOM_MUTATOR_LIBRARY="$RUN_LIBRARY" AFL_TMPDIR="/afl-tmp/$run" \
+  env -C "$RUN_WORK" AFL_CUSTOM_MUTATOR_LIBRARY="$RUN_LIBRARY" AFL_TMPDIR="/afl-tmp/$run" \
     "${RUN_MODE[@]}" \
     timeout --signal=INT --kill-after="$KILL_AFTER" \
     $((10#$seconds + GUARD_SECONDS)) \

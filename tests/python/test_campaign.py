@@ -1864,6 +1864,20 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(runs["js-custom"]["target"], "/opt/jerryscript-3.0.0/build/bin/jerry /work/seeds/shims.js @@")
         self.assertEqual(runs["ruby-custom"]["mode"], "AFL_CUSTOM_MUTATOR_ONLY=1")
 
+    def test_each_run_has_its_own_working_folder(self) -> None:
+        # Some seeds and outputs write files to the current folder. So the
+        # target of each repeat runs in the folder work/ of its own run.
+        result = self.plan("--runs", "ruby-custom,js-status", "--repeat", "2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertEqual(len(runs), 4)
+        folders = [run["work_dir"] for run in runs.values()]
+        stamp = folders[0].split("/")[3]
+        self.assertRegex(stamp, r"^[0-9]{8}T[0-9]{6}Z$")
+        for name, run in runs.items():
+            with self.subTest(run=name):
+                self.assertEqual(run["work_dir"], f"/work/runs/{stamp}/{name}/work")
+
     def test_qjs_runs(self) -> None:
         result = self.plan("--runs", "qjs-status,qjs-mixed,qjs-custom")
         self.assertEqual(result.returncode, 0, result.stderr)
