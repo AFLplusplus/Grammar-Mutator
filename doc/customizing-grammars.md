@@ -77,7 +77,7 @@ entry from `-M`/`-S` sync. This parse step can be slow for many large seeds.
 To skip it, a `.g4` build also makes `grammar_parser-<name>`. This C program
 parses your test cases and writes their trees. Copy the trees into the AFL++
 output folder, as for `grammar_generator` (see
-[README.md](../README.md#using-generated-seeds)).
+[Copying the Trees](../README.md#copying-the-trees)).
 
 ```bash
 ./grammar_parser-javascript SEEDS_DIR TREES_DIR

@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="608" viewBox="0 0 760 608" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">A tree and its flat records</title>
+<desc id="desc">The tree of the input [1,22] and its ten node records in pre-order. Each record has the fields type, rule, size, parent, val_off, val_len, and byte_off. The subtree of node 2, an &lt;items&gt; node with size 7, is the record range 2 to 8. The leaf values are the six bytes [1,22] in one buffer.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="608" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">A tree and its flat records</text>
+<text x="20.0" y="50.0" class="t2" font-size="12" text-anchor="start">Example grammar: &lt;array&gt; is type 1, &lt;items&gt; type 2, &lt;number&gt; type 3. Type 0 is a terminal leaf.</text>
+<rect x="20.0" y="62.0" width="12.0" height="12.0" rx="2" class="h1"/>
+<text x="38.0" y="72.0" class="t2" font-size="12" text-anchor="start">The subtree of node 2: its records are one range of the array</text>
+<line x1="380.0" y1="116.0" x2="180.0" y2="136.0" class="line"/>
+<line x1="380.0" y1="116.0" x2="380.0" y2="136.0" class="line"/>
+<line x1="380.0" y1="160.0" x2="290.0" y2="180.0" class="line"/>
+<line x1="290.0" y1="204.0" x2="290.0" y2="224.0" class="line"/>
+<line x1="380.0" y1="160.0" x2="380.0" y2="180.0" class="line"/>
+<line x1="380.0" y1="160.0" x2="470.0" y2="180.0" class="line"/>
+<line x1="470.0" y1="204.0" x2="470.0" y2="224.0" class="line"/>
+<line x1="470.0" y1="248.0" x2="470.0" y2="268.0" class="line"/>
+<line x1="380.0" y1="116.0" x2="580.0" y2="136.0" class="line"/>
+<rect x="334.0" y="92.0" width="92.0" height="24.0" rx="6" class="box"/>
+<text x="380.0" y="108.0" font-size="12" text-anchor="middle"><tspan class="t2">0</tspan><tspan class="t1" dx="6">&lt;array&gt;</tspan></text>
+<rect x="152.0" y="136.0" width="56.0" height="24.0" rx="6" class="box"/>
+<text x="180.0" y="152.0" font-size="12" text-anchor="middle"><tspan class="t2">1</tspan><tspan class="t1" dx="6">&quot;[&quot;</tspan></text>
+<rect x="334.0" y="136.0" width="92.0" height="24.0" rx="6" class="h1"/>
+<text x="380.0" y="152.0" font-size="12" text-anchor="middle"><tspan class="t2">2</tspan><tspan class="t1" dx="6">&lt;items&gt;</tspan></text>
+<rect x="244.0" y="180.0" width="92.0" height="24.0" rx="6" class="h1"/>
+<text x="290.0" y="196.0" font-size="12" text-anchor="middle"><tspan class="t2">3</tspan><tspan class="t1" dx="6">&lt;number&gt;</tspan></text>
+<rect x="262.0" y="224.0" width="56.0" height="24.0" rx="6" class="h1"/>
+<text x="290.0" y="240.0" font-size="12" text-anchor="middle"><tspan class="t2">4</tspan><tspan class="t1" dx="6">&quot;1&quot;</tspan></text>
+<rect x="352.0" y="180.0" width="56.0" height="24.0" rx="6" class="h1"/>
+<text x="380.0" y="196.0" font-size="12" text-anchor="middle"><tspan class="t2">5</tspan><tspan class="t1" dx="6">&quot;,&quot;</tspan></text>
+<rect x="424.0" y="180.0" width="92.0" height="24.0" rx="6" class="h1"/>
+<text x="470.0" y="196.0" font-size="12" text-anchor="middle"><tspan class="t2">6</tspan><tspan class="t1" dx="6">&lt;items&gt;</tspan></text>
+<rect x="424.0" y="224.0" width="92.0" height="24.0" rx="6" class="h1"/>
+<text x="470.0" y="240.0" font-size="12" text-anchor="middle"><tspan class="t2">7</tspan><tspan class="t1" dx="6">&lt;number&gt;</tspan></text>
+<rect x="442.0" y="268.0" width="56.0" height="24.0" rx="6" class="h1"/>
+<text x="470.0" y="284.0" font-size="12" text-anchor="middle"><tspan class="t2">8</tspan><tspan class="t1" dx="6">&quot;22&quot;</tspan></text>
+<rect x="552.0" y="136.0" width="56.0" height="24.0" rx="6" class="box"/>
+<text x="580.0" y="152.0" font-size="12" text-anchor="middle"><tspan class="t2">9</tspan><tspan class="t1" dx="6">&quot;]&quot;</tspan></text>
+<rect x="266.0" y="318.0" width="406.0" height="176.0" rx="0" class="h1"/>
+<line x1="150.0" y1="318.0" x2="730.0" y2="318.0" class="grid"/>
+<line x1="150.0" y1="340.0" x2="730.0" y2="340.0" class="grid"/>
+<line x1="150.0" y1="362.0" x2="730.0" y2="362.0" class="grid"/>
+<line x1="150.0" y1="384.0" x2="730.0" y2="384.0" class="grid"/>
+<line x1="150.0" y1="406.0" x2="730.0" y2="406.0" class="grid"/>
+<line x1="150.0" y1="428.0" x2="730.0" y2="428.0" class="grid"/>
+<line x1="150.0" y1="450.0" x2="730.0" y2="450.0" class="grid"/>
+<line x1="150.0" y1="472.0" x2="730.0" y2="472.0" class="grid"/>
+<line x1="150.0" y1="494.0" x2="730.0" y2="494.0" class="grid"/>
+<line x1="150.0" y1="318.0" x2="150.0" y2="494.0" class="grid"/>
+<line x1="208.0" y1="318.0" x2="208.0" y2="494.0" class="grid"/>
+<line x1="266.0" y1="318.0" x2="266.0" y2="494.0" class="grid"/>
+<line x1="324.0" y1="318.0" x2="324.0" y2="494.0" class="grid"/>
+<line x1="382.0" y1="318.0" x2="382.0" y2="494.0" class="grid"/>
+<line x1="440.0" y1="318.0" x2="440.0" y2="494.0" class="grid"/>
+<line x1="498.0" y1="318.0" x2="498.0" y2="494.0" class="grid"/>
+<line x1="556.0" y1="318.0" x2="556.0" y2="494.0" class="grid"/>
+<line x1="614.0" y1="318.0" x2="614.0" y2="494.0" class="grid"/>
+<line x1="672.0" y1="318.0" x2="672.0" y2="494.0" class="grid"/>
+<line x1="730.0" y1="318.0" x2="730.0" y2="494.0" class="grid"/>
+<text x="20.0" y="333.0" class="t2" font-size="12" text-anchor="start" font-weight="600">node</text>
+<text x="179.0" y="333.0" class="t2" font-size="12" text-anchor="middle" font-weight="600">0</text>
+<text x="237.0" y="333.0" class="t2" font-size="12" text-anchor="middle" font-weight="600">1</text>
+<text x="295.0" y="333.0" class="t2" font-size="12" text-anchor="middle" font-weight="600">2</text>
+<text x="353.0" y="333.0" class="t2" font-size="12" text-anchor="middle" font-weight="600">3</text>
+<text x="411.0" y="333.0" class="t2" font-size="12" text-anchor="middle" font-weight="600">4</text>
+<text x="469.0" y="333.0" class="t2" font-size="12" text-anchor="middle" font-weight="600">5</text>
+<text x="527.0" y="333.0" class="t2" font-size="12" text-anchor="middle" font-weight="600">6</text>
+<text x="585.0" y="333.0" class="t2" font-size="12" text-anchor="middle" font-weight="600">7</text>
+<text x="643.0" y="333.0" class="t2" font-size="12" text-anchor="middle" font-weight="600">8</text>
+<text x="701.0" y="333.0" class="t2" font-size="12" text-anchor="middle" font-weight="600">9</text>
+<text x="20.0" y="355.0" class="t2 mono" font-size="12" text-anchor="start">type</text>
+<text x="179.0" y="355.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="237.0" y="355.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="295.0" y="355.0" class="t1 mono" font-size="12" text-anchor="middle">2</text>
+<text x="353.0" y="355.0" class="t1 mono" font-size="12" text-anchor="middle">3</text>
+<text x="411.0" y="355.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="469.0" y="355.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="527.0" y="355.0" class="t1 mono" font-size="12" text-anchor="middle">2</text>
+<text x="585.0" y="355.0" class="t1 mono" font-size="12" text-anchor="middle">3</text>
+<text x="643.0" y="355.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="701.0" y="355.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="20.0" y="377.0" class="t2 mono" font-size="12" text-anchor="start">rule</text>
+<text x="179.0" y="377.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="237.0" y="377.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="295.0" y="377.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="353.0" y="377.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="411.0" y="377.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="469.0" y="377.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="527.0" y="377.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="585.0" y="377.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="643.0" y="377.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="701.0" y="377.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="20.0" y="399.0" class="t2 mono" font-size="12" text-anchor="start">size</text>
+<text x="179.0" y="399.0" class="t1 mono" font-size="12" text-anchor="middle">10</text>
+<text x="237.0" y="399.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="295.0" y="399.0" class="t1 mono" font-size="12" text-anchor="middle">7</text>
+<text x="353.0" y="399.0" class="t1 mono" font-size="12" text-anchor="middle">2</text>
+<text x="411.0" y="399.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="469.0" y="399.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="527.0" y="399.0" class="t1 mono" font-size="12" text-anchor="middle">3</text>
+<text x="585.0" y="399.0" class="t1 mono" font-size="12" text-anchor="middle">2</text>
+<text x="643.0" y="399.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="701.0" y="399.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="20.0" y="421.0" class="t2 mono" font-size="12" text-anchor="start">parent</text>
+<text x="179.0" y="421.0" class="t1 mono" font-size="12" text-anchor="middle">none</text>
+<text x="237.0" y="421.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="295.0" y="421.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="353.0" y="421.0" class="t1 mono" font-size="12" text-anchor="middle">2</text>
+<text x="411.0" y="421.0" class="t1 mono" font-size="12" text-anchor="middle">3</text>
+<text x="469.0" y="421.0" class="t1 mono" font-size="12" text-anchor="middle">2</text>
+<text x="527.0" y="421.0" class="t1 mono" font-size="12" text-anchor="middle">2</text>
+<text x="585.0" y="421.0" class="t1 mono" font-size="12" text-anchor="middle">6</text>
+<text x="643.0" y="421.0" class="t1 mono" font-size="12" text-anchor="middle">7</text>
+<text x="701.0" y="421.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="20.0" y="443.0" class="t2 mono" font-size="12" text-anchor="start">val_off</text>
+<text x="179.0" y="443.0" class="t1 mono" font-size="12" text-anchor="middle">-</text>
+<text x="237.0" y="443.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="295.0" y="443.0" class="t1 mono" font-size="12" text-anchor="middle">-</text>
+<text x="353.0" y="443.0" class="t1 mono" font-size="12" text-anchor="middle">-</text>
+<text x="411.0" y="443.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="469.0" y="443.0" class="t1 mono" font-size="12" text-anchor="middle">2</text>
+<text x="527.0" y="443.0" class="t1 mono" font-size="12" text-anchor="middle">-</text>
+<text x="585.0" y="443.0" class="t1 mono" font-size="12" text-anchor="middle">-</text>
+<text x="643.0" y="443.0" class="t1 mono" font-size="12" text-anchor="middle">3</text>
+<text x="701.0" y="443.0" class="t1 mono" font-size="12" text-anchor="middle">5</text>
+<text x="20.0" y="465.0" class="t2 mono" font-size="12" text-anchor="start">val_len</text>
+<text x="179.0" y="465.0" class="t1 mono" font-size="12" text-anchor="middle">-</text>
+<text x="237.0" y="465.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="295.0" y="465.0" class="t1 mono" font-size="12" text-anchor="middle">-</text>
+<text x="353.0" y="465.0" class="t1 mono" font-size="12" text-anchor="middle">-</text>
+<text x="411.0" y="465.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="469.0" y="465.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="527.0" y="465.0" class="t1 mono" font-size="12" text-anchor="middle">-</text>
+<text x="585.0" y="465.0" class="t1 mono" font-size="12" text-anchor="middle">-</text>
+<text x="643.0" y="465.0" class="t1 mono" font-size="12" text-anchor="middle">2</text>
+<text x="701.0" y="465.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="20.0" y="487.0" class="t2 mono" font-size="12" text-anchor="start">byte_off</text>
+<text x="179.0" y="487.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="237.0" y="487.0" class="t1 mono" font-size="12" text-anchor="middle">0</text>
+<text x="295.0" y="487.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="353.0" y="487.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="411.0" y="487.0" class="t1 mono" font-size="12" text-anchor="middle">1</text>
+<text x="469.0" y="487.0" class="t1 mono" font-size="12" text-anchor="middle">2</text>
+<text x="527.0" y="487.0" class="t1 mono" font-size="12" text-anchor="middle">3</text>
+<text x="585.0" y="487.0" class="t1 mono" font-size="12" text-anchor="middle">3</text>
+<text x="643.0" y="487.0" class="t1 mono" font-size="12" text-anchor="middle">3</text>
+<text x="701.0" y="487.0" class="t1 mono" font-size="12" text-anchor="middle">5</text>
+<path d="M268,502 v6 H670 v-6" class="line"/>
+<text x="469.0" y="524.0" class="t1" font-size="12" text-anchor="middle">records [2, 2 + size) = [2, 9): the subtree of node 2</text>
+<text x="20.0" y="566.0" class="t2 mono" font-size="12" text-anchor="start">vals</text>
+<rect x="150.0" y="550.0" width="30.0" height="24.0" rx="0" class="box"/>
+<text x="165.0" y="566.0" class="t1 mono" font-size="13" text-anchor="middle">[</text>
+<text x="165.0" y="590.0" class="t2" font-size="11" text-anchor="middle">0</text>
+<rect x="180.0" y="550.0" width="30.0" height="24.0" rx="0" class="box"/>
+<text x="195.0" y="566.0" class="t1 mono" font-size="13" text-anchor="middle">1</text>
+<text x="195.0" y="590.0" class="t2" font-size="11" text-anchor="middle">1</text>
+<rect x="210.0" y="550.0" width="30.0" height="24.0" rx="0" class="box"/>
+<text x="225.0" y="566.0" class="t1 mono" font-size="13" text-anchor="middle">,</text>
+<text x="225.0" y="590.0" class="t2" font-size="11" text-anchor="middle">2</text>
+<rect x="240.0" y="550.0" width="30.0" height="24.0" rx="0" class="box"/>
+<text x="255.0" y="566.0" class="t1 mono" font-size="13" text-anchor="middle">2</text>
+<text x="255.0" y="590.0" class="t2" font-size="11" text-anchor="middle">3</text>
+<rect x="270.0" y="550.0" width="30.0" height="24.0" rx="0" class="box"/>
+<text x="285.0" y="566.0" class="t1 mono" font-size="13" text-anchor="middle">2</text>
+<text x="285.0" y="590.0" class="t2" font-size="11" text-anchor="middle">4</text>
+<rect x="300.0" y="550.0" width="30.0" height="24.0" rx="0" class="box"/>
+<text x="315.0" y="566.0" class="t1 mono" font-size="13" text-anchor="middle">]</text>
+<text x="315.0" y="590.0" class="t2" font-size="11" text-anchor="middle">5</text>
+<text x="344.0" y="560.0" class="t2" font-size="12" text-anchor="start">The value bytes of the leaves, in leaf order.</text>
+<text x="344.0" y="576.0" class="t2" font-size="12" text-anchor="start">A leaf reads val_len bytes at val_off.</text>
+</svg>

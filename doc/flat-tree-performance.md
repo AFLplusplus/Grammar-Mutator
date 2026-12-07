@@ -44,6 +44,10 @@ walks the whole tree. The flat tree changes this:
   tree of each node type as flat records. A mutation that needs a smallest
   tree copies them. Equal record arrays are kept once.
 
+[flat-tree.md](flat-tree.md) explains the flat tree and the tree file
+format, and [mutations.md](mutations.md#edits) explains the outputs from
+byte ranges.
+
 ## The Outputs Stay the Same
 
 The `digest` mode of the benchmark program runs every mutation stage on

@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="624" viewBox="0 0 760 624" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">Time for each fuzz call and for each splice</title>
+<desc id="desc">Release 1.4.0: from flat-tree-performance.md (2026-12-05). Each fuzz call, JavaScript seeds: 3,037 µs with release 1.4.0, 14.5 µs with release 1.5.0, 12.5 µs with the flat chunk store; Each fuzz call, Ruby campaign queue: 339 µs with release 1.4.0, 17.3 µs with release 1.5.0, 10.9 µs with the flat chunk store; Each fuzz call, Ruby seeds: 14.8 µs with release 1.4.0, 1.73 µs with release 1.5.0, 1.68 µs with the flat chunk store; Each splice, JavaScript seeds: 2,845 µs with release 1.4.0, 12.1 µs with release 1.5.0, 6.14 µs with the flat chunk store; Each splice, Ruby campaign queue: 630 µs with release 1.4.0, 43.1 µs with release 1.5.0, 17.9 µs with the flat chunk store</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; }
+  .base { stroke: #b3b3b3; stroke-width: 1; }
+  .s1 { fill: #257de0; }
+  .s2 { fill: #f47230; }
+  .s3 { fill: #00b894; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .base { stroke: #5a5a5a; }
+    .s1 { fill: #338ced; }
+    .s2 { fill: #e76624; }
+    .s3 { fill: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="624" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">Time for each fuzz call and for each splice</text>
+<circle cx="26" cy="50" r="6" class="s1"/>
+<text x="38.0" y="54.0" class="t2" font-size="13" text-anchor="start">Release 1.4.0</text>
+<circle cx="156" cy="50" r="6" class="s2"/>
+<text x="168.0" y="54.0" class="t2" font-size="13" text-anchor="start">Release 1.5.0</text>
+<circle cx="286" cy="50" r="6" class="s3"/>
+<text x="298.0" y="54.0" class="t2" font-size="13" text-anchor="start">Flat chunk store</text>
+<text x="20.0" y="76.0" class="t2" font-size="12" text-anchor="start">Release 1.4.0: from flat-tree-performance.md (2026-12-05).</text>
+<line x1="150.0" y1="122" x2="150.0" y2="574" class="grid"/>
+<text x="150.0" y="590.0" class="t2" font-size="12" text-anchor="middle">1</text>
+<line x1="245.0" y1="122" x2="245.0" y2="574" class="grid"/>
+<text x="245.0" y="590.0" class="t2" font-size="12" text-anchor="middle">10</text>
+<line x1="340.0" y1="122" x2="340.0" y2="574" class="grid"/>
+<text x="340.0" y="590.0" class="t2" font-size="12" text-anchor="middle">100</text>
+<line x1="435.0" y1="122" x2="435.0" y2="574" class="grid"/>
+<text x="435.0" y="590.0" class="t2" font-size="12" text-anchor="middle">1,000</text>
+<line x1="530.0" y1="122" x2="530.0" y2="574" class="grid"/>
+<text x="530.0" y="590.0" class="t2" font-size="12" text-anchor="middle">10,000</text>
+<text x="20.0" y="116.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Each fuzz call, JavaScript seeds</text>
+<text x="20.0" y="139.0" class="t2" font-size="12" text-anchor="start">Release 1.4.0</text>
+<line x1="150" y1="135.0" x2="530" y2="135.0" class="grid"/>
+<circle cx="480.8" cy="135.0" r="6" class="s1"/>
+<text x="491.8" y="139.0" class="t1" font-size="12" text-anchor="start">3,037 µs</text>
+<text x="20.0" y="157.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<line x1="150" y1="153.0" x2="530" y2="153.0" class="grid"/>
+<circle cx="260.3" cy="153.0" r="6" class="s2"/>
+<text x="271.3" y="157.0" class="t1" font-size="12" text-anchor="start">14.5 µs</text>
+<text x="20.0" y="175.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<line x1="150" y1="171.0" x2="530" y2="171.0" class="grid"/>
+<circle cx="254.1" cy="171.0" r="6" class="s3"/>
+<text x="265.1" y="175.0" class="t1" font-size="12" text-anchor="start">12.5 µs</text>
+<text x="740.0" y="150.0" class="t1" font-size="13" text-anchor="end" font-weight="600">86% of 1.5.0</text>
+<text x="740.0" y="167.0" class="t2" font-size="12" text-anchor="end">244× faster than 1.4.0</text>
+<text x="20.0" y="212.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Each fuzz call, Ruby campaign queue</text>
+<text x="20.0" y="235.0" class="t2" font-size="12" text-anchor="start">Release 1.4.0</text>
+<line x1="150" y1="231.0" x2="530" y2="231.0" class="grid"/>
+<circle cx="390.4" cy="231.0" r="6" class="s1"/>
+<text x="401.4" y="235.0" class="t1" font-size="12" text-anchor="start">339 µs</text>
+<text x="20.0" y="253.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<line x1="150" y1="249.0" x2="530" y2="249.0" class="grid"/>
+<circle cx="267.6" cy="249.0" r="6" class="s2"/>
+<text x="278.6" y="253.0" class="t1" font-size="12" text-anchor="start">17.3 µs</text>
+<text x="20.0" y="271.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<line x1="150" y1="267.0" x2="530" y2="267.0" class="grid"/>
+<circle cx="248.6" cy="267.0" r="6" class="s3"/>
+<text x="259.6" y="271.0" class="t1" font-size="12" text-anchor="start">10.9 µs</text>
+<text x="740.0" y="246.0" class="t1" font-size="13" text-anchor="end" font-weight="600">63% of 1.5.0</text>
+<text x="740.0" y="263.0" class="t2" font-size="12" text-anchor="end">31× faster than 1.4.0</text>
+<text x="20.0" y="308.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Each fuzz call, Ruby seeds</text>
+<text x="20.0" y="331.0" class="t2" font-size="12" text-anchor="start">Release 1.4.0</text>
+<line x1="150" y1="327.0" x2="530" y2="327.0" class="grid"/>
+<circle cx="261.0" cy="327.0" r="6" class="s1"/>
+<text x="272.0" y="331.0" class="t1" font-size="12" text-anchor="start">14.8 µs</text>
+<text x="20.0" y="349.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<line x1="150" y1="345.0" x2="530" y2="345.0" class="grid"/>
+<circle cx="172.7" cy="345.0" r="6" class="s2"/>
+<text x="183.7" y="349.0" class="t1" font-size="12" text-anchor="start">1.73 µs</text>
+<text x="20.0" y="367.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<line x1="150" y1="363.0" x2="530" y2="363.0" class="grid"/>
+<circle cx="171.3" cy="363.0" r="6" class="s3"/>
+<text x="182.3" y="367.0" class="t1" font-size="12" text-anchor="start">1.68 µs</text>
+<text x="740.0" y="342.0" class="t1" font-size="13" text-anchor="end" font-weight="600">97% of 1.5.0</text>
+<text x="740.0" y="359.0" class="t2" font-size="12" text-anchor="end">8.8× faster than 1.4.0</text>
+<text x="20.0" y="404.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Each splice, JavaScript seeds</text>
+<text x="20.0" y="427.0" class="t2" font-size="12" text-anchor="start">Release 1.4.0</text>
+<line x1="150" y1="423.0" x2="530" y2="423.0" class="grid"/>
+<circle cx="478.1" cy="423.0" r="6" class="s1"/>
+<text x="489.1" y="427.0" class="t1" font-size="12" text-anchor="start">2,845 µs</text>
+<text x="20.0" y="445.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<line x1="150" y1="441.0" x2="530" y2="441.0" class="grid"/>
+<circle cx="252.9" cy="441.0" r="6" class="s2"/>
+<text x="263.9" y="445.0" class="t1" font-size="12" text-anchor="start">12.1 µs</text>
+<text x="20.0" y="463.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<line x1="150" y1="459.0" x2="530" y2="459.0" class="grid"/>
+<circle cx="224.9" cy="459.0" r="6" class="s3"/>
+<text x="235.9" y="463.0" class="t1" font-size="12" text-anchor="start">6.14 µs</text>
+<text x="740.0" y="438.0" class="t1" font-size="13" text-anchor="end" font-weight="600">51% of 1.5.0</text>
+<text x="740.0" y="455.0" class="t2" font-size="12" text-anchor="end">463× faster than 1.4.0</text>
+<text x="20.0" y="500.0" class="t1" font-size="14" text-anchor="start" font-weight="600">Each splice, Ruby campaign queue</text>
+<text x="20.0" y="523.0" class="t2" font-size="12" text-anchor="start">Release 1.4.0</text>
+<line x1="150" y1="519.0" x2="530" y2="519.0" class="grid"/>
+<circle cx="416.0" cy="519.0" r="6" class="s1"/>
+<text x="427.0" y="523.0" class="t1" font-size="12" text-anchor="start">630 µs</text>
+<text x="20.0" y="541.0" class="t2" font-size="12" text-anchor="start">Release 1.5.0</text>
+<line x1="150" y1="537.0" x2="530" y2="537.0" class="grid"/>
+<circle cx="305.3" cy="537.0" r="6" class="s2"/>
+<text x="316.3" y="541.0" class="t1" font-size="12" text-anchor="start">43.1 µs</text>
+<text x="20.0" y="559.0" class="t2" font-size="12" text-anchor="start">Flat chunk store</text>
+<line x1="150" y1="555.0" x2="530" y2="555.0" class="grid"/>
+<circle cx="269.0" cy="555.0" r="6" class="s3"/>
+<text x="280.0" y="559.0" class="t1" font-size="12" text-anchor="start">17.9 µs</text>
+<text x="740.0" y="534.0" class="t1" font-size="13" text-anchor="end" font-weight="600">41% of 1.5.0</text>
+<text x="740.0" y="551.0" class="t2" font-size="12" text-anchor="end">35× faster than 1.4.0</text>
+<text x="340.0" y="608.0" class="t2" font-size="12" text-anchor="middle">µs for each call or splice (log scale; left is less time)</text>
+</svg>

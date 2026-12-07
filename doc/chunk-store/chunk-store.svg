@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="500" viewBox="0 0 760 500" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">The chunk store after the queue entries [1,22] and [22]</title>
+<desc id="desc">The entry [1,22] adds ten chunks, c0 to c9, one for each node. The entry [22] adds only its root c10, whose children are the known chunks c1, c6, and c9. The lookup pass skips the subtree of c6. The seen counts of c1, c6, and c9 become 2. The pick lists hold c0 and c10 for &lt;array&gt;, c2 and c6 for &lt;items&gt;, and c3 and c7 for &lt;number&gt;.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="500" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">The chunk store after the queue entries [1,22] and [22]</text>
+<rect x="20.0" y="44.0" width="12.0" height="12.0" rx="2" class="h3"/>
+<text x="38.0" y="54.0" class="t2" font-size="12" text-anchor="start">A known subtree: entry [22] adds no chunk for it, and the store meets it again</text>
+<rect x="20.0" y="64.0" width="12.0" height="12.0" rx="2" class="h2"/>
+<text x="38.0" y="74.0" class="t2" font-size="12" text-anchor="start">The one new chunk of entry [22]</text>
+<text x="20.0" y="106.0" class="t1" font-size="13" text-anchor="start" font-weight="600">Entry [1,22]: ten new chunks</text>
+<text x="28.0" y="128.0" font-size="12"><tspan class="t2 mono">c0</tspan><tspan class="t1" dx="8">&lt;array&gt;</tspan></text>
+<path d="M28,131.0 V144.0 H39" class="line"/>
+<text x="46.0" y="148.0" font-size="12"><tspan class="t2 mono">c1</tspan><tspan class="t1" dx="8">&quot;[&quot;</tspan></text>
+<path d="M28,131.0 V164.0 H39" class="line"/>
+<text x="46.0" y="168.0" font-size="12"><tspan class="t2 mono">c2</tspan><tspan class="t1" dx="8">&lt;items&gt;</tspan></text>
+<path d="M46,171.0 V184.0 H57" class="line"/>
+<text x="64.0" y="188.0" font-size="12"><tspan class="t2 mono">c3</tspan><tspan class="t1" dx="8">&lt;number&gt;</tspan></text>
+<path d="M64,191.0 V204.0 H75" class="line"/>
+<text x="82.0" y="208.0" font-size="12"><tspan class="t2 mono">c4</tspan><tspan class="t1" dx="8">&quot;1&quot;</tspan></text>
+<path d="M46,171.0 V224.0 H57" class="line"/>
+<text x="64.0" y="228.0" font-size="12"><tspan class="t2 mono">c5</tspan><tspan class="t1" dx="8">&quot;,&quot;</tspan></text>
+<path d="M46,171.0 V244.0 H57" class="line"/>
+<text x="64.0" y="248.0" font-size="12"><tspan class="t2 mono">c6</tspan><tspan class="t1" dx="8">&lt;items&gt;</tspan></text>
+<path d="M64,251.0 V264.0 H75" class="line"/>
+<text x="82.0" y="268.0" font-size="12"><tspan class="t2 mono">c7</tspan><tspan class="t1" dx="8">&lt;number&gt;</tspan></text>
+<path d="M82,271.0 V284.0 H93" class="line"/>
+<text x="100.0" y="288.0" font-size="12"><tspan class="t2 mono">c8</tspan><tspan class="t1" dx="8">&quot;22&quot;</tspan></text>
+<path d="M28,131.0 V304.0 H39" class="line"/>
+<text x="46.0" y="308.0" font-size="12"><tspan class="t2 mono">c9</tspan><tspan class="t1" dx="8">&quot;]&quot;</tspan></text>
+<text x="20.0" y="344.0" class="t1" font-size="13" text-anchor="start" font-weight="600">Entry [22]: one new chunk</text>
+<rect x="24.0" y="353.0" width="89.5" height="18.0" rx="3" class="h2"/>
+<text x="28.0" y="366.0" font-size="12"><tspan class="t2 mono">c10</tspan><tspan class="t1" dx="8">&lt;array&gt;</tspan></text>
+<path d="M28,369.0 V382.0 H39" class="line"/>
+<rect x="42.0" y="373.0" width="55.0" height="18.0" rx="3" class="h3"/>
+<text x="46.0" y="386.0" font-size="12"><tspan class="t2 mono">c1</tspan><tspan class="t1" dx="8">&quot;[&quot;</tspan></text>
+<path d="M28,369.0 V402.0 H39" class="line"/>
+<rect x="42.0" y="393.0" width="82.2" height="18.0" rx="3" class="h3"/>
+<text x="46.0" y="406.0" font-size="12"><tspan class="t2 mono">c6</tspan><tspan class="t1" dx="8">&lt;items&gt;</tspan></text>
+<path d="M46,409.0 V422.0 H57" class="line"/>
+<text x="64.0" y="426.0" font-size="12"><tspan class="t2 mono">c7</tspan><tspan class="t2" dx="8">&lt;number&gt;</tspan></text>
+<path d="M64,429.0 V442.0 H75" class="line"/>
+<text x="82.0" y="446.0" font-size="12"><tspan class="t2 mono">c8</tspan><tspan class="t2" dx="8">&quot;22&quot;</tspan></text>
+<path d="M28,369.0 V462.0 H39" class="line"/>
+<rect x="42.0" y="453.0" width="55.0" height="18.0" rx="3" class="h3"/>
+<text x="46.0" y="466.0" font-size="12"><tspan class="t2 mono">c9</tspan><tspan class="t1" dx="8">&quot;]&quot;</tspan></text>
+<text x="150.0" y="426.0" class="t2" font-size="11" text-anchor="start">(skipped)</text>
+<text x="400.0" y="86.0" class="t1" font-size="13" text-anchor="start" font-weight="600">Chunk records</text>
+<rect x="400.0" y="136.0" width="344.0" height="20.0" rx="0" class="h3"/>
+<rect x="400.0" y="236.0" width="344.0" height="20.0" rx="0" class="h3"/>
+<rect x="400.0" y="296.0" width="344.0" height="20.0" rx="0" class="h3"/>
+<rect x="400.0" y="316.0" width="344.0" height="20.0" rx="0" class="h2"/>
+<line x1="400.0" y1="96.0" x2="744.0" y2="96.0" class="grid"/>
+<line x1="400.0" y1="116.0" x2="744.0" y2="116.0" class="grid"/>
+<line x1="400.0" y1="136.0" x2="744.0" y2="136.0" class="grid"/>
+<line x1="400.0" y1="156.0" x2="744.0" y2="156.0" class="grid"/>
+<line x1="400.0" y1="176.0" x2="744.0" y2="176.0" class="grid"/>
+<line x1="400.0" y1="196.0" x2="744.0" y2="196.0" class="grid"/>
+<line x1="400.0" y1="216.0" x2="744.0" y2="216.0" class="grid"/>
+<line x1="400.0" y1="236.0" x2="744.0" y2="236.0" class="grid"/>
+<line x1="400.0" y1="256.0" x2="744.0" y2="256.0" class="grid"/>
+<line x1="400.0" y1="276.0" x2="744.0" y2="276.0" class="grid"/>
+<line x1="400.0" y1="296.0" x2="744.0" y2="296.0" class="grid"/>
+<line x1="400.0" y1="316.0" x2="744.0" y2="316.0" class="grid"/>
+<line x1="400.0" y1="336.0" x2="744.0" y2="336.0" class="grid"/>
+<text x="406.0" y="110.0" class="t2" font-size="12" text-anchor="start" font-weight="600">id</text>
+<text x="406.0" y="130.0" class="t1 mono" font-size="12" text-anchor="start">c0</text>
+<text x="406.0" y="150.0" class="t1 mono" font-size="12" text-anchor="start">c1</text>
+<text x="406.0" y="170.0" class="t1 mono" font-size="12" text-anchor="start">c2</text>
+<text x="406.0" y="190.0" class="t1 mono" font-size="12" text-anchor="start">c3</text>
+<text x="406.0" y="210.0" class="t1 mono" font-size="12" text-anchor="start">c4</text>
+<text x="406.0" y="230.0" class="t1 mono" font-size="12" text-anchor="start">c5</text>
+<text x="406.0" y="250.0" class="t1 mono" font-size="12" text-anchor="start">c6</text>
+<text x="406.0" y="270.0" class="t1 mono" font-size="12" text-anchor="start">c7</text>
+<text x="406.0" y="290.0" class="t1 mono" font-size="12" text-anchor="start">c8</text>
+<text x="406.0" y="310.0" class="t1 mono" font-size="12" text-anchor="start">c9</text>
+<text x="406.0" y="330.0" class="t1 mono" font-size="12" text-anchor="start">c10</text>
+<text x="450.0" y="110.0" class="t2" font-size="12" text-anchor="start" font-weight="600">type</text>
+<text x="450.0" y="130.0" class="t1" font-size="12" text-anchor="start">&lt;array&gt;</text>
+<text x="450.0" y="150.0" class="t1" font-size="12" text-anchor="start">leaf</text>
+<text x="450.0" y="170.0" class="t1" font-size="12" text-anchor="start">&lt;items&gt;</text>
+<text x="450.0" y="190.0" class="t1" font-size="12" text-anchor="start">&lt;number&gt;</text>
+<text x="450.0" y="210.0" class="t1" font-size="12" text-anchor="start">leaf</text>
+<text x="450.0" y="230.0" class="t1" font-size="12" text-anchor="start">leaf</text>
+<text x="450.0" y="250.0" class="t1" font-size="12" text-anchor="start">&lt;items&gt;</text>
+<text x="450.0" y="270.0" class="t1" font-size="12" text-anchor="start">&lt;number&gt;</text>
+<text x="450.0" y="290.0" class="t1" font-size="12" text-anchor="start">leaf</text>
+<text x="450.0" y="310.0" class="t1" font-size="12" text-anchor="start">leaf</text>
+<text x="450.0" y="330.0" class="t1" font-size="12" text-anchor="start">&lt;array&gt;</text>
+<text x="534.0" y="110.0" class="t2" font-size="12" text-anchor="start" font-weight="600">rule</text>
+<text x="534.0" y="130.0" class="t1" font-size="12" text-anchor="start">0</text>
+<text x="534.0" y="150.0" class="t1" font-size="12" text-anchor="start">0</text>
+<text x="534.0" y="170.0" class="t1" font-size="12" text-anchor="start">1</text>
+<text x="534.0" y="190.0" class="t1" font-size="12" text-anchor="start">0</text>
+<text x="534.0" y="210.0" class="t1" font-size="12" text-anchor="start">0</text>
+<text x="534.0" y="230.0" class="t1" font-size="12" text-anchor="start">0</text>
+<text x="534.0" y="250.0" class="t1" font-size="12" text-anchor="start">0</text>
+<text x="534.0" y="270.0" class="t1" font-size="12" text-anchor="start">0</text>
+<text x="534.0" y="290.0" class="t1" font-size="12" text-anchor="start">0</text>
+<text x="534.0" y="310.0" class="t1" font-size="12" text-anchor="start">0</text>
+<text x="534.0" y="330.0" class="t1" font-size="12" text-anchor="start">0</text>
+<text x="578.0" y="110.0" class="t2" font-size="12" text-anchor="start" font-weight="600">children or value</text>
+<text x="578.0" y="130.0" class="t1 mono" font-size="12" text-anchor="start">c1 c2 c9</text>
+<text x="578.0" y="150.0" class="t1 mono" font-size="12" text-anchor="start">&quot;[&quot;</text>
+<text x="578.0" y="170.0" class="t1 mono" font-size="12" text-anchor="start">c3 c5 c6</text>
+<text x="578.0" y="190.0" class="t1 mono" font-size="12" text-anchor="start">c4</text>
+<text x="578.0" y="210.0" class="t1 mono" font-size="12" text-anchor="start">&quot;1&quot;</text>
+<text x="578.0" y="230.0" class="t1 mono" font-size="12" text-anchor="start">&quot;,&quot;</text>
+<text x="578.0" y="250.0" class="t1 mono" font-size="12" text-anchor="start">c7</text>
+<text x="578.0" y="270.0" class="t1 mono" font-size="12" text-anchor="start">c8</text>
+<text x="578.0" y="290.0" class="t1 mono" font-size="12" text-anchor="start">&quot;22&quot;</text>
+<text x="578.0" y="310.0" class="t1 mono" font-size="12" text-anchor="start">&quot;]&quot;</text>
+<text x="578.0" y="330.0" class="t1 mono" font-size="12" text-anchor="start">c1 c6 c9</text>
+<text x="706.0" y="110.0" class="t2" font-size="12" text-anchor="start" font-weight="600">seen</text>
+<text x="706.0" y="130.0" class="t1" font-size="12" text-anchor="start">1</text>
+<text x="706.0" y="150.0" class="t1" font-size="12" text-anchor="start">2</text>
+<text x="706.0" y="170.0" class="t1" font-size="12" text-anchor="start">1</text>
+<text x="706.0" y="190.0" class="t1" font-size="12" text-anchor="start">1</text>
+<text x="706.0" y="210.0" class="t1" font-size="12" text-anchor="start">1</text>
+<text x="706.0" y="230.0" class="t1" font-size="12" text-anchor="start">1</text>
+<text x="706.0" y="250.0" class="t1" font-size="12" text-anchor="start">2</text>
+<text x="706.0" y="270.0" class="t1" font-size="12" text-anchor="start">1</text>
+<text x="706.0" y="290.0" class="t1" font-size="12" text-anchor="start">1</text>
+<text x="706.0" y="310.0" class="t1" font-size="12" text-anchor="start">2</text>
+<text x="706.0" y="330.0" class="t1" font-size="12" text-anchor="start">1</text>
+<text x="400.0" y="370.0" class="t1" font-size="13" text-anchor="start" font-weight="600">Pick lists, one for each node type</text>
+<text x="400.0" y="397.0" class="t2" font-size="12" text-anchor="start">&lt;array&gt;</text>
+<rect x="484.0" y="382.0" width="48.0" height="22.0" rx="0" class="box"/>
+<text x="508.0" y="397.0" class="t1 mono" font-size="12" text-anchor="middle">c0</text>
+<rect x="532.0" y="382.0" width="48.0" height="22.0" rx="0" class="h2"/>
+<text x="556.0" y="397.0" class="t1 mono" font-size="12" text-anchor="middle">c10</text>
+<text x="400.0" y="423.0" class="t2" font-size="12" text-anchor="start">&lt;items&gt;</text>
+<rect x="484.0" y="408.0" width="48.0" height="22.0" rx="0" class="box"/>
+<text x="508.0" y="423.0" class="t1 mono" font-size="12" text-anchor="middle">c2</text>
+<rect x="532.0" y="408.0" width="48.0" height="22.0" rx="0" class="h3"/>
+<text x="556.0" y="423.0" class="t1 mono" font-size="12" text-anchor="middle">c6</text>
+<text x="400.0" y="449.0" class="t2" font-size="12" text-anchor="start">&lt;number&gt;</text>
+<rect x="484.0" y="434.0" width="48.0" height="22.0" rx="0" class="box"/>
+<text x="508.0" y="449.0" class="t1 mono" font-size="12" text-anchor="middle">c3</text>
+<rect x="532.0" y="434.0" width="48.0" height="22.0" rx="0" class="box"/>
+<text x="556.0" y="449.0" class="t1 mono" font-size="12" text-anchor="middle">c7</text>
+<text x="400.0" y="478.0" class="t2" font-size="12" text-anchor="start">Leaves have chunks, but no pick list.</text>
+</svg>

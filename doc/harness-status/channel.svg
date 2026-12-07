@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">The status channel</title>
+<desc id="desc">Three lanes: afl-fuzz with the mutator, the status record in System V shared memory, and the target with the harness. 1: afl_custom_init makes the segment and sets GRAMMAR_MUTATOR_STATUS_SHM_ID. 2: the harness attaches the segment once. For each run: 3, the harness writes the result, the error, and the stop offset; 4, afl_custom_post_run reads and counts the result; 5, the mutator sets the result to GM_RESULT_NONE.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="420" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">The status channel</text>
+<rect x="40.0" y="48.0" width="200.0" height="42.0" rx="6" class="box"/>
+<text x="140.0" y="66.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">afl-fuzz</text>
+<text x="140.0" y="82.0" class="t2" font-size="12" text-anchor="middle">with the mutator</text>
+<line x1="140.0" y1="90.0" x2="140.0" y2="404.0" class="dash"/>
+<rect x="280.0" y="48.0" width="200.0" height="42.0" rx="6" class="box"/>
+<text x="380.0" y="66.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">status record</text>
+<text x="380.0" y="82.0" class="t2" font-size="12" text-anchor="middle">System V shared memory</text>
+<line x1="380.0" y1="90.0" x2="380.0" y2="404.0" class="dash"/>
+<rect x="520.0" y="48.0" width="200.0" height="42.0" rx="6" class="box"/>
+<text x="620.0" y="66.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">target</text>
+<text x="620.0" y="82.0" class="t2" font-size="12" text-anchor="middle">with the harness</text>
+<line x1="620.0" y1="90.0" x2="620.0" y2="404.0" class="dash"/>
+<line x1="140.0" y1="132.0" x2="366.0" y2="132.0" class="line"/><polygon points="374.0,132.0 366.0,128.0 366.0,136.0" class="head"/>
+<text x="260.0" y="110.0" class="t1" font-size="12" text-anchor="middle">1  afl_custom_init makes the segment</text>
+<text x="260.0" y="124.0" class="t2" font-size="12" text-anchor="middle">and sets GRAMMAR_MUTATOR_STATUS_SHM_ID</text>
+<line x1="620.0" y1="184.0" x2="394.0" y2="184.0" class="line"/><polygon points="386.0,184.0 394.0,188.0 394.0,180.0" class="head"/>
+<text x="500.0" y="162.0" class="t1" font-size="12" text-anchor="middle">2  gm_status_attach(), once</text>
+<text x="500.0" y="176.0" class="t2" font-size="12" text-anchor="middle">the target gets the variable from afl-fuzz</text>
+<rect x="40.0" y="206.0" width="680.0" height="182.0" rx="6" class="loop"/>
+<text x="52.0" y="224.0" class="t2" font-size="12" text-anchor="start">for each run of a fuzz output</text>
+<line x1="620.0" y1="262.0" x2="394.0" y2="262.0" class="line"/><polygon points="386.0,262.0 394.0,266.0 394.0,258.0" class="head"/>
+<text x="500.0" y="240.0" class="t1" font-size="12" text-anchor="middle">3  gm_status_report()</text>
+<text x="500.0" y="254.0" class="t2" font-size="12" text-anchor="middle">result, error, and stop</text>
+<line x1="380.0" y1="318.0" x2="154.0" y2="318.0" class="line"/><polygon points="146.0,318.0 154.0,322.0 154.0,314.0" class="head"/>
+<text x="260.0" y="296.0" class="t1" font-size="12" text-anchor="middle">4  afl_custom_post_run reads the record</text>
+<text x="260.0" y="310.0" class="t2" font-size="12" text-anchor="middle">and counts the result</text>
+<line x1="140.0" y1="370.0" x2="366.0" y2="370.0" class="line"/><polygon points="374.0,370.0 366.0,366.0 366.0,374.0" class="head"/>
+<text x="260.0" y="348.0" class="t1" font-size="12" text-anchor="middle">5  set result to GM_RESULT_NONE</text>
+<text x="260.0" y="362.0" class="t2" font-size="12" text-anchor="middle">so a run with no report reads as no report</text>
+</svg>
