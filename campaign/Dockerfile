@@ -179,8 +179,12 @@ RUN mkdir -p /opt/coverage/quickjs \
 
 # Layer 9: the mutator of one commit, built for ruby.json, for the JavaScript
 # .g4 grammar, and for the Ruby .g4 grammar. The .g4 builds reuse the ANTLR
-# C++ runtime of the ruby.json build. A commit without the Ruby .g4 grammar
-# gets no /opt/gm-ruby-g4; its Ruby runs use ruby.json. A commit with the Python package (pyproject.toml and
+# C++ runtime of the ruby.json build. The repository does not hold the Ruby
+# .g4 files (upstream gives no license). The fetch module of the commit
+# (grammar_mutator.grammar.fetch_g4) downloads them from grammars-v4 at the
+# pinned commit and checks the SHA-256 of each file. A commit with neither
+# the files nor the module gets no /opt/gm-ruby-g4; its Ruby runs use
+# ruby.json. A commit with the Python package (pyproject.toml and
 # tools/grammar_mutator) runs its Python tools with uv. An older commit (1.6.0
 # and before) has the old scripts: "make deps" installs their packages into
 # .venv with pip.
@@ -202,13 +206,19 @@ RUN cp -a /opt/gm-src /opt/gm-js \
       G4_SUPPORT_DIR=grammars/g4/javascript/Cpp \
       ANTLR_JAR_LOCATION=/opt/antlr-4.13.2-complete.jar \
  && test -f libgrammarmutator-javascript.so && test -x grammar_parser-javascript
-RUN if [ ! -f /opt/gm-src/grammars/g4/ruby/RubyParser.g4 ]; then \
-      echo "The mutator commit has no Ruby .g4 grammar"; exit 0; \
+RUN cp -a /opt/gm-src /opt/gm-ruby-g4 \
+ && cd /opt/gm-ruby-g4 \
+ && if [ ! -f grammars/g4/ruby/RubyParser.g4 ] \
+       && [ -f tools/grammar_mutator/grammar/fetch_g4.py ]; then \
+      uv run --project . --frozen --no-default-groups \
+        python -m grammar_mutator.grammar.fetch_g4 ruby; \
     fi \
- && cp -a /opt/gm-src /opt/gm-ruby-g4 \
+ && if [ ! -f grammars/g4/ruby/RubyParser.g4 ]; then \
+      echo "The mutator commit has no Ruby .g4 grammar"; \
+      rm -rf /opt/gm-ruby-g4; exit 0; \
+    fi \
  && cp -a /opt/gm-ruby/third_party/antlr4-cpp-runtime/. \
       /opt/gm-ruby-g4/third_party/antlr4-cpp-runtime/ \
- && cd /opt/gm-ruby-g4 \
  && make -j"${MAKE_JOBS:-$(nproc)}" \
       GRAMMAR_FILE="grammars/g4/ruby/RubyLexer.g4 grammars/g4/ruby/RubyParser.g4" \
       ANTLR_JAR_LOCATION=/opt/antlr-4.13.2-complete.jar \

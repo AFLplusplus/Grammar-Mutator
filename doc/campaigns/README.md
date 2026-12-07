@@ -337,8 +337,12 @@ times as many new edges as the `ruby.json` runs.
 gives the cause. The Ruby runs of the results before 2026-12-07 used
 `ruby.json`. Do not compare them with the Ruby runs of the `.g4` grammar.
 
-A mutator commit without `grammars/g4/ruby/` gets no `.g4` build. Its Ruby
-runs use `ruby.json`, also with `--ruby-grammar g4`. To compare such a commit
+The repository does not hold the Ruby `.g4` files (upstream gives no
+license). The image build fetches them with the fetch module of the mutator
+commit (`grammar_mutator.grammar.fetch_g4`), at the pinned grammars-v4
+commit and with a SHA-256 check of each file. A mutator commit with neither
+the files nor the module gets no `.g4` build. Its Ruby runs use
+`ruby.json`, also with `--ruby-grammar g4`. To compare such a commit
 with a newer commit, give `--ruby-grammar json` to both campaigns. The
 generated Ruby seed set always comes from the `ruby.json` build.
 

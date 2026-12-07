@@ -118,7 +118,9 @@ make GRAMMAR_FILE=grammars/g4/JSON.g4
 make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascript/JavaScriptParser.g4" \
      G4_SUPPORT_DIR=grammars/g4/javascript/Cpp
 
-# The Ruby grammar has no action code
+# The Ruby grammar has no action code. Upstream gives no license for its
+# files, so fetch them first (grammars/g4/ruby/README.md).
+uv run python -m grammar_mutator.grammar.fetch_g4 ruby
 make GRAMMAR_FILE="grammars/g4/ruby/RubyLexer.g4 grammars/g4/ruby/RubyParser.g4"
 ```
 

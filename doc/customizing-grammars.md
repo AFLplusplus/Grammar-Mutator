@@ -169,10 +169,12 @@ make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascr
 
 ### The Ruby .g4 Grammar
 
-`grammars/g4/ruby/` has the Ruby grammar of grammars-v4 (see its
-[README](../grammars/g4/ruby/README.md)). It has no action code:
+The Ruby grammar of grammars-v4 has no action code. Upstream gives no
+license for its files, so the repository does not hold them. Fetch them at
+the pinned commit (see [grammars/g4/ruby/README.md](../grammars/g4/ruby/README.md)):
 
 ```bash
+uv run python -m grammar_mutator.grammar.fetch_g4 ruby
 make GRAMMAR_FILE="grammars/g4/ruby/RubyLexer.g4 grammars/g4/ruby/RubyParser.g4"
 ```
 
