@@ -1312,6 +1312,7 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--repeat", "2"], "--repeat"),
             (["--fuzzilli-import-mode", "full"], "--fuzzilli-import-mode"),
             (["--fuzzilli-seed-sample", "300"], "--fuzzilli-seed-sample"),
+            (["--fuzzilli-max-instructions", "0"], "--fuzzilli-max-instructions"),
         ]
         for args, name in cases:
             for argv in (["--validity", *args], [*args, "--validity"]):
@@ -1527,6 +1528,17 @@ class RunCampaignOptionsTest(TempDirTest):
                 result = self.run_script("--fuzzilli-seed-sample", value)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("--fuzzilli-seed-sample must be a whole number greater than 0", result.stderr)
+
+    def test_fuzzilli_max_instructions_option(self) -> None:
+        for value in ("0", "5000"):
+            with self.subTest(value=value):
+                result = self.run_script("--runs", "js-fuzzilli-seeded", "--fuzzilli-max-instructions", value)
+                self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+        for value in ("", "05", "x"):
+            with self.subTest(value=value):
+                result = self.run_script("--fuzzilli-max-instructions", value)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("--fuzzilli-max-instructions must be a whole number", result.stderr)
 
     def test_fuzzilli_import_mode_option(self) -> None:
         for mode in ("default", "unminimized", "full"):

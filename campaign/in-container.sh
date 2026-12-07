@@ -10,6 +10,7 @@
 #                        [--ruby-seeds SET] [--ruby-grammar GRAMMAR]
 #                        [--fuzzilli-import-mode MODE]
 #                        [--fuzzilli-seed-sample N]
+#                        [--fuzzilli-max-instructions N]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
 #                        [--ruby-grammar GRAMMAR]
 #        in-container.sh --replay CAMPAIGN [--result DIR] [--ruby-seeds SET]
@@ -105,10 +106,13 @@ ruby_seeds=mruby
 fetch_only=no
 replay=
 ruby_grammar=g4
-# The corpus import mode of Fuzzilli for the seeded Fuzzilli runs, and the
-# size of a fixed sample of the seeds for the import (0: all seeds)
+# The corpus import mode of Fuzzilli for the seeded Fuzzilli runs, the size
+# of a fixed sample of the seeds for the import (0: all seeds), and the
+# largest seed program in FuzzIL instructions (0: no limit). run-campaign.sh
+# gives the defaults.
 fuzzilli_import_mode=default
 fuzzilli_seed_sample=0
+fuzzilli_max_instructions=0
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -132,6 +136,7 @@ while [ $# -gt 0 ]; do
     --ruby-grammar) ruby_grammar=$2; shift ;;
     --fuzzilli-import-mode) fuzzilli_import_mode=$2; shift ;;
     --fuzzilli-seed-sample) fuzzilli_seed_sample=$2; shift ;;
+    --fuzzilli-max-instructions) fuzzilli_max_instructions=$2; shift ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -206,11 +211,6 @@ PARSE_LIMIT=3600
 COMPILE_LIMIT=3600
 IMPORT_LIMIT=43200
 RESUME_LIMIT=3600
-# The largest seed program (in FuzzIL instructions) of an import with no
-# minimization. A FuzzIL program can have at most 65,535 instructions, and
-# one round of Fuzzilli does 5 mutations, each of which can append a whole
-# corpus program. So a program of the corpus must stay below 65,535 / 6.
-FUZZILLI_MAX_INSTRUCTIONS=10000
 # The random seed of the sample of --fuzzilli-seed-sample
 FUZZILLI_SAMPLE_RNG_SEED=1
 
@@ -942,12 +942,12 @@ fuzzilli_import() {
   dir=$fuzzilli_imported/$prefix
   mkdir -p "$dir"
   # A fixed sample of the seeds (--fuzzilli-seed-sample), and the size limit
-  # of the import modes with no minimization
+  # of a seed program (--fuzzilli-max-instructions)
   if [ "$fuzzilli_seed_sample" -gt 0 ]; then
     select+=(--sample "$fuzzilli_seed_sample" --rng-seed "$FUZZILLI_SAMPLE_RNG_SEED")
   fi
-  if [ "$fuzzilli_import_mode" != default ]; then
-    select+=(--max-instructions "$FUZZILLI_MAX_INSTRUCTIONS")
+  if [ "$fuzzilli_max_instructions" -gt 0 ]; then
+    select+=(--max-instructions "$fuzzilli_max_instructions")
   fi
   "${PY[@]}" -m grammar_mutator.campaign.baselines select "$fuzzilli_seeds/fzil" "$seeds" \
     "$dir/programs" "${select[@]}" > "$dir/select.txt" \

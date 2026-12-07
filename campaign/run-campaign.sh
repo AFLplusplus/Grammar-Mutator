@@ -73,14 +73,15 @@ Options:
                    for a fixed sample of seeds, run them in JerryScript,
                    mruby, and QuickJS, and count the results (not with
                    --runs, --seconds, --parallel, --env, --repeat,
-                   --fuzzilli-import-mode, --fuzzilli-seed-sample, or
-                   --new-seed-sets)
+                   --fuzzilli-import-mode, --fuzzilli-seed-sample,
+                   --fuzzilli-max-instructions, or --new-seed-sets)
   --replay DIR     replay the queues of the campaign result DIR on the
                    source coverage builds, and write the coverage reports
                    to DIR/coverage (then -2, -3, ... if it exists; or to
                    --out); not with --runs, --seconds, --parallel, --env,
                    --repeat, --fuzzilli-import-mode, --fuzzilli-seed-sample,
-                   --new-seed-sets, or --validity
+                   --fuzzilli-max-instructions, --new-seed-sets, or
+                   --validity
   --fuzzilli-import-mode MODE
                    the corpus import mode of Fuzzilli for the seeded
                    Fuzzilli runs: default (keep the programs with new
@@ -89,6 +90,10 @@ Options:
   --fuzzilli-seed-sample N
                    import only the programs of a fixed sample of N seeds
                    for the seeded Fuzzilli runs (default: all seeds)
+  --fuzzilli-max-instructions N
+                   leave out the seed programs with more than N FuzzIL
+                   instructions from the seed import (default: 10000;
+                   0: no limit)
   --env NAME=VALUE set a mutator setting for each run (once each). These
                    names take a whole number: RULES_MUTATION_STEPS,
                    RANDOM_MUTATION_STEPS, RANDOM_RECURSIVE_MUTATION_STEPS,
@@ -173,6 +178,10 @@ cpuset=
 cpuset_set=no
 fuzzilli_import_mode=default
 fuzzilli_seed_sample=0
+# A FuzzIL program can have at most 65,535 instructions, and one round of
+# Fuzzilli does 5 mutations, each of which can append a whole corpus program.
+# So a seed program must stay below 65,535 / 6 instructions.
+fuzzilli_max_instructions=10000
 # The options that --validity and --replay cannot go with, as they were given
 run_options=
 
@@ -202,6 +211,16 @@ while [ $# -gt 0 ]; do
         *) die "--fuzzilli-import-mode must be default, unminimized, or full" ;;
       esac
       run_options="$run_options --fuzzilli-import-mode"
+      shift
+      ;;
+    --fuzzilli-max-instructions)
+      [ $# -ge 2 ] || die "--fuzzilli-max-instructions needs a value"
+      case "$2" in
+        0) ;;
+        ''|*[!0-9]*|0*) die "--fuzzilli-max-instructions must be a whole number" ;;
+      esac
+      fuzzilli_max_instructions=$2
+      run_options="$run_options --fuzzilli-max-instructions"
       shift
       ;;
     --fuzzilli-seed-sample)
@@ -513,6 +532,9 @@ fi
 if [ "$fuzzilli_seed_sample" -gt 0 ]; then
   command_line="$command_line --fuzzilli-seed-sample $fuzzilli_seed_sample"
 fi
+if [ "$fuzzilli_max_instructions" != 10000 ]; then
+  command_line="$command_line --fuzzilli-max-instructions $fuzzilli_max_instructions"
+fi
 
 image_id=$(docker image inspect -f '{{.Id}}' "$image")
 {
@@ -551,6 +573,7 @@ image_id=$(docker image inspect -f '{{.Id}}' "$image")
   if [ "$baselines" = yes ]; then
     echo "fuzzilli_import_mode: $fuzzilli_import_mode"
     echo "fuzzilli_seed_sample: $fuzzilli_seed_sample"
+    echo "fuzzilli_max_instructions: $fuzzilli_max_instructions"
   fi
 } > "$out/versions.txt"
 
@@ -573,6 +596,7 @@ fi
 if [ "$fuzzilli_seed_sample" -gt 0 ]; then
   set -- "$@" --fuzzilli-seed-sample "$fuzzilli_seed_sample"
 fi
+set -- "$@" --fuzzilli-max-instructions "$fuzzilli_max_instructions"
 if [ "$validity" = yes ]; then
   set -- --validity
 fi
