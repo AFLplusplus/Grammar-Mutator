@@ -114,3 +114,11 @@ It gives the weight 0.1 to the four alternatives of `<singleExpression>` that ma
 `super`, `yield`, and `await` are valid only in some contexts, for example `await` only in an async function.
 `import(...)` loads a module, which a test case usually does not have.
 The file does not use the weight 0, because these expressions are valid in their contexts.
+
+The smoke campaign image holds the mutator commit in `/opt/gm-js`.
+So a campaign gives the file to its JavaScript runs with this option (see [campaigns/README.md](campaigns/README.md#how-to-run-a-campaign)):
+
+```bash
+campaign/run-campaign.sh --runs js-custom \
+  --env ALTERNATIVE_WEIGHTS=/opt/gm-js/grammars/g4/javascript/alternative-weights.json
+```
