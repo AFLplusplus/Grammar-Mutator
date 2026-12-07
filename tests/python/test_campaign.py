@@ -196,74 +196,91 @@ class CollectTest(TempDirTest):
     def make_sets(self) -> tuple:
         js = self.dir / "js"
         ruby = self.dir / "ruby"
+        generated = self.dir / "ruby-generated"
         shims = self.dir / "shims.js"
         write(js / "a.js", "1")
-        write(ruby / "0", "puts 1")
+        write(ruby / "test_a_0001.rb", "puts 1")
+        write(generated / "0", "puts 0")
         write(shims, "var x;")
-        return js, ruby, shims
+        return js, ruby, generated, shims
 
     def test_seed_hashes(self) -> None:
-        js, ruby, shims = self.make_sets()
+        js, ruby, generated, shims = self.make_sets()
         self.assertEqual(
-            collect.seed_hashes(js, ruby, shims),
+            collect.seed_hashes(js, ruby, generated, shims),
             {
                 "seeds_javascript_sha256": collect.seed_sha(js),
                 "seeds_ruby_sha256": collect.seed_sha(ruby),
+                "seeds_ruby_generated_sha256": collect.seed_sha(generated),
                 "shims_sha256": collect.file_sha(shims),
             },
         )
 
     def test_check_seed_hashes(self) -> None:
-        js, ruby, shims = self.make_sets()
+        js, ruby, generated, shims = self.make_sets()
         expected = self.dir / "hashes.txt"
-        status, out, _ = run_cli(collect, ["hashes", str(js), str(ruby), str(shims)])
+        status, out, _ = run_cli(collect, ["hashes", str(js), str(ruby), str(generated), str(shims)])
         self.assertEqual(status, 0)
         write(expected, out)
-        self.assertEqual(collect.check_seed_hashes(expected, js, ruby, shims), [])
+        self.assertEqual(collect.check_seed_hashes(expected, js, ruby, generated, shims), [])
         write(shims, "var y;")
         write(js / "a.js", "2")
         self.assertEqual(
-            collect.check_seed_hashes(expected, js, ruby, shims),
+            collect.check_seed_hashes(expected, js, ruby, generated, shims),
             ["seeds_javascript_sha256", "shims_sha256"],
         )
-        write(expected, "seeds_ruby_sha256: " + collect.seed_sha(ruby) + "\n")
+        write(
+            expected,
+            "seeds_ruby_sha256: "
+            + collect.seed_sha(ruby)
+            + "\nseeds_ruby_generated_sha256: "
+            + collect.seed_sha(generated)
+            + "\n",
+        )
         self.assertEqual(
-            collect.check_seed_hashes(expected, js, ruby, shims),
+            collect.check_seed_hashes(expected, js, ruby, generated, shims),
             ["seeds_javascript_sha256", "shims_sha256"],
         )
 
     def test_seed_hashes_with_the_quickjs_set(self) -> None:
-        js, ruby, shims = self.make_sets()
+        js, ruby, generated, shims = self.make_sets()
         qjs = self.dir / "qjs"
         write(qjs / "a.js", "1")
-        hashes = collect.seed_hashes(js, ruby, shims, qjs)
+        hashes = collect.seed_hashes(js, ruby, generated, shims, qjs)
         self.assertEqual(hashes["seeds_quickjs_sha256"], collect.seed_sha(qjs))
-        self.assertEqual(list(hashes)[:3], ["seeds_javascript_sha256", "seeds_ruby_sha256", "shims_sha256"])
+        self.assertEqual(
+            list(hashes)[:4],
+            ["seeds_javascript_sha256", "seeds_ruby_sha256", "seeds_ruby_generated_sha256", "shims_sha256"],
+        )
         expected = self.dir / "hashes.txt"
-        status, out, _ = run_cli(collect, ["hashes", str(js), str(ruby), str(shims), str(qjs)])
+        status, out, _ = run_cli(collect, ["hashes", str(js), str(ruby), str(generated), str(shims), str(qjs)])
         self.assertEqual(status, 0)
         self.assertIn(f"seeds_quickjs_sha256: {collect.seed_sha(qjs)}\n", out)
         write(expected, out)
-        args = ["check-hashes", str(expected), str(js), str(ruby), str(shims), str(qjs)]
+        args = ["check-hashes", str(expected), str(js), str(ruby), str(generated), str(shims), str(qjs)]
         self.assertEqual(run_cli(collect, args)[0], 0)
         write(qjs / "a.js", "2")
         status, _, err = run_cli(collect, args)
         self.assertEqual(status, 1)
         self.assertIn("seeds_quickjs_sha256", err)
         # A hashes file without the QuickJS line differs
-        write(expected, run_cli(collect, ["hashes", str(js), str(ruby), str(shims)])[1])
-        self.assertEqual(collect.check_seed_hashes(expected, js, ruby, shims, qjs), ["seeds_quickjs_sha256"])
+        write(expected, run_cli(collect, ["hashes", str(js), str(ruby), str(generated), str(shims)])[1])
+        self.assertEqual(collect.check_seed_hashes(expected, js, ruby, generated, shims, qjs), ["seeds_quickjs_sha256"])
 
     def test_check_hashes_cli(self) -> None:
-        js, ruby, shims = self.make_sets()
+        js, ruby, generated, shims = self.make_sets()
         expected = self.dir / "hashes.txt"
-        write(expected, run_cli(collect, ["hashes", str(js), str(ruby), str(shims)])[1])
-        args = ["check-hashes", str(expected), str(js), str(ruby), str(shims)]
+        write(expected, run_cli(collect, ["hashes", str(js), str(ruby), str(generated), str(shims)])[1])
+        args = ["check-hashes", str(expected), str(js), str(ruby), str(generated), str(shims)]
         self.assertEqual(run_cli(collect, args)[0], 0)
-        write(ruby / "0", "puts 2")
+        # Each Ruby set has its own hash
+        write(generated / "0", "puts 2")
         status, _, err = run_cli(collect, args)
         self.assertEqual(status, 1)
-        self.assertIn("seeds_ruby_sha256", err)
+        self.assertIn("seeds_ruby_generated_sha256", err)
+        self.assertNotIn("seeds_ruby_sha256", err)
+        # The old form without the generated set is a usage error
+        self.assertEqual(run_cli(collect, ["hashes", str(js), str(ruby), str(shims)])[0], 2)
 
     def test_cli(self) -> None:
         fetched = self.dir / "fetched"
@@ -1220,6 +1237,26 @@ class RunCampaignOptionsTest(TempDirTest):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
 
+    def test_ruby_seeds_option_errors(self) -> None:
+        cases = [
+            (["--ruby-seeds"], "--ruby-seeds needs a value"),
+            (["--ruby-seeds", "real"], "--ruby-seeds: unknown Ruby seed set real (mruby or generated)"),
+            (["--validity", "--ruby-seeds", ""], "--ruby-seeds: unknown Ruby seed set  (mruby or generated)"),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_ruby_seeds_option_accepted(self) -> None:
+        # The validity check can use either Ruby seed set
+        for args in (["--ruby-seeds", "generated", "--validity"], ["--ruby-seeds", "mruby"]):
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+
     def test_js_status_run_accepted(self) -> None:
         # The run is known, so the script stops at the repository check
         result = self.run_script("--runs", "js-status,js-custom", "--parallel", "1,2")
@@ -1306,6 +1343,10 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/in-container.sh",
             "tools/platform.sh",
             "tools/seeds/hashes.txt",
+            "tools/seeds/javascript.txt",
+            "tools/seeds/ruby.txt",
+            "tools/seeds/ruby-generated/0",
+            "tools/python/tools/grammar_mutator/seeds/ruby.py",
             "tools/python/pyproject.toml",
             "tools/python/uv.lock",
             "tools/python/.python-version",
@@ -1423,6 +1464,47 @@ class RunCampaignEnvTest(TempDirTest):
     def test_word_value_reaches_the_container(self) -> None:
         self.check_env_reaches_the_container("STAGE_WEIGHTS=adaptive")
 
+    def test_ruby_seeds_reach_the_container(self) -> None:
+        call, versions = self.run_campaign("--ruby-seeds", "generated")
+        self.assertIn(" --ruby-seeds generated", call)
+        self.assertIn("--runs ruby-custom --ref HEAD --ruby-seeds generated\n", versions)
+
+    def test_default_ruby_seeds(self) -> None:
+        # The container gets the default set; the command stays as before
+        call, versions = self.run_campaign()
+        self.assertIn(" --ruby-seeds mruby", call)
+        self.assertNotIn("--ruby-seeds", versions)
+
+    def run_campaign(self, *args: str) -> tuple:
+        """Run a ruby-custom campaign with a fake docker. Return the call of
+        in-container.sh and versions.txt."""
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER)
+        (bin_dir / "docker").chmod(0o755)
+        out = self.dir / "result"
+        log = self.dir / "docker.log"
+        log.write_text("")
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", "ruby-custom", *args, "--out", str(out)],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [c for c in log.read_text().splitlines() if "in-container.sh" in c]
+        self.assertEqual(len(calls), 1, calls)
+        return calls[0], (out / "versions.txt").read_text()
+
     def check_env_reaches_the_container(self, setting: str) -> None:
         name, value = setting.split("=", 1)
         bin_dir = self.dir / "bin"
@@ -1532,6 +1614,43 @@ class RunCampaignValidityTest(TempDirTest):
         self.assertEqual(len(command), 1)
         self.assertTrue(command[0].endswith("--validity --ref HEAD"), command)
         self.assertTrue(out.is_dir())
+
+    def test_validity_with_generated_ruby_seeds(self) -> None:
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER)
+        (bin_dir / "docker").chmod(0o755)
+        out = self.dir / "check"
+        log = self.dir / "docker.log"
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+        )
+        result = subprocess.run(
+            [
+                "sh",
+                str(CAMPAIGN_DIR / "run-campaign.sh"),
+                "--validity",
+                "--ruby-seeds",
+                "generated",
+                "--out",
+                str(out),
+            ],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [c for c in log.read_text().splitlines() if "in-container.sh" in c]
+        self.assertEqual(len(calls), 1, calls)
+        self.assertTrue(calls[0].endswith("in-container.sh --result /results/check --validity --ruby-seeds generated"))
+        versions = (out / "versions.txt").read_text()
+        self.assertIn("command: campaign/run-campaign.sh --validity --ref HEAD --ruby-seeds generated\n", versions)
 
     def default_folder_run(self, result_file: str) -> tuple:
         """Run --validity with the default folder. The fake docker writes

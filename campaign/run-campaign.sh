@@ -38,6 +38,10 @@ Options:
                    the CPUs of the campaign container (docker run
                    --cpuset-cpus), for example 0-3
   --new-seed-sets  make new seed sets and write them to the result folder
+  --ruby-seeds SET the Ruby seed set of the Ruby runs and of the validity
+                   check: mruby (default; the tests and benchmarks of mruby
+                   4.0.0, campaign/seeds/ruby.txt) or generated (the seeds
+                   of the grammar generator, campaign/seeds/ruby-generated)
   --build-only     build the image and stop
   --jobs N         the number of parallel make jobs of the mutator builds
                    in the image (default: the number of CPUs)
@@ -119,6 +123,7 @@ runs=js-custom,js-mixed,ruby-custom,ruby-mixed
 ref=HEAD
 parallel=
 new_seed_sets=no
+ruby_seeds=mruby
 build_only=no
 volume=grammar-mutator-campaign
 out=
@@ -141,6 +146,7 @@ while [ $# -gt 0 ]; do
     --repeat) [ $# -ge 2 ] || die "--repeat needs a value"; repeat=$2; repeat_set=yes; run_options="$run_options --repeat"; shift ;;
     --cpuset-cpus) [ $# -ge 2 ] || die "--cpuset-cpus needs a value"; cpuset=$2; cpuset_set=yes; shift ;;
     --new-seed-sets) new_seed_sets=yes; run_options="$run_options --new-seed-sets" ;;
+    --ruby-seeds) [ $# -ge 2 ] || die "--ruby-seeds needs a value"; ruby_seeds=$2; shift ;;
     --validity) validity=yes ;;
     --build-only) build_only=yes ;;
     --jobs) [ $# -ge 2 ] || die "--jobs needs a value"; jobs=$2; jobs_set=yes; shift ;;
@@ -161,6 +167,10 @@ fi
 
 case "$seconds" in
   ''|*[!0-9]*|0*) die "--seconds must be a whole number of seconds without a leading 0" ;;
+esac
+case "$ruby_seeds" in
+  mruby|generated) ;;
+  *) die "--ruby-seeds: unknown Ruby seed set $ruby_seeds (mruby or generated)" ;;
 esac
 if [ "$jobs_set" = yes ]; then
   case "$jobs" in
@@ -350,6 +360,9 @@ fi
 if [ "$new_seed_sets" = yes ]; then
   command_line="$command_line --new-seed-sets"
 fi
+if [ "$ruby_seeds" != mruby ]; then
+  command_line="$command_line --ruby-seeds $ruby_seeds"
+fi
 if [ "$volume" != grammar-mutator-campaign ]; then
   command_line="$command_line --volume $volume"
 fi
@@ -396,6 +409,7 @@ done
 if [ "$validity" = yes ]; then
   set -- --validity
 fi
+set -- "$@" --ruby-seeds "$ruby_seeds"
 
 # The container cannot see the CPU model of the host on all machines
 if [ "$(uname -s)" = Darwin ]; then

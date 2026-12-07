@@ -11,8 +11,8 @@
 """Helper steps of the smoke campaign.
 
 Usage: python -m grammar_mutator.campaign.collect seed-sha DIR
-       python -m grammar_mutator.campaign.collect hashes JS_DIR RUBY_DIR SHIMS [QJS_DIR]
-       python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR SHIMS [QJS_DIR]
+       python -m grammar_mutator.campaign.collect hashes JS_DIR RUBY_DIR GENERATED_DIR SHIMS [QJS_DIR]
+       python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR GENERATED_DIR SHIMS [QJS_DIR]
        python -m grammar_mutator.campaign.collect select LIST FETCHED DEST
        python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG
        python -m grammar_mutator.campaign.collect -h | --help
@@ -20,8 +20,8 @@ Usage: python -m grammar_mutator.campaign.collect seed-sha DIR
 seed-sha  Print the SHA-256 of a seed set: the sorted relative paths of all
           files in DIR and the SHA-256 of each file.
 hashes    Print the "key: value" lines of the SHA-256 of the JavaScript seed
-          set, the Ruby seed set, shims.js, and the QuickJS seed set (only
-          with QJS_DIR).
+          set, the Ruby seed set from the mruby sources, the generated Ruby
+          seed set, shims.js, and the QuickJS seed set (only with QJS_DIR).
 check-hashes
           Compare these hashes with the lines in EXPECTED. Exit with 1 and
           name the hashes that differ.
@@ -42,8 +42,9 @@ from pathlib import Path
 
 USAGE = (
     "usage: python -m grammar_mutator.campaign.collect seed-sha DIR\n"
-    "       python -m grammar_mutator.campaign.collect hashes JS_DIR RUBY_DIR SHIMS [QJS_DIR]\n"
-    "       python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR SHIMS [QJS_DIR]\n"
+    "       python -m grammar_mutator.campaign.collect hashes JS_DIR RUBY_DIR GENERATED_DIR SHIMS [QJS_DIR]\n"
+    "       python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR GENERATED_DIR SHIMS"
+    " [QJS_DIR]\n"
     "       python -m grammar_mutator.campaign.collect select LIST FETCHED DEST\n"
     "       python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG\n"
     "       python -m grammar_mutator.campaign.collect -h | --help"
@@ -90,14 +91,17 @@ def seed_sha(folder: Path) -> str:
     return digest.hexdigest()
 
 
-def seed_hashes(js_dir: Path, ruby_dir: Path, shims: Path, qjs_dir: Path | None = None) -> dict:
+def seed_hashes(js_dir: Path, ruby_dir: Path, generated_dir: Path, shims: Path, qjs_dir: Path | None = None) -> dict:
     """Return the hashes that identify the seeds of a campaign.
 
-    QJS_DIR is the QuickJS seed set: the JavaScript seeds that QuickJS runs.
+    RUBY_DIR holds the Ruby seeds from the mruby sources, and GENERATED_DIR
+    the Ruby seeds of the grammar generator. QJS_DIR is the QuickJS seed set:
+    the JavaScript seeds that QuickJS runs.
     """
     hashes = {
         "seeds_javascript_sha256": seed_sha(js_dir),
         "seeds_ruby_sha256": seed_sha(ruby_dir),
+        "seeds_ruby_generated_sha256": seed_sha(generated_dir),
         "shims_sha256": file_sha(shims),
     }
     if qjs_dir is not None:
@@ -106,7 +110,7 @@ def seed_hashes(js_dir: Path, ruby_dir: Path, shims: Path, qjs_dir: Path | None 
 
 
 def check_seed_hashes(
-    expected_file: Path, js_dir: Path, ruby_dir: Path, shims: Path, qjs_dir: Path | None = None
+    expected_file: Path, js_dir: Path, ruby_dir: Path, generated_dir: Path, shims: Path, qjs_dir: Path | None = None
 ) -> list:
     """Return the names of the hashes that differ from EXPECTED_FILE.
 
@@ -118,7 +122,7 @@ def check_seed_hashes(
             key, sep, value = line.partition(":")
             if sep:
                 expected[key.strip()] = value.strip()
-    actual = seed_hashes(js_dir, ruby_dir, shims, qjs_dir)
+    actual = seed_hashes(js_dir, ruby_dir, generated_dir, shims, qjs_dir)
     return [key for key, value in actual.items() if expected.get(key) != value]
 
 
@@ -232,12 +236,12 @@ def main(argv: list) -> int:
         if len(argv) == 2 and argv[0] == "seed-sha":
             print(seed_sha(Path(argv[1])))
             return 0
-        if len(argv) in (4, 5) and argv[0] == "hashes":
+        if len(argv) in (5, 6) and argv[0] == "hashes":
             hashes = seed_hashes(*(Path(a) for a in argv[1:]))
             for key, value in hashes.items():
                 print(f"{key}: {value}")
             return 0
-        if len(argv) in (5, 6) and argv[0] == "check-hashes":
+        if len(argv) in (6, 7) and argv[0] == "check-hashes":
             paths = [Path(a) for a in argv[1:]]
             different = check_seed_hashes(*paths)
             if different:
