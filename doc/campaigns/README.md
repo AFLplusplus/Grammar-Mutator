@@ -25,7 +25,7 @@ The campaign runs four runs. By default, the runs go one after another. With
 `js-custom`, but its target is the sample harness
 `campaign/harness/jerry-status.c` (JerryScript v3.0.0 with line information).
 The harness runs the same files as `jerry` and reports the result of each run
-to the mutator (see Harness Status in the README of the mutator). The report
+to the mutator (see [../harness-status.md](../harness-status.md)). The report
 then shows the harness results of the run. Select it with
 `--runs js-status`, for example next to `js-custom`. An image of an older
 commit has no harness, so the run stops with an error there.
@@ -43,8 +43,8 @@ Before the time starts, the campaign parses the JavaScript seeds into trees
 once, and AFL++ runs each seed a few times (the dry run). For the JavaScript
 seeds, each step takes about 5 minutes on an Apple M4. On a Ryzen 5 3600X,
 the parse takes about 8 minutes and the dry run about 11 minutes. Each run
-uses `-t 1000` and `GRAMMAR_MUTATOR_STATS_SECONDS=60` (see the Statistics
-File section of the main `README.md`). AFL++ and the mutator use their
+uses `-t 1000` and `GRAMMAR_MUTATOR_STATS_SECONDS=60` (see
+[../statistics-file.md](../statistics-file.md)). AFL++ and the mutator use their
 defaults for all other settings. At the pinned AFL++ commit, the defaults
 include the deterministic stage of AFL++, so the mixed runs also have the
 `flip`, `arith`, and `int` stages. `AFL_CUSTOM_MUTATOR_ONLY` turns this
@@ -321,8 +321,8 @@ The generated part has these tables:
   next to the `cache` mode result in
   [../benchmarks/2026-11-27-2/](../benchmarks/2026-11-27-2/README.md). If
   the statistics files have them, the table also shows the parses by source
-  and the new entries that got the tree of a fuzz or trim output (see the
-  Statistics File section of [../../README.md](../../README.md)).
+  and the new entries that got the tree of a fuzz or trim output (see
+  [../statistics-file.md](../statistics-file.md)).
 
 ## Results
 

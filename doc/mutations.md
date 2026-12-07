@@ -1,0 +1,138 @@
+Mutations and Trimming
+===
+
+The mutator changes the tree of a test case, not its bytes.
+This document explains the fuzz steps, the edits that give the outputs, the four mutations, the dropped outputs, and trimming.
+The examples use the tree of `[1,22]` in [flat-tree.md](flat-tree.md#node-records).
+The [Configuration](../README.md#configuration) section of the README lists the settings.
+
+## Fuzz Steps
+
+AFL++ picks a queue entry and calls the mutator once for each fuzz step of the pick.
+AFL++ sets the number of steps from the energy of the entry, as for its havoc stage (in custom-only mode, twice as many steps).
+An entry that is fast, new, or finds new coverage gets more steps.
+
+Each step picks its mutation.
+While the entry has rules pairs left for the pick, every second step is a rules mutation.
+The other steps pick the random, random recursive, or splicing mutation.
+The three step variables are their weights, so equal values give equal shares.
+In a tree with no recursion, the random recursive mutation has the weight 0.
+
+AFL++ can double the steps of a pick at each new find in the pick, up to a limit.
+So a pick can have thousands of steps.
+`FUZZ_STEPS_MAX` (default 700) limits the steps of a pick.
+After this many steps, the mutator gives no output, and AFL++ does no run for the rest of the pick.
+A [dropped output](#dropped-outputs) also counts as a step.
+AFL++ still calls the mutator for the rest of the pick, and counts these calls in the custom mutator stage of its statistics.
+
+With the limit, AFL++ picks more entries in the same time.
+AFL++ trims each entry at its first pick, so more picked entries also give more trim time.
+The default of 30 trim steps keeps the trim time low.
+If you set a higher `FUZZ_STEPS_MAX` or `0`, AFL++ picks fewer entries, and you can set a higher `TRIMMING_STEPS`.
+The limit helps most when one pick takes a long time, for example with a slow target.
+With a fast target, the limit can give fewer edges in a long campaign.
+To compare, also run with `FUZZ_STEPS_MAX=0` and `TRIMMING_STEPS=100` on your target.
+
+To give each pick the old fixed number of steps, build with `FIXED_FUZZ_COUNT=1` (CMake: `-DFIXED_FUZZ_COUNT=ON`).
+The library then exports `afl_custom_fuzz_count`.
+A pick then has the rules steps of the pick, plus the step variables of the other mutations.
+The random recursive mutation counts only for a tree with a recursion.
+The steps still mix the mutations.
+`FUZZ_STEPS_MAX` also limits this number.
+Run `make clean` before you change this option on a make build.
+
+## Edits
+
+A mutation does not change the tree of the entry.
+It gives an edit: a list of replacements.
+Each replacement names a node of the tree and a donor subtree for its place.
+The donor is a new subtree that the mutator builds, another subtree of the same tree, or a chunk of the [chunk store](chunk-store.md).
+The replaced nodes do not overlap, and an edit has at most 8 of them.
+Each mutation and each trim step uses one replacement.
+
+The output is the bytes of the tree, with the bytes of each donor in place of the bytes of its node.
+The byte offsets of the nodes (`byte_off` in [flat-tree.md](flat-tree.md#node-records)) give the cut points, so the mutator writes the output without a new tree:
+
+![The output of an edit](mutations/edit.svg)
+
+The mutator builds the tree of an output only if AFL++ keeps the output as a new queue entry, or if a trim step succeeds.
+The new queue entry then gets this tree, and the mutator does not parse it.
+
+## The Four Mutations
+
+Each mutation picks a node and gives it a new subtree.
+AFL++ adds the name of the stage to each queue entry that the stage finds, for example `op:gm-rules`.
+This table shows one possible output of each mutation for the entry `[1,22]`:
+
+| Mutation | Stage name | Replaced node | New subtree | Output |
+|---|---|---|---|---|
+| Rules | `op:gm-rules` | node 6, `<items>` with rule 0 | a new `<items>` with rule 1: `3,4` | `[1,3,4]` |
+| Random | `op:gm-random` | node 7, `<number>` | a new random `<number>`: `5` | `[1,5]` |
+| Random recursive | `op:gm-recursive` | node 2, `<items>` | node 2 repeated around node 6 once: `1,1,22` | `[1,1,22]` |
+| Splicing | `op:gm-splice` | node 7, `<number>` | the chunk of another entry: `7` | `[1,7]` |
+
+### Rules Mutation
+
+The rules mutation tries every other rule at every nonterminal node of the tree, in tree order.
+For each node and rule pair, it gives the node a new subtree that starts with that rule.
+It tries each pair once in a run, at most `RULES_MUTATION_STEPS` pairs in one pick of the entry.
+The next pick of the entry goes on from where the last pick stopped, so a large tree takes several picks.
+With `FUZZ_STEPS_MAX`, a pick has at most `FUZZ_STEPS_MAX / 2` rules mutations (rounded up), unless the weights of the other mutations are all 0.
+A successful trim starts the rules mutation of the entry again, because the trimmed tree has other pairs.
+With `RULES_MUTATION_ONCE=0`, each pick starts again at the first pair.
+So only the first pairs run: about half of the steps of a pick, and at most `RULES_MUTATION_STEPS`.
+To try all pairs at each pick, as older versions did, build with `FIXED_FUZZ_COUNT=1`.
+Also set `RULES_MUTATION_ONCE=0`, `FUZZ_STEPS_MAX=0`, and a very large `RULES_MUTATION_STEPS`.
+The rules steps still take only every second step of the pick.
+So a pick tries all pairs only if the tree has no more pairs than the sum of the step variables of the other mutations.
+
+### Random Mutation
+
+The random mutation picks a random nonterminal node.
+It gives the node a new random subtree of the same node type.
+The generator code of the grammar makes this subtree, as for `grammar_generator-<name>`.
+
+### Random Recursive Mutation
+
+A recursion is a parent and a child of the same type, for example an expression in an expression (see [Random Picks](flat-tree.md#random-picks)).
+The random recursive mutation picks a random recursion of the tree.
+It repeats the parent around the child 2<sup>n</sup> more times, with a random n from 0 to 10.
+In the table, n is 0: node 2 (`1,22`) holds a copy of itself in the place of node 6 (`22`).
+If the repeats add more than 1,024 bytes, the mutation tries again with a new recursion and a new n.
+It makes at most 8 tries.
+If all tries add too much, the output has the bytes of the entry.
+
+### Splicing Mutation
+
+The splicing mutation picks a random nonterminal node.
+It gives the node a subtree of the same type from another queue entry.
+The subtrees come from the [chunk store](chunk-store.md), which keeps each unique subtree of the queue once.
+`SPLICE_RARE_DONORS` and `SPLICE_MAX_NODES` change the choice of the subtree (see [Picking a Donor](chunk-store.md#picking-a-donor) and [Limits](chunk-store.md#limits)).
+
+## Dropped Outputs
+
+The fuzz stage does not give AFL++ an output that brings nothing new:
+
+- An output that is equal to the entry, or to an earlier output of this run. The mutator keeps the hashes of the earlier outputs in a table of `OUTPUT_HASHES` slots. A new hash replaces the old hash in its slot, so the check can forget an earlier output.
+- An output above the size limit of AFL++. The mutator does not cut it.
+
+AFL++ does no run for a dropped output, so each pick ends sooner.
+The random and splicing mutations also pick again if the new subtree has the same text as the old one.
+They make at most 8 tries.
+`dup_outputs` and `big_outputs` in the [statistics file](statistics-file.md) count the dropped outputs.
+
+## Trimming
+
+AFL++ trims each new queue entry at its first pick.
+The trim tries to make the test case smaller and keep the same coverage.
+It has two stages, in this order, and each trim step is an edit:
+
+- **Subtree trimming.** It visits the nonterminal nodes from the root down. Each step gives a node the smallest subtree of its type that the generator can make.
+- **Recursive trimming.** It visits the recursions from the root down. Each step puts the child of a recursion in the place of its parent. In `[1,22]`, node 6 in the place of node 2 gives `[22]`.
+
+AFL++ runs the target once for each step, but not for an empty output.
+If the coverage stays the same, the trim keeps the new tree.
+AFL++ keeps this tree even if its bytes are more than the old bytes.
+The trim stops after `TRIMMING_STEPS` tries (default 30) and keeps what it has trimmed by then.
+A large tree can take a long time to trim.
+For no limit in practice, set a very large value, for example `1000000000`.

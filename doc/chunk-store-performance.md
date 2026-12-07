@@ -53,6 +53,9 @@ chunk store keeps the same subtrees in a smaller layout:
   `SPLICE_MAX_NODES` change the choice of a splice. Both are off by default.
   See [Optional Donor Settings](#optional-donor-settings).
 
+[chunk-store.md](chunk-store.md) explains the flat chunk store and the two
+donor settings.
+
 ## The Outputs Stay the Same
 
 The `digest` mode of the benchmark program runs every mutation stage on
@@ -205,8 +208,7 @@ In pair 1, the flat chunk store also ran `js-status`, with the sample
 harness as the target. It ran on a third CPU of the same L3 cache, at 96.0
 executions per second. Of 287,310 runs of fuzz outputs, 27.2% ran with no
 error, 47.4% had a syntax error, and 25.0% stopped at an error. The other
-0.4% gave no report. See Harness Status in the
-[README](../README.md#harness-status).
+0.4% gave no report. See [harness-status.md](harness-status.md).
 
 ## Optional Donor Settings
 

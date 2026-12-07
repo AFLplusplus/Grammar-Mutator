@@ -1,6 +1,6 @@
 /*
    A sample harness for JerryScript v3.0.0 that reports the run status to the
-   grammar mutator (see "Harness Status" in the README of the mutator).
+   grammar mutator (see doc/harness-status.md of the mutator).
 
    Usage: jerry-status FILE...
 

@@ -720,7 +720,7 @@ class ReportTest(TempDirTest):
         )
         self.assertIn(
             "Harness results: the runs of the fuzz outputs, by the result that"
-            " the harness reported (see Harness Status in the README of the"
+            " the harness reported (see doc/harness-status.md of the"
             " mutator), at the last line of the statistics file. A run whose"
             " target never reported has no row.",
             self.section(out, "Parse cache"),

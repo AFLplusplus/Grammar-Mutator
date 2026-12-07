@@ -98,7 +98,7 @@ STATUS_COLUMNS = ("status_ok", "status_syntax", "status_error", "status_other", 
 STATUS_HEADINGS = ["Run", "Counted runs", "OK", "Syntax error", "Error", "Other", "No report"]
 STATUS_TEXT = (
     "Harness results: the runs of the fuzz outputs, by the result that the "
-    "harness reported (see Harness Status in the README of the mutator), at "
+    "harness reported (see doc/harness-status.md of the mutator), at "
     "the last line of the statistics file. A run whose target never reported "
     "has no row."
 )

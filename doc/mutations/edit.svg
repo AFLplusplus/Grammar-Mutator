@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="350" viewBox="0 0 760 350" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">The output of an edit</title>
+<desc id="desc">The base tree [1,22] has node 6 at byte_off 3 with 2 bytes. The output is bytes 0 to 2 of the base, the 3 bytes 3,4 of the donor subtree, and the base bytes from byte 5: [1,3,4].</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="350" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">The output of an edit</text>
+<text x="20.0" y="50.0" class="t2" font-size="12" text-anchor="start">The rules mutation gives node 6 of [1,22] the rule 1 of &lt;items&gt;: &lt;number&gt; &quot;,&quot; &lt;items&gt;.</text>
+<text x="20.0" y="109.0" class="t2" font-size="12" text-anchor="start">base tree</text>
+<rect x="150.0" y="90.0" width="40.0" height="28.0" rx="0" class="box"/>
+<text x="170.0" y="109.0" class="t1 mono" font-size="14" text-anchor="middle">[</text>
+<text x="170.0" y="84.0" class="t2" font-size="11" text-anchor="middle">0</text>
+<rect x="190.0" y="90.0" width="40.0" height="28.0" rx="0" class="box"/>
+<text x="210.0" y="109.0" class="t1 mono" font-size="14" text-anchor="middle">1</text>
+<text x="210.0" y="84.0" class="t2" font-size="11" text-anchor="middle">1</text>
+<rect x="230.0" y="90.0" width="40.0" height="28.0" rx="0" class="box"/>
+<text x="250.0" y="109.0" class="t1 mono" font-size="14" text-anchor="middle">,</text>
+<text x="250.0" y="84.0" class="t2" font-size="11" text-anchor="middle">2</text>
+<rect x="270.0" y="90.0" width="40.0" height="28.0" rx="0" class="h1"/>
+<text x="290.0" y="109.0" class="t1 mono" font-size="14" text-anchor="middle">2</text>
+<text x="290.0" y="84.0" class="t2" font-size="11" text-anchor="middle">3</text>
+<rect x="310.0" y="90.0" width="40.0" height="28.0" rx="0" class="h1"/>
+<text x="330.0" y="109.0" class="t1 mono" font-size="14" text-anchor="middle">2</text>
+<text x="330.0" y="84.0" class="t2" font-size="11" text-anchor="middle">4</text>
+<rect x="350.0" y="90.0" width="40.0" height="28.0" rx="0" class="box"/>
+<text x="370.0" y="109.0" class="t1 mono" font-size="14" text-anchor="middle">]</text>
+<text x="370.0" y="84.0" class="t2" font-size="11" text-anchor="middle">5</text>
+<rect x="420.0" y="92.0" width="12.0" height="12.0" rx="2" class="h1"/>
+<text x="438.0" y="102.0" class="t2" font-size="12" text-anchor="start">node 6 (&lt;items&gt;): byte_off 3, 2 bytes</text>
+<text x="20.0" y="215.0" class="t2" font-size="12" text-anchor="start">output</text>
+<rect x="150.0" y="196.0" width="40.0" height="28.0" rx="0" class="box"/>
+<text x="170.0" y="215.0" class="t1 mono" font-size="14" text-anchor="middle">[</text>
+<rect x="190.0" y="196.0" width="40.0" height="28.0" rx="0" class="box"/>
+<text x="210.0" y="215.0" class="t1 mono" font-size="14" text-anchor="middle">1</text>
+<rect x="230.0" y="196.0" width="40.0" height="28.0" rx="0" class="box"/>
+<text x="250.0" y="215.0" class="t1 mono" font-size="14" text-anchor="middle">,</text>
+<rect x="270.0" y="196.0" width="40.0" height="28.0" rx="0" class="h2"/>
+<text x="290.0" y="215.0" class="t1 mono" font-size="14" text-anchor="middle">3</text>
+<rect x="310.0" y="196.0" width="40.0" height="28.0" rx="0" class="h2"/>
+<text x="330.0" y="215.0" class="t1 mono" font-size="14" text-anchor="middle">,</text>
+<rect x="350.0" y="196.0" width="40.0" height="28.0" rx="0" class="h2"/>
+<text x="370.0" y="215.0" class="t1 mono" font-size="14" text-anchor="middle">4</text>
+<rect x="390.0" y="196.0" width="40.0" height="28.0" rx="0" class="box"/>
+<text x="410.0" y="215.0" class="t1 mono" font-size="14" text-anchor="middle">]</text>
+<line x1="210.0" y1="120.0" x2="210.0" y2="184.0" class="line"/><polygon points="210.0,192.0 214.0,184.0 206.0,184.0" class="head"/>
+<text x="218.0" y="154.0" class="t2" font-size="12" text-anchor="start">bytes 0 to 2</text>
+<line x1="370.0" y1="120.0" x2="406.1" y2="185.0" class="line"/><polygon points="410.0,192.0 409.6,183.1 402.6,186.9" class="head"/>
+<text x="414.0" y="154.0" class="t2" font-size="12" text-anchor="start">bytes from 5</text>
+<rect x="270.0" y="270.0" width="120.0" height="28.0" rx="0" class="h2"/>
+<text x="330.0" y="289.0" class="t1 mono" font-size="14" text-anchor="middle">3,4</text>
+<line x1="330.0" y1="270.0" x2="330.0" y2="234.0" class="line"/><polygon points="330.0,226.0 326.0,234.0 334.0,234.0" class="head"/>
+<text x="402.0" y="289.0" class="t2" font-size="12" text-anchor="start">the bytes of the donor subtree: a new &lt;items&gt; subtree of rule 1</text>
+<text x="20.0" y="330.0" class="t2" font-size="12" text-anchor="start">The mutator writes these bytes without a new tree. It builds the tree of the output only if AFL++ keeps the output.</text>
+</svg>
