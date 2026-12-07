@@ -12,8 +12,10 @@ Usage: campaign/run-campaign.sh [options]
 Build the smoke campaign image, run the fuzzing runs in a container (one
 after another, or at the same time with --parallel), and write a result
 folder. With --validity, run the validity check of the mutator outputs in
-place of the fuzzing runs. A first container downloads the JavaScript test
-suites into the volume. The container of the runs gets no network.
+place of the fuzzing runs. With --replay, replay the queues of a finished
+campaign on the source coverage builds. A first container downloads the
+JavaScript test suites into the volume. The container of the runs gets no
+network.
 
 Options:
   --seconds N      the time of each run in seconds (default: 14400)
@@ -59,6 +61,11 @@ Options:
                    mruby, and QuickJS, and count the results (not with
                    --runs, --seconds, --parallel, --env, --repeat, or
                    --new-seed-sets)
+  --replay DIR     replay the queues of the campaign result DIR on the
+                   source coverage builds, and write the coverage reports
+                   to DIR/coverage (then -2, -3, ... if it exists; or to
+                   --out); not with --runs, --seconds, --parallel, --env,
+                   --new-seed-sets, or --validity
   --env NAME=VALUE set a mutator setting for each run (once each). These
                    names take a whole number: RULES_MUTATION_STEPS,
                    RANDOM_MUTATION_STEPS, RANDOM_RECURSIVE_MUTATION_STEPS,
@@ -133,13 +140,14 @@ build_only=no
 volume=grammar-mutator-campaign
 out=
 validity=no
+replay=
 jobs=
 jobs_set=no
 repeat=1
 repeat_set=no
 cpuset=
 cpuset_set=no
-# The options that --validity cannot go with, as they were given
+# The options that --validity and --replay cannot go with, as they were given
 run_options=
 
 while [ $# -gt 0 ]; do
@@ -154,6 +162,7 @@ while [ $# -gt 0 ]; do
     --ruby-seeds) [ $# -ge 2 ] || die "--ruby-seeds needs a value"; ruby_seeds=$2; shift ;;
     --allow-network) allow_network=yes ;;
     --validity) validity=yes ;;
+    --replay) [ $# -ge 2 ] || die "--replay needs a value"; replay=$2; shift ;;
     --build-only) build_only=yes ;;
     --jobs) [ $# -ge 2 ] || die "--jobs needs a value"; jobs=$2; jobs_set=yes; shift ;;
     --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; shift ;;
@@ -169,6 +178,19 @@ if [ "$validity" = yes ]; then
   for option in $run_options; do
     die "--validity cannot go with $option"
   done
+fi
+# The campaign result of --replay: a folder with versions.txt and at least
+# one run folder with the queue archive. The path becomes absolute, because
+# the script changes its folder below.
+if [ -n "$replay" ]; then
+  for option in $run_options; do
+    die "--replay cannot go with $option"
+  done
+  [ "$validity" = no ] || die "--replay cannot go with --validity"
+  [ -f "$replay/versions.txt" ] || die "--replay: $replay holds no campaign result (no versions.txt)"
+  set -- "$replay"/*/queue.tar.gz
+  [ -f "$1" ] || die "--replay: no run folder in $replay has queue.tar.gz"
+  replay=$(cd "$replay" && pwd)
 fi
 
 case "$seconds" in
@@ -313,6 +335,9 @@ tar -cf - --exclude=__pycache__ tools | tar -xf - -C "$context/tools/python"
 cp campaign/harness/*.c campaign/harness/*.h include/grammar_mutator_status.h \
   "$context/tools/harness/"
 cp campaign/coverage/cov-clang campaign/coverage/cov-check "$context/tools/coverage/"
+# The exclude lists of the coverage reports go to the late layer of the
+# campaign tools, so a change does not build the coverage builds again
+cp -R campaign/coverage/exclude "$context/tools/coverage-exclude"
 if [ -d campaign/seeds ]; then
   cp -R campaign/seeds "$context/tools/seeds"
 fi
@@ -331,10 +356,13 @@ if [ "$build_only" = yes ]; then
 fi
 
 # The result folder: --out, or the next free doc/campaigns/<UTC date>[-N]
-# (doc/validity/<UTC date>[-N] with --validity)
+# (doc/validity/<UTC date>[-N] with --validity, DIR/coverage[-N] with
+# --replay DIR)
 new_folder=no
 if [ -z "$out" ]; then
-  if [ "$validity" = yes ]; then
+  if [ -n "$replay" ]; then
+    base=$replay/coverage
+  elif [ "$validity" = yes ]; then
     base=doc/validity/$(date -u +%Y-%m-%d)
   else
     base=doc/campaigns/$(date -u +%Y-%m-%d)
@@ -351,7 +379,10 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
 # The command without --out: a path can hold the user name
-if [ "$validity" = yes ]; then
+if [ -n "$replay" ]; then
+  command_line="campaign/run-campaign.sh --replay ${replay##*/} --ref $ref"
+  run_mode=replay
+elif [ "$validity" = yes ]; then
   command_line="campaign/run-campaign.sh --validity --ref $ref"
   run_mode=validity
 else
@@ -421,6 +452,9 @@ done
 if [ "$validity" = yes ]; then
   set -- --validity
 fi
+if [ -n "$replay" ]; then
+  set -- --replay /campaign
+fi
 set -- "$@" --ruby-seeds "$ruby_seeds"
 
 # The container cannot see the CPU model of the host on all machines
@@ -433,7 +467,10 @@ else
 fi
 
 name=$(basename "$out")
-if [ "$validity" = yes ]; then
+if [ -n "$replay" ]; then
+  echo "[*] Replay the queues of $replay; the result goes to $out"
+  result_files="README.md platform.txt versions.txt"
+elif [ "$validity" = yes ]; then
   echo "[*] Run the validity check; the result goes to $out"
   result_files="README.md platform.txt versions.txt settings.txt"
 else
@@ -459,6 +496,7 @@ fi
 [ "$status" -ne 0 ] || docker run --rm --init --network "$network" \
   ${cpuset:+--cpuset-cpus "$cpuset"} --stop-timeout 120 --name "$volume" \
   -v "$volume:/work" -v "$out:/results/$name" \
+  ${replay:+-v} ${replay:+"$replay:/campaign:ro"} \
   --tmpfs /afl-tmp:rw,size=256m \
   -e GM_DOCKER_CPUS="$(docker info --format '{{.NCPU}}')" \
   -e GM_DOCKER_MEMORY="$(docker info --format '{{.MemTotal}}')" \
@@ -488,6 +526,16 @@ if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ]; then
           fi
         done
       fi
+      # One folder for each replayed corpus. The replay writes replay.log
+      # first, and run names have no spaces.
+      if [ -n "$replay" ]; then
+        for file in "$out"/*/replay.log; do
+          if [ -e "$file" ]; then
+            folder=${file%/replay.log}
+            paths="$paths /result/${folder##*/}"
+          fi
+        done
+      fi
       # The paths are fixed names without spaces
       # shellcheck disable=SC2086
       docker run --rm -v "$out:/result" "$image" \
@@ -498,10 +546,13 @@ if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ]; then
 fi
 
 # A campaign that stopped before its first run leaves no result. A validity
-# check leaves a result only at its end, when it writes settings.txt. Remove
+# check leaves a result only at its end, when it writes settings.txt. A
+# replay leaves a result only at its end, when it writes README.md. Remove
 # the folder that this script made, so that the next campaign gets its name.
 # For a campaign: the first match of the glob, or the glob itself.
-if [ "$validity" = yes ]; then
+if [ -n "$replay" ]; then
+  set -- "$out/README.md"
+elif [ "$validity" = yes ]; then
   set -- "$out/settings.txt"
 else
   set -- "$out"/*/run.txt

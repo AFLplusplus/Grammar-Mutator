@@ -1,0 +1,13 @@
+# The exclude list of the mruby 4.0.0 coverage build
+# (/opt/coverage/mruby/mruby). The paths hold code that is not engine code.
+# The coverage reports give the totals of all files, and of the files that
+# are not under these paths ("included"). Each line is a prefix of the
+# source file names in the llvm-cov output. A comment line above each path
+# gives the reason. doc/coverage.md has the same list.
+
+# The command line tool mruby: the option parser and the main function
+/opt/mruby-4.0.0/mrbgems/mruby-bin-mruby/
+# The sources that the mruby build generates: the gem initialization
+# functions (gem_init.c and one file for each gem). Each run calls them at
+# the start.
+/opt/coverage/mruby/build/

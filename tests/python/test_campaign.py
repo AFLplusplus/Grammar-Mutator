@@ -1279,6 +1279,41 @@ class RunCampaignOptionsTest(TempDirTest):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
 
+    def campaign_result(self) -> Path:
+        """Write a campaign result with the queue of one run."""
+        folder = self.dir / "campaign"
+        write(folder / "versions.txt", "mutator_commit: x\n")
+        write(folder / "js-custom" / "queue.tar.gz", b"")
+        return folder
+
+    def test_replay_option_errors(self) -> None:
+        folder = str(self.campaign_result())
+        cases = [
+            (["--replay"], "--replay needs a value"),
+            (["--replay", folder, "--runs", "js-custom"], "--replay cannot go with --runs"),
+            (["--seconds", "60", "--replay", folder], "--replay cannot go with --seconds"),
+            (["--replay", folder, "--parallel", "1"], "--replay cannot go with --parallel"),
+            (["--replay", folder, "--env", "TRIMMING_STEPS=1"], "--replay cannot go with --env"),
+            (["--replay", folder, "--new-seed-sets"], "--replay cannot go with --new-seed-sets"),
+            (["--replay", folder, "--validity"], "--replay cannot go with --validity"),
+            (["--replay", str(self.dir / "missing")], "no campaign result"),
+            (["--replay", str(self.dir)], "no campaign result"),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+        (self.dir / "campaign" / "js-custom" / "queue.tar.gz").unlink()
+        result = self.run_script("--replay", folder)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("no run folder", result.stderr)
+
+    def test_replay_option_accepted(self) -> None:
+        result = self.run_script("--replay", str(self.campaign_result()), "--cpuset-cpus", "0-3")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+
     def test_js_status_run_accepted(self) -> None:
         # The run is known, so the script stops at the repository check
         result = self.run_script("--runs", "js-status,js-custom", "--parallel", "1,2")
@@ -1382,6 +1417,8 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/harness/qjs-status.c",
             "tools/harness/grammar_mutator_status.h",
             "tools/seeds/quickjs.txt",
+            "tools/coverage-exclude/jerryscript.txt",
+            "tools/coverage-exclude/mruby.txt",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(path in files, f"{path} is not in the build context")
@@ -1942,6 +1979,93 @@ class InContainerPlanTest(TempDirTest):
                 result = self.plan(*args)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
+
+
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and os.getuid() != 0,
+    "run-campaign.sh gives the files back only to a user other than root on Linux",
+)
+class RunCampaignReplayTest(TempDirTest):
+    """run-campaign.sh --replay with a fake docker."""
+
+    def replay(self, *args: str, result_file: str = "") -> tuple:
+        """Run --replay on a campaign result. Return the result, the docker calls, and the campaign folder."""
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER_RESULT)
+        (bin_dir / "docker").chmod(0o755)
+        campaign = self.dir / "my campaign"
+        write(campaign / "versions.txt", "mutator_commit: x\n")
+        write(campaign / "ruby-custom" / "queue.tar.gz", b"")
+        log = self.dir / "docker.log"
+        log.write_text("")
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+            FAKE_RESULT_FILE=result_file,
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--replay", str(campaign), *args],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        return result, log.read_text().splitlines(), campaign
+
+    def test_replay_mounts_the_campaign_and_writes_to_its_coverage_folder(self) -> None:
+        result, calls, campaign = self.replay(result_file="README.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, runs)
+        self.assertIn(f" -v {campaign}:/campaign:ro ", runs[0])
+        self.assertIn(f" -v {campaign}/coverage:/results/coverage ", runs[0])
+        self.assertIn(" --network none ", runs[0])
+        self.assertTrue(
+            runs[0].endswith("in-container.sh --result /results/coverage --replay /campaign --ruby-seeds mruby"),
+            runs[0],
+        )
+        versions = (campaign / "coverage" / "versions.txt").read_text()
+        self.assertIn("run_mode: replay\n", versions)
+        command = [line for line in versions.splitlines() if line.startswith("command: ")]
+        self.assertEqual(command, ["command: campaign/run-campaign.sh --replay my campaign --ref HEAD"])
+        # A second replay gets its own folder
+        result, calls, campaign = self.replay(result_file="README.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((campaign / "coverage-2" / "versions.txt").is_file())
+
+    def test_replay_without_result_leaves_no_folder(self) -> None:
+        result, _calls, campaign = self.replay()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((campaign / "coverage").exists())
+        self.assertIn("no result", result.stderr)
+
+    def test_only_the_replay_files_change_owner(self) -> None:
+        out = self.dir / "out"
+        for name in ["README.md", "platform.txt", "js-custom/replay.log", "seeds-js/replay.log", "other/file.txt"]:
+            write(out / name, "x\n")
+        result, calls, _campaign = self.replay("--out", str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        chowns = [c.split() for c in calls if " chown " in c]
+        self.assertEqual(len(chowns), 1, chowns)
+        words = chowns[0]
+        self.assertEqual(
+            words[words.index("chown") :],
+            [
+                "chown",
+                "-R",
+                f"{os.getuid()}:{os.getgid()}",
+                "/result/README.md",
+                "/result/platform.txt",
+                "/result/versions.txt",
+                "/result/js-custom",
+                "/result/seeds-js",
+            ],
+        )
 
 
 # A fake docker that also writes the file FAKE_RESULT_FILE into the host

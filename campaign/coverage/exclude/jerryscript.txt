@@ -1,0 +1,19 @@
+# The exclude list of the JerryScript v3.0.0 coverage build
+# (/opt/coverage/jerryscript/jerry). The paths hold code that is not engine
+# code. The coverage reports give the totals of all files, and of the files
+# that are not under these paths ("included"). Each line is a prefix of the
+# source file names in the llvm-cov output. A comment line above each path
+# gives the reason. doc/coverage.md has the same list.
+
+# The command line shell jerry: the option parser and the main function
+/opt/jerryscript-3.0.0/jerry-main/
+# The extension library of the shell: the native handlers (print, assert,
+# gc), the source loader, the REPL, the test262 helpers, and the debugger
+# transports
+/opt/jerryscript-3.0.0/jerry-ext/
+# The port layer of the shell: the operating system functions (file I/O,
+# date, process)
+/opt/jerryscript-3.0.0/jerry-port/
+# The public C API for programs that embed the engine (jerryscript.c, the
+# module, snapshot, and debugger API). The shell calls only a small part.
+/opt/jerryscript-3.0.0/jerry-core/api/
