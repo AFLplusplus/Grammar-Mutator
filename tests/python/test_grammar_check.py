@@ -206,12 +206,25 @@ class MainTest(unittest.TestCase):
         self.assertIn("missing.json", err)
 
     def test_clean_sample_grammars(self) -> None:
-        # These sample grammars have no finding. (javascript.json and
-        # sql_grammar.json have direct left recursion.)
-        for name in ["json.json", "json_no_ws.json", "http.json", "ruby.json"]:
+        # These sample grammars have no finding
+        for name in ["json.json", "json_no_ws.json", "http.json", "ruby.json", "sql_grammar.json"]:
             with self.subTest(name=name):
                 result = self.run_main([str(ROOT / "grammars" / name)])
                 self.assertEqual(result[:2], (0, "0 errors, 0 warnings\n"))
+
+    def test_no_sample_grammar_has_an_error(self) -> None:
+        # The CI checks the same files. javascript.json still has warnings
+        # (unreachable rules and duplicate alternatives).
+        # A .g4 build writes g4_grammar.json and g4_parse_map.json, which git
+        # ignores
+        generated = {"g4_grammar.json", "g4_parse_map.json"}
+        paths = [p for p in sorted((ROOT / "grammars").glob("*.json")) if p.name not in generated]
+        paths += sorted((ROOT / "tests" / "json").glob("*.json"))
+        self.assertGreater(len(paths), 5)
+        for path in paths:
+            with self.subTest(path=path.name):
+                status, out, _ = self.run_main([str(path)])
+                self.assertEqual(status, 0, out)
 
 
 if __name__ == "__main__":

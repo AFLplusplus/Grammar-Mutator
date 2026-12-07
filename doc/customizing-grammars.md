@@ -66,6 +66,8 @@ the build or gives wrong trees. A warning is a probable mistake.
   different.
 - The exit code is 1 if the check finds an error, 2 if it cannot read the
   grammar, and 0 in all other cases.
+- The CI checks each JSON grammar in `grammars/` and `tests/json/`. An error
+  fails the CI. A warning does not.
 - You can also check the JSON grammar of a `.g4` build
   (`grammars/g4_grammar.json`). It can have direct left recursion, because
   the parse uses the `.g4` files and not the JSON grammar.
