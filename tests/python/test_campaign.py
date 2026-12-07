@@ -1760,6 +1760,7 @@ class RunCampaignBuildTest(TempDirTest):
                     "fuzzilli-parser/package.json",
                     "fuzzilli-parser/package-lock.json",
                     "old-forkserver.sh",
+                    "patches/qjs-reprl-new-context.patch",
                 ):
                     self.assertIn(path, files)
         # AFL++ with a dictionary needs only the campaign image
@@ -1784,6 +1785,23 @@ class CampaignFilesTest(unittest.TestCase):
         baselines = self.tarball_pins(CAMPAIGN_DIR / "baselines" / "Dockerfile")
         self.assertEqual(len(main), 3, main)
         self.assertEqual(baselines, main)
+
+    def test_quickjs_fuzzilli_build_runs_each_script_in_a_new_context(self) -> None:
+        # Our patch comes after the QuickJS patch of Fuzzilli and before the
+        # build, and the REPRL check runs on both Fuzzilli builds
+        text = (CAMPAIGN_DIR / "baselines" / "Dockerfile").read_text(encoding="utf-8")
+        fuzzilli_patch = text.index("/opt/fuzzilli/Targets/QJS/Patches/*.patch")
+        our_patch = text.index("patch -p1 < /opt/baselines/patches/qjs-reprl-new-context.patch")
+        build = text.index("CC=clang-18 qjs")
+        check = text.index("grammar_mutator.campaign.reprl check")
+        self.assertLess(fuzzilli_patch, our_patch)
+        self.assertLess(our_patch, build)
+        self.assertLess(build, check)
+        self.assertIn('"/opt/fuzzilli-targets/quickjs-2788d71e/qjs --reprl"', text)
+        self.assertIn('"/opt/fuzzilli-targets/jerryscript-3.0.0/build/bin/jerry --reprl-fuzzilli"', text)
+        patch = (CAMPAIGN_DIR / "baselines" / "patches" / "qjs-reprl-new-context.patch").read_text(encoding="utf-8")
+        for line in ("+                ctx = JS_NewCustomContext(rt);", "+                JS_FreeContext(ctx);"):
+            self.assertIn(line, patch)
 
     def test_nautilus_builds_on_the_ubuntu_image_of_the_campaign_image(self) -> None:
         # Nautilus links the Python library of the image of the runs

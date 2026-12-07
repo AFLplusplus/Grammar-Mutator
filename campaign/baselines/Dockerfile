@@ -137,8 +137,18 @@ RUN cd /opt/fuzzilli/Fuzzilli_Fuzzilli.resources/Parser \
 # Layer 4: the Fuzzilli builds of the targets, as Fuzzilli's Targets/ folder
 # says: the patch, then the build script (JerryScript: fuzzbuild.sh; QuickJS:
 # "make qjs") with clang. "--toolchain=" is the option of the campaign
-# builds of JerryScript. A short Fuzzilli run checks each build: Fuzzilli
-# stops if its start-up tests fail.
+# builds of JerryScript.
+#
+# The QuickJS patch of Fuzzilli runs all scripts in one context. So the
+# global names of one Fuzzilli program stay, and the next program that
+# declares them fails ("redeclaration of 'v0'"). Then the start of Fuzzilli
+# often fails ("Initial corpus generation failed"). patches/ has our patch
+# on top of Fuzzilli's patch: a new context for each script.
+#
+# Two checks follow. The REPRL check runs two scripts with the same global
+# declarations in one process of each build. A short Fuzzilli run passes
+# the start-up tests of Fuzzilli.
+COPY patches/ /opt/baselines/patches/
 RUN mkdir -p /opt/fuzzilli-targets \
  && tar -xzf /opt/baselines/src/jerryscript.tar.gz -C /opt/fuzzilli-targets \
  && cd /opt/fuzzilli-targets/jerryscript-3.0.0 \
@@ -154,9 +164,15 @@ RUN mkdir -p /opt/fuzzilli-targets \
        /opt/fuzzilli-targets/quickjs-2788d71e \
  && cd /opt/fuzzilli-targets/quickjs-2788d71e \
  && for patch in /opt/fuzzilli/Targets/QJS/Patches/*.patch; do patch -p1 < "$patch"; done \
+ && patch -p1 < /opt/baselines/patches/qjs-reprl-new-context.patch \
  && make -j"${MAKE_JOBS:-$(nproc)}" CC=clang-18 qjs > /tmp/qjs-build.log 2>&1 \
     || { tail -40 /tmp/qjs-build.log; exit 1; } \
  && test -x qjs \
+ && for command in "/opt/fuzzilli-targets/jerryscript-3.0.0/build/bin/jerry --reprl-fuzzilli" \
+                   "/opt/fuzzilli-targets/quickjs-2788d71e/qjs --reprl"; do \
+      uv run --project /opt/campaign/python --frozen --no-dev \
+        python -m grammar_mutator.campaign.reprl check -- $command || exit 1; \
+    done \
  && for target in jerryscript:/opt/fuzzilli-targets/jerryscript-3.0.0/build/bin/jerry \
                   qjs:/opt/fuzzilli-targets/quickjs-2788d71e/qjs; do \
       /opt/fuzzilli/FuzzilliCli --profile="${target%%:*}" --maxIterations=50 \
