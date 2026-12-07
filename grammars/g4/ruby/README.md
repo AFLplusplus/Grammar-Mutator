@@ -64,7 +64,14 @@ parse of the mruby test seeds):
 - `yield` with arguments but no parentheses (`yield 1`);
 - `class A::B`;
 - an expression that continues on the next line after a comma, for example
-  a long argument list or array.
+  a long argument list or array;
+- two divisions on one line: the lexer reads `a / b / c` as a regular
+  expression literal `/ b /`.
+
+Deep nesting is slow to parse. For example, `grammar_parser-ruby` did not
+finish an input with 110,000 nested `[` in 3 minutes, and it used 7 GB of
+memory. This tool has no time limit. The mutator stops such a parse at its
+time limit.
 
 The real mruby seeds of the smoke campaign use some of these forms. Those
 seeds do not parse, so they get no tree. See

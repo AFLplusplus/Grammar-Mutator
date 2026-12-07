@@ -85,7 +85,8 @@ class Target(NamedTuple):
     # The heading of the target in the report
     title: str
     # The grammar name of the mutator build in the image:
-    # /opt/gm-<build>/src/benchmark/benchmark-<grammar>
+    # /opt/gm-<build>/src/benchmark/benchmark-<grammar>. For Ruby,
+    # in-container.sh selects /opt/gm-ruby or /opt/gm-ruby-g4 (--ruby-grammar).
     grammar: str
     # The folder name of the mutator build in the image, if it is not the
     # target name: two targets of one language share a build

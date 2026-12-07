@@ -37,6 +37,45 @@ Here is a very simple grammar file:
 
 This simple grammar can generate two strings: "I like C" and "I like C++".
 
+## Check a JSON Grammar
+
+The module `grammar_mutator.grammar.check` finds problems in a JSON grammar
+before a build:
+
+```bash
+uv run python -m grammar_mutator.grammar.check grammars/ruby.json
+# Without uv: PYTHONPATH=tools python3 -m grammar_mutator.grammar.check ...
+```
+
+It prints one line for each finding, and then the counts. An error breaks
+the build or gives wrong trees. A warning is a probable mistake.
+
+| Finding | Level | What it means |
+|---|---|---|
+| `empty` | error | The rule has no alternatives. The build fails. |
+| `no-end` | error | Each alternative needs a rule that never ends, so the rule has no finite expansion. The build fails. |
+| `left-recursion` | error | The rule can start with itself. ANTLR rewrites direct left recursion, so the parse gives wrong rule ids (issue #28). For indirect left recursion, or left recursion after symbols that can be empty, the ANTLR step of the build fails. |
+| `undefined` | warning | A symbol looks like a rule name (`<name>`), but the grammar has no such rule. The generator writes the symbol as text. |
+| `unreachable` | warning | The start rule cannot reach the rule. The generator never makes it, but the parser accepts it as another start rule. |
+| `duplicate` | warning | An alternative is the same as an earlier alternative of its rule. The parser never selects the second one. |
+
+- The start rule is the first rule of the file, as for the generator. Use
+  `--start <KEY>` to check from another rule.
+- The alternative numbers in the messages count from 1, in the order of the
+  file. The build sorts the alternatives by cost, so a rule id can be
+  different.
+- The exit code is 1 if the check finds an error, 2 if it cannot read the
+  grammar, and 0 in all other cases.
+- You can also check the JSON grammar of a `.g4` build
+  (`grammars/g4_grammar.json`). It can have direct left recursion, because
+  the parse uses the `.g4` files and not the JSON grammar.
+
+The check does not find an ambiguous grammar (see
+[Parse Time Limit and Ambiguous Grammars](#parse-time-limit-and-ambiguous-grammars)).
+It also does not tell if the grammar can parse real inputs. For example,
+`grammars/ruby.json` has no finding, but no mruby test seed parses with it
+without errors (see [The Ruby .g4 Grammar](#the-ruby-g4-grammar)).
+
 ## ANTLR 4 Grammars (.g4)
 
 You can give ANTLR 4 grammar files (`.g4`) instead of a JSON grammar, for
@@ -127,6 +166,34 @@ make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascr
   whole.
 - A token that only grammar code makes (such as `INDENT` in a Python grammar)
   is not supported.
+
+### The Ruby .g4 Grammar
+
+`grammars/g4/ruby/` has the Ruby grammar of grammars-v4 (see its
+[README](../grammars/g4/ruby/README.md)). It has no action code:
+
+```bash
+make GRAMMAR_FILE="grammars/g4/ruby/RubyLexer.g4 grammars/g4/ruby/RubyParser.g4"
+```
+
+With the 1,208 mruby test seeds of the smoke campaign (see
+[ruby-seeds.md](ruby-seeds.md)), the two Ruby grammars give these parse
+results:
+
+| Grammar | Seeds that parse with no error | Seed text in the trees |
+|---|---|---|
+| `grammars/ruby.json` | 0 (0%) | 3.4% in tokens, 38.0% in error leaves, 58.6% lost |
+| Ruby `.g4` | 714 (59.1%) | 48.0%, all in exact trees; the other seeds get no tree |
+
+`ruby.json` has a fixed preamble at the start of `<START>`, so no real seed
+can match it. Its lexer has only the literal tokens of the grammar, with
+their spaces, so it drops most of the text. The parser keeps the rest as
+error leaves, which the mutations cannot change one by one.
+
+Most of the `.g4` failures come from a few forms. For 227 seeds, the first
+error is in the `assert_raise` helper of the seed prelude, which uses
+`rescue *list => e`. For 103 seeds, the first error is a method with a
+keyword name, such as `x.class`.
 
 ## Parse Time Limit and Ambiguous Grammars
 

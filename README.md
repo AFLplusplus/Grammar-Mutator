@@ -104,7 +104,7 @@ Set the grammar with `GRAMMAR_FILE`.
 The grammar can be one of two kinds:
 
 - **A JSON grammar file.** There are several in the `grammars` folder, such as `json.json`, `ruby.json`, and `http.json`.
-- **An ANTLR 4 grammar (`.g4` files).** You can use a grammar from [grammars-v4](https://github.com/antlr/grammars-v4) directly. Give all its `.g4` files, for example the lexer grammar and the parser grammar. Samples are in `grammars/g4`.
+- **An ANTLR 4 grammar (`.g4` files).** You can use a grammar from [grammars-v4](https://github.com/antlr/grammars-v4) directly. Give all its `.g4` files, for example the lexer grammar and the parser grammar. Samples are in `grammars/g4`: JSON, JavaScript, and Ruby.
 
 ```bash
 # A JSON grammar
@@ -117,7 +117,12 @@ make GRAMMAR_FILE=grammars/g4/JSON.g4
 # so it also needs its C++ base classes (G4_SUPPORT_DIR).
 make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascript/JavaScriptParser.g4" \
      G4_SUPPORT_DIR=grammars/g4/javascript/Cpp
+
+# The Ruby grammar has no action code
+make GRAMMAR_FILE="grammars/g4/ruby/RubyLexer.g4 grammars/g4/ruby/RubyParser.g4"
 ```
+
+To check a JSON grammar for problems before a build, run `uv run python -m grammar_mutator.grammar.check grammars/ruby.json` (see [Check a JSON Grammar](doc/customizing-grammars.md#check-a-json-grammar)).
 
 Refer to [customizing-grammars.md](doc/customizing-grammars.md) for both kinds of grammar.
 Its [ANTLR 4 section](doc/customizing-grammars.md#antlr-4-grammars-g4) gives the limits of `.g4` grammars.
