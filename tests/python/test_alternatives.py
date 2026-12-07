@@ -25,9 +25,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from g4_helpers import ROOT
+
 from grammar_mutator.grammar import alternatives
 from grammar_mutator.grammar.alternatives import alternative_text, check_weights, weights_template
 from grammar_mutator.grammar.f1_c_gen import CFuzzer
+from grammar_mutator.grammar.g4_to_json import convert
+
+JS_DIR = ROOT / "grammars" / "g4" / "javascript"
 
 # "y" costs 1 and "<x> q" costs 2, so the F1 order puts "y" first
 GRAMMAR = {
@@ -122,6 +127,17 @@ class KeyTableTest(unittest.TestCase):
         self.assertEqual(texts.group(1), '{"y", 1}, {"<x> q", 5}')
         self.assertIn('{"<start>", 7}', src)
         self.assertIn("val = alt_weights_pick(1, rules_that_fit);", src)
+
+
+class JavaScriptWeightsTest(unittest.TestCase):
+    def test_javascript_weights_match_the_grammar(self) -> None:
+        rules = convert([JS_DIR / "JavaScriptLexer.g4", JS_DIR / "JavaScriptParser.g4"])
+        weights = json.loads((JS_DIR / "alternative-weights.json").read_text())
+        self.assertEqual(check_weights(rules, weights), [])
+        # The file lowers the four keyword expressions, but does not turn them off
+        listed = weights["<singleExpression>"]
+        self.assertEqual(len(listed), 4)
+        self.assertTrue(all(0 < weight < 1 for weight in listed.values()))
 
 
 if __name__ == "__main__":
