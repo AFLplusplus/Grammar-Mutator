@@ -130,23 +130,20 @@ endif ()
 # Configure again when a grammar file changes
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GRAMMAR_FILE})
 # Configure again when a script of the configure step changes. The configure
-# step runs the scripts and writes the generated files.
+# step runs the scripts and writes the generated files. The modules of the
+# grammar subpackage import each other (f1_c_gen.py imports alternatives.py
+# and g4_c_gen.py), so a change in any of them configures again.
 set(GRAMMAR_TOOLS ${CMAKE_SOURCE_DIR}/tools/grammar_mutator/grammar)
+file(GLOB _grammar_modules ${GRAMMAR_TOOLS}/*.py)
 set(_configure_scripts
-  ${GRAMMAR_TOOLS}/f1_c_gen.py
-  ${GRAMMAR_TOOLS}/f1_common.py
-  ${GRAMMAR_TOOLS}/tree_file.py
+  ${_grammar_modules}
   ${CMAKE_SOURCE_DIR}/pyproject.toml
   ${CMAKE_SOURCE_DIR}/uv.lock)
 if (_g4_file_count GREATER 0)
   list(APPEND _configure_scripts
-    ${GRAMMAR_TOOLS}/g4_to_json.py
-    ${GRAMMAR_TOOLS}/g4_c_gen.py
     ${CMAKE_SOURCE_DIR}/grammars/antlr4/ANTLRv4Lexer.g4
     ${CMAKE_SOURCE_DIR}/grammars/antlr4/ANTLRv4Parser.g4
     ${CMAKE_SOURCE_DIR}/grammars/antlr4/LexerAdaptor.py)
-else ()
-  list(APPEND _configure_scripts ${GRAMMAR_TOOLS}/f1_g4_translate.py)
 endif ()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_configure_scripts})
 
