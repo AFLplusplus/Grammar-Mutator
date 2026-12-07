@@ -106,27 +106,30 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55
      /uv /uvx /usr/local/bin/
 ENV UV_PYTHON_PREFERENCE=only-system
 
-# MAKE_JOBS is the number of parallel make jobs of the coverage builds and of
-# the mutator builds (default: the number of CPUs).
-ARG MAKE_JOBS
-
 # Layer 8: the source coverage builds of the targets, for the coverage
 # replay (doc/coverage.md). They have no AFL++ instrumentation. cov-clang
 # calls the clang of AFL++ with the coverage flags. So each build uses the
 # commands of its campaign build with only another compiler. The profile
 # runtime comes from the libclang-rt package of the installed clang version.
 # The package holds all sanitizer runtimes, so only the profile runtime is
-# kept. llvm-profdata and llvm-cov of the same LLVM go on the PATH.
-COPY tools/coverage/ /opt/coverage/bin/
+# kept. llvm-profdata and llvm-cov of the same LLVM go on the PATH. The
+# coverage scripts come after the apt step, so that a change of a script does
+# not run that step again.
 RUN apt-get update \
  && cd /tmp \
  && apt-get download "libclang-rt-18-dev=$(dpkg-query -W -f='${Version}' clang-18)" \
  && dpkg-deb --fsys-tarfile libclang-rt-18-dev_*.deb \
     | tar -x -C / --wildcards '*/libclang_rt.profile-*.a' \
  && rm -rf /tmp/libclang-rt-18-dev_*.deb /var/lib/apt/lists/* \
- && ln -s cov-clang /opt/coverage/bin/cov-clang++ \
  && ln -s /usr/lib/llvm-18/bin/llvm-profdata /usr/lib/llvm-18/bin/llvm-cov \
       /usr/local/bin/
+COPY tools/coverage/ /opt/coverage/bin/
+RUN ln -s cov-clang /opt/coverage/bin/cov-clang++
+
+# MAKE_JOBS is the number of parallel make jobs of the coverage builds and of
+# the mutator builds (default: the number of CPUs). It comes after the apt
+# step, so that a new value does not run that step again.
+ARG MAKE_JOBS
 
 # Each coverage build goes to /opt/coverage/<target>/, with the generated
 # sources that llvm-cov can show. llvm-cov reads the other sources from the
