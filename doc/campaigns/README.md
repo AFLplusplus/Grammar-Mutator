@@ -21,6 +21,15 @@ The campaign runs four runs. By default, the runs go one after another. With
 | `ruby-custom` | mruby 4.0.0 | `ruby.json` | `AFL_CUSTOM_MUTATOR_ONLY=1` |
 | `ruby-mixed` | mruby 4.0.0 | `ruby.json` | the custom mutator and the AFL++ stages |
 
+`js-status` is an extra run. It is not in the default runs. It is like
+`js-custom`, but its target is the sample harness
+`campaign/harness/jerry-status.c` (JerryScript v3.0.0 with line information).
+The harness runs the same files as `jerry` and reports the result of each run
+to the mutator (see Harness Status in the README of the mutator). The report
+then shows the harness results of the run. Select it with
+`--runs js-status`, for example next to `js-custom`. An image of an older
+commit has no harness, so the run stops with an error there.
+
 Each run fuzzes for 4 hours by default, so a full campaign takes 16 hours, or
 4 hours with `--parallel`.
 Before the time starts, the campaign parses the JavaScript seeds into trees
@@ -138,7 +147,7 @@ Options:
 | `--seconds N` | 14400 | The time of each run in seconds. |
 | `--runs LIST` | all four | The runs to do, separated by commas, for example `ruby-custom,ruby-mixed`. |
 | `--ref REF` | `HEAD` | The git commit of the mutator. |
-| `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order of the table above, separated by commas. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
+| `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, separated by commas. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
 | `--new-seed-sets` | off | Make new seed sets (see above). |
 | `--build-only` | off | Build the image and stop. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |

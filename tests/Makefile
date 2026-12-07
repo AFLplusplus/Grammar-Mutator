@@ -133,6 +133,17 @@ test_custom_mutator.o: test_custom_mutator.cpp $(GTEST_INCLUDE)
 test_mutator_stats.o: test_mutator_stats.cpp $(GTEST_INCLUDE)
 	$(CXX) $(CXX_DEFINES) $(CXX_INCLUDES) -I../third_party/rxi_map $(CXX_FLAGS) $(DEP_FLAGS) -o $@ -c $<
 
+# The test starts status_reporter as a harness (fork and exec)
+status_reporter: status_reporter.c ../include/grammar_mutator_status.h
+	$(CC) -O2 -I../include -o $@ $<
+
+test_harness_status: status_reporter
+
+.PRECIOUS: test_harness_status.o
+test_harness_status.o: test_harness_status.cpp $(GTEST_INCLUDE)
+	$(CXX) -DSTATUS_REPORTER=\"$(abspath status_reporter)\" \
+	       $(CXX_DEFINES) $(CXX_INCLUDES) -I../third_party/rxi_map $(CXX_FLAGS) $(DEP_FLAGS) -o $@ -c $<
+
 .PRECIOUS: test_chunk_store.o
 test_chunk_store.o: test_chunk_store.cpp $(GTEST_INCLUDE)
 	$(CXX) $(CXX_DEFINES) $(CXX_INCLUDES) -I../third_party/rxi_map $(CXX_FLAGS) $(DEP_FLAGS) -o $@ -c $<
@@ -161,7 +172,7 @@ memcheck: check_test_programs $(VALGRIND_LOG_DIR) $(MEMCHECK_TARGETS)
 .PHONY: clean
 clean:
 	@$(MAKE) -C $(GTEST_DIR) clean
-	@rm -f $(TARGETS)
+	@rm -f $(TARGETS) status_reporter
 	@rm -f $(OBJS) $(OBJS:.o=.d)
 	@rm -rf $(VALGRIND_LOG_DIR)
 	@rm -rf afl_test_fuzz_out

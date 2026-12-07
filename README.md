@@ -321,16 +321,57 @@ A clear does not change the trees, but a slower parse can pass the time limit an
 `cache_clears` in the [Statistics File](#statistics-file) counts the clears. If it increases often, set a higher limit.
 `grammar_parser-<name>` never clears the cache.
 
+### Harness Status
+
+A harness can tell the mutator how each run of the target ended: the input ran with no error, the parser of the target rejected it, or the run stopped at an error.
+The mutator counts these results for its fuzz outputs in the [Statistics File](#statistics-file).
+The mutator works the same way without a harness that reports. The counts then show "no report".
+
+The channel is a System V shared memory segment.
+`afl_custom_init` makes it before AFL++ starts the target, and puts its id in the environment variable `GRAMMAR_MUTATOR_STATUS_SHM_ID`.
+The harness includes [include/grammar_mutator_status.h](include/grammar_mutator_status.h). It needs no library of the mutator.
+The harness attaches the segment once, and writes one record at the end of each run:
+
+```c
+#include "grammar_mutator_status.h"
+
+int main(int argc, char **argv) {
+  gm_status_t *status = gm_status_attach();  // NULL without the mutator
+  /* ... read the input, parse it, and run it ... */
+  if (parse_failed)
+    gm_status_report(status, GM_RESULT_SYNTAX, error_class, stop_offset);
+  else if (run_failed)
+    gm_status_report(status, GM_RESULT_ERROR, error_class, stop_offset);
+  else
+    gm_status_report(status, GM_RESULT_OK, 0, input_length);
+  return 0;
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `result` | `GM_RESULT_OK` (1), `GM_RESULT_SYNTAX` (2), `GM_RESULT_ERROR` (3), or `GM_RESULT_OTHER` (4). The mutator sets it to `GM_RESULT_NONE` (0) after each run, so a run with no report reads as 0. |
+| `error` | The error class. The harness defines the values; 0 means none. |
+| `stop` | The byte offset in the input where the run stopped, or `GM_STOP_NONE` if the harness does not know it. |
+
+`afl_custom_post_run` reads the record after each run of the target. AFL++ calls this function from version 4.09c. With an older AFL++, all five counts stay 0.
+It counts only the runs of the fuzz outputs, not the calibration runs, the trim runs, or the runs of other AFL++ stages.
+A crash or a timeout before the report gives "no report". A report stays if the target crashes after it.
+
+[campaign/harness/jerry-status.c](campaign/harness/jerry-status.c) is a sample harness for JerryScript.
+It runs the files of its command line as the `jerry` shell does, and reports the `jerry_error_t` value of an unhandled exception as the error class.
+For a parse error, the stop offset is the location in the error message. For a run error, it is the location of the last throw in the input. The line information of JerryScript makes this location exact only to the line: it can be a location in an earlier statement on the same line, and in top-level code it can be on an earlier line.
+
 ### Statistics File
 
-The statistics file shows the parse counts, the parse cache, the heap, the new entries that got a tree from the mutator, and the dropped outputs during a run.
+The statistics file shows the parse counts, the parse cache, the heap, the new entries that got a tree from the mutator, the dropped outputs, and the harness results during a run.
 Set `GRAMMAR_MUTATOR_STATS_SECONDS` to turn it on.
 Each AFL++ instance writes its own file, `grammar_mutator_stats`, in its output folder (for example `out/default/`), next to the AFL++ `plot_data` file.
 
 The file starts with this header line:
 
 ```
-# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs
+# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, status_ok, status_syntax, status_error, status_other, status_none
 ```
 
 Each line after it holds these values:
@@ -352,6 +393,11 @@ Each line after it holds these values:
 | `fuzz_outputs` | The outputs of the fuzz stage, also the dropped ones |
 | `dup_outputs` | The outputs that the mutator dropped, because they were equal to the entry or to an earlier output. See [Dropped Outputs](#dropped-outputs). |
 | `big_outputs` | The outputs that the mutator dropped, because they were above the size limit of AFL++ |
+| `status_ok` | The runs of fuzz outputs that the harness reported as OK. See [Harness Status](#harness-status). |
+| `status_syntax` | The runs of fuzz outputs that the parser of the target rejected |
+| `status_error` | The runs of fuzz outputs that stopped at an error |
+| `status_other` | The runs of fuzz outputs with another failure that the harness reported |
+| `status_none` | The runs of fuzz outputs with no report: no harness, a crash, or a timeout |
 
 `parses` is the sum of `pick_parses` and `new_parses`.
 

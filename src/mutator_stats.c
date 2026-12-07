@@ -42,6 +42,7 @@ struct mutator_stats {
   uint64_t cache_clears;              // the clears of the parse cache
   uint64_t fuzz_outputs;              // the outputs of afl_custom_fuzz
   uint64_t dup_outputs, big_outputs;  // the dropped outputs, by reason
+  uint64_t status[GM_RESULT_COUNT];   // the harness results, by GM_RESULT_*
 
 };
 
@@ -129,6 +130,14 @@ void mutator_stats_count_output(mutator_stats_t *stats,
 
 }
 
+void mutator_stats_set_status(mutator_stats_t *stats,
+                              const uint64_t   counts[GM_RESULT_COUNT]) {
+
+  if (!stats) return;
+  memcpy(stats->status, counts, sizeof(stats->status));
+
+}
+
 // Write one line with the current values
 static void write_line(mutator_stats_t *stats) {
 
@@ -143,7 +152,7 @@ static void write_line(mutator_stats_t *stats) {
 
   fprintf(stats->file,
           "%lld, %llu, %llu, %llu, %lld, %lld, %ld, %llu, %llu, %llu, %llu, "
-          "%llu, %llu, %llu, %llu\n",
+          "%llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu\n",
           (long long)time(NULL), (unsigned long long)stats->parses,
           (unsigned long long)stats->failed_parses,
           (unsigned long long)stats->limit_parses, parser_states, lexer_states,
@@ -154,7 +163,12 @@ static void write_line(mutator_stats_t *stats) {
           (unsigned long long)stats->cache_clears,
           (unsigned long long)stats->fuzz_outputs,
           (unsigned long long)stats->dup_outputs,
-          (unsigned long long)stats->big_outputs);
+          (unsigned long long)stats->big_outputs,
+          (unsigned long long)stats->status[1],
+          (unsigned long long)stats->status[2],
+          (unsigned long long)stats->status[3],
+          (unsigned long long)stats->status[4],
+          (unsigned long long)stats->status[0]);
   fflush(stats->file);
 
 }
@@ -200,7 +214,8 @@ void mutator_stats_open(mutator_stats_t *stats, const char *instance_dir,
     fputs(
         "# unix_time, parses, failed_parses, limit_parses, parser_states, "
         "lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, "
-        "trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs\n",
+        "trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, "
+        "status_ok, status_syntax, status_error, status_other, status_none\n",
         stats->file);
   write_line(stats);
   stats->next_ns = now_ns + stats->interval_ns;

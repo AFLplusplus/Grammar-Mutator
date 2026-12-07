@@ -354,6 +354,17 @@ def clears_stats_line(unix: int, parses: int, states: int, heap: int, clears: in
 
 
 OUTPUTS_HEADER = CLEARS_HEADER.rstrip("\n") + ", fuzz_outputs, dup_outputs, big_outputs\n"
+STATUS_HEADER = (
+    OUTPUTS_HEADER.rstrip("\n")
+    + ", status_ok, status_syntax, status_error, status_other, status_none\n"
+)
+
+
+def status_stats_line(unix: int, ok: int, syntax: int, error: int, other: int, none: int) -> str:
+    return (
+        outputs_stats_line(unix, 0, 0, 0, 0).rstrip("\n")
+        + f", {ok}, {syntax}, {error}, {other}, {none}\n"
+    )
 
 
 def outputs_stats_line(unix: int, parses: int, outputs: int, dup: int, big: int) -> str:
@@ -690,6 +701,63 @@ class ReportTest(TempDirTest):
             self.section(out, "Parse cache"),
         )
 
+    def test_cache_table_shows_status_columns(self) -> None:
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            STATUS_HEADER
+            + status_stats_line(0, 0, 0, 0, 0, 0)
+            + status_stats_line(100, 50, 30, 15, 0, 5),
+        )
+        out = self.render()
+        self.assertIn(
+            "| Run | Counted runs | OK | Syntax error | Error | Other | No report |",
+            out,
+        )
+        self.assertEqual(
+            self.row(out, "Parse cache", "js-status", 2),
+            ["js-status", "100", "50.0%", "30.0%", "15.0%", "0.0%", "5.0%"],
+        )
+        self.assertIn(
+            "Harness results: the runs of the fuzz outputs, by the result that"
+            " the harness reported (see Harness Status in the README of the"
+            " mutator), at the last line of the statistics file. A run whose"
+            " target never reported has no row.",
+            self.section(out, "Parse cache"),
+        )
+
+    def test_old_stats_file_has_no_status_table(self) -> None:
+        self.assertNotIn("No report", self.render())
+
+    def test_status_table_only_for_runs_with_a_report(self) -> None:
+        # A run with no harness counts only "no report": no row, and no table
+        # if no run has a report
+        self.make_run(
+            "js-custom",
+            run_text("js-custom"),
+            STATUS_HEADER
+            + status_stats_line(0, 0, 0, 0, 0, 0)
+            + status_stats_line(100, 0, 0, 0, 0, 500),
+        )
+        self.assertNotIn("No report", self.render())
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            STATUS_HEADER + status_stats_line(100, 9, 1, 0, 0, 0),
+        )
+        out = self.render()
+        self.assertIn("No report", out)
+        rows = [r for r in self.section(out, "Parse cache").splitlines()
+                if r.startswith("| js-custom |")]
+        self.assertEqual(len(rows), 3)  # first, last, growth; no status row
+        self.assertEqual(
+            self.row(out, "Parse cache", "js-status", 2)[1:3], ["10", "90.0%"]
+        )
+
+    def test_run_order_has_js_status_after_js_mixed(self) -> None:
+        order = list(report.RUN_ORDER)
+        self.assertEqual(order.index("js-status"), order.index("js-mixed") + 1)
+
     def test_cache_clears_without_own_columns(self) -> None:
         header = STATS_HEADER.rstrip("\n") + ", cache_clears\n"
         stats = (
@@ -947,6 +1015,12 @@ class RunCampaignOptionsTest(TempDirTest):
                 result = self.run_script(*args)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
+
+    def test_js_status_run_accepted(self) -> None:
+        # The run is known, so the script stops at the repository check
+        result = self.run_script("--runs", "js-status,js-custom", "--parallel", "1,2")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
 
     def test_parallel_option_accepted(self) -> None:
         # CPU 0 is valid. The script passes the option checks and stops at
