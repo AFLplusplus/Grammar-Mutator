@@ -30,7 +30,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from grammar_mutator.campaign import baselines
+from grammar_mutator.campaign import baselines, validity
 
 # A fake FuzzILTool: "--compile FILE" writes FILE without its suffix plus
 # .fzil, with the content of FILE, unless FILE has the word "bad" or "slow"
@@ -220,6 +220,108 @@ class CompileTest(TempDirTest):
         )
         self.assertEqual(status, 0)
         self.assertIn("compiled 2 of 4 seeds", out)
+
+
+def varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def field(number: int, wire: int, payload: bytes) -> bytes:
+    """One protobuf field: the tag, then the payload (with its length for wire type 2)."""
+    tag = varint(number << 3 | wire)
+    if wire == 2:
+        return tag + varint(len(payload)) + payload
+    return tag + payload
+
+
+def fuzzil_program(instructions: int) -> bytes:
+    """A FuzzIL program in the protobuf format of Fuzzilli (program.proto):
+    uuid = 1, repeated Instruction code = 2, comments = 3, parent = 4,
+    version = 6. An instruction holds its own fields 2 (inouts)."""
+    instruction = field(1, 0, varint(300)) + field(2, 2, b"\x01\x02")
+    data = field(1, 2, b"u" * 16)
+    data += b"".join(field(2, 2, instruction) for _ in range(instructions))
+    data += field(3, 2, field(1, 0, varint(1)) + field(2, 2, b"note"))
+    data += field(4, 2, field(2, 2, instruction) * 7)
+    data += field(6, 0, varint(1))
+    data += field(9, 1, b"12345678") + field(10, 5, b"1234")
+    return data
+
+
+class SizeTest(unittest.TestCase):
+    def test_counts_the_top_level_instructions(self) -> None:
+        for count in (0, 1, 200, 70000):
+            with self.subTest(count=count):
+                self.assertEqual(baselines.fuzzil_instructions(fuzzil_program(count)), count)
+
+    def test_bad_data(self) -> None:
+        for data in (b"\x12\x05ab", b"\x80", b"\x13"):
+            with self.subTest(data=data), self.assertRaises(baselines.BaselineError):
+                baselines.fuzzil_instructions(data)
+
+
+class SelectTest(TempDirTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.seeds = self.dir / "seeds"
+        self.fzil = self.dir / "fzil"
+        for index in range(20):
+            write(self.seeds / f"s{index:02d}.js", "x")
+            # s03.js did not compile
+            if index != 3:
+                self.fzil.mkdir(exist_ok=True)
+                (self.fzil / f"s{index:02d}.fzil").write_bytes(fuzzil_program(index * 10))
+        # A program of another seed set
+        (self.fzil / "other.fzil").write_bytes(fuzzil_program(1))
+
+    def test_programs_of_the_seeds(self) -> None:
+        dest = self.dir / "out"
+        info = baselines.select_programs(self.fzil, self.seeds, dest)
+        self.assertEqual(len(list(dest.iterdir())), 19)
+        self.assertFalse((dest / "other.fzil").exists())
+        self.assertEqual(info["seeds"], 20)
+        self.assertEqual(info["seeds_compiled"], 19)
+        self.assertEqual(info["largest_program"], 190)
+        self.assertNotIn("seeds_too_large", info)
+
+    def test_size_limit(self) -> None:
+        dest = self.dir / "out"
+        info = baselines.select_programs(self.fzil, self.seeds, dest, max_instructions=100)
+        # s00 to s10 (s03 has no program)
+        self.assertEqual(sorted(p.name for p in dest.iterdir())[-1], "s10.fzil")
+        self.assertEqual(info["seeds_compiled"], 19)
+        self.assertEqual(info["seeds_too_large"], 9)
+        self.assertEqual(info["max_instructions"], 100)
+        self.assertEqual(info["largest_program"], 100)
+
+    def test_fixed_sample(self) -> None:
+        first = baselines.select_programs(self.fzil, self.seeds, self.dir / "a", sample=5, rng_seed=1)
+        second = baselines.select_programs(self.fzil, self.seeds, self.dir / "b", sample=5, rng_seed=1)
+        names = sorted(p.name for p in (self.dir / "a").iterdir())
+        self.assertEqual(names, sorted(p.name for p in (self.dir / "b").iterdir()))
+        self.assertEqual(first, second)
+        self.assertEqual(first["seeds_sampled"], 5)
+        # The sample is the one of the validity check, so a seed with no program can be in it
+        chosen = validity.sample_names(sorted(p.name for p in self.seeds.iterdir()), 5, 1)
+        self.assertEqual(names, sorted(f"{name[:-3]}.fzil" for name in chosen if name != "s03.js"))
+        other = baselines.select_programs(self.fzil, self.seeds, self.dir / "c", sample=5, rng_seed=2)
+        self.assertNotEqual(sorted(p.name for p in (self.dir / "c").iterdir()), names)
+        self.assertGreaterEqual(other["seeds_compiled"], 4)
+
+    def test_cli_prints_the_counts(self) -> None:
+        status, out, _ = run_cli(
+            ["select", str(self.fzil), str(self.seeds), str(self.dir / "out"), "--max-instructions", "50"]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("seeds_too_large: 14\n", out)
 
 
 class RunTest(TempDirTest):

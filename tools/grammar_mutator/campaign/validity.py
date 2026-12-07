@@ -295,10 +295,16 @@ def run_output(cmd: list, timeout_ms: int, cwd: Path | None = None, env: dict | 
     return returncode, timed_out, bytes(kept).decode("utf-8", errors="replace")
 
 
+def sample_names(names: list, count: int, rng_seed: int) -> list:
+    """Return COUNT of the sorted NAMES. The choice depends only on the names
+    and RNG_SEED."""
+    return names if count >= len(names) else random.Random(rng_seed).sample(names, count)
+
+
 def sample_seeds(seed_dir: Path, count: int, rng_seed: int, dest: Path) -> list:
     """Copy COUNT seeds to DEST. Return the chosen names, sorted."""
     names = sorted(p.name for p in seed_dir.iterdir() if p.is_file() and not p.name.startswith("."))
-    chosen = names if count >= len(names) else random.Random(rng_seed).sample(names, count)
+    chosen = sample_names(names, count, rng_seed)
     dest.mkdir(parents=True, exist_ok=True)
     for name in chosen:
         shutil.copyfile(seed_dir / name, dest / name)

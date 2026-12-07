@@ -12,6 +12,8 @@
 
 Usage: python -m grammar_mutator.campaign.baselines compile SEED_DIR SHIMS DEST --tool PATH
            [--jobs N] [--timeout-s N]
+       python -m grammar_mutator.campaign.baselines select FZIL_DIR SEED_DIR DEST [--sample N]
+           [--rng-seed N] [--max-instructions N]
        python -m grammar_mutator.campaign.baselines run --seconds N --log LOG --times TIMES
            [--start-after TEXT] [--start-limit N] [--grace N] -- COMMAND...
        python -m grammar_mutator.campaign.baselines collect TOOL RUN_DIR DEST --exit-code N
@@ -23,6 +25,11 @@ compile   Compile each seed of SEED_DIR to a FuzzIL program with the tool
           programs to DEST/fzil/<seed name without .js>.fzil, one line for
           each seed to DEST/compile.tsv, and the counts and the time to
           DEST/compile.txt.
+select    Copy the FuzzIL programs (FZIL_DIR, from compile) of the seeds
+          of SEED_DIR to DEST: with --sample, only those of a fixed sample
+          of N seeds (the sample of the validity check, with the random
+          seed --rng-seed); with --max-instructions, not those with more
+          instructions. Print the counts as "key: value" lines.
 run       Run COMMAND in its own process group for N seconds and stop it with
           SIGINT (SIGKILL after the grace time, default 60 s). Write its
           output to LOG: the first and the last MiB, if it is longer. With
@@ -58,9 +65,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from grammar_mutator.campaign.validity import sample_names
+
 USAGE = (
     "usage: python -m grammar_mutator.campaign.baselines compile SEED_DIR SHIMS DEST --tool PATH\n"
     "           [--jobs N] [--timeout-s N]\n"
+    "       python -m grammar_mutator.campaign.baselines select FZIL_DIR SEED_DIR DEST [--sample N]\n"
+    "           [--rng-seed N] [--max-instructions N]\n"
     "       python -m grammar_mutator.campaign.baselines run --seconds N --log LOG --times TIMES\n"
     "           [--start-after TEXT] [--start-limit N] [--grace N] -- COMMAND...\n"
     "       python -m grammar_mutator.campaign.baselines collect TOOL RUN_DIR DEST --exit-code N\n"
@@ -76,6 +87,8 @@ POLL_S = 0.2
 MESSAGE_LIMIT = 200
 
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# The field of the instructions in a Program message of Fuzzilli
+PROGRAM_CODE_FIELD = 2
 # A line of the output of FuzzILTool that gives the reason of a failure
 COMPILE_REASON = re.compile(r"(Failed to compile|\w*Error\b|Assertion failed)")
 
@@ -182,6 +195,98 @@ def compile_seeds(seed_dir: Path, shims: Path, dest: Path, tool: str, jobs: int,
     }
     write_key_values(dest / "compile.txt", counts)
     return counts
+
+
+# select
+
+
+def read_varint(data: bytes, pos: int) -> tuple:
+    """Read a protobuf varint at POS. Return the value and the next position."""
+    value = 0
+    shift = 0
+    while True:
+        if pos >= len(data):
+            raise BaselineError("a varint goes past the end of the data")
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if not byte & 0x80:
+            return value, pos
+
+
+def fuzzil_instructions(data: bytes) -> int:
+    """Return the number of instructions of a FuzzIL program (a .fzil file).
+
+    The file is a Program message of Fuzzilli (program.proto): each
+    instruction is one "code" field (number 2) at the top level.
+    """
+    count = 0
+    pos = 0
+    while pos < len(data):
+        tag, pos = read_varint(data, pos)
+        number, wire = tag >> 3, tag & 7
+        if wire == 0:
+            _, pos = read_varint(data, pos)
+        elif wire == 1:
+            pos += 8
+        elif wire == 2:
+            length, pos = read_varint(data, pos)
+            pos += length
+            count += number == PROGRAM_CODE_FIELD
+        elif wire == 5:
+            pos += 4
+        else:
+            raise BaselineError(f"protobuf wire type {wire} is not known")
+        if pos > len(data):
+            raise BaselineError("a field goes past the end of the data")
+    return count
+
+
+def select_programs(
+    fzil_dir: Path,
+    seed_dir: Path,
+    dest: Path,
+    sample: int = 0,
+    rng_seed: int = 1,
+    max_instructions: int = 0,
+) -> dict:
+    """Copy the FuzzIL programs of the seeds of SEED_DIR to DEST.
+
+    With SAMPLE, only the programs of a fixed sample of the seeds (the sample
+    of the validity check). With MAX_INSTRUCTIONS, leave out the programs
+    with more instructions. Return the counts.
+    """
+    names = sorted(p.name for p in Path(seed_dir).iterdir() if p.is_file() and not p.name.startswith("."))
+    chosen = sorted(sample_names(names, sample, rng_seed)) if sample else names
+    dest = Path(dest)
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    compiled = 0
+    too_large = 0
+    largest = 0
+    for name in chosen:
+        program = Path(fzil_dir) / fzil_name(name)
+        if not program.is_file():
+            continue
+        compiled += 1
+        data = program.read_bytes()
+        size = fuzzil_instructions(data)
+        if max_instructions and size > max_instructions:
+            too_large += 1
+            continue
+        largest = max(largest, size)
+        (dest / program.name).write_bytes(data)
+    info = {"seeds": len(names)}
+    if sample:
+        info["seeds_sampled"] = len(chosen)
+    info["seeds_compiled"] = compiled
+    if max_instructions:
+        info["seeds_too_large"] = too_large
+        info["max_instructions"] = max_instructions
+    info["largest_program"] = largest
+    return info
 
 
 # run
@@ -489,7 +594,10 @@ def collect_run(tool: str, run_dir: Path, dest: Path, exit_code: int) -> None:
     if compiled.is_file():
         found = read_key_values(compiled)
         for key in (
+            "seeds_sampled",
             "seeds_compiled",
+            "seeds_too_large",
+            "max_instructions",
             "compile_seconds",
             "seed_import_seconds",
             "seeds_imported",
@@ -520,6 +628,13 @@ def parse_args(argv: list) -> argparse.Namespace:
     comp.add_argument("--tool", required=True)
     comp.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     comp.add_argument("--timeout-s", type=int, default=60)
+    sel = sub.add_parser("select", add_help=False)
+    sel.add_argument("fzil_dir", type=Path)
+    sel.add_argument("seed_dir", type=Path)
+    sel.add_argument("dest", type=Path)
+    sel.add_argument("--sample", type=int, default=0)
+    sel.add_argument("--rng-seed", type=int, default=1)
+    sel.add_argument("--max-instructions", type=int, default=0)
     run = sub.add_parser("run", add_help=False)
     run.add_argument("--seconds", type=int, required=True)
     run.add_argument("--log", type=Path, required=True)
@@ -553,6 +668,12 @@ def main(argv: list) -> int:
                 f"in {counts['compile_seconds']} s ({counts['seeds_failed']} failed, "
                 f"{counts['seeds_timeout']} timed out)"
             )
+            return 0
+        if args.step == "select":
+            info = select_programs(
+                args.fzil_dir, args.seed_dir, args.dest, args.sample, args.rng_seed, args.max_instructions
+            )
+            print("".join(f"{key}: {value}\n" for key, value in info.items()), end="")
             return 0
         if args.step == "run":
             command = args.command[1:] if args.command[:1] == ["--"] else args.command
