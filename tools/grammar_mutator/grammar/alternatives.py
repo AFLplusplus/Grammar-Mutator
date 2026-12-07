@@ -92,6 +92,28 @@ def check_grammar(grammar: Any) -> None:
         raise GrammarError(msg)
 
 
+class JsonObject(list):
+    """The key and value pairs of a JSON object, in file order, with repeated keys."""
+
+
+def parse_weights(text: str) -> Any:
+    """Read the text of a weight file. Each JSON object becomes a JsonObject.
+
+    The mutator reads each object of a nonterminal that the file repeats, so
+    this function keeps the repeated keys. Raise ValueError for bad JSON.
+    """
+    return json.loads(text, parse_constant=reject_constant, object_pairs_hook=JsonObject)
+
+
+def object_pairs(value: Any) -> list[tuple[str, Any]] | None:
+    """Return the key and value pairs of a JSON object, or None for another value."""
+    if isinstance(value, dict):
+        return list(value.items())
+    if isinstance(value, JsonObject):
+        return list(value)
+    return None
+
+
 def check_weight(value: Any) -> str | None:
     """Return the problem of one weight, or None for a good weight."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -104,27 +126,44 @@ def check_weight(value: Any) -> str | None:
 
 
 def check_weights(grammar: dict[str, list[list[str]]], weights: Any) -> list[str]:
-    """Return the problems of a weight file: bad values and keys that match nothing."""
-    if not isinstance(weights, dict):
+    """Return the problems of a weight file.
+
+    The problems are bad values, repeated keys, and keys that match nothing.
+    `weights` is a dict, or the result of parse_weights. The mutator warns
+    about the same keys.
+    """
+    pairs = object_pairs(weights)
+    if pairs is None:
         return ["the weight file is not a JSON object"]
     texts = {
         k: {alternative_text(rule, grammar) for rule in rules} for k, rules in generated_alternatives(grammar).items()
     }
     problems = []
-    for k, listed in weights.items():
-        if not isinstance(listed, dict):
+    names = set()
+    for k, value in pairs:
+        if k in names:
+            problems.append(f"the file lists the nonterminal {json.dumps(k)} more than once")
+        names.add(k)
+        listed = object_pairs(value)
+        if listed is None:
             problems.append(f"the value of {json.dumps(k)} is not a JSON object")
             continue
-        for text, weight in listed.items():
+        seen = set()
+        for text, weight in listed:
             problem = check_weight(weight)
             if problem:
                 problems.append(f"the weight of {json.dumps(k)} {json.dumps(text)} {problem}")
+            if text in seen:
+                problems.append(
+                    f"the nonterminal {json.dumps(k)} lists the alternative {json.dumps(text)} more than once"
+                )
+            seen.add(text)
         if k not in texts:
             problems.append(f"the grammar has no nonterminal {json.dumps(k)}")
             continue
         problems.extend(
             f"the nonterminal {json.dumps(k)} has no alternative {json.dumps(text)}"
-            for text in listed
+            for text, _weight in listed
             if text not in texts[k]
         )
     return problems
@@ -149,7 +188,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.check is None:
             print(json.dumps(weights_template(grammar, args.contains), indent=2))
             return 0
-        weights = json.loads(args.check.read_text(encoding="utf-8"), parse_constant=reject_constant)
+        weights = parse_weights(args.check.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         print(f"[-] {e}", file=sys.stderr)
         return 1
@@ -158,7 +197,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"[-] {args.check}: {problem}", file=sys.stderr)
     if problems:
         return 1
-    count = sum(len(listed) for listed in weights.values())
+    count = sum(len(object_pairs(value) or []) for _k, value in object_pairs(weights) or [])
     print(f"[+] The {count} weights of {args.check} match the grammar")
     return 0
 

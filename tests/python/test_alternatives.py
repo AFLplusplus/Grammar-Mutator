@@ -28,7 +28,7 @@ from pathlib import Path
 from g4_helpers import ROOT
 
 from grammar_mutator.grammar import alternatives
-from grammar_mutator.grammar.alternatives import alternative_text, check_weights, weights_template
+from grammar_mutator.grammar.alternatives import alternative_text, check_weights, parse_weights, weights_template
 from grammar_mutator.grammar.f1_c_gen import CFuzzer
 from grammar_mutator.grammar.g4_to_json import convert
 
@@ -94,6 +94,19 @@ class CheckWeightsTest(unittest.TestCase):
             with self.subTest(weights=weights):
                 self.assertEqual(len(check_weights(GRAMMAR, weights)), 1)
 
+    def test_a_repeated_nonterminal_is_read_twice_as_the_mutator_does(self) -> None:
+        weights = parse_weights('{"<start>": {"x": 1}, "<start>": {"\\"y\\"": 1}}')
+        problems = check_weights(GRAMMAR, weights)
+        # The first object has a key that matches nothing, as in the mutator
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn('"x"', problems[0])
+        self.assertIn("more than once", problems[1])
+
+    def test_a_repeated_alternative_is_a_problem(self) -> None:
+        problems = check_weights(GRAMMAR, parse_weights('{"<start>": {"\\"y\\"": 1, "\\"y\\"": 2}}'))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("more than once", problems[0])
+
 
 class CommandTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -133,6 +146,13 @@ class CommandTest(unittest.TestCase):
         status, _out, err = self.run_main("--check", str(weights))
         self.assertEqual(status, 1)
         self.assertIn("is not a number from 0 to", err)
+
+    def test_check_fails_for_a_repeated_nonterminal(self) -> None:
+        weights = Path(self.tmp.name) / "weights.json"
+        weights.write_text('{"<start>": {"\\"y\\"": 1}, "<start>": {"\\"y\\"": 1}}')
+        status, _out, err = self.run_main("--check", str(weights))
+        self.assertEqual(status, 1)
+        self.assertIn("more than once", err)
 
     def test_a_grammar_that_is_not_a_json_grammar_gives_an_error(self) -> None:
         weights = Path(self.tmp.name) / "weights.json"

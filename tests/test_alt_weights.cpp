@@ -190,6 +190,40 @@ TEST_F(AltWeightsTest, UnknownKeysAreCountedAndIgnored) {
 
 }
 
+// The loader reads each object of a nonterminal that the file repeats, and
+// warns about it
+TEST_F(AltWeightsTest, RepeatedNonterminalIsReadTwiceWithAWarning) {
+
+  string name = json_str(name_of(type));
+  string text = "{" + name + ": {" + json_str(text_of(type, 1)) + ": 0.5}, " +
+                name + ": {" + json_str(text_of(type, 2)) + ": 0}}";
+  size_t unknown = 99;
+  testing::internal::CaptureStderr();
+  ASSERT_TRUE(load(text, &unknown));
+  string err = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(unknown, 0u);
+  EXPECT_EQ(alt_weights_get(type, 1), 0.5);
+  EXPECT_EQ(alt_weights_get(type, 2), 0.0);
+  EXPECT_NE(err.find("lists the nonterminal"), string::npos) << err;
+  EXPECT_NE(err.find("more than once"), string::npos) << err;
+
+}
+
+// For an alternative that an object repeats, the last weight counts
+TEST_F(AltWeightsTest, RepeatedAlternativeUsesTheLastWeight) {
+
+  string key = json_str(text_of(type, 1));
+  string text =
+      "{" + json_str(name_of(type)) + ": {" + key + ": 0.5, " + key + ": 2}}";
+  testing::internal::CaptureStderr();
+  ASSERT_TRUE(load(text));
+  string err = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(alt_weights_get(type, 1), 2.0);
+  EXPECT_NE(err.find("lists the alternative"), string::npos) << err;
+  EXPECT_NE(err.find("more than once"), string::npos) << err;
+
+}
+
 TEST_F(AltWeightsTest, FileWithOnlyUnknownKeysGivesNoWeights) {
 
   size_t unknown = 0;

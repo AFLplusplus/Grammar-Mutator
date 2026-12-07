@@ -22,9 +22,9 @@
 
 #define NUM_TYPES (sizeof(node_num_rules) / sizeof(node_num_rules[0]))
 
-// The most warnings for keys that match nothing. One more line gives the
-// number of the other keys.
-#define UNKNOWN_WARNINGS_MAX 10
+// The most warnings about keys (keys that match nothing, and repeated keys).
+// One more line gives the number of the other warnings.
+#define KEY_WARNINGS_MAX 10
 
 #define WARNING "[grammar mutator] warning: ALTERNATIVE_WEIGHTS: "
 
@@ -125,17 +125,36 @@ typedef struct {
 
 } reader_t;
 
-// One weight of the file: a nonterminal, the text of an alternative, and the
-// weight. The texts point into the file buffer.
+// One weight of the file: the text of an alternative and its weight. The
+// text points into the file buffer.
 typedef struct {
 
-  const char *name;
-  size_t      name_len;
   const char *text;
   size_t      text_len;
   double      weight;
 
 } entry_t;
+
+// One object of a nonterminal in the file, with its weights (`count` entries
+// from `first`). The name points into the file buffer.
+typedef struct {
+
+  const char *name;
+  size_t      name_len;
+  size_t      first;
+  size_t      count;
+
+} object_t;
+
+// The objects and the weights of a weight file
+typedef struct {
+
+  object_t *objects;
+  size_t    n_objects, cap_objects;
+  entry_t  *entries;
+  size_t    n_entries, cap_entries;
+
+} file_t;
 
 static bool fail(reader_t *r, const char *error) {
 
@@ -341,49 +360,58 @@ static bool read_weight(reader_t *r, double *out) {
 
 }
 
-static bool add_entry(entry_t **entries, size_t *n, size_t *cap,
-                      const entry_t *e) {
+// Make room for one more item in a list of `n` items. Return the list, or
+// NULL if memory runs out. The old list then stays.
+static void *grow(void *items, size_t *cap, size_t n, size_t size) {
 
-  if (*n == *cap) {
-
-    size_t   new_cap = *cap ? *cap * 2 : 16;
-    entry_t *p = realloc(*entries, new_cap * sizeof(entry_t));
-    if (!p) return false;
-    *entries = p;
-    *cap = new_cap;
-
-  }
-
-  (*entries)[(*n)++] = *e;
-  return true;
+  if (n < *cap) return items;
+  size_t new_cap = *cap ? *cap * 2 : 16;
+  void  *p = realloc(items, new_cap * size);
+  if (p) *cap = new_cap;
+  return p;
 
 }
 
-// Read the weight file in `r` into a list of entries
-static bool read_file(reader_t *r, entry_t **entries, size_t *n) {
+// Read the weight file in `r` into the objects and entries of `f`
+static bool read_file(reader_t *r, file_t *f) {
 
-  size_t cap = 0;
   if (!expect(r, '{')) return fail(r, "the file is not a JSON object");
   if (!expect(r, '}')) {
 
     do {
 
-      entry_t e;
-      if (!read_string(r, &e.name, &e.name_len)) return false;
+      object_t o;
+      if (!read_string(r, &o.name, &o.name_len)) return false;
       if (!expect(r, ':')) return fail(r, "a colon must follow a key");
       if (!expect(r, '{'))
         return fail(r, "the value of a nonterminal is not a JSON object");
-      if (expect(r, '}')) continue;
-      do {
+      o.first = f->n_entries;
+      if (!expect(r, '}')) {
 
-        if (!read_string(r, &e.text, &e.text_len)) return false;
-        if (!expect(r, ':')) return fail(r, "a colon must follow a key");
-        if (!read_weight(r, &e.weight)) return false;
-        if (!add_entry(entries, n, &cap, &e)) return fail(r, "out of memory");
+        do {
 
-      } while (expect(r, ','));
+          entry_t e;
+          if (!read_string(r, &e.text, &e.text_len)) return false;
+          if (!expect(r, ':')) return fail(r, "a colon must follow a key");
+          if (!read_weight(r, &e.weight)) return false;
+          entry_t *entries =
+              grow(f->entries, &f->cap_entries, f->n_entries, sizeof(entry_t));
+          if (!entries) return fail(r, "out of memory");
+          f->entries = entries;
+          f->entries[f->n_entries++] = e;
 
-      if (!expect(r, '}')) return fail(r, "a comma or a brace must follow");
+        } while (expect(r, ','));
+
+        if (!expect(r, '}')) return fail(r, "a comma or a brace must follow");
+
+      }
+
+      o.count = f->n_entries - o.first;
+      object_t *objects =
+          grow(f->objects, &f->cap_objects, f->n_objects, sizeof(object_t));
+      if (!objects) return fail(r, "out of memory");
+      f->objects = objects;
+      f->objects[f->n_objects++] = o;
 
     } while (expect(r, ','));
 
@@ -463,9 +491,16 @@ static void print_key(const char *s, size_t len) {
 
 }
 
+static bool bytes_equal(const char *a, size_t a_len, const char *b,
+                        size_t b_len) {
+
+  return a_len == b_len && memcmp(a, b, a_len) == 0;
+
+}
+
 static bool key_equal(const alt_text_t *key, const char *s, size_t len) {
 
-  return key->len == len && memcmp(key->text, s, len) == 0;
+  return bytes_equal(key->text, key->len, s, len);
 
 }
 
@@ -512,27 +547,75 @@ static bool apply_entry(double **w, const entry_t *e, uint32_t type,
 
 }
 
-// Warn about an entry that matches nothing. `type` is 0 if its nonterminal is
-// not in the grammar.
-static void warn_unknown(const entry_t *e, uint32_t type, size_t count) {
+// Print the warning number `count` about a key: `before`, the name of the
+// object, then `middle` and the text of the entry (if `e` is not NULL), and
+// `after`. After KEY_WARNINGS_MAX warnings, print nothing.
+static void warn_key(size_t count, const char *before, const object_t *o,
+                     const char *middle, const entry_t *e, const char *after) {
 
-  if (count > UNKNOWN_WARNINGS_MAX) return;
-  fprintf(stderr, WARNING);
-  if (type) {
+  if (count > KEY_WARNINGS_MAX) return;
+  fprintf(stderr, WARNING "%s", before);
+  print_key(o->name, o->name_len);
+  if (e) {
 
-    fprintf(stderr, "the nonterminal ");
-    print_key(e->name, e->name_len);
-    fprintf(stderr, " has no alternative ");
+    fprintf(stderr, "%s", middle);
     print_key(e->text, e->text_len);
-
-  } else {
-
-    fprintf(stderr, "the grammar has no nonterminal ");
-    print_key(e->name, e->name_len);
 
   }
 
-  fprintf(stderr, ". The mutator ignores this weight.\n");
+  fprintf(stderr, "%s\n", after);
+
+}
+
+// Apply the weights of one object to `w`. Warn about a repeated key and about
+// a key that matches nothing. Return the number of keys that match nothing.
+static size_t apply_object(double **w, const file_t *f, size_t i,
+                           size_t *warnings, bool *oom) {
+
+  const object_t *o = &f->objects[i];
+  for (size_t j = 0; j < i; ++j) {
+
+    if (!bytes_equal(f->objects[j].name, f->objects[j].name_len, o->name,
+                     o->name_len))
+      continue;
+    warn_key(++*warnings, "the file lists the nonterminal ", o, NULL, NULL,
+             " more than once. The mutator reads each of its objects.");
+    break;
+
+  }
+
+  uint32_t type = find_type(o->name, o->name_len);
+  if (!type) {
+
+    warn_key(++*warnings, "the grammar has no nonterminal ", o, NULL, NULL,
+             ". The mutator ignores its weights.");
+    return 1;
+
+  }
+
+  size_t misses = 0;
+  for (size_t k = o->first; k < o->first + o->count && !*oom; ++k) {
+
+    const entry_t *e = &f->entries[k];
+    for (size_t m = o->first; m < k; ++m) {
+
+      if (!bytes_equal(f->entries[m].text, f->entries[m].text_len, e->text,
+                       e->text_len))
+        continue;
+      warn_key(++*warnings, "the nonterminal ", o, " lists the alternative ", e,
+               " more than once. The mutator uses the last weight.");
+      break;
+
+    }
+
+    if (apply_entry(w, e, type, oom)) continue;
+    ++misses;
+    warn_key(++*warnings, "the nonterminal ", o, " has no alternative ", e,
+             ". The mutator ignores this weight.");
+
+  }
+
+  return misses;
 
 }
 
@@ -552,16 +635,16 @@ bool alt_weights_load(const char *path, size_t *unknown) {
   }
 
   reader_t r = {buf, buf, buf + len, NULL};
-  entry_t *entries = NULL;
-  size_t   n = 0;
-  if (!read_file(&r, &entries, &n)) {
+  file_t   f = {NULL, 0, 0, NULL, 0, 0};
+  if (!read_file(&r, &f)) {
 
     fprintf(stderr,
             WARNING
             "%s is not a good weight file: %s (byte %zu). The mutator "
             "uses no weights.\n",
             path, r.error ? r.error : "unknown error", (size_t)(r.p - buf));
-    free(entries);
+    free(f.objects);
+    free(f.entries);
     free(buf);
     return false;
 
@@ -570,19 +653,15 @@ bool alt_weights_load(const char *path, size_t *unknown) {
   double **w = calloc(NUM_TYPES, sizeof(double *));
   size_t  *on = calloc(NUM_TYPES, sizeof(size_t));
   bool     oom = !w || !on;
-  size_t   misses = 0;
-  for (size_t i = 0; i < n && !oom; ++i) {
+  size_t   misses = 0, warnings = 0;
+  for (size_t i = 0; i < f.n_objects && !oom; ++i)
+    misses += apply_object(w, &f, i, &warnings, &oom);
 
-    uint32_t type = find_type(entries[i].name, entries[i].name_len);
-    if (type && apply_entry(w, &entries[i], type, &oom)) continue;
-    warn_unknown(&entries[i], type, ++misses);
-
-  }
-
-  if (misses > UNKNOWN_WARNINGS_MAX)
-    fprintf(stderr, WARNING "%zu more keys match nothing.\n",
-            misses - UNKNOWN_WARNINGS_MAX);
-  free(entries);
+  if (warnings > KEY_WARNINGS_MAX)
+    fprintf(stderr, WARNING "%zu more keys give a warning.\n",
+            warnings - KEY_WARNINGS_MAX);
+  free(f.objects);
+  free(f.entries);
   free(buf);
   if (unknown) *unknown = misses;
 

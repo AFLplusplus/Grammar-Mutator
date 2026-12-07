@@ -70,6 +70,9 @@ uv run python -m grammar_mutator.grammar.alternatives grammars/g4_grammar.json \
     --check grammars/g4/javascript/alternative-weights.json
 ```
 
+The check lists the bad weights and each key that gives a [warning](#warnings) in the mutator.
+It stops with the exit status 1 if it finds one.
+
 The command needs only the standard library of Python.
 Without uv, run it with `PYTHONPATH=tools python3 -m grammar_mutator.grammar.alternatives`.
 
@@ -93,7 +96,12 @@ So a test case with an alternative of weight 0 still gets a tree, and the mutati
 ## Warnings
 
 A key that matches no nonterminal or no alternative gives a warning, and the mutator ignores that weight.
-The mutator prints at most 10 such warnings, and then the number of the other keys.
+A repeated key also gives a warning:
+
+- If the file lists a nonterminal more than once, the mutator reads each of its objects.
+- If one object lists an alternative more than once, the last weight counts.
+
+The mutator prints at most 10 warnings about keys, and then the number of the other warnings.
 
 A bad file also gives a warning, and the mutator then uses no weights.
 A file is bad if the mutator cannot read it, or if it is not a JSON object of objects of weights.
