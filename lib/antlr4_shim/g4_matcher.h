@@ -13,8 +13,9 @@
 /*
    The parse tables of a .g4 grammar and the matcher that uses them.
 
-   grammars/g4_c_gen.py writes the tables (g4_grammar.cpp) from the JSON
-   grammar and the parse map of g4_to_json.py. The file defines one
+   tools/grammar_mutator/grammar/g4_c_gen.py writes the tables
+   (g4_grammar.cpp) from the JSON grammar and the parse map of g4_to_json.py.
+   The file defines one
    g4::Grammar in the C++ namespace NS of the build (the same namespace as the
    ANTLR -package option). To use it, declare it:
 
