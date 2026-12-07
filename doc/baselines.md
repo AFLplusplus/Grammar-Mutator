@@ -113,6 +113,10 @@ and checks the commit. The build has three stages:
 The build checks each part:
 
 - FuzzILTool compiles a small program.
+- The REPRL check (`grammar_mutator.campaign.reprl check`) runs two
+  scripts with the same global declarations in one process of each
+  Fuzzilli build. Both must run with no error (see
+  [Fuzzilli builds of the targets](#fuzzilli-builds-of-the-targets)).
 - A short Fuzzilli run on each Fuzzilli build passes the start-up tests of
   Fuzzilli.
 - The map of each Nautilus build is 64 KiB or smaller.
@@ -128,14 +132,47 @@ As the `Targets/` folder of Fuzzilli says: the patch, then the build.
 - JerryScript: `Targets/Jerryscript/Patches/jerryscript.patch`, then the
   options of `fuzzbuild.sh` with `CC=clang-18`, and `--toolchain=` as in
   the campaign builds of JerryScript.
-- QuickJS: `Targets/QJS/Patches/*.patch`, then `make qjs` with
-  `CC=clang-18`. The patch turns on the clang options and the coverage
-  instrumentation. Link time optimization stays on, the default of the
-  QuickJS makefile.
+- QuickJS: `Targets/QJS/Patches/*.patch`, then our patch
+  `campaign/baselines/patches/qjs-reprl-new-context.patch`, then
+  `make qjs` with `CC=clang-18`. The patch of Fuzzilli turns on the clang
+  options and the coverage instrumentation. Link time optimization stays
+  on, the default of the QuickJS makefile.
 
 The patches add the REPRL interface and the edge coverage of Fuzzilli. The
 image installs `libclang-rt-18-dev`, because clang links its runtime for
 `-fsanitize-coverage`.
+
+Our QuickJS patch fixes a problem of the QuickJS target of Fuzzilli at
+commit ebad433f. Its REPRL loop runs all scripts of a process in one
+context. So the global `const`, `let`, and `class` names of one Fuzzilli
+program stay. The next program that declares the same name (Fuzzilli
+names its variables `v0`, `v1`, and so on) fails:
+
+```
+SyntaxError: redeclaration of 'v0'
+```
+
+Then most programs fail. Fuzzilli also runs each new program again to
+check its coverage, and this second run fails too. So the first 100
+generated programs often give no corpus program, and Fuzzilli stops at its
+start:
+
+```
+[Fuzzer] Initial corpus generation failed, corpus is still empty. Is the evaluator working correctly?
+```
+
+In a check of 2026-12-07, 8 of 10 starts of
+`FuzzilliCli --profile=qjs` stopped in this way (exit 255 after about 2 s;
+correctness rate about 3%; each valid program had "Aspect Intersection
+Nil"). The JerryScript target has no such problem, because its REPRL loop
+starts the engine again for each script.
+
+Our patch gives each script a new context of the same runtime. The new
+context gets the same helpers (`print`, `console`, `scriptArgs`, and the
+`std` and `os` modules) as the first context. Before the context goes
+away, the loop runs all pending jobs, because a job of QuickJS keeps its
+context with no reference count. Fuzzilli, QuickJS, and the patch of
+Fuzzilli keep their pins.
 
 ### Nautilus builds of the targets
 
@@ -415,6 +452,10 @@ on the coverage builds, with the command of the campaign target (see
 
 ## Limits
 
+- The QuickJS Fuzzilli build has our patch on top of the patch of
+  Fuzzilli (a new context for each script). A new context costs some
+  speed for each execution, and the runtime (for example its atoms and
+  shapes) still stays from one script to the next.
 - The JavaScript compiler of Fuzzilli does not read all JavaScript. A seed
   that it cannot read does not reach the seeded runs.
 - The executions of a seeded Fuzzilli run include the executions of its
