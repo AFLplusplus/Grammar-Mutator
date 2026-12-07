@@ -2377,6 +2377,42 @@ TEST_F(RulesStageTest, RulesStageSkipsTheRulesOfWeightZero) {
 
 }
 
+// A pick goes on after the last pair of the earlier picks. A rule of weight 0
+// that the walk passes over is not a done pair.
+TEST_F(RulesStageTest, RulesStageWithWeightsSpreadsOverPicks) {
+
+  random_set_seed(1234);
+  size_t  pairs = 0;
+  string  a = write_entry("weight_zero_picks", &pairs);
+  pairs_t unweighted = all_pairs(a);
+  ASSERT_EQ(unweighted.size(), pairs);
+
+  // The rule of the first pair gets the weight 0 in its node type, so each
+  // later pick passes over this rule before it goes on
+  uint32_t type = mutator->data->tree_cur->ft.nodes[unweighted[0].first].type;
+  const char *path = "afl_test_fuzz_out/weights.json";
+  ASSERT_TRUE(
+      write_text_file(path, one_weight_file(type, unweighted[0].second, "0")));
+  ASSERT_TRUE(alt_weights_load(path, nullptr));
+  pairs_t all = all_pairs(a);
+  ASSERT_LT(all.size(), unweighted.size());
+  ASSERT_GE(all.size(), 4u);
+
+  pairs_t joined;
+  for (size_t pick = 0; pick <= all.size(); ++pick) {
+
+    pairs_t got = rules_pick(a.c_str());
+    if (got.empty()) break;
+    EXPECT_EQ(got, slice(all, joined.size(), joined.size() + 3));
+    joined.insert(joined.end(), got.begin(), got.end());
+
+  }
+
+  EXPECT_EQ(joined, all);
+  alt_weights_clear();
+
+}
+
 // AFL++ uses its own step count (the energy of the entry) only if the library
 // has no afl_custom_fuzz_count
 TEST(CustomMutatorExports, NoFuzzCount) {
