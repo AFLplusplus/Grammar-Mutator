@@ -139,6 +139,12 @@ Each test case runs as in `grammar_mutator.coverage.profile` (see [How a Profile
 A run that stops at the time limit or at a signal writes no profile.
 The report gives the name and the result of each such run ("lost runs").
 
+A target can use the path of the test case.
+For example, mruby makes a symbol of the script name, and a short symbol takes another path in `symbol.c` than a long one.
+The names of queue entries and seeds have different lengths, and each tool names its files in another way.
+So each run reads a copy of the test case with a path of one length: `<temporary folder>/<8 digits>`.
+The temporary folder is in the temporary folder of the system (`TMPDIR`), so its path also has one length.
+
 ### The Stages of a Queue
 
 AFL++ puts the stage that found a queue entry in the `op:` part of the file name.

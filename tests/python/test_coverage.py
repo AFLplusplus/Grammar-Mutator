@@ -110,6 +110,15 @@ int main(int argc, char **argv) {
 """
 
 
+# A target that takes another path for a long path of the test case
+NAME_TARGET = r"""
+#include <string.h>
+static int on_long(void) { return 0; }
+static int on_short(void) { return 0; }
+int main(int argc, char **argv) { return strlen(argv[1]) > 64 ? on_long() : on_short(); }
+"""
+
+
 class TotalsTest(unittest.TestCase):
     def test_parse_totals_reads_covered_and_count(self) -> None:
         # The shape of "llvm-cov export -summary-only"
@@ -707,6 +716,41 @@ class ReplayTest(CompiledTargetTest):
         self.assertEqual(report["scopes"]["all"]["above_seeds"]["functions"], 2)
         self.assertEqual(report["scopes"]["included"]["totals"]["corpus"]["functions"], {"covered": 0, "count": 0})
         self.assertEqual(report["scopes"]["included"]["above_seeds"], {"regions": 0, "functions": 0})
+
+    def test_the_file_name_does_not_change_the_coverage(self) -> None:
+        # mruby makes a symbol of the script name, and a short name takes
+        # another path than a long name. This target does the same.
+        source = self.tmp / "name.c"
+        source.write_text(NAME_TARGET, encoding="utf-8")
+        target = self.tmp / "name"
+        env = {**os.environ, "COV_LLVM_BINDIR": str(Path(self.profdata_tool).parent)}
+        subprocess.run([str(COV_CLANG), "-o", str(target), str(source)], env=env, check=True)
+        queue = self.tmp / "long-queue"
+        queue.mkdir()
+        (queue / ("id:000000,time:0,execs:0,orig:" + "s" * 40)).write_text("x", encoding="utf-8")
+        seeds = self.tmp / "s"
+        seeds.mkdir()
+        (seeds / "s").write_text("x", encoding="utf-8")
+        status, _stdout, err = run_replay_cli(
+            [
+                "run",
+                str(queue),
+                str(self.tmp / "out"),
+                "--seeds",
+                str(seeds),
+                "--llvm-profdata",
+                self.profdata_tool,
+                "--llvm-cov",
+                self.cov_tool,
+                "--",
+                str(target),
+                "@@",
+            ]
+        )
+        self.assertEqual(status, 0, err)
+        report = json.loads((self.tmp / "out" / "coverage.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["scopes"]["all"]["diff"]["regions"]["only_a"], 0)
+        self.assertEqual(report["scopes"]["all"]["diff"]["regions"]["only_b"], 0)
 
     def test_diff_cli_compares_two_profiles(self) -> None:
         profiles = []

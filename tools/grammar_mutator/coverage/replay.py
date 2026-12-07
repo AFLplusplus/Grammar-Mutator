@@ -26,6 +26,8 @@ run      Run each test case of CORPUS (a seed folder or an AFL++ queue) with
          folder (OUT/seeds.profdata); --seeds-profile reads the profile of
          an earlier seed replay. The reports then give the coverage above
          the seeds. --exclude names the exclude list of the target.
+         Each run reads a copy of the test case with a name of one length
+         in a temporary folder, because the target can use the name.
 diff     Compare the profiles A and B of BINARY: the covered regions and
          functions of both, only of A, and only of B.
 summary  Print a Markdown table of FOLDER/*/coverage.json.
@@ -69,6 +71,28 @@ from grammar_mutator.coverage.report import (
     unused_paths,
 )
 
+# The width of the names of the test case copies. A target can use the path
+# of the test case: mruby makes a symbol of the script name, and a short
+# symbol takes another path than a long one. So each run reads a copy with a
+# path of one length, <temporary folder>/<8 digits>.
+NAME_WIDTH = 8
+
+
+def stage(files: list, folder: Path) -> tuple:
+    """Copy FILES to FOLDER with names of one length.
+
+    Return the paths of the copies, and the name of each original by the
+    name of its copy.
+    """
+    copies = []
+    names = {}
+    for index, path in enumerate(files):
+        copy = folder / f"{index:0{NAME_WIDTH}d}"
+        shutil.copyfile(path, copy)
+        copies.append(copy)
+        names[copy.name] = path.name
+    return copies, names
+
 
 def replay_group(run: Callable, files: list, out: Path) -> tuple:
     """Replay FILES into the profile OUT. Return the runs, and True if OUT exists.
@@ -108,9 +132,22 @@ def replay(
     out.mkdir(parents=True, exist_ok=True)
 
     def run(group: list, profile: Path, lost: list) -> Counter:
-        return make_profile(
-            cmd, group, profile, timeout_ms=timeout_ms, jobs=jobs, llvm_profdata=llvm_profdata, lost=lost
-        )
+        # The temporary folders of tempfile have names of one length
+        with tempfile.TemporaryDirectory(prefix="gm-replay-") as tmp:
+            copies, names = stage(group, Path(tmp))
+            lost_copies: list = []
+            try:
+                return make_profile(
+                    cmd,
+                    copies,
+                    profile,
+                    timeout_ms=timeout_ms,
+                    jobs=jobs,
+                    llvm_profdata=llvm_profdata,
+                    lost=lost_copies,
+                )
+            finally:
+                lost.extend((names[name], result) for name, result in lost_copies)
 
     stages = []
     corpus_profile = out / "corpus.profdata"
