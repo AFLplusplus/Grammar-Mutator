@@ -44,8 +44,17 @@ text = source.read_text()
 if "slow" in text:
     time.sleep(30)
 if "bad" in text:
+    # The output of a parse error of the Babel parser in Node.js
     print("Failed to parse " + str(source) + ":")
+    print()
+    print("/opt/fuzzilli/Fuzzilli_Fuzzilli.resources/Parser/parser.js:24")
+    print("            throw msg;")
+    print("            ^")
     print("SyntaxError: Unexpected token (1:3)")
+    print("Node.js v18.19.1")
+    sys.exit(255)
+if "unsupported" in text:
+    print('Failed to compile: unsupportedFeatureError("Labels are not supported")')
     sys.exit(255)
 source.with_suffix(".fzil").write_text(text)
 print("FuzzIL program written")
@@ -169,6 +178,7 @@ class CompileTest(TempDirTest):
         write(self.seeds / "a.js", "good();\n")
         write(self.seeds / "b.js", "bad();\n")
         write(self.seeds / "c.js", "also_good();\n")
+        write(self.seeds / "e.js", "unsupported();\n")
         write(self.seeds / ".hidden", "bad\n")
         self.shims = write(self.dir / "shims.js", "var shim = 1;")
         tool = self.script("fake_fuzziltool.py", FAKE_FUZZILTOOL)
@@ -181,13 +191,16 @@ class CompileTest(TempDirTest):
         counts = baselines.compile_seeds(self.seeds, self.shims, dest, str(self.tool), 2, 20)
         self.assertEqual(sorted(p.name for p in (dest / "fzil").iterdir()), ["a.fzil", "c.fzil"])
         self.assertEqual((dest / "fzil" / "a.fzil").read_text(), "var shim = 1;\ngood();\n")
-        self.assertEqual(counts["seeds"], 3)
+        self.assertEqual(counts["seeds"], 4)
         self.assertEqual(counts["seeds_compiled"], 2)
-        self.assertEqual(counts["seeds_failed"], 1)
+        self.assertEqual(counts["seeds_failed"], 2)
         self.assertFalse((dest / "js").exists())
         lines = (dest / "compile.tsv").read_text().splitlines()
         self.assertEqual(lines[0], "a.js\tok\t")
         self.assertEqual(lines[1], "b.js\tfailed\tSyntaxError: Unexpected token (1:3)")
+        self.assertEqual(
+            lines[3], 'e.js\tfailed\tFailed to compile: unsupportedFeatureError("Labels are not supported")'
+        )
         info = baselines.read_key_values(dest / "compile.txt")
         self.assertEqual(info["seeds_compiled"], "2")
         self.assertIn("compile_seconds", info)
@@ -206,7 +219,7 @@ class CompileTest(TempDirTest):
             ["compile", str(self.seeds), str(self.shims), str(dest), "--tool", str(self.tool), "--jobs", "1"]
         )
         self.assertEqual(status, 0)
-        self.assertIn("compiled 2 of 3 seeds", out)
+        self.assertIn("compiled 2 of 4 seeds", out)
 
 
 class RunTest(TempDirTest):

@@ -76,6 +76,8 @@ POLL_S = 0.2
 MESSAGE_LIMIT = 200
 
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# A line of the output of FuzzILTool that gives the reason of a failure
+COMPILE_REASON = re.compile(r"(Failed to compile|\w*Error\b|Assertion failed)")
 
 
 class BaselineError(Exception):
@@ -113,6 +115,20 @@ def first_line(text: str) -> str:
     return ""
 
 
+def compile_reason(text: str) -> str:
+    """The reason of a failed compile in the output of FuzzILTool.
+
+    A compile error is one line ("Failed to compile: ..."). A parse error
+    starts with "Failed to parse FILE:", and the error of the parser follows
+    after its place in parser.js.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for line in lines:
+        if COMPILE_REASON.match(line):
+            return first_line(line)
+    return first_line("\n".join(lines[1:2] or lines))
+
+
 def compile_seeds(seed_dir: Path, shims: Path, dest: Path, tool: str, jobs: int, timeout_s: int) -> dict:
     """Compile each seed to a FuzzIL program. Return the counts."""
     seeds = sorted(p for p in Path(seed_dir).iterdir() if p.is_file() and not p.name.startswith("."))
@@ -146,9 +162,7 @@ def compile_seeds(seed_dir: Path, shims: Path, dest: Path, tool: str, jobs: int,
         if result.returncode != 0 or not program.is_file():
             with contextlib.suppress(FileNotFoundError):
                 program.unlink()
-            # FuzzILTool prints "Failed to ..." and then the reason
-            lines = [line for line in text.splitlines() if line.strip()]
-            return seed.name, "failed", first_line("\n".join(lines[1:2] or lines))
+            return seed.name, "failed", compile_reason(text)
         program.rename(out / program.name)
         return seed.name, "ok", ""
 
