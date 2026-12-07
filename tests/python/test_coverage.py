@@ -11,8 +11,9 @@
 """Unit tests for grammar_mutator.coverage.profile and campaign/coverage/.
 
 Run them with `make test-python`. The profile tests need clang with the
-profile runtime, and llvm-profdata and llvm-cov in the folder of clang. They
-skip if one of these is missing.
+profile runtime, and llvm-profdata and llvm-cov in one folder: the folder in
+COV_LLVM_BINDIR, or else the folder of the clang on PATH. They skip if one of
+these is missing. With REQUIRE_COVERAGE_TEST=1 (the CI), they fail.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import NoReturn
 from unittest import mock
 
 from grammar_mutator.coverage import profile as p
@@ -49,11 +51,18 @@ def run_cli(argv: list) -> tuple:
 
 
 def llvm_bindir() -> Path | None:
-    """Return the folder of clang if it also holds llvm-profdata and llvm-cov."""
-    clang = shutil.which("clang")
-    if clang is None:
-        return None
-    bindir = Path(clang).resolve().parent
+    """Return the LLVM folder if it holds clang, llvm-profdata, and llvm-cov.
+
+    The folder is COV_LLVM_BINDIR, or else the folder of the clang on PATH.
+    """
+    named = os.environ.get("COV_LLVM_BINDIR")
+    if named:
+        bindir = Path(named)
+    else:
+        clang = shutil.which("clang")
+        if clang is None:
+            return None
+        bindir = Path(clang).resolve().parent
     tools = [bindir / "clang", bindir / "llvm-profdata", bindir / "llvm-cov"]
     if all(os.access(tool, os.X_OK) for tool in tools):
         return bindir
@@ -168,14 +177,20 @@ class CorpusTest(unittest.TestCase):
                 self.assertIn(word, err)
 
 
-@unittest.skipIf(llvm_bindir() is None, "clang, llvm-profdata, or llvm-cov is missing")
 class ProfileTest(unittest.TestCase):
+    def skip_or_fail(self, reason: str) -> NoReturn:
+        """Skip the test. With REQUIRE_COVERAGE_TEST=1 (the CI), fail it."""
+        if os.environ.get("REQUIRE_COVERAGE_TEST") == "1":
+            self.fail(f"{reason}, and REQUIRE_COVERAGE_TEST=1")
+        self.skipTest(reason)
+
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         bindir = llvm_bindir()
-        assert bindir is not None
+        if bindir is None:
+            self.skip_or_fail("clang, llvm-profdata, or llvm-cov is missing")
         self.bindir = bindir
         self.profdata_tool = str(bindir / "llvm-profdata")
         self.cov_tool = str(bindir / "llvm-cov")
@@ -190,7 +205,7 @@ class ProfileTest(unittest.TestCase):
             check=False,
         )
         if probe.returncode != 0:
-            self.skipTest("clang has no profile runtime")
+            self.skip_or_fail("clang has no profile runtime")
         self.target = self.tmp / "target"
         env = {**os.environ, "COV_LLVM_BINDIR": str(bindir)}
         subprocess.run([str(COV_CLANG), "-o", str(self.target), str(source)], env=env, check=True)
