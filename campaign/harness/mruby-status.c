@@ -27,7 +27,7 @@
    is a byte offset in the last file:
 
    - for a parse error, the last byte that the lexer read when it found the
-     first error (mruby counts the column in bytes); for a single-byte token,
+     first error (mruby counts the column in bytes). For a single-byte token,
      this is the bad token;
    - for a run error and for a call of `exit`, the start of the line of the
      innermost frame of the last file in the backtrace (mruby keeps no

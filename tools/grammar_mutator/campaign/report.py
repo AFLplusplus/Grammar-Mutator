@@ -126,10 +126,10 @@ STAGE_COLUMNS = tuple(f"{stage}_{part}" for stage in STAGES for part in STAGE_PA
 STAGE_HEADINGS = ["Run", "Stage", "Outputs", "Counted runs", "OK", "Syntax error", "Error", "Other", "No report"]
 STAGE_TEXT = (
     "The outputs of each stage of the mutator, and the runs of these outputs "
-    "by the result that the harness reported, at the last line of the "
-    "statistics file. Outputs also counts the outputs that the mutator "
-    "dropped. The shares are of the counted runs of the stage. A run whose "
-    "target never reported has no rows."
+    "by the result that the harness reported. The values come from the last "
+    "line of the statistics file. Outputs also counts the outputs that the "
+    "mutator dropped. The shares are of the counted runs of the stage. A run "
+    "whose target never reported has no rows."
 )
 STAGE_SUMS_EQUAL = "The sums over the stages are equal to the totals in each run."
 STAGE_SUMS_DIFFER = "The sums over the stages are not equal to the totals in: {runs}."

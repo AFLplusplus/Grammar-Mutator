@@ -244,6 +244,7 @@ export GRAMMAR_MUTATOR_STATS_SECONDS=60
 
 Each AFL++ instance then writes a line every 60 seconds to `grammar_mutator_stats` in its output folder (for example `out/default/`).
 Each line holds the parse counts, the heap, the dropped outputs, the harness results, and the size of the chunk store.
+It also holds the outputs and the harness results of each stage of the mutator.
 [statistics-file.md](doc/statistics-file.md) gives the meaning of each value.
 
 ### Harness Results

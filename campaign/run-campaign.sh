@@ -55,7 +55,8 @@ Options:
                    RULES_MUTATION_ONCE, FUZZ_STEPS_MAX, CHUNK_STORE_MAX_MB,
                    SPLICE_RARE_DONORS, SPLICE_MAX_NODES. These names take a
                    word or a path in the container (letters, digits, and
-                   _ . / : + -): ALTERNATIVE_WEIGHTS, STAGE_WEIGHTS
+                   _ . / : + -): ALTERNATIVE_WEIGHTS, STAGE_WEIGHTS. A
+                   mutator that does not read a setting ignores it
   -h, --help       show this text
 EOF
 }

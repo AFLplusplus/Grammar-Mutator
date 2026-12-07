@@ -1,7 +1,7 @@
 /*
    The parts that the sample harnesses share (see doc/harness-status.md of the
-   mutator): read an input file, and make a byte offset fit the `stop` field
-   of the status record.
+   mutator). They read an input file, and make a byte offset fit the `stop`
+   field of the status record.
 
    A harness includes this file after grammar_mutator_status.h.
 

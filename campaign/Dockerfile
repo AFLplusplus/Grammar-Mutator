@@ -119,12 +119,12 @@ RUN cp -a /opt/gm-src /opt/gm-js \
 COPY tools/ /opt/campaign/
 RUN uv sync --project /opt/campaign/python --frozen --no-default-groups
 
-# The sample harnesses of the js-status and ruby-status runs, from the
-# campaign files of the working tree, so that they do not depend on the
-# mutator commit. The JerryScript libraries of build-status have line
-# information, so the harness can report where a run stopped. The mruby
-# harness uses the flags of the mruby build (mruby-config). The harness
-# check tests the status records of each harness.
+# The sample harnesses of the js-status and ruby-status runs come from the
+# campaign files of the working tree. So they do not depend on the mutator
+# commit. The JerryScript libraries of build-status have line information,
+# so the harness can report where a run stopped. The mruby harness uses the
+# flags of the mruby build (mruby-config). The harness check tests the
+# status records of each harness.
 RUN mkdir -p /opt/harness \
  && cd /opt/jerryscript-3.0.0 \
  && afl-clang-fast -O2 -I jerry-core/include -I jerry-ext/include \

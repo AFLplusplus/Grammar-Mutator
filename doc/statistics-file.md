@@ -53,7 +53,6 @@ Each line after it holds these values:
 | `chunks` | The number of unique subtrees in the chunk store. See [chunk-store.md](chunk-store.md). |
 | `chunk_kb` | The memory of the chunk store, in KB |
 | `full_adds` | The new queue entries that the chunk store did not add, because of `CHUNK_STORE_MAX_MB`, or because the store could get more than 2<sup>30</sup> subtrees. A picked entry or a trimmed entry does not count again. |
-
 | `<stage>_outputs` | The outputs of the stage, also the dropped ones. See [Results for Each Stage](#results-for-each-stage). |
 | `<stage>_ok`, `<stage>_syntax`, `<stage>_error`, `<stage>_other`, `<stage>_none` | The runs of the fuzz outputs of the stage, by the result that the harness reported, as for the `status_` values |
 

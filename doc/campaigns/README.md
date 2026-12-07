@@ -34,12 +34,12 @@ the status channel (before release 1.6.0) gives no harness results.
 `ruby-status` is the same extra run for mruby. It is like `ruby-custom`, but
 its target is the sample harness `campaign/harness/mruby-status.c` (mruby
 4.0.0). The harness runs the file as `mruby` runs it, and reports a parse
-error, an exception, or no error. The two status runs are custom-only runs,
-so a test of a mutator change can read the validity of each stage from them
-(see the [statistics file](../statistics-file.md#results-for-each-stage)),
-next to the edges and the executions per second. For each run with a reporting
-harness, the report shows the harness results and a table of the validity of
-each stage.
+error, an exception, or no error. The two status runs are custom-only runs.
+So a test of a mutator change can read the validity of each stage from them
+(see the [statistics file](../statistics-file.md#results-for-each-stage)).
+It reads this validity next to the edges and the executions per second. For
+each run with a reporting harness, the report shows the harness results and
+a table of the validity of each stage.
 
 A check ran 1,000 outputs of the `outputs` mode (40 JavaScript seeds). For 997
 outputs, the harness gave the same result class as the validity module
@@ -181,7 +181,7 @@ Options:
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. |
 | `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, or `--new-seed-sets`. |
-| `--env NAME=VALUE` | none | Set a mutator setting for each run, for example `--env RANDOM_MUTATION_STEPS=100`. These names take a whole number: `RULES_MUTATION_STEPS`, `RANDOM_MUTATION_STEPS`, `RANDOM_RECURSIVE_MUTATION_STEPS`, `SPLICING_MUTATION_STEPS`, `TRIMMING_STEPS`, `PARSE_TIME_BUDGET_MS`, `PARSE_CACHE_STATES`, `OUTPUT_HASHES`, `RULES_MUTATION_ONCE`, `FUZZ_STEPS_MAX`, `CHUNK_STORE_MAX_MB`, `SPLICE_RARE_DONORS`, and `SPLICE_MAX_NODES` (see the main `README.md`). These names take a word or a path: `ALTERNATIVE_WEIGHTS` and `STAGE_WEIGHTS`. A word or a path can hold letters, digits, and `_ . / : + -`. A path is a path in the container, for example a file of the mutator commit under `/opt/gm-js/`. Give the option once for each setting. |
+| `--env NAME=VALUE` | none | Set a mutator setting for each run, for example `--env RANDOM_MUTATION_STEPS=100`. These names take a whole number: `RULES_MUTATION_STEPS`, `RANDOM_MUTATION_STEPS`, `RANDOM_RECURSIVE_MUTATION_STEPS`, `SPLICING_MUTATION_STEPS`, `TRIMMING_STEPS`, `PARSE_TIME_BUDGET_MS`, `PARSE_CACHE_STATES`, `OUTPUT_HASHES`, `RULES_MUTATION_ONCE`, `FUZZ_STEPS_MAX`, `CHUNK_STORE_MAX_MB`, `SPLICE_RARE_DONORS`, and `SPLICE_MAX_NODES` (see the main `README.md`). These names take a word or a path: `ALTERNATIVE_WEIGHTS` and `STAGE_WEIGHTS`. The mutator of this version does not read these two names yet. A mutator that does not read a setting ignores it. A word or a path can hold letters, digits, and `_ . / : + -`. A path is a path in the container, for example a file of the mutator commit under `/opt/gm-js/`. Give the option once for each setting. |
 
 A failed run does not stop the next run. Each run writes its files to the
 result folder when it ends. A run that does not stop at its time (for
@@ -363,10 +363,10 @@ The generated part has these tables:
 - Coverage over time: the edges at 15 minutes, 1 hour, 2 hours, and 4 hours.
 - Finds by stage: the queue entries of each run by the stage that found
   them.
-- Validity by stage (only if a harness reported and the statistics files
-  have the stage values): the outputs of each stage, and the shares of the
-  harness results of their runs. A line under the table tells if the sums
-  over the stages are equal to the totals.
+- Validity by stage: the outputs of each stage, and the shares of the
+  harness results of their runs. The table shows only if a harness reported
+  and the statistics files have the stage values. A line under the table
+  tells if the sums over the stages are equal to the totals.
 - Parse cache: the parse counts, the ANTLR prediction states, and the heap,
   next to the `cache` mode result in
   [../benchmarks/2026-11-27-2/](../benchmarks/2026-11-27-2/README.md). If

@@ -15,9 +15,9 @@
 # With --repeat N (N > 1), each selected run runs N times. Repeat i of a run
 # has the name <run>-<i>, for example js-status-2, for its result folder.
 #
-# With --dry-run, the script prints the plan of each run (the first lines of
-# its run.txt, the target, the mutator library, the seeds, and the mode) and
-# stops. It needs no container. The tests use it.
+# With --dry-run, the script prints the plan of each run and stops: the
+# first lines of its run.txt, the target, the mutator library, the seeds, and
+# the mode. It needs no container. The tests use it.
 #
 # Without --parallel, the runs go one after another, and AFL++ picks the CPU
 # of each run. With --parallel, the runs go at the same time. MAP holds
