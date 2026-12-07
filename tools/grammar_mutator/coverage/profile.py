@@ -19,11 +19,13 @@ case, as the target command of afl-fuzz: "@@" stands for the path of the
 test case. The first word of COMMAND is the coverage build. Each run writes
 its own raw profile. The module merges the raw profiles into the indexed
 profile PROFDATA with llvm-profdata. It then prints the run results and the
-totals of llvm-cov (lines, regions, and functions).
+totals of llvm-cov (lines, regions, and functions). PROFDATA is replaced.
 
 The run results: ok (exit code 0), exit (another exit code), timeout, and
 signal. A run that stops at the time limit or at a signal leaves an empty
-raw profile, which the merge skips. See doc/coverage.md.
+raw profile, which the merge skips. The module prints the warning of
+llvm-profdata for a raw profile that it cannot read, and counts these
+profiles ("unreadable profiles"). See doc/coverage.md.
 """
 
 from __future__ import annotations
@@ -77,12 +79,13 @@ def result_class(returncode: int | None, timed_out: bool) -> str:
     return "exit"
 
 
-def merge_profiles(inputs: list, out: Path, llvm_profdata: str) -> None:
+def merge_profiles(inputs: list, out: Path, llvm_profdata: str) -> list:
     """Merge raw and indexed profiles into the indexed profile OUT.
 
     OUT can be one of the inputs. An input that llvm-profdata cannot read (for
     example the profile of a process that stopped while it wrote the file)
-    gives a warning. The merge fails only if it can read no input.
+    gives a warning on stderr. If it can read no input, OUT stays as it is.
+    Return the inputs that it cannot read.
     """
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=".merge-") as tmp:
         listing = Path(tmp) / "inputs.txt"
@@ -95,9 +98,17 @@ def merge_profiles(inputs: list, out: Path, llvm_profdata: str) -> None:
             text=True,
             check=False,
         )
+        # llvm-profdata names each input that it cannot read in a warning
+        warnings = [line for line in proc.stderr.splitlines() if line.startswith("warning: ")]
+        unreadable = [path for path in inputs if any(line.startswith(f"warning: {path}: ") for line in warnings)]
+        for line in warnings:
+            print(line, file=sys.stderr)
         if proc.returncode != 0:
+            if len(unreadable) == len(inputs):
+                return unreadable
             raise CoverageError(f"llvm-profdata merge failed: {proc.stderr.strip()}")
         os.replace(merged, out)
+    return unreadable
 
 
 def make_profile(
@@ -109,9 +120,10 @@ def make_profile(
     of the test case and the process id (%p). The profile runtime makes the
     file at the start and writes it at the exit. So a run that stops at the
     time limit or at a signal leaves an empty file. Return the count of each
-    run result.
+    run result, and the count of the raw profiles that llvm-profdata cannot
+    read ("unreadable").
     """
-    counts: Counter = Counter(dict.fromkeys(RESULTS, 0))
+    counts: Counter = Counter(dict.fromkeys((*RESULTS, "unreadable"), 0))
     out.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=".profraw-") as tmp:
         raw_dir = Path(tmp)
@@ -128,11 +140,12 @@ def make_profile(
             raws = sorted(raw_dir.glob("*.profraw"))
             written = [raw for raw in raws if raw.stat().st_size > 0]
             if written:
-                merge_profiles([*written, out] if out.exists() else written, out, llvm_profdata)
+                inputs = [*written, out] if out.exists() else written
+                counts["unreadable"] += len(merge_profiles(inputs, out, llvm_profdata))
             for raw in raws:
                 raw.unlink()
     if not out.exists():
-        raise CoverageError("no run wrote a profile")
+        raise CoverageError("no run wrote a profile that llvm-profdata can read")
     return counts
 
 
@@ -158,7 +171,7 @@ def totals(binary: str, profdata: Path, llvm_cov: str) -> dict:
 def format_report(counts: Counter, sums: dict) -> str:
     runs = sum(counts[result] for result in RESULTS)
     parts = ", ".join(f"{result} {counts[result]}" for result in RESULTS)
-    lines = [f"runs: {runs} ({parts})"]
+    lines = [f"runs: {runs} ({parts})", f"unreadable profiles: {counts['unreadable']}"]
     for kind in KINDS:
         covered, count = sums[kind]
         share = f"{100 * covered / count:.2f}%" if count else "–"

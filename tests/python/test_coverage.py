@@ -226,8 +226,14 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(totals["functions"], (2, 4))
 
     def test_unreadable_profile_does_not_stop_the_run(self) -> None:
-        _counts, totals = self.make_profile(self.corpus("a", "t"), batch=10)
+        # Batches of 1: the first batch has only the unreadable profile
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            counts, totals = self.make_profile(self.corpus("t", "a"), batch=1)
         self.assertEqual(totals["functions"], (2, 4))
+        self.assertEqual(counts["unreadable"], 1)
+        # The warning of llvm-profdata names the raw profile
+        self.assertRegex(err.getvalue(), r"warning: .*0-\d+\.profraw")
 
     def test_profile_folder_can_hold_a_comma(self) -> None:
         folder = self.tmp / "a,b"
@@ -276,6 +282,7 @@ class ProfileTest(unittest.TestCase):
         self.assertTrue(out.is_file())
         lines = stdout.splitlines()
         self.assertEqual(lines[0], "runs: 3 (ok 2, exit 1, timeout 0, signal 0)")
+        self.assertEqual(lines[1], "unreadable profiles: 0")
         self.assertIn("functions: 3 of 4 (75.00%)", lines)
 
 
