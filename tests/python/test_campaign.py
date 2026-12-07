@@ -1594,6 +1594,95 @@ class RunCampaignRepeatTest(TempDirTest):
         self.assertNotIn("--repeat", versions)
 
 
+def bash_has_maps() -> bool:
+    """True if bash has associative arrays (bash 4 and later)."""
+    try:
+        return subprocess.run(["bash", "-c", "declare -A x=()"], capture_output=True, check=False).returncode == 0
+    except OSError:
+        return False
+
+
+@unittest.skipUnless(bash_has_maps(), "in-container.sh needs bash 4 or later")
+class InContainerPlanTest(TempDirTest):
+    """The plan of the runs of in-container.sh (--dry-run): the names of the
+    repeats, the first lines of run.txt, the target, and the mode."""
+
+    def plan(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--dry-run", "--seconds", "60", *args],
+            cwd=self.dir,
+            env={k: v for k, v in os.environ.items() if not k.startswith("GM_")},
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    def runs(self, out: str) -> dict:
+        """The "key: value" lines of each run of the plan, by run name."""
+        runs = {}
+        for line in out.splitlines():
+            if line.startswith("== "):
+                current = runs.setdefault(line[3:], {})
+            else:
+                key, _, value = line.partition(": ")
+                current[key] = value
+        return runs
+
+    def test_repeats_targets_and_modes(self) -> None:
+        cpus = "js-status-1@1,js-status-2@2,ruby-mixed-1@3,ruby-mixed-2@4,ruby-status-1@5,ruby-status-2@6"
+        result = self.plan("--runs", "ruby-status,js-status,ruby-mixed", "--repeat", "2", "--parallel", cpus)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertEqual(
+            list(runs),
+            ["js-status-1", "js-status-2", "ruby-mixed-1", "ruby-mixed-2", "ruby-status-1", "ruby-status-2"],
+        )
+        status = runs["ruby-status-2"]
+        self.assertEqual(status["run"], "ruby-status-2")
+        self.assertEqual((status["repeat"], status["repeats"]), ("2", "2"))
+        self.assertEqual(status["cpu"], "6")
+        self.assertEqual(status["planned_seconds"], "60")
+        self.assertEqual(status["run_mode"], f"parallel {cpus}")
+        self.assertEqual(status["target"], "/opt/harness/mruby-status @@")
+        self.assertEqual(status["library"], "/opt/gm-ruby/libgrammarmutator-ruby.so")
+        self.assertEqual(status["seeds_dir"], "/work/seeds/ruby")
+        self.assertEqual(status["mode"], "AFL_CUSTOM_MUTATOR_ONLY=1")
+        self.assertEqual(runs["ruby-status-1"]["repeat"], "1")
+        mixed = runs["ruby-mixed-1"]
+        self.assertEqual(mixed["target"], "/opt/mruby-4.0.0/bin/mruby @@")
+        self.assertEqual(mixed["mode"], "mixed")
+        js = runs["js-status-1"]
+        self.assertEqual(js["target"], "/opt/harness/jerry-status /work/seeds/shims.js @@")
+        self.assertEqual(js["library"], "/opt/gm-js/libgrammarmutator-javascript.so")
+        self.assertEqual(js["mode"], "AFL_CUSTOM_MUTATOR_ONLY=1")
+
+    def test_one_repeat_keeps_the_run_names(self) -> None:
+        result = self.plan("--runs", "js-custom,ruby-custom")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertEqual(list(runs), ["js-custom", "ruby-custom"])
+        self.assertNotIn("repeat", runs["js-custom"])
+        self.assertEqual(runs["js-custom"]["cpu"], "any")
+        self.assertEqual(runs["js-custom"]["run_mode"], "sequential")
+        self.assertEqual(runs["js-custom"]["target"], "/opt/jerryscript-3.0.0/build/bin/jerry /work/seeds/shims.js @@")
+        self.assertEqual(runs["ruby-custom"]["mode"], "AFL_CUSTOM_MUTATOR_ONLY=1")
+
+    def test_errors(self) -> None:
+        cases = [
+            (["--runs", "ruby-status", "--repeat", "0"], "--repeat must be a whole number greater than 0"),
+            (
+                ["--runs", "js-status", "--repeat", "2", "--parallel", "js-status@1"],
+                "--parallel has no CPU for js-status-1",
+            ),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.plan(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
+
 # A fake docker that also writes the file FAKE_RESULT_FILE into the host
 # folder of the result mount (-v HOST:/results/NAME) of "docker run"
 FAKE_DOCKER_RESULT = """#!/bin/sh
