@@ -371,6 +371,32 @@ class BuildSeedsTest(unittest.TestCase):
         self.assertEqual(summary.dropped["test"], Counter(duplicate=1, process=3))
         self.assertTrue((self.tmp / "seeds" / "test" / "test_c_0010.rb").is_file())
 
+    def test_more_process_calls(self) -> None:
+        write(
+            self.root / "test" / "t" / "c.rb",
+            "assert('pipe open') do\n  open('|ls') { |f| f.read }\nend\n"
+            "assert('pipe open 2') do\n  x = open \"|ls\"\nend\n"
+            "assert('_popen') do\n  IO._popen('ls')\nend\n"
+            "assert('file open') do\n  open('x.txt')\nend\n",
+        )
+        summary = rb_seeds.build_seeds(self.root, self.tmp / "seeds")
+        self.assertEqual(summary.dropped["test"], Counter(duplicate=1, process=3))
+        self.assertTrue((self.tmp / "seeds" / "test" / "test_c_0010.rb").is_file())
+
+    def test_network_calls(self) -> None:
+        # A seed that uses a socket or resolves a host name is dropped.
+        # FileTest.socket? only reads the file system.
+        classes = ["Socket", "Addrinfo", "UDPSocket", "TCPSocket", "TCPServer"]
+        classes += ["IPSocket", "UNIXSocket", "UNIXServer", "BasicSocket"]
+        text = "".join(f"assert('{name}') do\n  x = {name}.new\nend\n" for name in classes)
+        text += "assert('socket? only') do\n  FileTest.socket?('/tmp')\nend\n"
+        text += "assert('SocketError name') do\n  e = SocketError\nend\n"
+        write(self.root / "test" / "t" / "c.rb", text)
+        summary = rb_seeds.build_seeds(self.root, self.tmp / "seeds")
+        self.assertEqual(summary.dropped["test"], Counter(duplicate=1, network=len(classes)))
+        kept = sorted(p.name for p in (self.tmp / "seeds" / "test").iterdir())
+        self.assertEqual(kept, ["test_a_0001.rb", "test_a_0004.rb", "test_c_0028.rb", "test_c_0031.rb"])
+
     def test_deterministic(self) -> None:
         rb_seeds.build_seeds(self.root, self.tmp / "s1")
         rb_seeds.build_seeds(self.root, self.tmp / "s2")

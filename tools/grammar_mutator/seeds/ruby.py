@@ -73,10 +73,16 @@ SUITE_GLOBS = {
 # mutator works on many smaller trees better than on a few large ones.
 MAX_SEED_BYTES = 16384
 
-# A call that starts a shell command: IO.popen, a backtick command on one
-# line, or %x(...). Such a seed is dropped: under AFL++, a mutated command
-# runs in the shell, and each run costs a process start.
-_PROCESS = re.compile(r"\bpopen\b|%x\W|`[^`'\"\n]+`")
+# A call that can start a shell command: IO.popen, IO._popen, open("|...),
+# %x(...), or a pair of backticks on one line (also in a string or a
+# comment). Such a seed is dropped: under AFL++, a mutated command runs in
+# the shell, and each run costs a process start.
+_PROCESS = re.compile(r"\b_?popen\b|(?<!\w)open\s*\(?\s*[\"']\||%x\W|`[^`'\"\n]+`")
+# A use of a socket class. Such a seed is dropped: a mutated host name or
+# address makes each run send packets, for example DNS queries.
+_NETWORK = re.compile(
+    r"\b(?:Socket|Addrinfo|BasicSocket|IPSocket|TCPSocket|TCPServer|UDPSocket|UNIXSocket|UNIXServer)\b"
+)
 
 _NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 _VERSION_PART = re.compile(r"^#define MRUBY_RELEASE_(MAJOR|MINOR|TEENY) (\d+)", re.M)
@@ -466,9 +472,9 @@ def _suite_seeds(root: Path, suite: str, rel: str) -> list[tuple[str, str | None
 def build_seeds(root: Path, seeds_dir: Path, max_bytes: int = MAX_SEED_BYTES) -> BuildSummary:
     """Write the seeds of the mruby source `root` to `seeds_dir/<suite>/`.
 
-    A seed is dropped if its block has no end, its body is empty, it starts
-    a shell command, it is larger than `max_bytes`, or an earlier seed has
-    the same bytes.
+    A seed is dropped if its block has no end, its body is empty, it can
+    start a shell command, it uses a socket, it is larger than `max_bytes`,
+    or an earlier seed has the same bytes.
     """
     _check_empty(seeds_dir)
     summary = BuildSummary(Counter(), Counter(), {})
@@ -488,6 +494,8 @@ def build_seeds(root: Path, seeds_dir: Path, max_bytes: int = MAX_SEED_BYTES) ->
                     dropped["empty"] += 1
                 elif _PROCESS.search(body):
                     dropped["process"] += 1
+                elif _NETWORK.search(body):
+                    dropped["network"] += 1
                 elif len(data) > max_bytes:
                     dropped["too-large"] += 1
                 elif data in seen:
