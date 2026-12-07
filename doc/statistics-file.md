@@ -19,11 +19,12 @@ The values come in these groups:
 | Harness results | `status_ok`, `status_syntax`, `status_error`, `status_other`, `status_none` | [harness-status.md](harness-status.md) |
 | Chunk store | `chunks`, `chunk_kb`, `full_adds` | [Limits](chunk-store.md#limits) |
 | Stages | `<stage>_outputs`, `<stage>_ok`, `<stage>_syntax`, `<stage>_error`, `<stage>_other`, `<stage>_none` for each stage | [Results for Each Stage](#results-for-each-stage) |
+| Stage weights | `random_weight`, `recursive_weight`, `splice_weight` | [Stage Weights](#stage-weights) |
 
 The file starts with this header line:
 
 ```
-# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, status_ok, status_syntax, status_error, status_other, status_none, chunks, chunk_kb, full_adds, rules_outputs, rules_ok, rules_syntax, rules_error, rules_other, rules_none, random_outputs, random_ok, random_syntax, random_error, random_other, random_none, recursive_outputs, recursive_ok, recursive_syntax, recursive_error, recursive_other, recursive_none, splice_outputs, splice_ok, splice_syntax, splice_error, splice_other, splice_none
+# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, status_ok, status_syntax, status_error, status_other, status_none, chunks, chunk_kb, full_adds, rules_outputs, rules_ok, rules_syntax, rules_error, rules_other, rules_none, random_outputs, random_ok, random_syntax, random_error, random_other, random_none, recursive_outputs, recursive_ok, recursive_syntax, recursive_error, recursive_other, recursive_none, splice_outputs, splice_ok, splice_syntax, splice_error, splice_other, splice_none, random_weight, recursive_weight, splice_weight
 ```
 
 Each line after it holds these values:
@@ -55,12 +56,13 @@ Each line after it holds these values:
 | `full_adds` | The new queue entries that the chunk store did not add, because of `CHUNK_STORE_MAX_MB`, or because the store could get more than 2<sup>30</sup> subtrees. A picked entry or a trimmed entry does not count again. |
 | `<stage>_outputs` | The outputs of the stage, also the dropped ones. See [Results for Each Stage](#results-for-each-stage). |
 | `<stage>_ok`, `<stage>_syntax`, `<stage>_error`, `<stage>_other`, `<stage>_none` | The runs of the fuzz outputs of the stage, by the result that the harness reported, as for the `status_` values |
+| `random_weight`, `recursive_weight`, `splice_weight` | The weights of the random, random recursive, and splicing mutations. See [Stage Weights](#stage-weights). |
 
 `parses` is the sum of `pick_parses` and `new_parses`.
 
 ## Results for Each Stage
 
-The last 24 values give the outputs and the harness results for each stage of the fuzz stage.
+The 24 values after `full_adds` give the outputs and the harness results for each stage of the fuzz stage.
 The stages come in this order, with six values each:
 
 | Stage | Prefix | Label in the queue file names |
@@ -76,6 +78,14 @@ The sum of `<stage>_outputs` over the four stages is `fuzz_outputs`.
 The sum of `<stage>_ok` over the four stages is `status_ok`, and the same for the other results.
 A dropped output counts in `<stage>_outputs`, but it has no run, so it has no result.
 The [campaign report](campaigns/README.md) shows a table of these values when the file has them.
+
+## Stage Weights
+
+The last 3 values are the weights of the random, random recursive, and splicing mutations.
+With `STAGE_WEIGHTS=fixed` (the default), they are the configured weights, and they do not change.
+With `STAGE_WEIGHTS=adaptive`, they are the current weights, which change after each 1,000 fuzz outputs (see [Adaptive Weights](mutations.md#adaptive-weights)).
+In a tree with no recursion, the random recursive mutation has the weight 0, but its column does not show this.
+The campaign report shows the weights of the runs whose weights changed.
 
 ## When the Mutator Writes a Line
 
