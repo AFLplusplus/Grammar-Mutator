@@ -23,6 +23,8 @@ file differs.
 
 from __future__ import annotations
 
+import re
+import statistics
 import sys
 import time
 from dataclasses import dataclass, field
@@ -36,9 +38,13 @@ USAGE = (
     "       python -m grammar_mutator.campaign.report -h | --help"
 )
 
-# The runs of a campaign, in their run order. Other run folders follow in
-# name order.
-RUN_ORDER = ("js-custom", "js-mixed", "js-status", "ruby-custom", "ruby-mixed")
+# The runs of a campaign, in their run order. With --repeat N, the folder of
+# repeat i of a run has the name <run>-<i>. Other run folders follow in name
+# order.
+RUN_ORDER = ("js-custom", "js-mixed", "js-status", "ruby-custom", "ruby-mixed", "ruby-status")
+
+# The name of the folder of one repeat of a run
+REPEAT_NAME = re.compile(r"(?P<run>.+)-(?P<repeat>[1-9][0-9]*)")
 
 # The times of the coverage table in seconds
 COVERAGE_TIMES = (900, 3600, 7200, 14400)
@@ -111,6 +117,56 @@ OUTPUT_TEXT = (
     "not run them. Dropped: the share of the outputs that the mutator dropped."
 )
 
+# The stages of the fuzz stage, in the order of their columns, and the
+# columns of each stage (newer than the status columns). The report shows a
+# table of them only if a file has them.
+STAGES = ("rules", "random", "recursive", "splice")
+STAGE_PARTS = ("outputs", "ok", "syntax", "error", "other", "none")
+STAGE_COLUMNS = tuple(f"{stage}_{part}" for stage in STAGES for part in STAGE_PARTS)
+STAGE_HEADINGS = ["Run", "Stage", "Outputs", "Counted runs", "OK", "Syntax error", "Error", "Other", "No report"]
+STAGE_TEXT = (
+    "The outputs of each stage of the mutator, and the runs of these outputs "
+    "by the result that the harness reported, at the last line of the "
+    "statistics file. Outputs also counts the outputs that the mutator "
+    "dropped. The shares are of the counted runs of the stage. A run whose "
+    "target never reported has no rows."
+)
+STAGE_SUMS_EQUAL = "The sums over the stages are equal to the totals in each run."
+STAGE_SUMS_DIFFER = "The sums over the stages are not equal to the totals in: {runs}."
+
+STAGE_SECTION = """
+## Validity by stage
+
+{text}
+
+{table}
+
+{sums}
+"""
+
+REPEAT_HEADINGS = [
+    "Run",
+    "Repeats",
+    "Edges (median)",
+    "Edges (lowest)",
+    "Edges (highest)",
+    "Executions/s (median)",
+    "OK (median)",
+]
+REPEAT_TEXT = (
+    "The runs with more than one repeat (`--repeat`). The values come from "
+    "the runs table; OK is the share of the counted runs that the harness "
+    "reported as OK. A median is n/a if a repeat has no value."
+)
+
+REPEAT_SECTION = """
+## Repeats
+
+{text}
+
+{table}
+"""
+
 # The grammar of a run, from the prefix of its name
 GRAMMAR_PREFIXES = (("js-", "javascript"), ("ruby-", "ruby"))
 
@@ -163,7 +219,7 @@ REPORT = """\
 ## Runs
 
 {runs}
-
+{repeats}
 ## Coverage over time
 
 The edges that AFL++ found at each time of the run.
@@ -176,7 +232,7 @@ The queue entries of each run by the stage that found them (the `op:` part of
 the file name). `seed` is an initial seed.
 
 {finds}
-
+{stages}
 ## Parse cache
 
 The first and the last line of `grammar_mutator_stats`:
@@ -220,6 +276,8 @@ class StatsLine:
     status_error: int | None = None
     status_other: int | None = None
     status_none: int | None = None
+    # The values of STAGE_COLUMNS, in their order. parse_cache sets them.
+    stages: tuple | None = field(default=None, init=False)
 
 
 @dataclass
@@ -296,6 +354,9 @@ def parse_cache(path: Path) -> list:
     status = [(name, names.index(name)) for name in STATUS_COLUMNS if name in names]
     if len(status) == len(STATUS_COLUMNS):
         pairs += status
+    stages = [names.index(name) for name in STAGE_COLUMNS if name in names]
+    if len(stages) != len(STAGE_COLUMNS):
+        stages = []
     lines = []
     for number, line in enumerate(text[1:], 2):
         if not line.strip():
@@ -304,7 +365,10 @@ def parse_cache(path: Path) -> list:
         if len(cells) != len(names):
             raise ReportError(f"{path}:{number}: bad line")
         try:
-            lines.append(StatsLine(**{name: int(cells[c]) for name, c in pairs}))
+            stats_line = StatsLine(**{name: int(cells[c]) for name, c in pairs})
+            if stages:
+                stats_line.stages = tuple(int(cells[c]) for c in stages)
+            lines.append(stats_line)
         except ValueError:
             raise ReportError(f"{path}:{number}: bad line") from None
     return lines
@@ -342,11 +406,24 @@ def load_runs(folder: Path) -> list:
         raise ReportError(f"{folder}: no run folder (a folder with run.txt)")
 
     def order(path: Path) -> tuple:
-        if path.name in RUN_ORDER:
-            return (0, RUN_ORDER.index(path.name), "")
-        return (1, 0, path.name)
+        base, repeat = run_and_repeat(path.name)
+        if base in RUN_ORDER:
+            return (0, RUN_ORDER.index(base), repeat, "")
+        return (1, 0, 0, path.name)
 
     return [load_run(p) for p in sorted(folders, key=order)]
+
+
+def run_and_repeat(name: str) -> tuple:
+    """Return the run and the repeat number of a run folder name.
+
+    A folder of one repeat of a known run has the name <run>-<i>. Any other
+    name is a run with repeat 0.
+    """
+    match = REPEAT_NAME.fullmatch(name)
+    if match and match["run"] in RUN_ORDER:
+        return match["run"], int(match["repeat"])
+    return name, 0
 
 
 def number(value: object) -> int | None:
@@ -598,6 +675,117 @@ def status_row(run: Run) -> list | None:
     return [run.name, count(total), *shares]
 
 
+def share(part: int, total: int) -> str:
+    return f"{part * 100 / total:.1f}%" if total else NA
+
+
+def stage_rows(run: Run) -> list:
+    """The rows of the validity table of a run: one row for each stage. None
+    if its file has no stage columns or if its harness never reported."""
+    last = run.cache[-1] if run.cache else None
+    if last is None or last.stages is None:
+        return []
+    width = len(STAGE_PARTS)
+    stages = [last.stages[i * width : (i + 1) * width] for i in range(len(STAGES))]
+    # outputs, ok, syntax, error, other, none
+    if all(sum(values[1:5]) == 0 for values in stages):
+        return []
+    rows = []
+    for name, values in zip(STAGES, stages):
+        runs = sum(values[1:])
+        rows.append([run.name, name, count(values[0]), count(runs), *(share(v, runs) for v in values[1:])])
+    return rows
+
+
+def stage_sums_equal(line: StatsLine) -> bool:
+    """True if the sums over the stages of a line are its totals."""
+    stages = line.stages or ()
+    width = len(STAGE_PARTS)
+    sums = [sum(stages[i * width + part] for i in range(len(STAGES))) for part in range(width)]
+    totals = [getattr(line, name) for name in ("fuzz_outputs", *STATUS_COLUMNS)]
+    return sums == totals
+
+
+def render_stages(runs: list) -> str:
+    """The section of the validity of each stage, or "" if no run has it."""
+    rows = []
+    differ = []
+    for run in runs:
+        run_rows = stage_rows(run)
+        if not run_rows:
+            continue
+        rows += run_rows
+        if run.cache and not stage_sums_equal(run.cache[-1]):
+            differ.append(run.name)
+    if not rows:
+        return ""
+    sums = STAGE_SUMS_DIFFER.format(runs=", ".join(differ)) if differ else STAGE_SUMS_EQUAL
+    return STAGE_SECTION.format(text=STAGE_TEXT, table=table(STAGE_HEADINGS, rows), sums=sums)
+
+
+def median(values: list) -> float | None:
+    """The median of the values, or None if a value is None."""
+    if not values or any(v is None for v in values):
+        return None
+    return statistics.median(values)
+
+
+def median_text(value: float | None) -> str:
+    """A median of whole numbers: a whole number, or one decimal for a half."""
+    if value is None:
+        return NA
+    return count(int(value)) if value == int(value) else f"{value:,.1f}"
+
+
+def ok_share(run: Run) -> float | None:
+    """The share of the counted runs that the harness reported as OK."""
+    last = run.cache[-1] if run.cache else None
+    if last is None or last.status_ok is None:
+        return None
+    total = sum(getattr(last, name) for name in STATUS_COLUMNS)
+    if total == last.status_none:
+        return None
+    return last.status_ok * 100 / total
+
+
+def rate(run: Run) -> float | None:
+    """The executions per second of a run."""
+    execs, seconds = number(stat(run, "execs_done")), run_time(run)
+    return execs / seconds if execs is not None and seconds else None
+
+
+def render_repeats(runs: list) -> str:
+    """The section of the runs with repeats, or "" if no run has two."""
+    groups = {}
+    for run in runs:
+        base, repeat = run_and_repeat(run.name)
+        if repeat:
+            groups.setdefault(base, []).append(run)
+    rows = []
+    for base, group in groups.items():
+        if len(group) < 2:
+            continue
+        edges = [number(stat(run, "edges_found")) for run in group]
+        known = [e for e in edges if e is not None]
+        middle = median(edges)
+        rates = median([rate(run) for run in group])
+        ok = median([ok_share(run) for run in group])
+        rows.append(
+            [
+                base,
+                str(len(group)),
+                median_text(middle),
+                count(min(known)) if known else NA,
+                count(max(known)) if known else NA,
+                NA if rates is None else f"{rates:,.1f}",
+                NA if ok is None else f"{ok:.1f}%",
+            ]
+        )
+    if not rows:
+        return ""
+    return REPEAT_SECTION.format(text=REPEAT_TEXT, table=table(REPEAT_HEADINGS, rows))
+
+
 def render_cache(runs: list) -> tuple:
     show_own = any(line.pick_parses is not None for run in runs for line in run.cache or [])
     show_clears = any(line.cache_clears is not None for run in runs for line in run.cache or [])
@@ -678,8 +866,10 @@ def render(folder: Path) -> str:
             ],
             run_rows(runs, versions),
         ),
+        repeats=render_repeats(runs),
         coverage=render_coverage(runs),
         finds=render_finds(runs),
+        stages=render_stages(runs),
         cache_lines=cache_lines,
         cache_growth=cache_growth,
         note=NOTE,

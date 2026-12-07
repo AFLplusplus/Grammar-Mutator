@@ -338,6 +338,34 @@ def outputs_stats_line(unix: int, parses: int, outputs: int, dup: int, big: int)
     return clears_stats_line(unix, parses, 100, 1000, 0).rstrip("\n") + f", {outputs}, {dup}, {big}\n"
 
 
+STAGE_NAMES = ("rules", "random", "recursive", "splice")
+STAGE_HEADER = (
+    STATUS_HEADER.rstrip("\n")
+    + ", chunks, chunk_kb, full_adds, "
+    + ", ".join(f"{s}_{c}" for s in STAGE_NAMES for c in ("outputs", "ok", "syntax", "error", "other", "none"))
+    + "\n"
+)
+
+
+def stage_stats_line(unix: int, stages: list, outputs: int | None = None) -> str:
+    """A line with the stage columns.
+
+    STAGES has one (outputs, ok, syntax, error, other, none) tuple for each
+    stage. The totals are their sums; OUTPUTS sets another fuzz_outputs.
+    """
+    sums = [sum(stage[i] for stage in stages) for i in range(6)]
+    total = sums[0] if outputs is None else outputs
+    line = outputs_stats_line(unix, 0, total, 0, 0).rstrip("\n")
+    line += "".join(f", {value}" for value in sums[1:])
+    line += ", 10, 20, 0"
+    line += "".join(f", {value}" for stage in stages for value in stage)
+    return line + "\n"
+
+
+# The stage columns of a run with a harness: rules, random, recursive, splice
+STAGES = [(10, 4, 2, 1, 0, 1), (20, 5, 5, 5, 5, 0), (0, 0, 0, 0, 0, 0), (6, 1, 1, 1, 1, 1)]
+
+
 def run_text(name: str, **values) -> str:
     fields = {
         "run": name,
@@ -696,6 +724,136 @@ class ReportTest(TempDirTest):
     def test_run_order_has_js_status_after_js_mixed(self) -> None:
         order = list(report.RUN_ORDER)
         self.assertEqual(order.index("js-status"), order.index("js-mixed") + 1)
+        self.assertEqual(order.index("ruby-status"), order.index("ruby-mixed") + 1)
+
+    def test_stage_table(self) -> None:
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            STAGE_HEADER + stage_stats_line(0, [(0,) * 6] * 4) + stage_stats_line(100, STAGES),
+        )
+        out = self.render()
+        section = self.section(out, "Validity by stage")
+        self.assertIn(
+            "| Run | Stage | Outputs | Counted runs | OK | Syntax error | Error | Other | No report |",
+            section,
+        )
+        self.assertEqual(
+            self.row(out, "Validity by stage", "js-status", 0),
+            ["js-status", "rules", "10", "8", "50.0%", "25.0%", "12.5%", "0.0%", "12.5%"],
+        )
+        self.assertEqual(
+            self.row(out, "Validity by stage", "js-status", 1),
+            ["js-status", "random", "20", "20", "25.0%", "25.0%", "25.0%", "25.0%", "0.0%"],
+        )
+        # A stage with no run has no shares
+        self.assertEqual(
+            self.row(out, "Validity by stage", "js-status", 2),
+            ["js-status", "recursive", "0", "0", "n/a", "n/a", "n/a", "n/a", "n/a"],
+        )
+        self.assertEqual(self.row(out, "Validity by stage", "js-status", 3)[:4], ["js-status", "splice", "6", "5"])
+        self.assertIn("The sums over the stages are equal to the totals in each run.", section)
+        # The section comes after the finds and before the parse cache
+        self.assertLess(out.index("## Finds by stage"), out.index("## Validity by stage"))
+        self.assertLess(out.index("## Validity by stage"), out.index("## Parse cache"))
+
+    def test_stage_sums_that_differ_are_named(self) -> None:
+        self.make_run(
+            "ruby-status",
+            run_text("ruby-status"),
+            STAGE_HEADER + stage_stats_line(100, STAGES, outputs=37),
+        )
+        section = self.section(self.render(), "Validity by stage")
+        self.assertIn("The sums over the stages are not equal to the totals in: ruby-status.", section)
+        self.assertNotIn("in each run", section)
+
+    def test_no_stage_section_without_stage_columns(self) -> None:
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            STATUS_HEADER + status_stats_line(100, 9, 1, 0, 0, 0),
+        )
+        self.assertNotIn("## Validity by stage", self.render())
+
+    def test_stage_table_only_for_runs_with_a_report(self) -> None:
+        # The target of js-custom never reports: all runs count "no report"
+        no_report = [(10, 0, 0, 0, 0, 10), (5, 0, 0, 0, 0, 5), (0,) * 6, (0,) * 6]
+        self.make_run(
+            "js-custom",
+            run_text("js-custom"),
+            STAGE_HEADER + stage_stats_line(100, no_report),
+        )
+        self.assertNotIn("## Validity by stage", self.render())
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            STAGE_HEADER + stage_stats_line(100, STAGES),
+        )
+        section = self.section(self.render(), "Validity by stage")
+        self.assertNotIn("| js-custom |", section)
+        self.assertIn("| js-status |", section)
+
+    def test_run_order_with_repeats(self) -> None:
+        for name in ("ruby-status-2", "js-status-10", "js-status-2", "js-status-1", "ruby-status-1", "js-x-1"):
+            self.make_run(name, run_text(name))
+        out = self.render()
+        runs = [
+            line.split("|")[1].strip()
+            for line in self.section(out, "Runs").splitlines()
+            if line.startswith("| ") and not line.startswith("| Run")
+        ]
+        self.assertEqual(
+            runs,
+            [
+                "js-custom",
+                "js-status-1",
+                "js-status-2",
+                "js-status-10",
+                "ruby-mixed",
+                "ruby-status-1",
+                "ruby-status-2",
+                "js-x-1",
+            ],
+        )
+
+    def test_repeats_table(self) -> None:
+        for i, edges, execs in ((1, 100, 1000), (2, 300, 3000), (3, 200, 4000)):
+            name = f"js-status-{i}"
+            folder = self.make_run(
+                name,
+                run_text(name),
+                STAGE_HEADER + stage_stats_line(100, [(10, i, 10 - i, 0, 0, 0), (0,) * 6, (0,) * 6, (0,) * 6]),
+            )
+            write(folder / "fuzzer_stats", fuzzer_stats(edges_found=edges, execs_done=execs, run_time=10))
+        self.make_run("ruby-status-1", run_text("ruby-status-1"))
+        out = self.render()
+        section = self.section(out, "Repeats")
+        self.assertIn(
+            "| Run | Repeats | Edges (median) | Edges (lowest) | Edges (highest) |"
+            " Executions/s (median) | OK (median) |",
+            section,
+        )
+        self.assertEqual(
+            self.row(out, "Repeats", "js-status"),
+            ["js-status", "3", "200", "100", "300", "300.0", "20.0%"],
+        )
+        # A run with one repeat has no row
+        self.assertNotIn("| ruby-status |", section)
+        self.assertLess(out.index("## Runs"), out.index("## Repeats"))
+        self.assertLess(out.index("## Repeats"), out.index("## Coverage over time"))
+
+    def test_repeats_table_median_of_two_and_no_report(self) -> None:
+        for i, edges in ((1, 100), (2, 201)):
+            name = f"ruby-custom-{i}"
+            folder = self.make_run(name, run_text(name))
+            write(folder / "fuzzer_stats", fuzzer_stats(edges_found=edges))
+        self.assertEqual(
+            self.row(self.render(), "Repeats", "ruby-custom"),
+            ["ruby-custom", "2", "150.5", "100", "201", "100.0", "n/a"],
+        )
+
+    def test_no_repeats_section_without_repeats(self) -> None:
+        self.assertNotIn("## Repeats", self.render())
 
     def test_cache_clears_without_own_columns(self) -> None:
         header = STATS_HEADER.rstrip("\n") + ", cache_clears\n"
