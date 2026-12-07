@@ -19,13 +19,14 @@ Usage: python -m grammar_mutator.coverage.replay run CORPUS OUT
            [--json FILE]
        python -m grammar_mutator.coverage.replay summary FOLDER
 
-run      Run each test case of CORPUS (a seed folder or an AFL++ queue) with
-         COMMAND, as profile.py does, one stage of the queue after the
-         other. Write the merged profile OUT/corpus.profdata and the reports
-         OUT/coverage.json and OUT/coverage.md. --seeds also replays a seed
-         folder (OUT/seeds.profdata); --seeds-profile reads the profile of
-         an earlier seed replay. The reports then give the coverage above
-         the seeds. --exclude names the exclude list of the target.
+run      Run each test case of CORPUS (a seed folder or an AFL++ queue)
+         with COMMAND, as profile.py does. Run one stage of the queue after
+         the other. Write the merged profile OUT/corpus.profdata and the
+         reports OUT/coverage.json and OUT/coverage.md. --seeds also
+         replays a seed folder (OUT/seeds.profdata). --seeds-profile reads
+         the profile of an earlier seed replay. The reports then give the
+         coverage above the seeds. --exclude names the exclude list of the
+         target.
 diff     Compare the profiles A and B of BINARY: the covered regions and
          functions of both, only of A, and only of B.
 summary  Print a Markdown table of FOLDER/*/coverage.json.

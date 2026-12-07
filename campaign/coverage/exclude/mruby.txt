@@ -4,9 +4,10 @@
 # reports give the totals of all code, and of the code that this list does
 # not name ("included").
 #
-# An entry is a path prefix (all code of the file or folder), or a file and
-# a function name (one function of a file with other code). The comment
-# above each entry gives the reason. doc/coverage.md has the same list.
+# An entry is a path prefix: all code of the file or folder. Or it is a
+# file and a function name: one function of a file with other code. The
+# comment above each entry gives the reason. doc/coverage.md has the same
+# list.
 
 # The command line tool mruby: the option parser and the main function.
 # Only main branches on the result of the script (an exception, or a call

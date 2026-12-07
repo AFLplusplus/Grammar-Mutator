@@ -1,14 +1,15 @@
 # The exclude list of the JerryScript v3.0.0 coverage build
 # (/opt/coverage/jerryscript/jerry). It names only code that no test case
-# can reach through the campaign command line "jerry shims.js FILE". For
-# each entry, the build turns the feature off, or only another option of
-# jerry calls the code (the campaign command line has no options), or no
-# code of jerry calls it. The coverage reports give the totals of all code,
-# and of the code that this list does not name ("included").
+# can reach through the campaign command line "jerry shims.js FILE". The
+# campaign command line has no options. So for each entry, the build turns
+# the feature off, or only an option of jerry calls the code, or no code of
+# jerry calls it. The coverage reports give the totals of all code, and of
+# the code that this list does not name ("included").
 #
-# An entry is a path prefix (all code of the file or folder), or a file and
-# a function name (one function of a file with other code). The comment
-# above each entry gives the reason. doc/coverage.md has the same list.
+# An entry is a path prefix: all code of the file or folder. Or it is a
+# file and a function name: one function of a file with other code. The
+# comment above each entry gives the reason. doc/coverage.md has the same
+# list.
 
 # The snapshot API. The build has no snapshot support, and only the
 # --exec-snapshot options of jerry call it.
@@ -68,9 +69,9 @@
 # The debugger start. Only the option --start-debug-server calls it.
 /opt/jerryscript-3.0.0/jerry-main/main-desktop.c main_init_debugger
 # The option parser parts for options and help. The campaign command line
-# has no options: cli_change_opts is for the snapshot tool (another
-# program), cli_consume_int reads the number of an option, cli_help and its
-# helpers print the help (option -h or a usage error), check_feature and
+# has no options. cli_change_opts is for the snapshot tool (another
+# program). cli_consume_int reads the number of an option. cli_help and its
+# helpers print the help (option -h or a usage error). check_feature and
 # check_usage check an option.
 /opt/jerryscript-3.0.0/jerry-main/arguments/cli.c cli_change_opts
 /opt/jerryscript-3.0.0/jerry-main/arguments/cli.c cli_consume_int

@@ -67,6 +67,7 @@ python -m grammar_mutator.coverage.profile CORPUS PROFDATA [--timeout-ms N] [--j
 - `CORPUS` is a seed folder or an AFL++ queue folder. Folders and hidden files (for example `.state`) are not test cases.
 - `COMMAND` is the target command, as for `afl-fuzz`. `@@` stands for the path of the test case. The first word is the coverage binary.
 - The module replaces `PROFDATA`. It makes the folder of `PROFDATA` if necessary.
+- Each run reads a copy of its test case with a path of one length (see [Replay and Coverage Reports](#replay-and-coverage-reports)).
 - Each run writes its own raw profile, `<index>-%p.profraw`: the index of the test case and the process id. The raw profiles go to a temporary folder next to `PROFDATA`.
 - After each 256 runs, the module merges the raw profiles into `PROFDATA`, and removes them. So the raw profiles of a large queue do not fill the disk.
 - The module skips the empty raw profiles. With `--failure-mode=all`, a raw profile that `llvm-profdata` cannot read gives a warning, not an error. The module shows the warning and counts these profiles (`unreadable profiles`).
@@ -146,15 +147,17 @@ For example, mruby makes a symbol of the script name, and a short symbol takes a
 The names of queue entries and seeds have different lengths, and each tool names its files in another way.
 So each run reads a copy of the test case with a path of one length: `<temporary folder>/<8 digits>`.
 The temporary folder is in the temporary folder of the system (`TMPDIR`), so its path also has one length.
+The module `grammar_mutator.coverage.profile` makes the copies, so its profiles and the replay profiles can be compared.
 
 ### The Stages of a Queue
 
 AFL++ puts the stage that found a queue entry in the `op:` part of the file name.
 The replay groups the test cases by this label, as the campaign report does:
 
-- `seed`: a seed (`orig:` and no `op:`).
+- `seed`: a seed (`orig:` before the first `op:`). The original name can hold an `op:` part, for example if the seeds are the queue of an earlier run.
 - `gm-rules`, `gm-random`, `gm-recursive`, `gm-splice`: the stages of the mutator.
-- The AFL++ stages, for example `havoc`, `splice`, `flip1`, `arith8`, `int16`, `quick`, and `ptrim`, in mixed mode.
+- `ptrim`: the outputs of the trim of the custom mutator. AFL++ gives them this label, also in a run with only the custom mutator. The Markdown report adds a note to the label.
+- The AFL++ stages in mixed mode, for example `havoc`, `splice`, `flip1`, `arith8`, `int16`, and `quick`.
 - `other`: a name without `op:` and `orig:`, for example a file of a seed folder.
 
 Each stage gets its own profile.
@@ -179,7 +182,10 @@ With `--seeds` or `--seeds-profile`, the report compares the corpus with the see
 - Above the seeds: the regions and functions that the corpus covers and the seed replay does not cover.
 - Only in the seeds: the regions and functions that the seed replay covers and the corpus does not cover.
 
-An AFL++ queue holds the seeds, so "only in the seeds" is 0 for a queue of the same seed set.
+An AFL++ queue holds the seeds, so "only in the seeds" is near 0 for a queue of the same seed set.
+It is not always 0: after a successful trim, AFL++ writes the queue entry again, also a seed.
+The trim keeps the coverage of the campaign build (the AFL++ checksum), not the source coverage.
+The report measures the value.
 A seed that times out in the campaign build can still run in the coverage build, because the replay uses its own time limit.
 Replay the seed set once for each target, and give its profile to the replay of each queue with `--seeds-profile`.
 
@@ -194,11 +200,14 @@ The module reads it from the functions of `llvm-cov export`:
 
 - A region is a code region of a function: its file, its start and end, and the start of its function.
 - The regions of one place in one function count each time. For example, a macro that a function expands two times gives two regions.
-- `llvm-cov` counts the instantiations of one function as one function, for example a static inline function of a header in two translation units. The module does the same: the records with the same start in the same file are one function.
+- `llvm-cov` counts the function records with the same start in the same file as one function (the instantiations of one function). The module does the same.
 
-For the totals of a function, `llvm-cov` takes the instantiation with the most covered regions.
-A region set takes a region as covered if one instantiation covers it.
-So a region count of a set can be a little higher than the `llvm-cov` total.
+For example, JerryScript makes 61 dispatch routines of its built-in objects from one template (`ecma-builtin-internal-routines-template.inc.h`, line 173).
+They have one start, so `llvm-cov` counts them as one function.
+For the totals of such a function, `llvm-cov` takes the record with the most covered regions.
+A region set takes a region as covered if one record covers it.
+So the region count of a set can be higher than the `llvm-cov` total, but not lower.
+In the JerryScript exit check, the difference is 30 regions, all from these dispatch routines.
 The file of a region is the file of its function, as in the file totals of `llvm-cov`.
 
 ### Excluded Code
@@ -212,7 +221,8 @@ The report gives the totals, the difference, and the stages in two scopes:
 
 The exclude list of each target is a data file in [campaign/coverage/exclude](../campaign/coverage/exclude).
 An entry is a path prefix of the source file names in the `llvm-cov` output; a folder ends with `/`.
-An entry can also be a file and a function name, separated by spaces, for a file that also holds code that a test case can reach.
+An entry can also be a file and a function name, separated by spaces.
+Use it for a file that also holds code that a test case can reach.
 The function name has no file prefix: `llvm-cov` names a static function `<file>:<name>`, and the entry gives only `<name>`.
 A comment line above each entry gives the reason.
 Give the list with `--exclude`.
@@ -228,7 +238,8 @@ An entry names only code that no test case can change, for one of these reasons:
 - For mruby only: the code is the start code of the command line tool, or start code that the build generates. It runs the same way for each test case. Only `main` of the tool branches on the result of the script (an exception, or a call of `exit`).
 
 Code that only some test cases reach stays in the scope `included`, also outside the engine.
-Examples are the `print` handler of the JerryScript shell, its printer for an uncaught error, and the port function that stops JerryScript when it has no memory.
+Examples are the `print` handler of the JerryScript shell and its printer for an uncaught error.
+Another example is the port function that stops JerryScript when it has no memory.
 So the lists do not name all unreachable code.
 For example, most functions of the JerryScript C API (`jerryscript.c`) are not in the list; the shell does not call them.
 Change a list only with a reason for each entry, and change this table too.
@@ -273,7 +284,7 @@ In the exit check of the replay, the queues cover no region of the excluded code
 - Above the seeds: the regions and functions above the seeds and only in the seeds, in both scopes.
 - Stages: one table for each scope (see [The Stages of a Queue](#the-stages-of-a-queue)).
 - Lost runs: the name and the result of each run that wrote no profile.
-- Files: the totals of each file, if the file is excluded, and its regions above the seeds and only in the seeds.
+- Files: the totals of each file, if a path entry excludes the file, and its regions above the seeds and only in the seeds.
 - Functions above the seeds, and functions only in the seeds.
 
 `summary` prints one table row for each subfolder of `FOLDER` with a `coverage.json`.
@@ -292,18 +303,18 @@ A count of `null` means "no seeds".
 | `version` | `1` |
 | `command` | The command of a run, with `@@`. |
 | `timeout_ms` | The time limit of a run. |
-| `exclude` | The paths of the exclude list. |
+| `exclude` | The entries of the exclude list, in its order. |
 | `corpus` | `files`: the test cases. `runs`: the count of each result (`ok`, `exit`, `timeout`, `signal`). `lost`: a list of `{"file", "result"}`. `unreadable`: the raw profiles that `llvm-profdata` cannot read. |
 | `seeds` | The same for the seed folder of `--seeds`, or `null`. |
 | `scopes` | `all` and `included`, each with the fields of the next table. |
-| `files` | One object for each file, by name: `file`, `excluded`, and the pairs `lines`, `regions`, and `functions`. |
-| `functions` | One object for each function, by file and line: `name`, `file`, `line`, `count` (the execution count), `excluded`, and the pair `regions`. |
+| `files` | A list with one object for each file, sorted by the file name: `file`, `excluded` (a path entry names the file), and the pairs `lines`, `regions`, and `functions`. |
+| `functions` | A list with one object for each function, sorted by the file, the line, and the column of the function start: `name`, `file`, `line`, `count` (the execution count), `excluded`, and the pair `regions`. |
 
 The fields of a scope:
 
 | Field | Value |
 |---|---|
-| `totals` | `corpus` and `seeds` (or `null`), each with the pairs `lines`, `regions`, and `functions` of the files of the scope. |
+| `totals` | `corpus` and `seeds` (or `null`), each with the pairs `lines`, `regions`, and `functions` of the code of the scope. |
 | `above_seeds` | `{"regions": N, "functions": N}`, or `null`. |
 | `diff` | The difference between the corpus (`a`) and the seeds (`b`), or `null`. `regions` and `functions` have `both`, `only_a`, and `only_b`. `files` is a list of `{"file", "only_a", "only_b"}` of the regions. `functions_only_a` and `functions_only_b` are lists of `{"name", "file", "line"}`. |
 | `stages` | One object for each stage: `stage`, `entries`, `lost`, `regions`, `functions`, `unique_regions`, and `above_seeds` (or `null`). |
@@ -314,4 +325,5 @@ The fields of a scope:
 
 `campaign/run-campaign.sh --replay DIR` replays the queues of the campaign result `DIR` in the campaign image.
 Each run of a campaign keeps its queue in `queue.tar.gz`.
+The replay needs the seed sets of the campaign in `campaign/seeds`.
 See [campaigns/README.md](campaigns/README.md#replay-the-queues).
