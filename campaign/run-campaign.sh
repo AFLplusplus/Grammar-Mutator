@@ -300,6 +300,12 @@ if [ -n "$replay" ]; then
       die "--replay: the campaign in $replay used other seeds than campaign/seeds (${line%%:*} differs); a replay needs the seed sets of the campaign in campaign/seeds"
     fi
   done < campaign/seeds/hashes.txt
+  # The Ruby runs of the campaign used one of the two Ruby seed sets. The
+  # replay gives the same set to the replay of the seeds (--ruby-seeds).
+  campaign_ruby=$(sed -n 's/^ruby_seeds: //p' "$replay/versions.txt" | head -n 1)
+  if [ "$campaign_ruby" != "$ruby_seeds" ]; then
+    die "--replay: the Ruby runs of the campaign in $replay used the Ruby seed set ${campaign_ruby:-unknown}, not $ruby_seeds; give --ruby-seeds ${campaign_ruby:-SET}"
+  fi
 fi
 
 commit=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref $ref"

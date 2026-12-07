@@ -2041,11 +2041,12 @@ class InContainerPlanTest(TempDirTest):
 class RunCampaignReplayTest(TempDirTest):
     """run-campaign.sh --replay with a fake docker."""
 
-    def replay(self, *args: str, result_file: str = "", hashes: str | None = None) -> tuple:
+    def replay(self, *args: str, result_file: str = "", hashes: str | None = None, ruby_seeds: str = "mruby") -> tuple:
         """Run --replay on a campaign result. Return the result, the docker calls, and the campaign folder.
 
         The campaign has the seed hashes HASHES, by default those of
-        campaign/seeds/hashes.txt.
+        campaign/seeds/hashes.txt, and its Ruby runs used the Ruby seed set
+        RUBY_SEEDS.
         """
         bin_dir = self.dir / "bin"
         write(bin_dir / "docker", FAKE_DOCKER_RESULT)
@@ -2053,7 +2054,10 @@ class RunCampaignReplayTest(TempDirTest):
         campaign = self.dir / "my campaign"
         if hashes is None:
             hashes = (CAMPAIGN_DIR / "seeds" / "hashes.txt").read_text(encoding="utf-8")
-        write(campaign / "versions.txt", "mutator_commit: x\n" + hashes + "seed_sets: committed\n")
+        write(
+            campaign / "versions.txt",
+            "mutator_commit: x\n" + hashes + f"seed_sets: committed\nruby_seeds: {ruby_seeds}\n",
+        )
         write(campaign / "ruby-custom" / "queue.tar.gz", b"")
         log = self.dir / "docker.log"
         log.write_text("")
@@ -2111,6 +2115,19 @@ class RunCampaignReplayTest(TempDirTest):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("other seeds than campaign/seeds", result.stderr)
                 self.assertEqual([c for c in calls if c.startswith("build ")], [])
+
+    def test_replay_uses_the_ruby_seed_set_of_the_campaign(self) -> None:
+        # The default set is mruby: a campaign with the generated set needs
+        # --ruby-seeds generated, so that the seed replay uses its seeds
+        result, calls, _campaign = self.replay(ruby_seeds="generated")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("used the Ruby seed set generated, not mruby; give --ruby-seeds generated", result.stderr)
+        self.assertEqual([c for c in calls if c.startswith("run ")], [])
+        result, calls, _campaign = self.replay("--ruby-seeds", "generated", ruby_seeds="generated")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, calls)
+        self.assertTrue(runs[0].endswith(" --replay /campaign --ruby-seeds generated"), runs[0])
 
     def test_replay_without_result_leaves_no_folder(self) -> None:
         result, _calls, campaign = self.replay()

@@ -289,6 +289,11 @@ each hash of `campaign/seeds/hashes.txt` with `versions.txt` of the
 campaign, and stops if one is different. A campaign with `--new-seed-sets`
 used other seed sets: commit its seed sets to `campaign/seeds` first.
 
+The Ruby runs of a campaign used one Ruby seed set (`ruby_seeds` in
+`versions.txt`). The replay of the Ruby seeds must use the same set. So
+give the set of the campaign with `--ruby-seeds`, for example
+`--ruby-seeds generated`. The script stops if the two sets are different.
+
 The result goes to `DIR/coverage` (then `-2`, `-3`, and so on), or to
 `--out`. The folder holds `versions.txt`, `platform.txt`, `README.md` with
 the summary table, one folder `seeds-<target>` for each seed set, and one

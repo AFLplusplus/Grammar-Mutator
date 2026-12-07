@@ -653,8 +653,10 @@ replay_queues() {
   local stamp dir run target list
   local -a cmd=()
   local -A replayed=()
-  # The campaign used the seeds that the steps above made
-  collect check-hashes "$replay/versions.txt" "$SEEDS/js" "$SEEDS/ruby" "$SEEDS/shims.js" \
+  # The campaign used the seeds that the steps above made: both Ruby sets
+  # and the QuickJS set, as in the check of the committed sets
+  collect check-hashes "$replay/versions.txt" "$SEEDS/js" "$SEEDS/ruby-mruby" \
+    "$SEEDS/ruby-generated" "$SEEDS/shims.js" "$SEEDS/qjs" \
     || die "the seeds are not the seeds of the campaign in $replay"
   replay_runs
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
