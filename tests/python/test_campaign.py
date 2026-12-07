@@ -1780,6 +1780,23 @@ class RunCampaignRepeatTest(TempDirTest):
             ["/result/README.md", "/result/versions.txt", "/result/js-status-1", "/result/ruby-status-2"],
         )
 
+    def test_allow_network_with_repeats_and_a_cpu_list(self) -> None:
+        calls, versions = self.run_campaign(
+            "--runs", "js-status", "--repeat", "2", "--parallel", "0,1", "--cpuset-cpus", "0-1", "--allow-network"
+        )
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, runs)
+        self.assertTrue(runs[0].startswith("run --rm --init --network default --cpuset-cpus 0-1 "), runs[0])
+        self.assertIn(" --parallel js-status-1@0,js-status-2@1", runs[0])
+        # The download always has the network
+        downloads = [c for c in calls if "in-container.sh --fetch-only" in c]
+        self.assertEqual(len(downloads), 1, calls)
+        self.assertNotIn("--network", downloads[0])
+        command = [line for line in versions.splitlines() if line.startswith("command: ")]
+        self.assertEqual(len(command), 1)
+        self.assertIn(" --repeat 2", command[0])
+        self.assertIn(" --allow-network", command[0])
+
     def test_one_repeat_keeps_the_run_names(self) -> None:
         calls, versions = self.run_campaign("--runs", "js-status", "--parallel", "5")
         runs = [c for c in calls if "in-container.sh --result" in c]
