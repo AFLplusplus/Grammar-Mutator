@@ -201,35 +201,68 @@ A region set takes a region as covered if one instantiation covers it.
 So a region count of a set can be a little higher than the `llvm-cov` total.
 The file of a region is the file of its function, as in the file totals of `llvm-cov`.
 
-### Excluded Paths
+### Excluded Code
 
-A coverage build also holds code that is not engine code.
-Examples are the command line shell, its helper libraries, and the C API for programs that embed the engine.
+A coverage build also holds code that the campaign command line of the target cannot reach.
+Examples are the snapshot and debugger support of JerryScript, and the parts of the option parser for options.
 The report gives the totals, the difference, and the stages in two scopes:
 
-- `all`: all files of the coverage build.
-- `included`: the files that are not under a path of the exclude list of the target.
+- `all`: all code of the coverage build.
+- `included`: the code that the exclude list of the target does not name.
 
 The exclude list of each target is a data file in [campaign/coverage/exclude](../campaign/coverage/exclude).
-Each line is a path prefix of the source file names in the `llvm-cov` output; a folder ends with `/`.
-A comment line above each path gives the reason.
-The module warns about a path that matches no file.
+An entry is a path prefix of the source file names in the `llvm-cov` output; a folder ends with `/`.
+An entry can also be a file and a function name, separated by spaces, for a file that also holds code that a test case can reach.
+The function name has no file prefix: `llvm-cov` names a static function `<file>:<name>`, and the entry gives only `<name>`.
+A comment line above each entry gives the reason.
 Give the list with `--exclude`.
+The module warns about an entry that matches no file or function.
 
-The lists:
+The totals of the scope `included` are the `llvm-cov` file totals of the files that no path entry names.
+From these totals, the module removes the totals of each function that a function entry names.
+The lines of a function come from `llvm-cov report -show-functions`.
 
-| Target | Path | Reason |
+An entry names only code that no test case can change, for one of these reasons:
+
+- No test case can reach the code through the campaign command line. The build turns the feature off, or only another option of the tool calls the code, or no code of the tool calls it.
+- For mruby only: the code is the start code of the command line tool, or start code that the build generates. It runs the same way for each test case. Only `main` of the tool branches on the result of the script (an exception, or a call of `exit`).
+
+Code that only some test cases reach stays in the scope `included`, also outside the engine.
+Examples are the `print` handler of the JerryScript shell, its printer for an uncaught error, and the port function that stops JerryScript when it has no memory.
+So the lists do not name all unreachable code.
+For example, most functions of the JerryScript C API (`jerryscript.c`) are not in the list; the shell does not call them.
+Change a list only with a reason for each entry, and change this table too.
+
+JerryScript (`/opt/jerryscript-3.0.0/` in front of each path; "file" means a path entry):
+
+| Path | Functions | Reason |
 |---|---|---|
-| JerryScript | `/opt/jerryscript-3.0.0/jerry-main/` | The command line shell `jerry`: the option parser and the main function. |
-| JerryScript | `/opt/jerryscript-3.0.0/jerry-ext/` | The extension library of the shell. It holds the native handlers (`print`, `assert`, `gc`), the source loader, the REPL, the test262 helpers, and the debugger transports. |
-| JerryScript | `/opt/jerryscript-3.0.0/jerry-port/` | The port layer of the shell: the operating system functions (file I/O, date, process). |
-| JerryScript | `/opt/jerryscript-3.0.0/jerry-core/api/` | The public C API for programs that embed the engine (`jerryscript.c`, and the module, snapshot, and debugger API). The shell calls only a small part. |
-| mruby | `/opt/mruby-4.0.0/mrbgems/mruby-bin-mruby/` | The command line tool `mruby`: the option parser and the main function. |
-| mruby | `/opt/coverage/mruby/build/` | The sources that the mruby build generates: the gem initialization functions. Each run calls them at the start. |
+| `jerry-core/api/jerry-snapshot.c` | file | The snapshot API. The build has no snapshot support, and only the `--exec-snapshot` options call it. |
+| `jerry-core/api/jerry-debugger.c` | file | The debugger API. The build has no debugger, and only the `--debugger-wait-source` branch calls it. |
+| `jerry-core/api/jerry-module.c` | file | The module API. Only `jerryx_source_exec_module` (option `-m`) calls it. |
+| `jerry-core/api/jerryscript.c` | `jerry_module_link`, `jerry_module_evaluate`, `jerry_module_state` | Only `jerryx_source_exec_module` calls them. |
+| `jerry-core/api/jerryscript.c` | `jerry_module_on_state_changed`, `jerry_module_on_import_meta`, `jerry_module_request_count`, `jerry_module_request`, `jerry_module_namespace`, `jerry_module_on_import`, `jerry_native_module`, `jerry_native_module_get`, `jerry_native_module_set` | No code of `jerry` calls them. |
+| `jerry-ext/debugger/debugger-rp.c`, `debugger-serial.c`, `debugger-tcp.c`, `debugger-ws.c` | file | The debugger transports. Only `main_init_debugger` (option `--start-debug-server`) calls them. |
+| `jerry-ext/debugger/debugger-common.c` | `jerryx_debugger_after_connect` | Only `main_init_debugger` calls it. |
+| `jerry-ext/util/repl.c` | file | The REPL. `jerry` runs it only without a source file. |
+| `jerry-ext/util/test262.c` | file | The test262 host object. Only the option `--test262-object` registers it. |
+| `jerry-ext/util/sources.c` | `jerryx_source_exec_module`, `jerryx_source_exec_snapshot`, `jerryx_source_exec_stdin` | Only the options `-m`, `--exec-snapshot`, and `-` call them. |
+| `jerry-ext/util/handlers.c` | `jerryx_handler_source_received` | Only the `--debugger-wait-source` branch uses it. |
+| `jerry-ext/util/properties.c` | `jerryx_set_properties`, `jerryx_release_property_entry` | No code of `jerry` calls them. |
+| `jerry-port/common/jerry-port-io.c` | `jerry_port_line_read`, `jerry_port_line_free` | Only the REPL and the standard input source call them. |
+| `jerry-port/unix/jerry-port-unix-fs.c` | file | The path functions of the port. Only the module API calls them. |
+| `jerry-main/main-desktop.c` | `main_init_debugger` | Only the option `--start-debug-server` calls it. |
+| `jerry-main/arguments/cli.c` | `cli_change_opts`, `cli_consume_int`, `cli_help`, `cli_opt_usage`, `cli_print_pad`, `cli_print_help`, `cli_print_prefix` | The campaign command line has no options. `cli_change_opts` is for the snapshot tool, `cli_consume_int` reads the number of an option, and the others print the help. |
+| `jerry-main/arguments/options.c` | `check_feature`, `check_usage` | They check an option. |
 
-The lists name only code outside the engine.
-They are not the list of the code that no input can reach.
-Change a list only with a reason for each path, and change this table too.
+mruby:
+
+| Path | Functions | Reason |
+|---|---|---|
+| `/opt/mruby-4.0.0/mrbgems/mruby-bin-mruby/` | file | The command line tool `mruby`: the option parser and the main function. |
+| `/opt/coverage/mruby/build/` | file | The sources that the mruby build generates: the gem initialization functions. Each run calls them at the start. |
+
+In the exit check of the replay, the queues cover no region of the excluded code above the seeds.
 
 ### The Markdown Report
 
