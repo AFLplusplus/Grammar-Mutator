@@ -229,9 +229,13 @@ jobs:
         EOF
     - name: Check that the parsed trees give the generated test cases again
       # Generation ignores the predicates of the JavaScript grammar, so ANTLR
-      # rejects some generated test cases. Allow these skips for JavaScript.
+      # rejects some generated test cases. The Ruby lexer reads two `/` on
+      # one line as a regular expression literal (`a / b / c`, see
+      # grammars/g4/ruby/README.md), so some generated Ruby test cases do not
+      # parse. Allow these skips for JavaScript and Ruby. The seed of the
+      # generator changes with the time, so the skips change from run to run.
       env:
-        ALLOW_SKIPS: ${{ matrix.grammar == 'javascript' && '1' || '' }}
+        ALLOW_SKIPS: ${{ (matrix.grammar == 'javascript' || matrix.grammar == 'ruby') && '1' || '' }}
       run: tests/g4/roundtrip.sh "${{ matrix.grammar }}" seeds
     - name: Check that the parsed trees give the corpus files again
       run: tests/g4/roundtrip.sh "${{ matrix.grammar }}" "tests/g4/corpus/${{ matrix.grammar }}"
