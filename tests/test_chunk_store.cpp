@@ -22,7 +22,9 @@
 #include "tree_mutation.h"
 #include "utils.h"
 
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -703,6 +705,116 @@ TEST_F(ChunkStoreTest, BoundCountsOnlySmallNodes) {
   EXPECT_EQ(chunk_store_seen(chunk_store_find(&t1->ft, 1)), 2u);
   tree_free(t1);
   tree_free(b.tree);
+
+}
+
+// The table keeps only the chunk ids: a slot is 4 bytes (it was 16 bytes, a
+// hash and an id). The hashes are in an array with the chunks. One-node trees
+// with 4-byte values: the 3,073rd tree takes the need of the table to 6,146
+// entries (more than three quarters of 8,192), so the table grows from 8,192
+// to 16,384 slots. No other array grows at that add, so the bytes of the
+// store grow by the new slots only.
+TEST_F(ChunkStoreTest, TableKeepsOnlyIds) {
+
+  vector<tree_t *> trees;
+  bool             grew = false;
+  for (int k = 0; k < 4000 && !grew; ++k) {
+
+    char v[8];
+    snprintf(v, sizeof(v), "%04d", k);
+    trees.push_back(make_one(1, v));
+    uint32_t slots = chunk_store_table_slots();
+    size_t   bytes = chunk_store_bytes();
+    chunk_store_add_tree(trees.back());
+    if (slots == 8192 && chunk_store_table_slots() == 16384) {
+
+      grew = true;
+      EXPECT_EQ(k, 3072);
+      EXPECT_EQ(chunk_store_bytes() - bytes, 8192 * sizeof(uint32_t));
+
+    }
+
+  }
+
+  EXPECT_TRUE(grew);
+  for (tree_t *t : trees)
+    tree_free(t);
+
+}
+
+// True if the test runs under Valgrind. Valgrind 3.26 and later give their
+// own heap counts to mallinfo2, so the heap check does not apply.
+static bool under_valgrind() {
+
+  const char *p = getenv("LD_PRELOAD");
+  return p && strstr(p, "vgpreload");
+
+}
+
+// chunk_store_bytes() counts all the memory of the store: on 20,000 small
+// trees (40,000 chunks, large arrays), the heap in use grows by that number
+// within 5%. A missing array (the hashes are 8 bytes for each chunk) would
+// show.
+TEST_F(ChunkStoreTest, BytesMatchTheHeap) {
+
+  vector<tree_t *> trees;
+  for (int k = 0; k < 20000; ++k) {
+
+    string v = "v" + to_string(k);
+    trees.push_back(make_one(1, v.c_str()));
+
+  }
+
+  long heap0 = heap_in_use_kb();
+  if (heap0 < 0 || under_valgrind()) {
+
+    for (tree_t *t : trees)
+      tree_free(t);
+    GTEST_SKIP() << "no heap count of the process (Valgrind)";
+
+  }
+
+  for (tree_t *t : trees)
+    chunk_store_add_tree(t);
+  double grown_kb = (double)(heap_in_use_kb() - heap0);
+  double store_kb = chunk_store_bytes() / 1024.0;
+  EXPECT_EQ(chunk_store_count(), 40000u);
+  EXPECT_NEAR(grown_kb, store_kb, store_kb * 0.05);
+  for (tree_t *t : trees)
+    tree_free(t);
+
+}
+
+// The table grows nine times; each subtree keeps the id of its add, and a
+// second add of the same trees adds nothing
+TEST_F(ChunkStoreTest, GrowthKeepsEveryId) {
+
+  vector<tree_t *> trees;
+  vector<uint32_t> ids;
+  for (int k = 0; k < 3000; ++k) {
+
+    string  v = "v" + to_string(k);
+    tree_t *t = make_one(1, v.c_str());
+    chunk_store_add_tree(t);
+    ids.push_back(chunk_store_find(&t->ft, 0));
+    ASSERT_NE(ids.back(), CHUNK_NONE);
+    trees.push_back(t);
+
+  }
+
+  size_t count = chunk_store_count();
+  EXPECT_EQ(count, 6000u);
+  EXPECT_EQ(chunk_store_table_slots(), 8192u);
+  for (size_t k = 0; k < trees.size(); ++k) {
+
+    EXPECT_EQ(chunk_store_find(&trees[k]->ft, 0), ids[k]);
+    chunk_store_add_tree(trees[k]);
+
+  }
+
+  EXPECT_EQ(chunk_store_count(), count);
+  for (tree_t *t : trees)
+    tree_free(t);
 
 }
 
