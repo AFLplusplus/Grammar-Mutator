@@ -13,19 +13,30 @@
    - a parse error or a code generation error of the last file:
      GM_RESULT_SYNTAX;
    - an exception of the run of the last file: GM_RESULT_ERROR;
-   - an error of an earlier file: GM_RESULT_OTHER (the run stops there);
-   - else GM_RESULT_OK. A call of `exit` also gives GM_RESULT_OK.
+   - an error or a call of `exit` in an earlier file: GM_RESULT_OTHER (the
+     run stops there);
+   - else GM_RESULT_OK. A call of `exit` in the last file also gives
+     GM_RESULT_OK.
+
+   `exit` needs the mruby-exit gem. The default build of mruby 4.0.0 (the
+   campaign image) does not have it. There, `exit` is an undefined method, so
+   it gives GM_RESULT_ERROR.
 
    `error` is the number of the exception class in error_classes below (the
    most specific class that matches), or 0 if there is no exception. `stop`
-   is a byte offset in the last file. For a parse error, it is the last byte
-   that the lexer read when it found the first error (mruby counts the
-   column in bytes). For a single-byte token, this is the bad token. For a run
-   error and for a call of `exit`, it is the start of the line of the
-   innermost frame of the last file in the backtrace, because mruby keeps no
-   columns. For a run with no error, it is the length of the last file. Else
-   it is GM_STOP_NONE. The exit code is that of `mruby`: 1 for an error, the
-   status of `exit`, else 0.
+   is a byte offset in the last file:
+
+   - for a parse error, the last byte that the lexer read when it found the
+     first error (mruby counts the column in bytes); for a single-byte token,
+     this is the bad token;
+   - for a run error and for a call of `exit`, the start of the line of the
+     innermost frame of the last file in the backtrace (mruby keeps no
+     columns);
+   - for a run with no error, the length of the last file;
+   - else GM_STOP_NONE (for example, for a code generation error).
+
+   The exit code is that of `mruby`: 1 for an error, the status of `exit`,
+   else 0.
 
    Build it with the flags of `mruby-config --cflags`, and link it with the
    flags of `mruby-config --ldflags --libs`.
@@ -285,10 +296,21 @@ int main(int argc, char **argv) {
     struct RObject *exc = mrb->exc;
     if (exc && MRB_EXC_EXIT_P(exc)) {
 
-      // A call of exit ends the run with its status, as in mruby
+      // A call of exit ends the run with its status, as in mruby. In an
+      // earlier file, the last file does not run.
       code = MRB_EXC_EXIT_STATUS(mrb, exc);
-      stop =
-          last ? backtrace_offset(mrb, exc, argv[i], src, len) : GM_STOP_NONE;
+      if (last) {
+
+        stop = backtrace_offset(mrb, exc, argv[i], src, len);
+
+      } else {
+
+        result = GM_RESULT_OTHER;
+        error = error_class(mrb, exc);
+        stop = GM_STOP_NONE;
+
+      }
+
       break;
 
     }

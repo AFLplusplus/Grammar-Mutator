@@ -22,7 +22,7 @@ So the harness needs no file, no pipe, and no library of the mutator:
 5. The mutator then sets the result to `GM_RESULT_NONE`, so a run with no report reads as no report.
 
 AFL++ calls `afl_custom_post_run` from version 4.09c.
-With an older AFL++, all five counts stay 0.
+With an older AFL++, all five counts stay 0, and the counts of each stage also stay 0.
 The mutator counts only the runs of the fuzz outputs, not the calibration runs, the trim runs, or the runs of other AFL++ stages.
 A crash or a timeout before the report gives "no report". A report stays if the target crashes after it.
 
@@ -63,7 +63,9 @@ The record has these fields:
 The sample harnesses are in [campaign/harness/](../campaign/harness/).
 They share the code that reads an input file ([harness-common.h](../campaign/harness/harness-common.h)).
 The campaign image builds them and checks them with `python -m grammar_mutator.campaign.harness_check jerry|mruby HARNESS TARGET`.
-The check runs the harness on small files, and compares the record and the exit code with the expected values and with the exit code of the target.
+The check runs the harness on small files.
+It compares the record and the exit code with the expected values.
+It also compares the exit code with the exit code of the target.
 
 ### JerryScript
 
@@ -81,18 +83,22 @@ The smoke campaign runs this harness in its `js-status` run (see [campaigns/READ
 [campaign/harness/mruby-status.c](../campaign/harness/mruby-status.c) is a sample harness for mruby 4.0.0.
 It runs a file as the `mruby` command runs its program file.
 More files run in order, each with its own top-level local variables, as the `-r` option of `mruby` loads them.
-An error in an earlier file ends the run with `GM_RESULT_OTHER`.
+An error or a call of `exit` in an earlier file ends the run with `GM_RESULT_OTHER`.
 For the last file, the results are:
 
-| Result | When |
-|---|---|
-| `GM_RESULT_SYNTAX` | The mruby parser rejected the file (a `SyntaxError`), or the code generation failed |
-| `GM_RESULT_ERROR` | The run stopped at an exception. A `SyntaxError` of `eval` at run time is also an error of the run. |
-| `GM_RESULT_OK` | The run ended with no exception, or with a call of `exit` |
+| Result | Error class | Stop offset | When |
+|---|---|---|---|
+| `GM_RESULT_SYNTAX` | 1 (`SyntaxError`) | The last byte that the lexer read when it found the first error | The mruby parser rejected the file |
+| `GM_RESULT_SYNTAX` | 3 (`ScriptError`) | `GM_STOP_NONE` | The code generation failed, for example for a method with 32 parameters ("too many formal arguments") |
+| `GM_RESULT_ERROR` | The class of the exception | The start of the line of the innermost frame in the file | The run stopped at an exception. A `SyntaxError` of `eval` at run time is also an error of the run. |
+| `GM_RESULT_OK` | 0 | The length of the file | The run ended with no exception |
+| `GM_RESULT_OK` | 0 | As for an exception | The run called `exit` (only with the mruby-exit gem) |
 
-The error class is the number of the exception class in the list at the top of the file, for example 1 for `SyntaxError` and 4 for `NoMethodError`.
-For a parse error, the stop offset is the last byte that the lexer read when it found the first error.
-For a single-byte token, this is the bad token.
-For a run error, mruby keeps only the line, so the stop offset is the start of the line of the innermost frame in the file.
+The error class is the number of the exception class in the list at the top of the file.
+For example, 1 is `SyntaxError`, and 4 is `NoMethodError`.
+For a parse error, the stop offset is the bad token if the token has one byte.
+For a run error, mruby keeps only the line.
+`exit` needs the mruby-exit gem, which the default build of mruby 4.0.0 does not have.
+So in the campaign image, `exit` is an undefined method, and it gives `GM_RESULT_ERROR` with `NoMethodError`.
 The harness compiles with the flags of `mruby-config`, because the flags of the mruby build change its data structures.
 The smoke campaign runs this harness in its `ruby-status` run.

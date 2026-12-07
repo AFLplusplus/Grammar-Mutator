@@ -34,7 +34,7 @@ STOP_NONE = 0xFFFFFFFF
 # jerry_error_t
 ERROR_NONE, ERROR_REFERENCE, ERROR_SYNTAX, ERROR_TYPE = 0, 4, 5, 6
 # The error classes of mruby-status.c (the index in error_classes plus 1)
-MRB_NONE, MRB_SYNTAX, MRB_NO_METHOD, MRB_RUNTIME, MRB_EXCEPTION = 0, 1, 4, 7, 22
+MRB_NONE, MRB_SYNTAX, MRB_SCRIPT, MRB_NO_METHOD, MRB_RUNTIME, MRB_EXCEPTION = 0, 1, 3, 4, 7, 22
 
 IPC_PRIVATE, IPC_CREAT, IPC_RMID = 0, 0o1000, 0
 
@@ -165,6 +165,11 @@ def mruby_cases(case, other) -> None:
     text = b"x = 1 +\n"
     case("parse error at the end of the file", [text], SYNTAX, MRB_SYNTAX, len(text), 1)
 
+    # The parser accepts 32 parameters, but the code generator does not
+    # ("too many formal arguments"): a ScriptError with no location
+    text = ("def f(" + ",".join(f"a{i}" for i in range(32)) + "); end\n").encode()
+    case("code generation error", [text], SYNTAX, MRB_SCRIPT, STOP_NONE, 1)
+
     # A run error gets the start of the line of the innermost frame
     text = b"def f\n  nil.p\nend\nf\n"
     case("error in a method", [text], ERROR, MRB_NO_METHOD, text.index(b"  nil"), 1)
@@ -181,6 +186,11 @@ def mruby_cases(case, other) -> None:
     # A SyntaxError of eval is an error of the run, not of the parse
     text = b'eval("1 +")\n'
     case("syntax error at run time", [text], ERROR, MRB_SYNTAX, 0, 1)
+
+    # The mruby of the image has no mruby-exit gem: exit is an undefined
+    # method there. A build with the gem fails this case.
+    text = b"puts 1\nexit 3\n"
+    case("exit without the mruby-exit gem", [text], ERROR, MRB_NO_METHOD, text.index(b"exit"), 1)
 
     text = b"begin\n  raise 'x'\nrescue\nend\n"
     case("rescued exception", [text], OK, MRB_NONE, len(text), 0)
