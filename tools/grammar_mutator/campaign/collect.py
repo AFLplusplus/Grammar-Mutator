@@ -174,15 +174,15 @@ def select_seeds(names_file: Path, fetched: Path, dest: Path) -> int:
 def label_of(name: str) -> str:
     """Return the "op:" label of a queue file name: the stage that found it.
 
-    A name with "orig:" and no "op:" is a seed. Any other name without "op:"
-    is "other".
+    A name with "orig:" before the first "op:" is a seed: the original name
+    of a seed can hold an "op:" part, for example if the seeds are the queue
+    of an earlier run. Any other name without "op:" is "other".
     """
-    parts = name.split(",")
-    for part in parts:
+    for part in name.split(","):
+        if part.startswith("orig:"):
+            return "seed"
         if part.startswith("op:"):
             return part[len("op:") :]
-    if any(part.startswith("orig:") for part in parts):
-        return "seed"
     return "other"
 
 

@@ -131,6 +131,13 @@ class CollectTest(TempDirTest):
             collect.select_seeds(names, fetched, self.dir / "dest")
         self.assertIn("x.js", str(caught.exception))
 
+    def test_label_of_a_seed_from_an_earlier_queue(self) -> None:
+        # An AFL++ queue used as seeds: the name of the seed holds the "op:"
+        # of the earlier run after "orig:"
+        self.assertEqual(collect.label_of("id:000005,time:0,execs:0,orig:id:000123,src:000045,op:havoc,rep:4"), "seed")
+        self.assertEqual(collect.label_of("id:000006,src:000005,time:9,execs:99,op:gm-splice,+cov"), "gm-splice")
+        self.assertEqual(collect.label_of("seed.js"), "other")
+
     def test_count_labels(self) -> None:
         self.assertEqual(
             collect.count_labels(QUEUE_NAMES),
