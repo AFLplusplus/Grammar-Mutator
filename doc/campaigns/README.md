@@ -70,10 +70,11 @@ The targets are `jerry shims.js @@` (see
    and two builds of the mutator. The mutator comes from one git commit
    (`--ref`, default `HEAD`), not from the working tree. The script warns if
    the working tree has changes. The campaign tools come from the working
-   tree: the scripts, the Python package (`tools/grammar_mutator`, which the
-   image runs with uv), and the sources of the sample harnesses with the
-   status header (`include/grammar_mutator_status.h`). The image builds the
-   harnesses and checks them with `grammar_mutator.campaign.harness_check`.
+   tree: the scripts, the Python package (`tools/grammar_mutator`), and the
+   sources of the sample harnesses. The image runs the package with uv. It
+   compiles the harnesses with the status header
+   (`include/grammar_mutator_status.h`) of the working tree. Then it checks
+   them with `grammar_mutator.campaign.harness_check`.
    The image builds a mutator commit with the Python package, and an older
    commit (release 1.6.0 and before) with the old Python scripts.
 2. It writes `versions.txt` to the result folder.

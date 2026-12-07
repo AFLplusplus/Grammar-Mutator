@@ -216,9 +216,9 @@ fi
 image="grammar-mutator-campaign:$short"
 
 # The context folder holds the mutator commit and the tools of the working
-# tree: the scripts, the Python package (python/: the campaign modules, the
-# JavaScript seed recipe, and the harness check), and the harness sources
-# with the status header (harness/)
+# tree. python/ holds the Python package: the campaign modules, the
+# JavaScript seed recipe, and the harness check. harness/ holds the harness
+# sources and the status header.
 context=$(mktemp -d "${TMPDIR:-/tmp}/gm-campaign.XXXXXX")
 trap 'rm -rf "${context:?}"' EXIT
 git archive --format=tar -o "$context/mutator.tar" "$commit"

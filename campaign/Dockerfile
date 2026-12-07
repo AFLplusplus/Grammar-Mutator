@@ -3,9 +3,10 @@
 #
 # campaign/run-campaign.sh makes the build context and builds this file. The
 # context holds mutator.tar (a "git archive" of the mutator commit) and tools/
-# (the campaign tools of the working tree: the scripts, the Python package in
-# python/, and the harness sources in harness/). Each part has its own layer,
-# so a campaign on a new commit builds only the last layers again.
+# (the campaign tools of the working tree). tools/ holds the scripts, the
+# Python package in python/, and the harness sources in harness/. Each part
+# has its own layer, so a campaign on a new commit builds only the last
+# layers again.
 
 # The base image is pinned by its digest, so that a rebuild after a Docker
 # reset gets the same base. run-campaign.sh records the compiler and package
