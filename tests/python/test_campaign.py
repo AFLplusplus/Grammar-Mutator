@@ -1308,6 +1308,7 @@ class RunCampaignOptionsTest(TempDirTest):
             ),
             # A numeric setting still needs a whole number
             (["--env", "SPLICE_MAX_NODES=/x"], "the value of SPLICE_MAX_NODES must be a whole number"),
+            (["--env", "REGEN_SIZE_FACTOR=1.5"], "the value of REGEN_SIZE_FACTOR must be a whole number"),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -1946,6 +1947,9 @@ class RunCampaignEnvTest(TempDirTest):
 
     def test_fuzz_steps_max_reaches_the_container(self) -> None:
         self.check_env_reaches_the_container("FUZZ_STEPS_MAX=700")
+
+    def test_regen_size_factor_reaches_the_container(self) -> None:
+        self.check_env_reaches_the_container("REGEN_SIZE_FACTOR=4")
 
     def test_path_value_reaches_the_container(self) -> None:
         self.check_env_reaches_the_container("ALTERNATIVE_WEIGHTS=/opt/gm-js/grammars/g4/javascript/w-1.json")
