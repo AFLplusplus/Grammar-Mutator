@@ -70,3 +70,7 @@ antlr-*.jar
 
 # clangd index
 .cache/
+
+# The queue archives of the campaign results (campaign/run-campaign.sh).
+# They are large, so the results keep them only on the local disk.
+doc/campaigns/*/*/queue.tar.gz

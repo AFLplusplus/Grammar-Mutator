@@ -208,6 +208,15 @@ class CollectTest(TempDirTest):
             self.assertEqual(member.read(), b"rules output")
         self.assertEqual([p.name for p in dest.iterdir() if p.name.startswith(".")], [])
 
+    def test_queue_archives_stay_out_of_the_repository(self) -> None:
+        # The default result folder is in doc/campaigns
+        for path in ("doc/campaigns/2026-12-01/js-custom/queue.tar.gz", "doc/campaigns/x-2/ruby-mixed-3/queue.tar.gz"):
+            with self.subTest(path=path):
+                result = subprocess.run(
+                    ["git", "check-ignore", "-q", "--no-index", path], cwd=CAMPAIGN_DIR.parent, check=False
+                )
+                self.assertEqual(result.returncode, 0, f"{path} is not ignored")
+
     def test_collect_run_missing_instance(self) -> None:
         dest = self.dir / "result" / "js-custom"
         write(dest / "run.txt", "run: js-custom\n")
