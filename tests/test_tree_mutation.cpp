@@ -824,6 +824,35 @@ TEST_F(RegenSizeTest, RandomMutationKeepsTheGlobalCap) {
 
 }
 
+// The limit of a node: the global limit caps a large factor, and the factor 0
+// gives the global limit
+TEST_F(RegenSizeTest, LimitOfANode) {
+
+  random_set_seed(3);
+  tree_t *tree = gen_init__(400);
+  ASSERT_NE(tree, nullptr);
+  // The largest node
+  uint32_t big = 0;
+  for (uint32_t i = 0; i < tree->ft.n; ++i)
+    if (tree->ft.nodes[i].type &&
+        subtree_bytes(&tree->ft, i) > subtree_bytes(&tree->ft, big))
+      big = i;
+  ASSERT_GT(subtree_bytes(&tree->ft, big), 50u);
+
+  tree_set_max_len(50);
+  tree_set_regen_factor(UINT32_MAX);
+  EXPECT_EQ(regen_limit_for(&tree->ft, big), 50u);
+  tree_set_regen_factor(0);
+  EXPECT_EQ(regen_limit_for(&tree->ft, big), 50u);
+  tree_set_max_len(1000);
+  EXPECT_EQ(regen_limit_for(&tree->ft, big), 1000u);
+  tree_set_regen_factor(1);
+  EXPECT_EQ(regen_limit_for(&tree->ft, big),
+            std::min<size_t>(1000, subtree_bytes(&tree->ft, big)));
+  tree_free(tree);
+
+}
+
 // afl_custom_init reads REGEN_SIZE_FACTOR and sets the factor
 TEST_F(RegenSizeTest, InitReadsTheEnvironment) {
 

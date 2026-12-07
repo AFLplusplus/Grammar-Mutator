@@ -40,6 +40,15 @@ void tree_set_regen_factor(size_t factor);
 size_t regen_limit(size_t global, size_t min_cost, size_t factor, size_t bytes);
 
 /**
+ * Calculate the generation limit that the random and rules mutations use for
+ * the node `node` of `tree`. It reads the max tree length and the size factor.
+ * @param  tree A flat tree
+ * @param  node A node of the tree
+ * @return      The max tree length if the factor is 0; otherwise regen_limit
+ */
+size_t regen_limit_for(const ftree_t *tree, uint32_t node);
+
+/**
  * Reference: "NAUTILUS: Fishing for Deep Bugs with Grammars", NDSS 2019
  * Link:
  * https://www.syssec.ruhr-uni-bochum.de/media/emma/veroeffentlichungen/2018/12/17/NDSS19-Nautilus.pdf

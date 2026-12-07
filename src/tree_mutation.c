@@ -61,21 +61,23 @@ size_t regen_limit(size_t global, size_t min_cost, size_t factor,
 // then has the bytes of the input.
 #define MUTATION_TRIES 8
 
+size_t regen_limit_for(const ftree_t *tree, uint32_t node) {
+
+  if (!regen_factor) return max_tree_len;
+  return regen_limit(max_tree_len, node_min_lens[tree->nodes[node].type],
+                     regen_factor, subtree_data_len(tree, node));
+
+}
+
 // Generate a subtree to replace the node `node` of `tree` into the tree `out`,
 // which this function clears first. The subtree has the type of the node. Its
-// limit follows the size of the node (see regen_limit). Return false if
+// limit follows the size of the node (see regen_limit_for). Return false if
 // memory runs out.
 static bool generate(ftree_t *out, const ftree_t *tree, uint32_t node,
                      int rule_id) {
 
   uint32_t type = tree->nodes[node].type;
-  size_t   limit = max_tree_len;
-  if (regen_factor) {
-
-    size_t bytes = subtree_data_len(tree, node);
-    limit = regen_limit(max_tree_len, node_min_lens[type], regen_factor, bytes);
-
-  }
+  size_t   limit = regen_limit_for(tree, node);
 
   ftree_clear(out);
   int      consumed = 0;
