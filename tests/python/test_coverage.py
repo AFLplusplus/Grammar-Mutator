@@ -663,6 +663,16 @@ class StageTest(unittest.TestCase):
         )
 
 
+class MarkdownTest(unittest.TestCase):
+    def test_ptrim_is_the_trim_of_the_custom_mutator(self) -> None:
+        # AFL++ labels the outputs of a custom trim "ptrim", also in a
+        # custom-only run
+        corpus = two_files((1, 1), (1, 0))
+        stages = [r.Stage("ptrim", r.Runs(1, {"ok": 1}, []), corpus)]
+        text = r.format_report(r.build_report(["t", "@@"], 1000, corpus, stages, None, None, r.ALL))
+        self.assertIn("| `ptrim` (trim of the custom mutator) |", text)
+
+
 class SummaryTest(unittest.TestCase):
     def test_summary_has_a_row_for_each_report(self) -> None:
         corpus = two_files((1, 1), (1, 0))
@@ -809,6 +819,7 @@ class ReplayTest(CompiledTargetTest):
             "--timeout-ms": ["run", queue, out, "--timeout-ms", "0", *cmd],
             "missing": ["run", str(self.tmp / "missing"), out, *cmd],
             "no-seeds": ["run", queue, out, "--seeds", str(self.tmp / "no-seeds"), *cmd],
+            "no-profile": ["run", queue, out, "--seeds-profile", str(self.tmp / "no-profile"), *cmd],
         }
         for word, argv in cases.items():
             status, _out, err = run_replay_cli(argv)

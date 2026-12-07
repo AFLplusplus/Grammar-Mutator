@@ -219,6 +219,8 @@ def main(argv: list) -> int:
         for folder in (args.corpus, args.seeds):
             if folder is not None and not folder.is_dir():
                 parser.error(f"{folder} is not a folder")
+        if args.seeds_profile is not None and not args.seeds_profile.is_file():
+            parser.error(f"{args.seeds_profile} is not a file")
         if not any(MARKER in arg for arg in cmd):
             parser.error(f'give the command after "--", with "{MARKER}" for the test case')
         binary = shutil.which(cmd[0])

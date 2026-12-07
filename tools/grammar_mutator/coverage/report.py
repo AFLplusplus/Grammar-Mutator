@@ -44,6 +44,11 @@ SEED_STAGE = "seed"
 
 SCOPES = ("all", "included")
 
+# The notes of the stage labels in the Markdown report. AFL++ gives the label
+# ptrim to the outputs of the trim of a custom mutator, also in a run with
+# only the custom mutator.
+STAGE_NOTES = {"ptrim": "trim of the custom mutator"}
+
 
 @dataclass
 class Function:
@@ -587,7 +592,7 @@ def format_stages(rows: list) -> str:
     header = ["Stage", "Entries", "Lost", "Regions", "Functions", "Unique regions", "Regions above the seeds"]
     body = [
         [
-            code(row["stage"]),
+            code(row["stage"]) + (f" ({STAGE_NOTES[row['stage']]})" if row["stage"] in STAGE_NOTES else ""),
             number(row["entries"]),
             number(row["lost"]),
             number(row["regions"]),
@@ -660,11 +665,9 @@ def format_diff(report: dict) -> str:
         for kind in ("regions", "functions"):
             counts = difference[kind]
             rows.append([scope, kind, number(counts["both"]), number(counts["only_a"]), number(counts["only_b"])])
-    parts = [
-        f"A: {code(a)}. B: {code(b)}. Exclude list: {', '.join(code(p) for p in report['exclude']) or 'none'}.",
-        "",
-        table(["Files", "Kind", "Both", "Only A", "Only B"], rows),
-    ]
+    parts = [f"A: {code(a)}. B: {code(b)}. The exclude list of the scope `included`:", ""]
+    parts += [f"- {code(entry)}" for entry in report["exclude"]] or ["- none"]
+    parts += ["", table(["Files", "Kind", "Both", "Only A", "Only B"], rows)]
     for scope in SCOPES:
         difference = report["scopes"][scope]
         parts += ["", f"## Functions only in A ({scope} files)", "", format_functions(difference["functions_only_a"])]
