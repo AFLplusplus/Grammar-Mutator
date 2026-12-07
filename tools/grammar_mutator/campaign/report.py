@@ -177,8 +177,9 @@ REPEAT_SECTION = """
 {table}
 """
 
-# The grammar of a run, from the prefix of its name
-GRAMMAR_PREFIXES = (("js-", "javascript"), ("ruby-", "ruby"))
+# The grammar of a run, from the prefix of its name. The qjs runs use the
+# JavaScript grammar.
+GRAMMAR_PREFIXES = (("js-", "javascript"), ("qjs-", "javascript"), ("ruby-", "ruby"))
 
 PLACEHOLDER = "Write this section by hand."
 

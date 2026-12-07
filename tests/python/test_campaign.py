@@ -578,6 +578,17 @@ class ReportTest(TempDirTest):
         )
         self.assertEqual(self.row(out, "Parse cache", "ruby-mixed", 2)[-2:], ["0", "50 KB"])
 
+    def test_grammar_of_a_run(self) -> None:
+        # The qjs runs use the JavaScript mutator build, so they get the
+        # cache mode reference of the JavaScript grammar
+        for name, want in (("js-status", "javascript"), ("qjs-custom", "javascript"), ("ruby-mixed", "ruby")):
+            with self.subTest(name=name):
+                self.assertEqual(report.grammar(report.Run(name, {}, {}, None)), want)
+        self.assertIsNone(report.grammar(report.Run("zz-extra", {}, {}, None)))
+        stats = STATS_HEADER + stats_line(0, 0, 1, 1) + stats_line(100, 5000, 2, 2)
+        self.make_run("qjs-status", run_text("qjs-status"), stats)
+        self.assertEqual(self.row(self.render(), "Parse cache", "qjs-status", 2)[-2:], ["1,340", "70,588 KB"])
+
     def test_cache_too_few_parses(self) -> None:
         stats = STATS_HEADER + stats_line(0, 0, 1, 1) + stats_line(100, 999, 2, 2)
         self.make_run("js-custom", run_text("js-custom"), stats)
