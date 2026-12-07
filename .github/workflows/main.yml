@@ -26,8 +26,8 @@ on:
 jobs:
   # Always run. The unit tests of the benchmark report module, of the
   # JavaScript and Ruby seed recipes, of the smoke campaign modules, and of
-  # the validity check module run here. They also check that the committed benchmark,
-  # campaign, and validity results match the modules.
+  # the validity check module run here. They also check that the committed
+  # benchmark, campaign, and validity results match the modules.
   # A pull request of only results skips the build jobs.
   benchmark-report:
     runs-on: ubuntu-24.04
