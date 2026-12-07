@@ -85,10 +85,11 @@ A rule of weight 0 is never picked if another rule fits.
 If all rules that fit have the weight 0, the generator picks one of them as it does without weights.
 So the generation never fails.
 
-- **Random mutation.** The new subtree follows the weights.
+- **Random mutation.** The new subtree follows the weights, except the children from the chunk store (see below).
 - **Rules mutation.** The rules stage skips each node and rule pair whose rule has the weight 0. The pair count of the stage does not count these pairs. The other pairs keep their order. Below the root of each pair, the generator picks the rules by weight.
 - **Minimal trees.** If the length limit is below the shortest text of a node type, the generator copies a minimal tree that the build made. A minimal tree can hold an alternative of weight 0. Subtree trimming also uses the minimal trees.
 - **Splicing and random recursive mutation.** These mutations copy subtrees of the queue. They do not use the weights.
+- **Children from the chunk store.** With `POOL_FIRST_PERCENT`, the random and rules mutations take some children of a new subtree from the chunk store (see [mutations.md](mutations.md#children-from-the-chunk-store)). Such a chunk is a subtree of the queue, so it does not follow the weights.
 
 The parser still accepts every alternative.
 So a test case with an alternative of weight 0 still gets a tree, and the mutations can keep that alternative.
