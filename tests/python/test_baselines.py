@@ -1,0 +1,423 @@
+#
+# american fuzzy lop++ - grammar mutator
+# --------------------------------------
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+"""Unit tests for grammar_mutator.campaign.baselines.
+
+The tests use small fake tools in place of FuzzILTool, Fuzzilli, and
+Nautilus. The baselines image runs the real tools.
+
+Run them with `make test-python`.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from grammar_mutator.campaign import baselines
+
+# A fake FuzzILTool: "--compile FILE" writes FILE without its suffix plus
+# .fzil, with the content of FILE, unless FILE has the word "bad" or "slow"
+FAKE_FUZZILTOOL = """\
+import sys
+import time
+from pathlib import Path
+
+source = Path(sys.argv[2])
+text = source.read_text()
+if "slow" in text:
+    time.sleep(30)
+if "bad" in text:
+    print("Failed to parse " + str(source) + ":")
+    print("SyntaxError: Unexpected token (1:3)")
+    sys.exit(255)
+source.with_suffix(".fzil").write_text(text)
+print("FuzzIL program written")
+"""
+
+# A fake tool for the run step. It prints a line, the marker after
+# MARKER_DELAY seconds (if set), and LINES lines (if set). Then it exits
+# with EXIT_CODE after EXIT_AFTER seconds (if set), or waits. On SIGINT it
+# writes the file STOPPED and exits with 0, unless IGNORE_INT is set.
+FAKE_TOOL = """\
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+def on_int(signum, frame):
+    Path(os.environ["STOPPED"]).write_text("int")
+    sys.exit(0)
+
+if os.environ.get("IGNORE_INT"):
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+else:
+    signal.signal(signal.SIGINT, on_int)
+print("starting", flush=True)
+if os.environ.get("MARKER_DELAY"):
+    time.sleep(float(os.environ["MARKER_DELAY"]))
+    print("[Fuzzer] Existing corpus import took 1s (00:00:01).", flush=True)
+count = int(os.environ.get("LINES", "0"))
+for i in range(count):
+    print(f"line {i:06d} " + "x" * 50)
+sys.stdout.flush()
+if os.environ.get("EXIT_AFTER"):
+    time.sleep(float(os.environ["EXIT_AFTER"]))
+    sys.exit(int(os.environ.get("EXIT_CODE", "0")))
+while True:
+    time.sleep(0.1)
+"""
+
+MARKER = "Existing corpus import took"
+
+# The end of a Fuzzilli log: a statistics block of TerminalUI, a log line in
+# color, and the last block after the shutdown
+FUZZILLI_LOG = """\
+\x1b[0;32m[Fuzzer] Existing corpus import took 42s (00:00:42).\x1b[0;0m
+Fuzzer Statistics
+-----------------
+Fuzzer state:                 Fuzzing (with MutationEngine)
+Uptime:                       0d 0h 1m 0s
+Total Samples:                100
+Corpus Size:                  10
+Correctness Rate:             50.00% (overall: 40.00%)
+Crashes Found:                0
+Total Execs:                  1000
+
+++++++++++ Fuzzer Finished ++++++++++
+
+Fuzzer Statistics
+-----------------
+Fuzzer state:                 Fuzzing (with MutationEngine)
+Uptime:                       0d 0h 10m 1s
+Total Samples:                900
+Interesting Samples Found:    77
+Corpus Size:                  55 (global average: 50)
+Correctness Rate:             62.50% (overall: 61.00%)
+Timeout Rate:                 1.25% (overall: 1.00%)
+Crashes Found:                3
+Timeouts Hit:                 12
+Coverage:                     12.34%
+Execs / Second:               150.00
+Total Execs:                  90000
+
+"""
+
+# Two status screens of Nautilus, with the escape codes of the screen
+NAUTILUS_SCREEN = """\
+\x1b[H------------------------------------------------------
+Run Time: 0 days, 0 hours, 0 minutes, {seconds} seconds
+Execution Count:          {execs}
+Executions per Sec:       {rate}
+Left in queue:            {queue}
+Trees in Chunkstore:      {chunks}
+------------------------------------------------------
+Total ASAN crashes:       0
+Total SIG crashes:        {crashes}
+------------------------------------------------------
+"""
+
+
+def write(path: Path, data: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(data, encoding="utf-8")
+    return path
+
+
+def run_cli(argv: list) -> tuple:
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        status = baselines.main(argv)
+    return status, out.getvalue(), err.getvalue()
+
+
+class TempDirTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def script(self, name: str, text: str) -> list:
+        path = write(self.dir / name, text)
+        return [sys.executable, str(path)]
+
+
+class CompileTest(TempDirTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.seeds = self.dir / "seeds"
+        write(self.seeds / "a.js", "good();\n")
+        write(self.seeds / "b.js", "bad();\n")
+        write(self.seeds / "c.js", "also_good();\n")
+        write(self.seeds / ".hidden", "bad\n")
+        self.shims = write(self.dir / "shims.js", "var shim = 1;")
+        tool = self.script("fake_fuzziltool.py", FAKE_FUZZILTOOL)
+        # The step runs the tool as one program
+        self.tool = write(self.dir / "fuzziltool", f'#!/bin/sh\nexec {tool[0]} {tool[1]} "$@"\n')
+        self.tool.chmod(0o755)
+
+    def test_programs_hold_the_shims_and_the_seed(self) -> None:
+        dest = self.dir / "out"
+        counts = baselines.compile_seeds(self.seeds, self.shims, dest, str(self.tool), 2, 20)
+        self.assertEqual(sorted(p.name for p in (dest / "fzil").iterdir()), ["a.fzil", "c.fzil"])
+        self.assertEqual((dest / "fzil" / "a.fzil").read_text(), "var shim = 1;\ngood();\n")
+        self.assertEqual(counts["seeds"], 3)
+        self.assertEqual(counts["seeds_compiled"], 2)
+        self.assertEqual(counts["seeds_failed"], 1)
+        self.assertFalse((dest / "js").exists())
+        lines = (dest / "compile.tsv").read_text().splitlines()
+        self.assertEqual(lines[0], "a.js\tok\t")
+        self.assertEqual(lines[1], "b.js\tfailed\tSyntaxError: Unexpected token (1:3)")
+        info = baselines.read_key_values(dest / "compile.txt")
+        self.assertEqual(info["seeds_compiled"], "2")
+        self.assertIn("compile_seconds", info)
+
+    def test_timeout(self) -> None:
+        write(self.seeds / "d.js", "slow();\n")
+        dest = self.dir / "out"
+        counts = baselines.compile_seeds(self.seeds, self.shims, dest, str(self.tool), 4, 1)
+        self.assertEqual(counts["seeds_timeout"], 1)
+        self.assertIn("d.js\ttimeout\t", (dest / "compile.tsv").read_text())
+        self.assertFalse((dest / "fzil" / "d.fzil").exists())
+
+    def test_cli(self) -> None:
+        dest = self.dir / "out"
+        status, out, _ = run_cli(
+            ["compile", str(self.seeds), str(self.shims), str(dest), "--tool", str(self.tool), "--jobs", "1"]
+        )
+        self.assertEqual(status, 0)
+        self.assertIn("compiled 2 of 3 seeds", out)
+
+
+class RunTest(TempDirTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.tool = self.script("fake_tool.py", FAKE_TOOL)
+        self.log = self.dir / "tool.log"
+        self.times = self.dir / "times.txt"
+        self.stopped = self.dir / "stopped"
+        self.env_backup = dict(os.environ)
+        os.environ["STOPPED"] = str(self.stopped)
+
+    def tearDown(self) -> None:
+        os.environ.clear()
+        os.environ.update(self.env_backup)
+        super().tearDown()
+
+    def run_tool(self, seconds: int, **kwargs) -> tuple:
+        start = time.monotonic()
+        code = baselines.run_tool(self.tool, seconds, self.log, self.times, **kwargs)
+        return code, time.monotonic() - start, baselines.read_key_values(self.times)
+
+    def test_deadline_stops_the_tool_with_sigint(self) -> None:
+        code, took, times = self.run_tool(1)
+        self.assertEqual(code, 0)
+        self.assertEqual(times["stop"], "deadline")
+        self.assertEqual(times["fuzz_seconds"], "1")
+        self.assertNotIn("import_seconds", times)
+        self.assertEqual(self.stopped.read_text(), "int")
+        self.assertLess(took, 5)
+        self.assertIn("starting", self.log.read_text())
+
+    def test_time_starts_at_the_marker(self) -> None:
+        os.environ["MARKER_DELAY"] = "1.5"
+        code, took, times = self.run_tool(1, start_after=MARKER)
+        self.assertEqual(code, 0)
+        self.assertEqual(times["stop"], "deadline")
+        self.assertEqual(times["import_seconds"], "2")
+        self.assertEqual(times["fuzz_seconds"], "1")
+        self.assertGreaterEqual(took, 2.4)
+
+    def test_no_marker_within_the_limit(self) -> None:
+        code, _, times = self.run_tool(1, start_after=MARKER, start_limit=1)
+        self.assertEqual(code, 1)
+        self.assertEqual(times["stop"], "start-limit")
+        self.assertEqual(times["fuzz_seconds"], "0")
+        self.assertEqual(times["fuzz_start_unix"], "none")
+
+    def test_tool_that_ignores_sigint_gets_sigkill(self) -> None:
+        os.environ["IGNORE_INT"] = "1"
+        code, took, times = self.run_tool(1, grace=1)
+        self.assertEqual(code, 0)
+        self.assertEqual(times["stop"], "deadline")
+        self.assertEqual(times["tool_exit_code"], str(-signal.SIGKILL))
+        self.assertFalse(self.stopped.exists())
+        self.assertLess(took, 5)
+
+    def test_early_exit_gives_the_exit_code(self) -> None:
+        os.environ["EXIT_AFTER"] = "0.2"
+        os.environ["EXIT_CODE"] = "3"
+        code, _, times = self.run_tool(30)
+        self.assertEqual(code, 3)
+        self.assertEqual(times["stop"], "exit")
+
+    def test_exit_before_the_marker_fails(self) -> None:
+        os.environ["EXIT_AFTER"] = "0.2"
+        code, _, times = self.run_tool(30, start_after=MARKER)
+        self.assertEqual(code, 1)
+        self.assertEqual(times["stop"], "no-start")
+
+    def test_signal_stops_the_tool(self) -> None:
+        # The step runs as its own process, as in the campaign
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "grammar_mutator.campaign.baselines",
+                "run",
+                "--seconds",
+                "60",
+                "--log",
+                str(self.log),
+                "--times",
+                str(self.times),
+                "--",
+                *self.tool,
+            ],
+        )
+        self.addCleanup(proc.kill)
+        deadline = time.monotonic() + 10
+        while "starting" not in (self.log.read_text() if self.log.exists() else ""):
+            self.assertLess(time.monotonic(), deadline, "the tool did not start")
+            time.sleep(0.1)
+        proc.send_signal(signal.SIGINT)
+        self.assertEqual(proc.wait(timeout=20), 0)
+        times = baselines.read_key_values(self.times)
+        self.assertEqual(times["stop"], "signal")
+        self.assertEqual(self.stopped.read_text(), "int")
+
+    def test_long_output_keeps_the_head_and_the_tail(self) -> None:
+        os.environ["LINES"] = "2000"
+        os.environ["EXIT_AFTER"] = "0"
+        # A small log, so that the test writes less
+        with mock.patch.object(baselines, "LOG_HEAD_BYTES", 4096), mock.patch.object(baselines, "LOG_TAIL_BYTES", 4096):
+            self.run_tool(30)
+        text = self.log.read_text()
+        self.assertTrue(text.startswith("starting\n"))
+        self.assertIn("bytes of output left out", text)
+        self.assertLess(len(text), 9000)
+        self.assertTrue(text.endswith("line 001999 " + "x" * 50 + "\n"))
+
+    def test_cli_needs_a_command(self) -> None:
+        status, _, err = run_cli(["run", "--seconds", "1", "--log", str(self.log), "--times", str(self.times)])
+        self.assertEqual(status, 1)
+        self.assertIn("needs a command", err)
+
+
+class ParseTest(unittest.TestCase):
+    def test_last_fuzzilli_block(self) -> None:
+        block = baselines.last_block(FUZZILLI_LOG, "Fuzzer Statistics")
+        self.assertEqual(block["Total Execs"], "90000")
+        self.assertEqual(block["Corpus Size"], "55 (global average: 50)")
+        self.assertEqual(block["Coverage"], "12.34%")
+        self.assertNotIn("-----------------", block)
+
+    def test_last_nautilus_values(self) -> None:
+        text = NAUTILUS_SCREEN.format(seconds=1, execs=10, rate=10, queue=3, chunks=4, crashes=0)
+        text += "\x1b[2J" + NAUTILUS_SCREEN.format(seconds=2, execs=25, rate=12, queue=2, chunks=9, crashes=1)
+        values = baselines.last_values(text, ("Execution Count", "Total SIG crashes", "Run Time"))
+        self.assertEqual(values["Execution Count"], "25")
+        self.assertEqual(values["Total SIG crashes"], "1")
+        self.assertEqual(values["Run Time"], "0 days, 0 hours, 0 minutes, 2 seconds")
+
+
+class CollectTest(TempDirTest):
+    def test_fuzzilli(self) -> None:
+        run_dir = self.dir / "run"
+        write(run_dir / "tool.log", FUZZILLI_LOG)
+        write(run_dir / "times.txt", "stop: deadline\nimport_seconds: 50\nfuzz_seconds: 600\nstart_unix: 1\n")
+        write(run_dir / "compile.txt", "seeds_compiled: 7\ncompile_seconds: 30\nseeds: 9\n")
+        for name in ("program_1_a.js", "program_1_a.fzil", "program_2_b.js"):
+            write(run_dir / "storage" / "corpus" / name, "x")
+        write(run_dir / "storage" / "crashes" / "program_3_c.js", "x")
+        write(run_dir / "storage" / "crashes" / "duplicates" / "program_4_d.js", "x")
+        dest = self.dir / "dest"
+        write(dest / "run.txt", "run: js-fuzzilli-seeded\nseeds: 9\n")
+        baselines.collect_run("fuzzilli", run_dir, dest, 0)
+        info = baselines.read_key_values(dest / "run.txt")
+        self.assertEqual(info["tool"], "fuzzilli")
+        self.assertEqual(info["exit_code"], "0")
+        self.assertEqual(info["stop"], "deadline")
+        self.assertEqual(info["import_seconds"], "50")
+        self.assertEqual(info["fuzz_seconds"], "600")
+        self.assertEqual(info["seeds_compiled"], "7")
+        self.assertEqual(info["compile_seconds"], "30")
+        self.assertEqual(info["seeds"], "9")
+        self.assertEqual(info["execs"], "90000")
+        self.assertEqual(info["corpus"], "2")
+        self.assertEqual(info["crashes"], "1")
+        self.assertEqual(info["crashes_total"], "3")
+        self.assertEqual(info["timeouts"], "12")
+        self.assertEqual(info["tool_coverage"], "12.34%")
+        self.assertEqual(info["correctness_rate"], "62.50%")
+        self.assertEqual(info["tool_corpus"], "55")
+        self.assertEqual(info["tool_import_seconds"], "42")
+        self.assertEqual(sorted(p.name for p in (run_dir / "corpus").iterdir()), ["program_1_a.js", "program_2_b.js"])
+        self.assertIn("Total Execs: 90000", (dest / "stats.txt").read_text())
+
+    def test_nautilus(self) -> None:
+        run_dir = self.dir / "run"
+        text = NAUTILUS_SCREEN.format(seconds=1, execs=10, rate=10, queue=3, chunks=4, crashes=0)
+        text += NAUTILUS_SCREEN.format(seconds=59, execs=1234, rate=21, queue=2, chunks=9, crashes=5)
+        write(run_dir / "tool.log", text)
+        write(run_dir / "times.txt", "stop: deadline\nfuzz_seconds: 60\n")
+        outputs = run_dir / "workdir" / "outputs"
+        for name in ("id:000000000,er:Normal", "id:000000001,er:Normal", "id:000000002,er:Signaled(11)"):
+            write(outputs / "queue" / name, "x")
+        write(outputs / "signaled" / "SIGSEGV_1", "x")
+        write(outputs / "timeout" / "t_1", "x")
+        dest = self.dir / "dest"
+        baselines.collect_run("nautilus", run_dir, dest, 0)
+        info = baselines.read_key_values(dest / "run.txt")
+        self.assertEqual(info["tool"], "nautilus")
+        self.assertEqual(info["execs"], "1234")
+        self.assertEqual(info["corpus"], "3")
+        self.assertEqual(info["crashes"], "1")
+        self.assertEqual(info["crashes_total"], "5")
+        self.assertEqual(info["timeouts"], "1")
+        self.assertEqual(info["tool_queue"], "2")
+        self.assertNotIn("import_seconds", info)
+        self.assertIn("Run Time: 0 days, 0 hours, 0 minutes, 59 seconds", (dest / "stats.txt").read_text())
+
+    def test_missing_log_gives_counts_only(self) -> None:
+        run_dir = self.dir / "run"
+        write(run_dir / "workdir" / "outputs" / "queue" / "id:0", "x")
+        dest = self.dir / "dest"
+        baselines.collect_run("nautilus", run_dir, dest, 137)
+        info = baselines.read_key_values(dest / "run.txt")
+        self.assertEqual(info["exit_code"], "137")
+        self.assertEqual(info["corpus"], "1")
+        self.assertNotIn("execs", info)
+
+    def test_cli_errors(self) -> None:
+        status, _, err = run_cli(["collect", "afl", str(self.dir), str(self.dir / "d"), "--exit-code", "0"])
+        self.assertEqual(status, 1)
+        self.assertIn("unknown tool afl", err)
+        status, _, _ = run_cli(["collect", "fuzzilli", str(self.dir)])
+        self.assertEqual(status, 2)
+        status, _, _ = run_cli(["nothing"])
+        self.assertEqual(status, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
