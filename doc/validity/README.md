@@ -15,7 +15,8 @@ For each target, the check:
 
 1. chooses 50 seeds from the committed seed set of the smoke campaign. The
    choice depends only on the seed names and the random seed 1, so it is
-   the same each time;
+   the same each time. For Ruby, `--ruby-seeds` selects the set: the mruby
+   tests (`mruby`, the default) or the generated seeds (`generated`);
 2. writes the outputs of the mutator with the `outputs` mode of the
    benchmark program (see [../benchmarks/README.md](../benchmarks/README.md)):
    up to 25 outputs of each mutation stage (`rules`, `random`, `recursive`,
@@ -49,8 +50,8 @@ campaign/run-campaign.sh --validity
 ```
 
 The check takes a few minutes. Most of the time goes to the image build and
-to the JavaScript seeds. The options `--ref`, `--volume`, `--out`, and
-`--build-only` work as for a campaign. Do not do other heavy work on the
+to the JavaScript seeds. The options `--ref`, `--volume`, `--out`,
+`--build-only`, and `--ruby-seeds` work as for a campaign. Do not do other heavy work on the
 computer during the check, because the timeouts depend on the speed.
 
 ## The result classes

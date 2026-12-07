@@ -34,6 +34,8 @@ CC=afl-clang-fast CXX=afl-clang-fast++ LD=afl-clang-fast rake -m -j"$(nproc)"
 ```
 
 The smoke campaign image (`campaign/Dockerfile`) uses the same commands.
+[ruby-seeds.md](ruby-seeds.md) makes seeds from the tests and benchmarks of
+mruby 4.0.0.
 
 ## JavaScript Seeds
 

@@ -82,8 +82,9 @@ setting `FUZZ_STEPS_MAX` got a default of 700.
 
 The targets are `jerry shims.js @@` (see
 [javascript-seeds.md](../javascript-seeds.md)), `mruby @@` (see
-[sample-fuzzing-targets.md](../sample-fuzzing-targets.md)), and for the qjs
-runs, `qjs --script -I shims.js @@`.
+[sample-fuzzing-targets.md](../sample-fuzzing-targets.md) and
+[ruby-seeds.md](../ruby-seeds.md)), and for the qjs runs,
+`qjs --script -I shims.js @@`.
 
 ## How it works
 
@@ -126,11 +127,26 @@ can be compared.
   `qjs --script -I {shims} {seed}` (see
   [Make the QuickJS list again](#make-the-quickjs-list-again)). The qjs runs
   get the tree files of these seeds.
-- `ruby/`: the Ruby seed files. The Ruby runs get no tree files. The mutator
-  parses each seed.
+- `ruby.txt`: the names of the Ruby seeds, the default Ruby set (1,208
+  seeds). The campaign makes the seeds from the tests and benchmarks of the
+  mruby 4.0.0 source in the image, with the Ruby seed recipe
+  (`python -m grammar_mutator.seeds.ruby fetch`, see
+  [ruby-seeds.md](../ruby-seeds.md)). Then it keeps the named seeds.
+- `ruby-generated/`: the Ruby seed files of the grammar generator (100
+  seeds). This was the Ruby set before `ruby.txt`. Select it with
+  `--ruby-seeds generated`, for example to compare the two sets.
+- `hashes.txt`: the SHA-256 of the JavaScript seed set, of each Ruby seed
+  set, of `shims.js`, and of the QuickJS seed set.
 
-- `hashes.txt`: the SHA-256 of the JavaScript seed set, the Ruby seed set,
-  `shims.js`, and the QuickJS seed set.
+The Ruby runs get no tree files. The mutator parses each seed. Each
+campaign makes and checks both Ruby sets, and `versions.txt` names the set
+of the Ruby runs (`ruby_seeds: mruby` or `ruby_seeds: generated`).
+
+The results before 2026-12-07 used the generated set. In their
+`versions.txt`, `seeds_ruby_sha256` is the hash of the generated set. Now
+`seeds_ruby_sha256` is the hash of the mruby set, and
+`seeds_ruby_generated_sha256` is the hash of the generated set. So do not
+compare a Ruby run of an older result with a Ruby run of the mruby set.
 
 A change of the seed recipe or `shims.js` can change the seed content behind
 the same names. So the campaign compares the hashes with `hashes.txt`. If a
@@ -151,10 +167,13 @@ The option makes new sets, uses them for the campaign, and writes them to
   coverage.
 - QuickJS: the `filter` step keeps the seeds of the new JavaScript set that
   QuickJS runs.
-- Ruby: `grammar_generator-ruby 100 1000` with the random seed 1.
+- Ruby (`ruby.txt`): the `filter` step of the Ruby seed recipe keeps the
+  seeds that mruby runs with no error in 1 s.
+- Ruby (`ruby-generated/`): `grammar_generator-ruby 100 1000` with the
+  random seed 1.
 
-To keep the new sets, copy `javascript.txt`, `quickjs.txt`, `ruby/`, and
-`hashes.txt` to `campaign/seeds/` and commit them. New
+To keep the new sets, copy `javascript.txt`, `quickjs.txt`, `ruby.txt`,
+`ruby-generated/`, and `hashes.txt` to `campaign/seeds/` and commit them. New
 seed sets start a new baseline: do not compare a result with a result of
 other seed sets. The filter and `afl-cmin` depend on time limits, so a second
 pass gives a different JavaScript set.
@@ -177,7 +196,8 @@ docker run --rm -v VOLUME:/work IMAGE sh -c "
   ls /work/qjs-kept | LC_ALL=C sort" > campaign/seeds/quickjs.txt
 docker run --rm -v VOLUME:/work IMAGE sh -c "
   $PY -m grammar_mutator.campaign.collect hashes /work/seeds/js \
-    /work/seeds/ruby /work/seeds/shims.js /work/qjs-kept" > campaign/seeds/hashes.txt
+    /work/seeds/ruby-mruby /work/seeds/ruby-generated /work/seeds/shims.js \
+    /work/qjs-kept" > campaign/seeds/hashes.txt
 ```
 
 `-j $(nproc)` gives one run for each CPU of the container. The default of
@@ -231,6 +251,7 @@ Options:
 | `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, `ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`, separated by commas. With `--repeat`, give one CPU for each repeat. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
 | `--cpuset-cpus LIST` | all CPUs | The CPUs that the container can use (`docker run --cpuset-cpus`), for example `0-3` or `2,3,8,9`. The CPUs of `--parallel` must be in this list. |
 | `--new-seed-sets` | off | Make new seed sets (see above). |
+| `--ruby-seeds SET` | `mruby` | The Ruby seed set of the Ruby runs and of the validity check: `mruby` (`campaign/seeds/ruby.txt`) or `generated` (`campaign/seeds/ruby-generated/`). See [Seeds](#seeds). |
 | `--build-only` | off | Build the image and stop. |
 | `--jobs N` | the number of CPUs | The number of parallel make jobs of the mutator builds in the image. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
