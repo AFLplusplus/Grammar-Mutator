@@ -145,6 +145,8 @@ The generator then does not build the child.
 Else the hook picks again, with at most 8 picks in all.
 If no pick fits, or if the type has no chunk, the generator builds the child as usual.
 The limit of a child is the part of the generation limit that the generator gives to that child.
+The generator calls the hook at every depth below the root, also for the children of a generated child.
+A chunk brings all nodes of its subtree, so more than P% of the nodes of the new subtree can come from the store.
 
 In this example, the store has the chunks of the entry `[1,22]`.
 The rules mutation of node 6 with rule 1 can then give `22,1,22`.

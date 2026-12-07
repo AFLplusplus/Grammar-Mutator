@@ -277,9 +277,9 @@ All of them are optional.
 | `REGEN_SIZE_FACTOR` | 0 (off) | With a value F above 0, the limit of a new subtree is F × the bytes of the replaced node, from 32 to 1000. A forced rule can go above it. | [Sized Regeneration](doc/mutations.md#sized-regeneration) |
 | `TRIMMING_STEPS` | 30 | The largest number of trimming steps for each queue entry. `0` turns trimming off. | [Trimming](doc/mutations.md#trimming) |
 | `OUTPUT_HASHES` | 1048576 (8 MiB) | The number of output hashes that the duplicate check keeps. `0` turns the check off. | [Dropped Outputs](doc/mutations.md#dropped-outputs) |
-| `SPLICE_RARE_DONORS` | 0 | `1` makes the splicing mutation prefer subtrees that the queue repeats less. | [Picking a Donor](doc/chunk-store.md#picking-a-donor) |
-| `SPLICE_MAX_NODES` | 0 (no limit) | The largest subtree, in nodes, that the splicing mutation inserts. | [Limits](doc/chunk-store.md#limits) |
-| `POOL_FIRST_PERCENT` | 0 (off) | The percent (0 to 100) of nonterminal children in the new subtrees of the random and rules mutations. Such a child first tries a fitting chunk of the chunk store. | [Children from the Chunk Store](doc/mutations.md#children-from-the-chunk-store) |
+| `SPLICE_RARE_DONORS` | 0 | `1` makes the splicing mutation and the children from the store (`POOL_FIRST_PERCENT`) prefer subtrees that the queue repeats less. | [Picking a Donor](doc/chunk-store.md#picking-a-donor) |
+| `SPLICE_MAX_NODES` | 0 (no limit) | The largest subtree, in nodes, that the splicing mutation or `POOL_FIRST_PERCENT` inserts. | [Limits](doc/chunk-store.md#limits) |
+| `POOL_FIRST_PERCENT` | 0 (off) | In this percent (0 to 100) of the nonterminal children that the generator adds below the root, it first tries a chunk of the store. Only the random and rules mutations use it. A try fails if no chunk of the type fits in the limit of the child. | [Children from the Chunk Store](doc/mutations.md#children-from-the-chunk-store) |
 | `CHUNK_STORE_MAX_MB` | 1024 | The largest memory of the chunk store in MiB. `0` removes the limit. | [Limits](doc/chunk-store.md#limits) |
 | `PARSE_TIME_BUDGET_MS` | 50 | The smallest time limit in ms for the parse of a test case. `0` removes the limit. | [Parse Time Limit](doc/parsing.md#parse-time-limit) |
 | `PARSE_CACHE_STATES` | 25000 | The largest number of states in the parse cache. `0` removes the limit. | [Parse Cache](doc/parsing.md#parse-cache) |

@@ -50,9 +50,10 @@ size_t regen_limit_for(const ftree_t *tree, uint32_t node);
 
 /**
  * Set POOL_FIRST_PERCENT. In the random and rules mutations, the generator
- * then calls tree_pool_child for each non-terminal child below the root of the
- * new subtree. The hook tries a chunk of the chunk store in this share of the
- * calls. A value above 100 gives 100. The default 0 turns it off.
+ * then calls tree_pool_child for each non-terminal child that it adds below
+ * the root of the new subtree. Children inside a chunk get no call. The hook
+ * tries a chunk of the chunk store in this share of the calls. A try fails if
+ * no chunk fits. A value above 100 gives 100. The default 0 turns it off.
  * @param percent The share of the child calls in percent
  */
 void tree_set_pool_first_percent(uint32_t percent);
