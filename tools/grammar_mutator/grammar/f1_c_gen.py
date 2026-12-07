@@ -168,7 +168,10 @@ class CFuzzer(PyCompiledFuzzer):
                 nkeys -= 1
                 res.append(f"subnode_max_len += {self.key_cost[token]};")
                 res.append(f"remaining_len += {self.key_cost[token]};")
-                res.append(f"gen_node_{self.k_to_s(token)}(t, node, subnode_max_len, &subnode_consumed, -1);")
+                name = self.k_to_s(token)
+                res.append(
+                    f"gen_child(gen_node_{name}, NODE_{name.upper()}, t, node, subnode_max_len, &subnode_consumed);"
+                )
                 res.append("remaining_len -= subnode_consumed;")
                 res.append("*consumed += subnode_consumed;")
             else:
@@ -380,6 +383,15 @@ const char *node_type_str(int node_type);
 typedef uint32_t (*gen_func_t)(ftree_t *t, uint32_t parent, int max_len,
                                int *consumed, int rule_index);
 extern gen_func_t gen_funcs[%(num_nodes)d];
+
+// The hook of the child calls. If it is not NULL, a generated function calls
+// it for each non-terminal child, before the generator of the child. A hook
+// that adds a subtree of the type `type` under `parent` sets `*consumed` to
+// the length of its text and returns true. If it returns false, the generator
+// builds the child. The default is NULL.
+typedef bool (*gen_child_hook_t)(ftree_t *t, uint32_t parent, uint32_t type,
+                                 int max_len, int *consumed);
+extern gen_child_hook_t gen_child_hook;
 extern size_t node_min_lens[%(num_nodes)d];
 extern size_t node_num_rules[%(num_nodes)d];
 
@@ -419,6 +431,17 @@ static int get_random_len(int num_subnodes, int total_remaining_len) {
     if (temp < ret) ret = temp;
   }
   return ret;
+}
+
+gen_child_hook_t gen_child_hook = NULL;
+
+// Add a non-terminal child of the type `type` under `parent`. The hook adds
+// it, or else the generator `gen` builds it.
+static inline void gen_child(gen_func_t gen, uint32_t type, ftree_t *t,
+                             uint32_t parent, int max_len, int *consumed) {
+  if (gen_child_hook && gen_child_hook(t, parent, type, max_len, consumed))
+    return;
+  gen(t, parent, max_len, consumed, -1);
 }
 %(node_type_str_defs)s
 %(ser_tree_pool_defs)s
