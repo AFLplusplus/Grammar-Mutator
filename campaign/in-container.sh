@@ -47,6 +47,48 @@
 # a mutator commit without the .g4 grammar. Then the script uses json.
 set -eu
 
+# The folder of the mutator builds of the image. A test sets GM_OPT to its
+# own folder.
+OPT=${GM_OPT:-/opt}
+
+log() {
+  echo "[*] $(date -u +%H:%M:%S) $*"
+}
+
+# Select the Ruby mutator build of the grammar $1 (g4 or json): set RUBY_GM
+# and ruby_grammar. Both builds make libgrammarmutator-ruby.so. The image has
+# no g4 build for a mutator commit without the Ruby .g4 grammar. Then use
+# json. The generated Ruby seed set always comes from the ruby.json build.
+select_ruby_mutator() {
+  ruby_grammar=$1
+  RUBY_GM=$OPT/gm-ruby
+  if [ "$ruby_grammar" = g4 ]; then
+    if [ -f "$OPT/gm-ruby-g4/libgrammarmutator-ruby.so" ]; then
+      RUBY_GM=$OPT/gm-ruby-g4
+    else
+      log "the mutator commit has no Ruby .g4 grammar; the Ruby mutator uses grammars/ruby.json"
+      ruby_grammar=json
+    fi
+  fi
+}
+
+# Print the benchmark program of the validity target $1 with the grammar
+# name $2 and the mutator build $3 (default: the target name). Two targets of
+# one language share a build. The Ruby build comes from select_ruby_mutator.
+validity_bench() {
+  local gm=$OPT/gm-${3:-$1}
+  if [ "$1" = ruby ]; then
+    gm=$RUBY_GM
+  fi
+  echo "$gm/src/benchmark/benchmark-$2"
+}
+
+# A test sources this file with GM_FUNCTIONS_ONLY=1 to get the functions
+# above. Then the file stops here.
+if [ "${GM_FUNCTIONS_ONLY:-}" = 1 ]; then
+  return 0
+fi
+
 seconds=14400
 runs=js-custom,js-mixed,ruby-custom,ruby-mixed
 new_seed_sets=no
@@ -138,22 +180,8 @@ PARSE_LIMIT=3600
 GUARD_SECONDS=3600
 KILL_AFTER=60
 
-log() {
-  echo "[*] $(date -u +%H:%M:%S) $*"
-}
-
-# The mutator build of the Ruby runs and of the validity check. Both builds
-# make libgrammarmutator-ruby.so. The generated Ruby seed set always comes
-# from the ruby.json build.
-RUBY_GM=/opt/gm-ruby
-if [ "$ruby_grammar" = g4 ]; then
-  if [ -f /opt/gm-ruby-g4/libgrammarmutator-ruby.so ]; then
-    RUBY_GM=/opt/gm-ruby-g4
-  else
-    log "the mutator commit has no Ruby .g4 grammar; the Ruby mutator uses grammars/ruby.json"
-    ruby_grammar=json
-  fi
-fi
+# The mutator build of the Ruby runs and of the validity check
+select_ruby_mutator "$ruby_grammar"
 
 collect() {
   "${PY[@]}" -m grammar_mutator.campaign.collect "$@"
@@ -602,7 +630,7 @@ VALIDITY_TIMEOUT_MS=1000
 # result folder gets the files only at the end, so a check that stops early
 # leaves no part of a result there.
 validity_check() {
-  local stamp target grammar build seeds gm bench dir line entry
+  local stamp target grammar build seeds bench dir line entry
   local -a targets=()
   local -A outputs_line=()
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -610,14 +638,9 @@ validity_check() {
   [ "${#targets[@]}" -gt 0 ] || die "the validity module names no target"
   for entry in "${targets[@]}"; do
     read -r target grammar build <<< "$entry"
-    # The seed set of a target has its name. The Ruby build comes from
-    # --ruby-grammar.
+    # The seed set of a target has its name
     seeds=$SEEDS/$target
-    gm=/opt/gm-$build
-    if [ "$target" = ruby ]; then
-      gm=$RUBY_GM
-    fi
-    bench=$gm/src/benchmark/benchmark-$grammar
+    bench=$(validity_bench "$target" "$grammar" "$build")
     [ -d "$seeds" ] || die "$target: no seed set in $seeds"
     [ -x "$bench" ] || die "$target: no benchmark program $bench"
     dir=$WORK/validity/$stamp/$target

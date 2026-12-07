@@ -1391,6 +1391,54 @@ class InContainerOptionsTest(TempDirTest):
         self.assertIn("in-container.sh: unknown Ruby grammar xml", result.stderr)
         self.assertEqual(list(self.dir.iterdir()), [])
 
+    def run_functions(self, script: str) -> list[str]:
+        """Source the functions of in-container.sh with the mutator builds in
+        self.dir/opt, run `script`, and return the lines of its output."""
+        result = subprocess.run(
+            ["bash", "-c", f'. "$1"; {script}', "bash", str(CAMPAIGN_DIR / "in-container.sh")],
+            env=dict(os.environ, GM_FUNCTIONS_ONLY="1", GM_OPT=str(self.dir / "opt")),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def test_ruby_g4_build(self) -> None:
+        opt = self.dir / "opt"
+        write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
+        lines = self.run_functions(
+            'select_ruby_mutator g4; echo "$RUBY_GM $ruby_grammar"; validity_bench ruby ruby ruby; '
+            "validity_bench js javascript js; validity_bench qjs javascript js"
+        )
+        self.assertEqual(
+            lines,
+            [
+                f"{opt}/gm-ruby-g4 g4",
+                f"{opt}/gm-ruby-g4/src/benchmark/benchmark-ruby",
+                f"{opt}/gm-js/src/benchmark/benchmark-javascript",
+                # The qjs target uses the JavaScript build
+                f"{opt}/gm-js/src/benchmark/benchmark-javascript",
+            ],
+        )
+
+    def test_ruby_g4_falls_back_to_json(self) -> None:
+        # The image of a mutator commit without the Ruby .g4 grammar has no
+        # g4 build
+        opt = self.dir / "opt"
+        (opt / "gm-ruby-g4").mkdir(parents=True)
+        lines = self.run_functions('select_ruby_mutator g4; echo "$RUBY_GM $ruby_grammar"; validity_bench ruby ruby')
+        self.assertEqual(len(lines), 3, lines)
+        self.assertIn("the mutator commit has no Ruby .g4 grammar", lines[0])
+        self.assertEqual(lines[1:], [f"{opt}/gm-ruby json", f"{opt}/gm-ruby/src/benchmark/benchmark-ruby"])
+
+    def test_ruby_json_build(self) -> None:
+        opt = self.dir / "opt"
+        write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
+        lines = self.run_functions('select_ruby_mutator json; echo "$RUBY_GM $ruby_grammar"')
+        self.assertEqual(lines, [f"{opt}/gm-ruby json"])
+
 
 # A fake docker: it logs each call and gives the output that run-campaign.sh
 # reads. "docker info" gives FAKE_DOCKER_INFO for each format.
