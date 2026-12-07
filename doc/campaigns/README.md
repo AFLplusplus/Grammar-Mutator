@@ -628,6 +628,10 @@ The generated part has these tables:
   harness results of their runs. The table shows only if a harness reported
   and the statistics files have the stage values. A line under the table
   tells if the sums over the stages are equal to the totals.
+- Stage weights (only for runs whose weights changed, for example with
+  `--env STAGE_WEIGHTS=adaptive`): the first, the last, the lowest, and the
+  highest weight of the random, random recursive, and splicing mutations in
+  the statistics file.
 - Parse cache: the parse counts, the ANTLR prediction states, and the heap,
   next to the `cache` mode result in
   [../benchmarks/2026-11-27-2/](../benchmarks/2026-11-27-2/README.md). If

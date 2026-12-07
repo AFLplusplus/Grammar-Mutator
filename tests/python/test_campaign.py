@@ -449,6 +449,13 @@ def stage_stats_line(unix: int, stages: list, outputs: int | None = None) -> str
 # The stage columns of a run with a harness: rules, random, recursive, splice
 STAGES = [(10, 4, 2, 1, 0, 1), (20, 5, 5, 5, 5, 0), (0, 0, 0, 0, 0, 0), (6, 1, 1, 1, 1, 1)]
 
+WEIGHT_HEADER = STAGE_HEADER.rstrip("\n") + ", random_weight, recursive_weight, splice_weight\n"
+
+
+def weight_stats_line(unix: int, weights: tuple) -> str:
+    """A line with the stage columns of STAGES and the three weights."""
+    return stage_stats_line(unix, STAGES).rstrip("\n") + "".join(f", {w}" for w in weights) + "\n"
+
 
 def run_text(name: str, **values) -> str:
     fields = {
@@ -887,6 +894,59 @@ class ReportTest(TempDirTest):
         section = self.section(self.render(), "Validity by stage")
         self.assertNotIn("| js-custom |", section)
         self.assertIn("| js-status |", section)
+
+    def test_weight_table(self) -> None:
+        lines = [(0, (1000, 1000, 1000)), (50, (400, 2100, 500)), (100, (750, 1500, 750))]
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            WEIGHT_HEADER + "".join(weight_stats_line(u, w) for u, w in lines),
+        )
+        out = self.render()
+        section = self.section(out, "Stage weights")
+        self.assertIn("| Run | Stage | First | Last | Lowest | Highest |", section)
+        self.assertEqual(
+            self.row(out, "Stage weights", "js-status", 0), ["js-status", "random", "1,000", "750", "400", "1,000"]
+        )
+        self.assertEqual(
+            self.row(out, "Stage weights", "js-status", 1),
+            ["js-status", "recursive", "1,000", "1,500", "1,000", "2,100"],
+        )
+        self.assertEqual(
+            self.row(out, "Stage weights", "js-status", 2), ["js-status", "splice", "1,000", "750", "500", "1,000"]
+        )
+        # The section comes after the validity of the stages and before the
+        # parse cache
+        self.assertLess(out.index("## Validity by stage"), out.index("## Stage weights"))
+        self.assertLess(out.index("## Stage weights"), out.index("## Parse cache"))
+
+    def test_weight_table_only_for_runs_whose_weights_changed(self) -> None:
+        fixed = [(0, (1000, 1000, 500)), (100, (1000, 1000, 500))]
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            WEIGHT_HEADER + "".join(weight_stats_line(u, w) for u, w in fixed),
+        )
+        self.assertNotIn("## Stage weights", self.render())
+        adaptive = [(0, (1000, 1000, 1000)), (100, (1000, 1000, 1001))]
+        self.make_run(
+            "ruby-status",
+            run_text("ruby-status"),
+            WEIGHT_HEADER + "".join(weight_stats_line(u, w) for u, w in adaptive),
+        )
+        section = self.section(self.render(), "Stage weights")
+        self.assertNotIn("| js-status |", section)
+        self.assertEqual(len([line for line in section.splitlines() if line.startswith("| ruby-status |")]), 3)
+
+    def test_no_weight_section_without_weight_columns(self) -> None:
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            STAGE_HEADER + stage_stats_line(0, STAGES) + stage_stats_line(100, STAGES),
+        )
+        out = self.render()
+        self.assertNotIn("## Stage weights", out)
+        self.assertIn("## Validity by stage", out)
 
     def test_run_order_with_repeats(self) -> None:
         for name in ("ruby-status-2", "js-status-10", "js-status-2", "js-status-1", "ruby-status-1", "js-x-1"):
