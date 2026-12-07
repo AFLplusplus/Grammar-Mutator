@@ -216,7 +216,7 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
     - uses: astral-sh/setup-uv@v10.4.2
       with:
         version: "0.13.10"
@@ -284,7 +284,7 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
     - name: Install dependencies
       run: |
         bash .github/workflows/setup-deps.sh
