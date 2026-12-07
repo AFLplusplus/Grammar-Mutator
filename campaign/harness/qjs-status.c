@@ -41,9 +41,10 @@
    the harness cannot give a byte offset.
 
    The exit code is that of qjs: 1 for an unhandled exception or for a file
-   that cannot be read, else 0. As in qjs, an exception of a job or of a
-   timer after the last file prints a message, but it does not change the
-   result or the exit code.
+   that cannot be read, else 0. An exception of a job or of a timer after the
+   last file prints a message. As in qjs, it does not change the result or
+   the exit code. A job that calls std.exit() ends the process before the
+   report.
 
    Build QuickJS with `make CONFIG_LTO= qjs libquickjs.a`, and link
    libquickjs.a, libm, libdl, and libpthread.

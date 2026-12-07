@@ -54,7 +54,8 @@ are the JavaScript runs on QuickJS 2021-03-27 (commit `2788d71e`, the
 revision of the QuickJS target of Fuzzilli), with the same mutator build.
 The target is `qjs --script -I shims.js @@`. `qjs` runs only its first file
 argument, so `shims.js` comes with `-I`. `--script` turns off the module
-detection of `qjs`. `qjs-status` runs the sample harness
+detection of `qjs`. `qjs-status` is like `qjs-custom` (with
+`AFL_CUSTOM_MUTATOR_ONLY=1`), but its target is the sample harness
 `campaign/harness/qjs-status.c` (see
 [../harness-status.md](../harness-status.md#quickjs)). It is a custom-only
 run, as the other status runs. Select them with `--runs`, for example

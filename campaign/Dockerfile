@@ -70,9 +70,9 @@ RUN curl -fsSL -o /tmp/mruby.tar.gz \
  && test -x bin/mruby
 
 # Layer 5: QuickJS at a fixed commit, the revision of the QuickJS target of
-# Fuzzilli. The build uses the default options with two changes:
-# CONFIG_CLANG=y selects the flags for clang, and CONFIG_LTO= turns off link
-# time optimization, which afl-clang-fast does not instrument. The harness
+# Fuzzilli. The build uses the default options with two changes.
+# CONFIG_CLANG=y selects the flags for clang. CONFIG_LTO= turns off link time
+# optimization, because afl-clang-fast does not instrument it. The harness
 # of the qjs-status run links libquickjs.a of the same build.
 RUN curl -fsSL -o /tmp/quickjs.tar.gz \
       https://github.com/bellard/quickjs/archive/2788d71e823b522b178db3b3660ce93689534e6d.tar.gz \

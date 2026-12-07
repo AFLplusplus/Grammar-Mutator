@@ -35,7 +35,8 @@ The targets are the targets of the smoke campaign:
 | JavaScript (QuickJS) | `qjs --script -I shims.js FILE` (QuickJS 2021-03-27, commit `2788d71e`) |
 
 The QuickJS target uses the JavaScript mutator build and the QuickJS seed set
-of the campaign.
+of the campaign. QuickJS is a held-out target. The check reports its
+results, but do not tune a mutator setting or a grammar on them.
 
 ## How to run the check
 
@@ -95,12 +96,20 @@ error message.
 ## How to add a target
 
 Add one entry to the target table (`TARGETS`) of the validity module
-(`tools/grammar_mutator/campaign/validity.py`): the
-command, the rule that reads an error name, the rule that removes the path
-from a message, the heading, the grammar name, and the name of the mutator
-build if it is not the name of the target. The campaign image must also have
-the target program, a seed set in `/work/seeds/<target>`, and the mutator of
-the grammar in `/opt/gm-<build>`.
+(`tools/grammar_mutator/campaign/validity.py`). The entry has these fields:
+
+- the command of the target;
+- the rule that reads an error name;
+- the rule that removes the path from a message;
+- the heading;
+- the grammar name;
+- the name of the mutator build, if it is not the name of the target.
+
+The campaign image must also have these parts:
+
+- the target program;
+- a seed set in `/work/seeds/<target>`;
+- the mutator of the grammar in `/opt/gm-<build>`.
 
 ## How to compare two results
 

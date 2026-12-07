@@ -129,4 +129,10 @@ The class comes from the first of these prototypes in the prototype chain of the
 So a subclass gets the class of its base, and a change of the `name` property does not change the class.
 QuickJS gives the line of an error, but not the column.
 So the stop offset of an error is `GM_STOP_NONE`. For `GM_RESULT_OK`, it is the length of the last file.
+
+Each harness follows the shell of its engine for the jobs and the timers after the last file.
+In both JavaScript harnesses, an unhandled rejection of a promise gives `GM_RESULT_OK`.
+In qjs-status, an exception of a job or of a timer also keeps `GM_RESULT_OK`, because `qjs` prints it and keeps the exit code 0.
+In jerry-status, an exception of a job gives `GM_RESULT_ERROR`.
+A job that calls `std.exit()` ends the run before the report, so the run has no report.
 The smoke campaign runs this harness in its `qjs-status` run.
