@@ -148,6 +148,8 @@ The names of queue entries and seeds have different lengths, and each tool names
 So each run reads a copy of the test case with a path of one length: `<temporary folder>/<8 digits>`.
 The temporary folder is in the temporary folder of the system (`TMPDIR`), so its path also has one length.
 The module `grammar_mutator.coverage.profile` makes the copies, so its profiles and the replay profiles can be compared.
+The length of the path can still change the coverage a little: two replays of one JerryScript queue with paths of other lengths gave 4 other regions in the error printer.
+So compare only replays with the same `TMPDIR`.
 
 ### The Stages of a Queue
 
