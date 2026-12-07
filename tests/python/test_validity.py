@@ -79,7 +79,7 @@ class TempDirTest(unittest.TestCase):
 
 class ClassifyTest(unittest.TestCase):
     def test_classify_common_rules(self) -> None:
-        for target in ("js", "ruby"):
+        for target in ("js", "ruby", "qjs"):
             with self.subTest(target=target):
                 self.assertEqual(v.classify(target, 0, False, "x\n"), ("ok", ""))
                 self.assertEqual(v.classify(target, None, True, "x\n"), ("timeout", ""))
@@ -147,6 +147,39 @@ class ClassifyTest(unittest.TestCase):
         # A trace line of a runtime error is not a parse error
         trace = "trace (most recent call last):\n\t[1] b:3:in foo\nb:1: x (NameError)\n"
         self.assertEqual(v.classify("ruby", 1, False, trace)[0], "NameError")
+
+    def test_classify_qjs(self) -> None:
+        # qjs prints the error as a string, then the stack trace for an
+        # error object
+        text = "SyntaxError: unexpected token in expression: ';'\n    at rules/s0000-00001:2\n\n"
+        self.assertEqual(
+            v.classify("qjs", 1, False, text),
+            ("SyntaxError", "SyntaxError: unexpected token in expression: ';'"),
+        )
+        self.assertEqual(
+            v.normalize("qjs", "TypeError: cannot read property 'p' of null"),
+            "TypeError: cannot read property 'p' of null",
+        )
+        # A message of two lines: the name is on the first line
+        text = "Error: a\nb\n    at f (rules/s0000-00002:3)\n    at <eval> (rules/s0000-00002:5)\n"
+        self.assertEqual(v.classify("qjs", 1, False, text), ("Error", "Error: a"))
+        # The output of the program can come before the error. The error is
+        # the last line with a name before the first stack line.
+        text = "Note: one\nInternalError: stack overflow\n    at f (r:1)\n"
+        self.assertEqual(v.classify("qjs", 1, False, text)[0], "InternalError")
+        text = "RangeError\n    at <eval> (r:1)\n\nNote: one\n"
+        self.assertEqual(v.classify("qjs", 1, False, text)[0], "RangeError")
+
+    def test_classify_qjs_thrown_values(self) -> None:
+        # A thrown value that is not an error object has no stack trace, so
+        # it has no error name, also if its text looks like one
+        for text in ("5\n", "[object Object]\n", "Test262Error: bad value\n", "    at f (r:1)\n"):
+            self.assertEqual(v.classify("qjs", 1, False, text)[0], "error-other", text)
+
+    def test_qjs_command(self) -> None:
+        # qjs runs the -I file first; --script turns off its module detection
+        command = v.TARGETS["qjs"].command("rules/s0000-00000", {"qjs": "/q/qjs", "shims": "/s/shims.js"})
+        self.assertEqual(command, ["/q/qjs", "--script", "-I", "/s/shims.js", "rules/s0000-00000"])
 
     def test_message_is_one_field(self) -> None:
         text = "Unhandled exception: SyntaxError: a\tb\x00c" + "x" * 300 + "\n"
@@ -272,6 +305,34 @@ class ClassifyDirTest(TempDirTest):
         )
         self.assertEqual(status, 0, err)
         self.assertEqual(results.read_text(), "seed\tseed/s0000-00000\tok\t\n")
+
+    def test_classify_cli_qjs(self) -> None:
+        # A fake qjs: it checks its options, and the first line of the output
+        # file says what to do
+        fake = self.dir / "qjs"
+        write(
+            fake,
+            "#!/bin/sh\n"
+            '[ "$1" = --script ] && [ "$2" = -I ] && [ "$3" = /dev/null ] || exit 7\n'
+            'case "$(head -n 1 "$4")" in\n'
+            "  ok) exit 0 ;;\n"
+            '  syntax) echo "SyntaxError: expecting \';\'" >&2; echo "    at $4:1" >&2; exit 1 ;;\n'
+            "esac\n"
+            "exit 3\n",
+        )
+        fake.chmod(0o755)
+        out = self.dir / "out"
+        write(out / "seed/s0000-00000", "ok\n")
+        write(out / "rules/s0000-00001", "syntax\n")
+        write(out / "outputs.tsv", "seed\tseed/s0000-00000\tseed.js\t3\nrules\trules/s0000-00001\tseed.js\t7\n")
+        results = self.dir / "r.tsv"
+        argv = ["classify", "qjs", str(out), str(results), "--qjs", str(fake), "--shims", "/dev/null"]
+        status, _, err = run_cli(argv)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(
+            results.read_text(),
+            "seed\tseed/s0000-00000\tok\t\nrules\trules/s0000-00001\tSyntaxError\tSyntaxError: expecting ';'\n",
+        )
 
 
 SETTINGS = """\
@@ -404,7 +465,8 @@ class TargetTableTest(TempDirTest):
         # The container script reads the target names and grammars from here
         status, out, err = run_cli(["targets"])
         self.assertEqual(status, 0, err)
-        self.assertEqual(out, "js javascript\nruby ruby\n")
+        # The third word is the mutator build: /opt/gm-<build>
+        self.assertEqual(out, "js javascript js\nruby ruby ruby\nqjs javascript js\n")
 
     def test_a_new_target_needs_only_a_table_entry(self) -> None:
         extra = v.Target(
@@ -422,7 +484,7 @@ class TargetTableTest(TempDirTest):
             _status, out, _ = run_cli(["targets"])
         self.assertIn("## Lua (Lua 5.4)", text)
         self.assertIn("Seeds: 2, with a tree: 2.", text)
-        self.assertEqual(out.splitlines()[-1], "lua lua")
+        self.assertEqual(out.splitlines()[-1], "lua lua lua")
 
 
 class CommittedResultsTest(unittest.TestCase):

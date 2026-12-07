@@ -434,17 +434,17 @@ VALIDITY_TIMEOUT_MS=1000
 # result folder gets the files only at the end, so a check that stops early
 # leaves no part of a result there.
 validity_check() {
-  local stamp target grammar seeds bench dir line entry
+  local stamp target grammar build seeds bench dir line entry
   local -a targets=()
   local -A outputs_line=()
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
   mapfile -t targets < <("${PY[@]}" -m grammar_mutator.campaign.validity targets)
   [ "${#targets[@]}" -gt 0 ] || die "the validity module names no target"
   for entry in "${targets[@]}"; do
-    read -r target grammar <<< "$entry"
-    # The seed set and the mutator build of a target have its name
+    read -r target grammar build <<< "$entry"
+    # The seed set of a target has its name
     seeds=$SEEDS/$target
-    bench=/opt/gm-$target/src/benchmark/benchmark-$grammar
+    bench=/opt/gm-$build/src/benchmark/benchmark-$grammar
     [ -d "$seeds" ] || die "$target: no seed set in $seeds"
     [ -x "$bench" ] || die "$target: no benchmark program $bench"
     dir=$WORK/validity/$stamp/$target
@@ -463,7 +463,7 @@ validity_check() {
     log "$target: run each output in the target"
     step "${PY[@]}" -m grammar_mutator.campaign.validity classify "$target" "$dir/out" \
       "$dir/results.tsv" --timeout-ms "$VALIDITY_TIMEOUT_MS" \
-      --jerry "$JERRY" --shims "$SEEDS/shims.js" --mruby "$MRUBY" \
+      --jerry "$JERRY" --shims "$SEEDS/shims.js" --mruby "$MRUBY" --qjs "$QJS" \
       || die "$target: the classify step failed"
   done
   for entry in "${targets[@]}"; do

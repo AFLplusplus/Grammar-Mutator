@@ -13,7 +13,7 @@
 Usage: python -m grammar_mutator.campaign.validity sample SEED_DIR COUNT RNG_SEED DEST
        python -m grammar_mutator.campaign.validity classify TARGET OUT_DIR RESULTS_TSV
            [--timeout-ms N] [--jobs N] [--jerry PATH] [--shims PATH]
-           [--mruby PATH]
+           [--mruby PATH] [--qjs PATH]
        python -m grammar_mutator.campaign.validity report RESULT_DIR [--check]
        python -m grammar_mutator.campaign.validity targets
        python -m grammar_mutator.campaign.validity -h | --help
@@ -21,14 +21,16 @@ Usage: python -m grammar_mutator.campaign.validity sample SEED_DIR COUNT RNG_SEE
 sample    Copy COUNT seeds of SEED_DIR to DEST. The choice depends only on
           the names and RNG_SEED, so it is the same on each run.
 classify  Run each file of OUT_DIR/outputs.tsv (the list of the outputs mode
-          of the benchmark program) in the target TARGET (js or ruby). Write
+          of the benchmark program) in the target TARGET (js, ruby, or
+          qjs). Write
           one line for each file to RESULTS_TSV: the stage, the path, the
           result class, and the message.
 report    Write the generated part of RESULT_DIR/README.md from the
           results-<target>.tsv files and settings.txt of the folder. With
           --check, write nothing, and exit with 1 if the README is missing
           or not up to date.
-targets   Print the name and the grammar of each target, one line each.
+targets   Print the name, the grammar, and the mutator build of each
+          target, one line each.
 
 The result classes: ok, the name of the error (for example SyntaxError),
 error-other (an error without a name), exit<E> (another exit code),
@@ -63,6 +65,7 @@ DEFAULT_PATHS = {
     "jerry": "/opt/jerryscript-3.0.0/build/bin/jerry",
     "shims": "/work/seeds/shims.js",
     "mruby": "/opt/mruby-4.0.0/bin/mruby",
+    "qjs": "/opt/quickjs-2788d71e/qjs",
 }
 
 
@@ -81,8 +84,11 @@ class Target(NamedTuple):
     # The heading of the target in the report
     title: str
     # The grammar name of the mutator build in the image:
-    # /opt/gm-<target>/src/benchmark/benchmark-<grammar>
+    # /opt/gm-<build>/src/benchmark/benchmark-<grammar>
     grammar: str
+    # The folder name of the mutator build in the image, if it is not the
+    # target name: two targets of one language share a build
+    build: str = ""
 
 
 # An error object prints its name, then ":", a position, or the line end.
@@ -102,6 +108,10 @@ RUBY_BARE = re.compile(r"^[^:\s]+:\d+: ([A-Z]\w*)$")
 # "file:6:20: duplicated argument name". Ruby raises it as a SyntaxError.
 RUBY_PARSE = re.compile(r"^[^:\s]+:\d+:\d+: ")
 RUBY_POSITION = re.compile(r"^\S+?:\d+(?::\d+)?: ")
+# qjs prints an uncaught exception as a string. For an error object, the
+# lines of its stack trace follow. A message can have more than one line.
+QJS_EXCEPTION = re.compile(r"^([A-Z]\w*)(?=:|\s*$)")
+QJS_STACK = "    at "
 
 
 def js_error(lines: list) -> tuple | None:
@@ -141,6 +151,24 @@ def ruby_normalize(message: str) -> str:
     return RUBY_POSITION.sub("", message)
 
 
+def qjs_error(lines: list) -> tuple | None:
+    # The name is on the last line with a name before the first stack line.
+    # A thrown value of another kind has no stack trace.
+    for end, line in enumerate(lines):
+        if line.startswith(QJS_STACK):
+            for name_line in reversed(lines[:end]):
+                match = QJS_EXCEPTION.match(name_line)
+                if match:
+                    return match.group(1), name_line
+            return None
+    return None
+
+
+def qjs_normalize(message: str) -> str:
+    # The message has no position: it is on the stack lines
+    return message
+
+
 TARGETS = {
     "js": Target(
         command=lambda file, paths: [paths["jerry"], paths["shims"], file],
@@ -155,6 +183,14 @@ TARGETS = {
         normalize=ruby_normalize,
         title="Ruby (mruby)",
         grammar="ruby",
+    ),
+    "qjs": Target(
+        command=lambda file, paths: [paths["qjs"], "--script", "-I", paths["shims"], file],
+        error=qjs_error,
+        normalize=qjs_normalize,
+        title="JavaScript (QuickJS)",
+        grammar="javascript",
+        build="js",
     ),
 }
 
@@ -517,7 +553,7 @@ def main(argv: list) -> int:
     for name, path in DEFAULT_PATHS.items():
         run.add_argument(f"--{name}", default=path)
 
-    commands.add_parser("targets", help="print the name and grammar of each target")
+    commands.add_parser("targets", help="print the name, grammar, and build of each target")
 
     report = commands.add_parser("report", help="write the README of a result")
     report.add_argument("result_dir", type=Path)
@@ -526,7 +562,7 @@ def main(argv: list) -> int:
     args = parser.parse_args(argv)
     if args.command == "targets":
         for name, spec in TARGETS.items():
-            print(f"{name} {spec.grammar}")
+            print(f"{name} {spec.grammar} {spec.build or name}")
         return 0
     if args.command == "report":
         return update_readme(args.result_dir, args.check)
