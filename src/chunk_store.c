@@ -793,31 +793,33 @@ bool chunk_store_text_equal(uint32_t id, const ftree_t *t, uint32_t i) {
 
 }
 
-bool chunk_store_to_ftree(uint32_t id, ftree_t *out) {
+uint32_t chunk_store_append(uint32_t id, ftree_t *t, uint32_t parent) {
 
-  if (id >= n_chunks || !out || out->n) return false;
+  if (id >= n_chunks || !t || t->oom) return FT_NONE;
   const chunk_t *root = &chunks[id];
-  if (!ftree_reserve(out, root->size, root->text_len)) goto fail;
-  if (root->size == 1) {
+  if (!ftree_reserve(t, root->size, root->text_len) ||
+      (root->size > 1 && !stack_reserve(root->size))) {
 
-    ftree_leaf(out, FT_NONE, root->type, root->rule, vals + root->first,
-               root->count);
-    if (out->oom) goto fail;
-    return true;
+    t->oom = true;
+    return FT_NONE;
 
   }
 
-  if (!stack_reserve(root->size)) goto fail;
+  if (root->size == 1)
+    return ftree_leaf(t, parent, root->type, root->rule, vals + root->first,
+                      root->count);
+
+  uint32_t top = ftree_open(t, parent, root->type, root->rule);
+  if (top == FT_NONE) return FT_NONE;
   uint32_t depth = 0;
-  stack[depth++] =
-      (frame_t){id, 0, ftree_open(out, FT_NONE, root->type, root->rule)};
-  while (depth && !out->oom) {
+  stack[depth++] = (frame_t){id, 0, top};
+  while (depth && !t->oom) {
 
     frame_t       *fr = &stack[depth - 1];
     const chunk_t *c = &chunks[fr->id];
     if (fr->next == c->count) {
 
-      ftree_close(out, fr->node);
+      ftree_close(t, fr->node);
       --depth;
       continue;
 
@@ -827,22 +829,25 @@ bool chunk_store_to_ftree(uint32_t id, ftree_t *out) {
     const chunk_t *cc = &chunks[child];
     if (cc->size == 1) {
 
-      ftree_leaf(out, fr->node, cc->type, cc->rule, vals + cc->first,
-                 cc->count);
+      ftree_leaf(t, fr->node, cc->type, cc->rule, vals + cc->first, cc->count);
 
     } else {
 
-      uint32_t node = ftree_open(out, fr->node, cc->type, cc->rule);
+      uint32_t node = ftree_open(t, fr->node, cc->type, cc->rule);
       stack[depth++] = (frame_t){child, 0, node};
 
     }
 
   }
 
-  if (out->oom) goto fail;
-  return true;
+  return t->oom ? FT_NONE : top;
 
-fail:
+}
+
+bool chunk_store_to_ftree(uint32_t id, ftree_t *out) {
+
+  if (id >= n_chunks || !out || out->n) return false;
+  if (chunk_store_append(id, out, FT_NONE) != FT_NONE) return true;
   ftree_clear(out);
   out->oom = false;
   return false;
