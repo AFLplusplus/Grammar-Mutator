@@ -1060,6 +1060,9 @@ class ReportTest(TempDirTest):
         row = self.row(self.render(), "Other fuzzers", "qjs-fuzzilli-seeded")
         self.assertEqual(row[6:9], ["5,423", "290", "200"])
         self.assertEqual(row[-1], "seed sample 300; 3 programs above 10,000 instructions left out")
+        self.make_tool_run("js-fuzzilli-seeded", tool="fuzzilli", seeds_too_large=1, max_instructions=10000)
+        row = self.row(self.render(), "Other fuzzers", "js-fuzzilli-seeded")
+        self.assertEqual(row[-1], "1 program above 10,000 instructions left out")
 
     def test_other_fuzzers_note_another_commit_and_run_mode(self) -> None:
         write(self.dir / "versions.txt", "mutator_commit: abc\nrun_mode: parallel js-nautilus@1\n")

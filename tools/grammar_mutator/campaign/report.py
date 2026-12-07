@@ -639,9 +639,9 @@ def other_rows(runs: list, versions: dict) -> list:
             notes.append(f"seed sample {count(sampled)}")
         too_large = number(info.get("seeds_too_large"))
         if too_large is not None:
-            notes.append(
-                f"{count(too_large)} programs above {count(number(info.get('max_instructions')))} instructions left out"
-            )
+            programs = "program" if too_large == 1 else "programs"
+            limit = count(number(info.get("max_instructions")))
+            notes.append(f"{count(too_large)} {programs} above {limit} instructions left out")
         compiled = number(info.get("compile_seconds"))
         if compiled is not None:
             notes.append(f"seed compile {duration(compiled)}")
