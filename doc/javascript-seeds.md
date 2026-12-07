@@ -28,13 +28,12 @@ You need:
 see [Engines](#engines) for other engines.
 
 ```bash
-TOOL="uv run python -m grammar_mutator.seeds.javascript"
-
 # 1. Download the suites and write the seeds to DEST/seeds/<suite>/.
-$TOOL fetch DEST
+uv run python -m grammar_mutator.seeds.javascript fetch DEST
 
 # 2. Keep the seeds that the engine runs without an error.
-$TOOL filter --cmd 'jerry {shims} {seed}' DEST/seeds DEST/jerry
+uv run python -m grammar_mutator.seeds.javascript filter \
+    --cmd 'jerry {shims} {seed}' DEST/seeds DEST/jerry
 
 # 3. Build the grammar, and parse the kept seeds into trees.
 make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascript/JavaScriptParser.g4" \
@@ -42,7 +41,7 @@ make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascr
 for suite in test262 mjsunit jstests; do
   ./grammar_parser-javascript DEST/jerry/$suite DEST/trees
 done
-$TOOL count DEST/jerry DEST/trees
+uv run python -m grammar_mutator.seeds.javascript count DEST/jerry DEST/trees
 
 # 4. Fuzz.
 mkdir -p out/default
