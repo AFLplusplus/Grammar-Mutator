@@ -6,7 +6,8 @@ Another fuzzer counts its coverage in another way.
 Source coverage counts the lines, regions, and functions of the target sources that a corpus runs.
 One coverage build measures the corpus of each tool in the same way, so the results of two tools can be compared.
 
-This document tells what the coverage builds are, where they are, and how a coverage profile is made.
+This document tells what the coverage builds are and where they are.
+It also tells how a coverage profile and the coverage reports of a corpus are made.
 
 ## The Coverage Builds
 
@@ -109,3 +110,167 @@ For QuickJS, the command is `/opt/coverage/quickjs/qjs --script -I /work/seeds/s
 
 The campaign runs use `afl-fuzz -t 1000`, so a queue entry ran in less than 1 s in the campaign build.
 The default time limit of the module is 5000 ms, so that a slower coverage run does not stop at the limit.
+
+## Replay and Coverage Reports
+
+Coverage is measured outside the fuzzers.
+The same replay measures the corpus of each tool.
+Each test case runs once in the coverage build, with the command line of the campaign target.
+The module `grammar_mutator.coverage.replay` replays a corpus and writes the reports:
+
+```bash
+python -m grammar_mutator.coverage.replay run CORPUS OUT [--seeds DIR | --seeds-profile PROFDATA] \
+  [--exclude FILE] [--timeout-ms N] [--jobs N] [--llvm-profdata PATH] [--llvm-cov PATH] -- COMMAND...
+python -m grammar_mutator.coverage.replay diff BINARY A B [--names NAME_A NAME_B] [--exclude FILE] \
+  [--llvm-cov PATH] [--json FILE]
+python -m grammar_mutator.coverage.replay summary FOLDER
+```
+
+`run` replays the corpus `CORPUS` (a seed folder or an AFL++ queue) and writes these files to `OUT`:
+
+- `corpus.profdata`: the merged profile of the corpus.
+- `seeds.profdata`: the merged profile of the seed folder of `--seeds`.
+- `coverage.json`: the report for programs (see [The JSON Report](#the-json-report)).
+- `coverage.md`: the same report as Markdown, for persons.
+
+The module prints the totals of the corpus at the end.
+Each test case runs as in `grammar_mutator.coverage.profile` (see [How a Profile Is Made](#how-a-profile-is-made)).
+`COMMAND`, the time limit, the jobs, and the run results are the same.
+A run that stops at the time limit or at a signal writes no profile.
+The report gives the name and the result of each such run ("lost runs").
+
+### The Stages of a Queue
+
+AFL++ puts the stage that found a queue entry in the `op:` part of the file name.
+The replay groups the test cases by this label, as the campaign report does:
+
+- `seed`: a seed (`orig:` and no `op:`).
+- `gm-rules`, `gm-random`, `gm-recursive`, `gm-splice`: the stages of the mutator.
+- The AFL++ stages, for example `havoc`, `splice`, `flip1`, `arith8`, `int16`, `quick`, and `ptrim`, in mixed mode.
+- `other`: a name without `op:` and `orig:`, for example a file of a seed folder.
+
+Each stage gets its own profile.
+The profile of the corpus is the merge of the stage profiles, so each test case runs only once.
+For each stage, the report gives these values:
+
+| Value | Meaning |
+|---|---|
+| Entries | The test cases of the stage. |
+| Lost | The runs of the stage that wrote no profile. |
+| Regions, Functions | The covered regions and functions of the test cases of the stage. |
+| Unique regions | The covered regions that no other stage of the corpus covers. |
+| Regions above the seeds | The covered regions that the replay of the seed set does not cover. |
+
+A queue entry covers the code of its parent entry too.
+So the regions of two stages overlap much, and "Unique regions" is the better measure of what one stage adds.
+
+### Coverage above the Seeds
+
+With `--seeds` or `--seeds-profile`, the report compares the corpus with the seed set:
+
+- Above the seeds: the regions and functions that the corpus covers and the seed replay does not cover.
+- Only in the seeds: the regions and functions that the seed replay covers and the corpus does not cover.
+
+An AFL++ queue holds the seeds, so "only in the seeds" is 0 for a queue of the same seed set.
+A seed that times out in the campaign build can still run in the coverage build, because the replay uses its own time limit.
+Replay the seed set once for each target, and give its profile to the replay of each queue with `--seeds-profile`.
+
+`diff` compares the profiles of two corpora `A` and `B` of one coverage build, for example the queues of two tools.
+It gives the covered regions and functions of both, of only `A`, and of only `B`, and the functions of each side.
+
+### Region Sets
+
+The totals of a report are the totals of `llvm-cov`.
+The difference between two corpora and the stage values need the set of covered regions.
+The module reads it from the functions of `llvm-cov export`:
+
+- A region is a code region of a function: its file, its start and end, and the start of its function.
+- The regions of one place in one function count each time. For example, a macro that a function expands two times gives two regions.
+- `llvm-cov` counts the instantiations of one function as one function, for example a static inline function of a header in two translation units. The module does the same: the records with the same start in the same file are one function.
+
+For the totals of a function, `llvm-cov` takes the instantiation with the most covered regions.
+A region set takes a region as covered if one instantiation covers it.
+So a region count of a set can be a little higher than the `llvm-cov` total.
+The file of a region is the file of its function, as in the file totals of `llvm-cov`.
+
+### Excluded Paths
+
+A coverage build also holds code that is not engine code.
+Examples are the command line shell, its helper libraries, and the C API for programs that embed the engine.
+The report gives the totals, the difference, and the stages in two scopes:
+
+- `all`: all files of the coverage build.
+- `included`: the files that are not under a path of the exclude list of the target.
+
+The exclude list of each target is a data file in [campaign/coverage/exclude](../campaign/coverage/exclude).
+Each line is a path prefix of the source file names in the `llvm-cov` output; a folder ends with `/`.
+A comment line above each path gives the reason.
+The module warns about a path that matches no file.
+Give the list with `--exclude`.
+
+The lists:
+
+| Target | Path | Reason |
+|---|---|---|
+| JerryScript | `/opt/jerryscript-3.0.0/jerry-main/` | The command line shell `jerry`: the option parser and the main function. |
+| JerryScript | `/opt/jerryscript-3.0.0/jerry-ext/` | The extension library of the shell. It holds the native handlers (`print`, `assert`, `gc`), the source loader, the REPL, the test262 helpers, and the debugger transports. |
+| JerryScript | `/opt/jerryscript-3.0.0/jerry-port/` | The port layer of the shell: the operating system functions (file I/O, date, process). |
+| JerryScript | `/opt/jerryscript-3.0.0/jerry-core/api/` | The public C API for programs that embed the engine (`jerryscript.c`, and the module, snapshot, and debugger API). The shell calls only a small part. |
+| mruby | `/opt/mruby-4.0.0/mrbgems/mruby-bin-mruby/` | The command line tool `mruby`: the option parser and the main function. |
+| mruby | `/opt/coverage/mruby/build/` | The sources that the mruby build generates: the gem initialization functions. Each run calls them at the start. |
+
+The lists name only code outside the engine.
+They are not the list of the code that no input can reach.
+Change a list only with a reason for each path, and change this table too.
+
+### The Markdown Report
+
+`coverage.md` has these sections:
+
+- Runs: the test cases and the run results of the corpus and of the seeds.
+- Totals: the lines, regions, and functions of the corpus and of the seeds, in both scopes.
+- Above the seeds: the regions and functions above the seeds and only in the seeds, in both scopes.
+- Stages: one table for each scope (see [The Stages of a Queue](#the-stages-of-a-queue)).
+- Lost runs: the name and the result of each run that wrote no profile.
+- Files: the totals of each file, if the file is excluded, and its regions above the seeds and only in the seeds.
+- Functions above the seeds, and functions only in the seeds.
+
+`summary` prints one table row for each subfolder of `FOLDER` with a `coverage.json`.
+
+### The JSON Report
+
+`coverage.json` is one JSON object.
+Other tools can read it, so its fields stay the same in one version.
+A change that removes or renames a field increments `version`.
+A pair is `{"covered": N, "count": N}`.
+A count of `null` means "no seeds".
+
+| Field | Value |
+|---|---|
+| `format` | `"grammar-mutator-coverage"` |
+| `version` | `1` |
+| `command` | The command of a run, with `@@`. |
+| `timeout_ms` | The time limit of a run. |
+| `exclude` | The paths of the exclude list. |
+| `corpus` | `files`: the test cases. `runs`: the count of each result (`ok`, `exit`, `timeout`, `signal`). `lost`: a list of `{"file", "result"}`. |
+| `seeds` | The same for the seed folder of `--seeds`, or `null`. |
+| `scopes` | `all` and `included`, each with the fields of the next table. |
+| `files` | One object for each file, by name: `file`, `excluded`, and the pairs `lines`, `regions`, and `functions`. |
+| `functions` | One object for each function, by file and line: `name`, `file`, `line`, `count` (the execution count), `excluded`, and the pair `regions`. |
+
+The fields of a scope:
+
+| Field | Value |
+|---|---|
+| `totals` | `corpus` and `seeds` (or `null`), each with the pairs `lines`, `regions`, and `functions` of the files of the scope. |
+| `above_seeds` | `{"regions": N, "functions": N}`, or `null`. |
+| `diff` | The difference between the corpus (`a`) and the seeds (`b`), or `null`. `regions` and `functions` have `both`, `only_a`, and `only_b`. `files` is a list of `{"file", "only_a", "only_b"}` of the regions. `functions_only_a` and `functions_only_b` are lists of `{"name", "file", "line"}`. |
+| `stages` | One object for each stage: `stage`, `entries`, `lost`, `regions`, `functions`, `unique_regions`, and `above_seeds` (or `null`). |
+
+`diff --json` writes an object with `format`, `version`, `a` and `b` (the names), `exclude`, and `scopes`, with one difference for each scope.
+
+### Replay a Campaign
+
+`campaign/run-campaign.sh --replay DIR` replays the queues of the campaign result `DIR` in the campaign image.
+Each run of a campaign keeps its queue in `queue.tar.gz`.
+See [campaigns/README.md](campaigns/README.md#replay-the-queues).

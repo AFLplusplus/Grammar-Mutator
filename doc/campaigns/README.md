@@ -255,6 +255,43 @@ The module prints the run results and the covered lines, regions, and
 functions. Then `llvm-cov report` or `llvm-cov show` in the image reads the
 profile.
 
+### Replay the queues
+
+Each run keeps the test cases of its AFL++ queue in `queue.tar.gz` in its
+run folder. The archive holds no tree files. `--replay` replays the queues
+of a finished campaign on the coverage builds:
+
+```bash
+campaign/run-campaign.sh --replay /path/to/campaign-result --ref <mutator commit> \
+  --cpuset-cpus 2,4,5,8
+```
+
+The replay runs in the container of the campaign image. The commit of
+`--ref` gives only the image. Use the mutator commit of the campaign, so
+that the image comes from the cache. The coverage tools come from the
+working tree. The replay does these steps:
+
+1. It makes the seed sets as a campaign does. It stops if their hashes are
+   not the hashes in `versions.txt` of the campaign.
+2. For each target of the campaign runs, it replays the seed set once.
+3. It replays the queue of each run folder with `queue.tar.gz`. The command
+   is the command of the campaign target with the coverage build:
+   `jerry shims.js @@` for the `js-` runs, and `mruby @@` for the `ruby-`
+   runs. The time limit of a run is 5000 ms.
+4. It writes the reports and a summary table.
+
+The result goes to `DIR/coverage` (then `-2`, `-3`, and so on), or to
+`--out`. The folder holds `versions.txt`, `platform.txt`, `README.md` with
+the summary table, one folder `seeds-<target>` for each seed set, and one
+folder for each run. Each corpus folder holds `coverage.md`,
+`coverage.json`, `corpus.profdata`, and `replay.log`. The reports give the
+coverage in two scopes: all files, and the files outside the exclude list
+of the target. [../coverage.md](../coverage.md#replay-and-coverage-reports)
+describes the reports and the exclude lists.
+
+The replay uses the volume of `--volume` for the seeds and the extracted
+queues. A replay that stops before its end leaves no result folder.
+
 ## Requirements
 
 - Docker. On macOS, Docker Desktop with 16 GB of memory. On a Linux host,
@@ -299,8 +336,9 @@ Options:
 | `--build-only` | off | Build the image and stop. |
 | `--jobs N` | the number of CPUs | The number of parallel make jobs of the coverage builds and the mutator builds in the image. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
-| `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. |
+| `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. With `--replay DIR`, the default is `DIR/coverage`. |
 | `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, or `--new-seed-sets`. |
+| `--replay DIR` | off | Replay the queues of the campaign result `DIR` on the coverage builds, in place of the fuzzing runs. See [Replay the queues](#replay-the-queues). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--new-seed-sets`, or `--validity`. |
 | `--env NAME=VALUE` | none | Set a mutator setting for each run, for example `--env RANDOM_MUTATION_STEPS=100`. These names take a whole number: `RULES_MUTATION_STEPS`, `RANDOM_MUTATION_STEPS`, `RANDOM_RECURSIVE_MUTATION_STEPS`, `SPLICING_MUTATION_STEPS`, `TRIMMING_STEPS`, `PARSE_TIME_BUDGET_MS`, `PARSE_CACHE_STATES`, `OUTPUT_HASHES`, `RULES_MUTATION_ONCE`, `FUZZ_STEPS_MAX`, `CHUNK_STORE_MAX_MB`, `SPLICE_RARE_DONORS`, and `SPLICE_MAX_NODES` (see the main `README.md`). These names take a word or a path: `ALTERNATIVE_WEIGHTS` and `STAGE_WEIGHTS`. The mutator of this version does not read these two names yet. A mutator that does not read a setting ignores it. A word or a path can hold letters, digits, and `_ . / : + -`. A path is a path in the container, for example a file of the mutator commit under `/opt/gm-js/`. Give the option once for each setting. |
 
 A failed run does not stop the next run. Each run writes its files to the
@@ -445,6 +483,8 @@ already, and the script does not change them.
   - `grammar_mutator_stats` of the mutator;
   - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed.
 - `seed-sets/`: only with `--new-seed-sets`.
+- `coverage/`: the coverage reports of `--replay` (see
+  [Replay the queues](#replay-the-queues)).
 
 The module `grammar_mutator.campaign.report` writes the generated part. The
 container runs it at the end of a campaign. If `README.md` does not exist, the
