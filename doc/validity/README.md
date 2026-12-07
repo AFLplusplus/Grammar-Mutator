@@ -31,6 +31,10 @@ The targets are the targets of the smoke campaign:
 |---|---|
 | JavaScript | `jerry shims.js FILE` (JerryScript v3.0.0) |
 | Ruby | `mruby FILE` (mruby 4.0.0) |
+| JavaScript (QuickJS) | `qjs --script -I shims.js FILE` (QuickJS 2021-03-27, commit `2788d71e`) |
+
+The QuickJS target uses the JavaScript mutator build and the QuickJS seed set
+of the campaign.
 
 ## How to run the check
 
@@ -52,7 +56,7 @@ computer during the check, because the timeouts depend on the speed.
 | Class | Meaning |
 |---|---|
 | `ok` | The target ran the output with no error (exit code 0). |
-| an error name | The target stopped with an error (exit code 1). JerryScript names it in "Unhandled exception: <Name>", where the name starts with a capital letter (a thrown value of another kind, such as `42`, is `error-other`). mruby names it in "(<Name>)" at the end of a line, or alone after the position (`file:line: RuntimeError`) for an error with no message. For mruby, a parse error of the file (`file:line:column: message`, for example "syntax error" or "duplicated argument name") is `SyntaxError`, as in Ruby. |
+| an error name | The target stopped with an error (exit code 1). JerryScript names it in "Unhandled exception: <Name>", where the name starts with a capital letter (a thrown value of another kind, such as `42`, is `error-other`). mruby names it in "(<Name>)" at the end of a line, or alone after the position (`file:line: RuntimeError`) for an error with no message. For mruby, a parse error of the file (`file:line:column: message`, for example "syntax error" or "duplicated argument name") is `SyntaxError`, as in Ruby. QuickJS prints an error object as "<Name>: <message>", followed by its stack trace (lines that start with `at`). The name is on the last line with a name before the first stack line. A thrown value of another kind has no stack trace, so it is `error-other`. |
 | `error-other` | Exit code 1, but no error name in the output. |
 | `exit<E>` | Another exit code, for example `exit10` (JerryScript out of memory). |
 | `timeout` | The output ran for more than 1 s. The check stops the target and the processes that it started. |
@@ -72,7 +76,7 @@ empty.
   part has a table of the classes by stage, the seed and tree counts, the
   outputs that gave a signal, and the most common messages of the three
   largest error classes.
-- `results-js.tsv`, `results-ruby.tsv`: one line for each output, with tab
+- `results-js.tsv`, `results-ruby.tsv`, `results-qjs.tsv`: one line for each output, with tab
   characters between the fields: the stage, the path of the output, the
   class, and the message.
 - `settings.txt`: the settings of the check, the counts of the `outputs`
@@ -92,9 +96,10 @@ error message.
 Add one entry to the target table (`TARGETS`) of the validity module
 (`tools/grammar_mutator/campaign/validity.py`): the
 command, the rule that reads an error name, the rule that removes the path
-from a message, the heading, and the grammar name. The campaign image must
-also have the target program, a seed set in `/work/seeds/<target>`, and the
-mutator of the grammar in `/opt/gm-<target>`.
+from a message, the heading, the grammar name, and the name of the mutator
+build if it is not the name of the target. The campaign image must also have
+the target program, a seed set in `/work/seeds/<target>`, and the mutator of
+the grammar in `/opt/gm-<build>`.
 
 ## How to compare two results
 

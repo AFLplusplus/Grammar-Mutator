@@ -49,6 +49,18 @@ One thrown value had no error type.
 [chunk-store-performance.md](../chunk-store-performance.md#fuzzing-campaigns)
 gives the result shares of a 1-hour `js-status` run.
 
+`qjs-custom`, `qjs-mixed`, and `qjs-status` are three more extra runs. They
+are the JavaScript runs on QuickJS 2021-03-27 (commit `2788d71e`, the
+revision of the QuickJS target of Fuzzilli), with the same mutator build.
+The target is `qjs --script -I shims.js @@`. `qjs` runs only its first file
+argument, so `shims.js` comes with `-I`. `--script` turns off the module
+detection of `qjs`. `qjs-status` runs the sample harness
+`campaign/harness/qjs-status.c` (see
+[../harness-status.md](../harness-status.md#quickjs)). It is a custom-only
+run, as the other status runs. Select them with `--runs`, for example
+`--runs qjs-custom,qjs-status`. QuickJS is a held-out
+target: use it to check a change, not to tune one.
+
 Each run fuzzes for 4 hours by default, so a full campaign takes 16 hours, or
 4 hours with `--parallel`.
 Before the time starts, the campaign parses the JavaScript seeds into trees
@@ -68,15 +80,16 @@ baseline. Later, the default of `TRIMMING_STEPS` changed to 30, and the new
 setting `FUZZ_STEPS_MAX` got a default of 700.
 
 The targets are `jerry shims.js @@` (see
-[javascript-seeds.md](../javascript-seeds.md)) and `mruby @@` (see
-[sample-fuzzing-targets.md](../sample-fuzzing-targets.md)).
+[javascript-seeds.md](../javascript-seeds.md)), `mruby @@` (see
+[sample-fuzzing-targets.md](../sample-fuzzing-targets.md)), and for the qjs
+runs, `qjs --script -I shims.js @@`.
 
 ## How it works
 
 `campaign/run-campaign.sh` does these steps:
 
 1. It builds the Docker image of `campaign/Dockerfile`. The image holds
-   AFL++ at a fixed commit, the two targets with AFL++ instrumentation, uv,
+   AFL++ at a fixed commit, the three targets with AFL++ instrumentation, uv,
    and two builds of the mutator. The mutator comes from one git commit
    (`--ref`, default `HEAD`), not from the working tree. The script warns if
    the working tree has changes. The campaign tools come from the working
@@ -106,11 +119,17 @@ can be compared.
   (`python -m grammar_mutator.seeds.javascript fetch`), and keeps the named
   seeds. The JavaScript runs also get the tree files of the seeds from the
   `grammar_parser-javascript` of the build under test.
+- `quickjs.txt`: the names of the seeds of the qjs runs: the seeds of
+  `javascript.txt` that QuickJS runs with no error. The `filter` step of
+  the seed recipe made the list with the command
+  `qjs --script -I {shims} {seed}` (see
+  [Make the QuickJS list again](#make-the-quickjs-list-again)). The qjs runs
+  get the tree files of these seeds.
 - `ruby/`: the Ruby seed files. The Ruby runs get no tree files. The mutator
   parses each seed.
 
 - `hashes.txt`: the SHA-256 of the JavaScript seed set, the Ruby seed set,
-  and `shims.js`.
+  `shims.js`, and the QuickJS seed set.
 
 A change of the seed recipe or `shims.js` can change the seed content behind
 the same names. So the campaign compares the hashes with `hashes.txt`. If a
@@ -129,13 +148,48 @@ The option makes new sets, uses them for the campaign, and writes them to
 - JavaScript: the `filter` step of the seed recipe keeps the seeds that
   JerryScript runs, and `afl-cmin` makes the smallest set with the same
   coverage.
+- QuickJS: the `filter` step keeps the seeds of the new JavaScript set that
+  QuickJS runs.
 - Ruby: `grammar_generator-ruby 100 1000` with the random seed 1.
 
-To keep the new sets, copy `javascript.txt`, `ruby/`, and `hashes.txt` to
-`campaign/seeds/` and commit them. New
+To keep the new sets, copy `javascript.txt`, `quickjs.txt`, `ruby/`, and
+`hashes.txt` to `campaign/seeds/` and commit them. New
 seed sets start a new baseline: do not compare a result with a result of
 other seed sets. The filter and `afl-cmin` depend on time limits, so a second
 pass gives a different JavaScript set.
+
+### Make the QuickJS list again
+
+`--new-seed-sets` also makes a new JavaScript set. To make only the QuickJS
+list and `hashes.txt` again from the committed sets, run the `filter` step
+and the `hashes` step in the image. `IMAGE` is the image of a campaign.
+`VOLUME` is the volume of a campaign with the committed sets, which has the
+seeds in `/work/seeds/`:
+
+```bash
+PY="uv run --project /opt/campaign/python --frozen --no-default-groups --quiet python"
+docker run --rm -v VOLUME:/work IMAGE sh -c "
+  rm -rf /work/qjs-kept
+  $PY -m grammar_mutator.seeds.javascript filter -j \$(nproc) \
+    --cmd '/opt/quickjs-2788d71e/qjs --script -I {shims} {seed}' \
+    --shims /work/seeds/shims.js /work/seeds/js /work/qjs-kept >&2
+  ls /work/qjs-kept | LC_ALL=C sort" > campaign/seeds/quickjs.txt
+docker run --rm -v VOLUME:/work IMAGE sh -c "
+  $PY -m grammar_mutator.campaign.collect hashes /work/seeds/js \
+    /work/seeds/ruby /work/seeds/shims.js /work/qjs-kept" > campaign/seeds/hashes.txt
+```
+
+`-j $(nproc)` gives one run for each CPU of the container. The default of
+`-j` counts all CPUs of the host, also in a container with fewer CPUs. More
+runs at the same time give more timeouts. The filter has a time limit of 1 s
+for each seed, so a second pass on a loaded machine can give a different
+list.
+
+The committed list comes from this filter, with 4 CPUs: QuickJS runs 5,423
+of the 5,574 JavaScript seeds with no error. Of the other 151 seeds, 137
+fail, 12 time out, and 2 crash QuickJS:
+`jstests_stress_promise-inline-reaction.js` (SIGSEGV) and
+`test262_staging_sm_Proxy_proxy-no-receiver-overwrite.js` (SIGABRT).
 
 ## Requirements
 
@@ -170,10 +224,10 @@ Options:
 | Option | Default | Description |
 |---|---|---|
 | `--seconds N` | 14400 | The time of each run in seconds. |
-| `--runs LIST` | all four | The runs to do, separated by commas, for example `ruby-custom,ruby-mixed`. The extra runs are `js-status` and `ruby-status`. |
+| `--runs LIST` | the four runs of the table | The runs to do, separated by commas, for example `ruby-custom,ruby-mixed`. The extra runs are `js-status`, `ruby-status`, `qjs-custom`, `qjs-mixed`, and `qjs-status`. |
 | `--repeat N` | 1 | Run each selected run N times. See [Repeat the runs](#repeat-the-runs). |
 | `--ref REF` | `HEAD` | The git commit of the mutator. |
-| `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, `ruby-status`, separated by commas. With `--repeat`, give one CPU for each repeat. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
+| `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, `ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`, separated by commas. With `--repeat`, give one CPU for each repeat. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
 | `--cpuset-cpus LIST` | all CPUs | The CPUs that the container can use (`docker run --cpuset-cpus`), for example `0-3` or `2,3,8,9`. The CPUs of `--parallel` must be in this list. |
 | `--new-seed-sets` | off | Make new seed sets (see above). |
 | `--build-only` | off | Build the image and stop. |
@@ -201,10 +255,10 @@ the volume, so a second campaign with the same volume stops at once.
 With `--parallel`, the runs go at the same time, and `afl-fuzz -b` keeps each
 run on one CPU. The first CPU of the list goes to the first run in the run
 order (`js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`,
-`ruby-status`), the second CPU to the second run, and so on. With `--runs`,
-only the selected runs count. With `--repeat`, each repeat counts, and the
-repeats of one run are next to each other. Without `--parallel`, AFL++ picks
-the CPU of each run.
+`ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`), the second CPU to
+the second run, and so on. With `--runs`, only the selected runs count. With
+`--repeat`, each repeat counts, and the repeats of one run are next to each
+other. Without `--parallel`, AFL++ picks the CPU of each run.
 
 Choose the CPUs with care:
 
