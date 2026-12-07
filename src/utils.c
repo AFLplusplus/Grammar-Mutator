@@ -1,4 +1,5 @@
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,49 @@
 #define XXH_INLINE_ALL
 #include "xxhash.h"
 #undef XXH_INLINE_ALL
+
+uint8_t *read_whole_file(const char *path, size_t *len_out) {
+
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  // One more byte for the NUL byte after the end
+  size_t   capacity = 65536, len = 0;
+  uint8_t *buf = malloc(capacity + 1);
+  while (buf) {
+
+    len += fread(buf + len, 1, capacity - len, f);
+    if (len < capacity) break;
+    capacity *= 2;
+    uint8_t *bigger = realloc(buf, capacity + 1);
+    if (!bigger) {
+
+      free(buf);
+      buf = NULL;
+
+    } else {
+
+      buf = bigger;
+
+    }
+
+  }
+
+  int error = buf ? 0 : ENOMEM;
+  if (buf && ferror(f)) error = errno ? errno : EIO;
+  fclose(f);
+  if (error) {
+
+    free(buf);
+    errno = error;
+    return NULL;
+
+  }
+
+  buf[len] = '\0';
+  *len_out = len;
+  return buf;
+
+}
 
 bool create_directory(const char *path) {
 

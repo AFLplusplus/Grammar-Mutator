@@ -78,11 +78,10 @@ char *gp_join(const char *a, const char *b);
 
 // grammar_parser_files.c: the folders and the files
 int gp_find_files(const char *seeds_dir, job_t **jobs_out, size_t *count_out);
-uint8_t *gp_read_file(const char *path, size_t *len_out);
-int      gp_remove_old_tree(const char *tree_path, const char *relative);
-int      gp_write_file(const char *path, const uint8_t *buf, size_t len);
-int      gp_check_folders(const char *seeds_dir, const char *trees_dir);
-int      gp_make_folders(const char *path);
+int gp_remove_old_tree(const char *tree_path, const char *relative);
+int gp_write_file(const char *path, const uint8_t *buf, size_t len);
+int gp_check_folders(const char *seeds_dir, const char *trees_dir);
+int gp_make_folders(const char *path);
 
 // grammar_parser_work.c: parse the files and write the trees
 int gp_write_trees(job_t *list, size_t count, const char *trees_dir, long jobs);

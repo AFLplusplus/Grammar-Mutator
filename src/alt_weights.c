@@ -425,52 +425,6 @@ static bool read_file(reader_t *r, file_t *f) {
 
 }
 
-// Read a whole file into a buffer with a NUL byte after its end
-static char *read_whole_file(const char *path, size_t *len) {
-
-  FILE *f = fopen(path, "rb");
-  if (!f) return NULL;
-  char  *buf = NULL;
-  size_t size = 0, cap = 0;
-  while (true) {
-
-    if (cap - size < 4096) {
-
-      cap = cap ? cap * 2 : 65536;
-      char *p = realloc(buf, cap + 1);
-      if (!p) {
-
-        free(buf);
-        fclose(f);
-        return NULL;
-
-      }
-
-      buf = p;
-
-    }
-
-    size_t got = fread(buf + size, 1, cap - size, f);
-    size += got;
-    if (got == 0) break;
-
-  }
-
-  bool error = ferror(f);
-  fclose(f);
-  if (error) {
-
-    free(buf);
-    return NULL;
-
-  }
-
-  buf[size] = '\0';
-  *len = size;
-  return buf;
-
-}
-
 // Print a key in quotes, with an escape for each control character
 static void print_key(const char *s, size_t len) {
 
@@ -624,8 +578,9 @@ bool alt_weights_load(const char *path, size_t *unknown) {
   alt_weights_clear();
   if (unknown) *unknown = 0;
 
+  // The reader puts a NUL byte after the end, which read_weight needs
   size_t len = 0;
-  char  *buf = read_whole_file(path, &len);
+  char  *buf = (char *)read_whole_file(path, &len);
   if (!buf) {
 
     fprintf(stderr, WARNING "cannot read %s. The mutator uses no weights.\n",

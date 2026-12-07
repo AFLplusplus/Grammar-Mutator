@@ -17,10 +17,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <string>
 
 #include "gtest/gtest.h"
 
@@ -97,6 +99,34 @@ static void remove_test_folders() {
 
   for (const char *name : {"rd_ok", "rd_missing", "rd_inside", "rd_outside"})
     std::filesystem::remove_all(name);
+
+}
+
+// The reader gives all bytes of a file larger than its first buffer, NUL
+// bytes too, and a NUL byte after the end
+TEST(UtilsTest, ReadWholeFileGivesEachByte) {
+
+  const char *path = "utils_test_read.bin";
+  std::string data(200000, 'a');
+  for (size_t i = 0; i < data.size(); i += 7)
+    data[i] = (char)(i % 256);
+  FILE *f = fopen(path, "wb");
+  ASSERT_NE(f, nullptr);
+  ASSERT_EQ(fwrite(data.data(), 1, data.size(), f), data.size());
+  fclose(f);
+
+  size_t   len = 0;
+  uint8_t *buf = read_whole_file(path, &len);
+  ASSERT_NE(buf, nullptr);
+  EXPECT_EQ(len, data.size());
+  EXPECT_EQ(memcmp(buf, data.data(), data.size()), 0);
+  EXPECT_EQ(buf[len], 0);
+  free(buf);
+  remove(path);
+
+  errno = 0;
+  EXPECT_EQ(read_whole_file(path, &len), nullptr);
+  EXPECT_EQ(errno, ENOENT);
 
 }
 

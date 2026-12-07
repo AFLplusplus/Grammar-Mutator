@@ -24,6 +24,7 @@
 
 #include "grammar_parser_internal.h"
 #include "tree.h"
+#include "utils.h"
 
 // Print a file name. Each byte that is not part of valid UTF-8 prints as
 // "\xNN".
@@ -292,48 +293,6 @@ int gp_find_files(const char *seeds_dir, job_t **jobs_out, size_t *count_out) {
 
 }
 
-// Read a file. Return its bytes, or NULL with errno set.
-uint8_t *gp_read_file(const char *path, size_t *len_out) {
-
-  FILE *f = fopen(path, "rb");
-  if (!f) return NULL;
-  size_t   capacity = 65536, len = 0;
-  uint8_t *buf = malloc(capacity);
-  while (buf) {
-
-    len += fread(buf + len, 1, capacity - len, f);
-    if (len < capacity) break;
-    capacity *= 2;
-    uint8_t *bigger = realloc(buf, capacity);
-    if (!bigger) {
-
-      free(buf);
-      buf = NULL;
-
-    } else {
-
-      buf = bigger;
-
-    }
-
-  }
-
-  int error = buf ? 0 : ENOMEM;
-  if (buf && ferror(f)) error = errno ? errno : EIO;
-  fclose(f);
-  if (error) {
-
-    free(buf);
-    errno = error;
-    return NULL;
-
-  }
-
-  *len_out = len;
-  return buf;
-
-}
-
 // Remove the tree of an earlier run, which does not match the file now. A
 // file that is not a tree stays. Return 0, or -1 with a message.
 int gp_remove_old_tree(const char *tree_path, const char *relative) {
@@ -342,7 +301,7 @@ int gp_remove_old_tree(const char *tree_path, const char *relative) {
   if (stat(tree_path, &st) || !S_ISREG(st.st_mode)) return 0;
 
   size_t   len = 0;
-  uint8_t *buf = gp_read_file(tree_path, &len);
+  uint8_t *buf = read_whole_file(tree_path, &len);
   if (buf) {
 
     tree_t *tree = tree_deserialize(buf, len);

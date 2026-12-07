@@ -22,7 +22,7 @@ weight file against the grammar.
 The grammar is a JSON grammar, or the JSON grammar that a .g4 build writes
 (grammars/g4_grammar.json, or f1/grammar.json in a CMake build folder).
 
-The module needs only the standard library and f1_common.py.
+The module needs only the standard library and other modules of this package.
 """
 
 from __future__ import annotations
@@ -33,8 +33,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from grammar_mutator.grammar.f1_common import LimitFuzzer
-from grammar_mutator.grammar.g4_c_gen import GrammarError
+from grammar_mutator.grammar.g4_c_gen import GrammarError, f1_order
 
 if TYPE_CHECKING:
     from collections.abc import Container, Sequence
@@ -60,8 +59,8 @@ def generated_alternatives(grammar: dict[str, list[list[str]]]) -> dict[str, lis
     f1_c_gen.py uses this order. The position of an alternative is its rule
     id. An alternative without a finite cost is not in the list.
     """
-    cost = LimitFuzzer(grammar).cost
-    return {k: [rule for _cost, rule in cost[k]] for k in grammar}
+    order = f1_order(grammar)
+    return {k: [grammar[k][index] for index in order[k]] for k in grammar}
 
 
 def weights_template(grammar: dict[str, list[list[str]]], contains: str | None = None) -> dict[str, dict[str, int]]:

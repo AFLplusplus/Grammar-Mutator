@@ -29,6 +29,15 @@ bool create_directory(const char *path);
  */
 bool remove_directory(const char *path);
 
+/**
+ * Read a whole file.
+ * @param  path The file path
+ * @param  len  Receives the number of bytes of the file
+ * @return      The bytes of the file, with one NUL byte after them, or NULL
+ *              with errno set. The caller frees the buffer.
+ */
+uint8_t *read_whole_file(const char *path, size_t *len);
+
 // String operations
 /**
  * This function is the same as `strstr` except it finds the LAST occurance
