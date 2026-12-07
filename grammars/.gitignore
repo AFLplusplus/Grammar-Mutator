@@ -2,3 +2,6 @@
 # Keep the vendored and sample .g4 grammars
 !antlr4/*.g4
 !g4/**/*.g4
+# grammar_mutator.grammar.fetch_g4 fetches these grammars. Upstream gives no
+# license for them, so the repository does not hold them.
+g4/ruby/*.g4
