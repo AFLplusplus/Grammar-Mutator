@@ -1250,8 +1250,12 @@ class RunCampaignOptionsTest(TempDirTest):
                 self.assertIn(message, result.stderr)
 
     def test_ruby_seeds_option_accepted(self) -> None:
-        # The validity check can use either Ruby seed set
-        for args in (["--ruby-seeds", "generated", "--validity"], ["--ruby-seeds", "mruby"]):
+        # The validity check can use either Ruby seed set, and the network
+        for args in (
+            ["--ruby-seeds", "generated", "--validity"],
+            ["--ruby-seeds", "mruby"],
+            ["--validity", "--allow-network"],
+        ):
             with self.subTest(args=args):
                 result = self.run_script(*args)
                 self.assertEqual(result.returncode, 1, result.stderr)
@@ -1501,9 +1505,28 @@ class RunCampaignEnvTest(TempDirTest):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        calls = [c for c in log.read_text().splitlines() if "in-container.sh" in c]
-        self.assertEqual(len(calls), 1, calls)
+        self.calls = log.read_text().splitlines()
+        calls = [c for c in self.calls if "in-container.sh --result" in c]
+        self.assertEqual(len(calls), 1, self.calls)
         return calls[0], (out / "versions.txt").read_text()
+
+    def test_runs_have_no_network(self) -> None:
+        # A step before the runs downloads the test suites into the volume.
+        # The container of the runs then gets no network.
+        call, versions = self.run_campaign()
+        self.assertIn(" --network none ", call)
+        downloads = [c for c in self.calls if "in-container.sh --fetch-only" in c]
+        self.assertEqual(len(downloads), 1, self.calls)
+        self.assertNotIn("--network", downloads[0])
+        self.assertIn(" -v grammar-mutator-campaign:/work ", downloads[0])
+        self.assertLess(self.calls.index(downloads[0]), self.calls.index(call))
+        self.assertNotIn("--allow-network", versions)
+
+    def test_allow_network(self) -> None:
+        call, versions = self.run_campaign("--allow-network")
+        self.assertIn(" --network default ", call)
+        self.assertNotIn("--network none", call)
+        self.assertIn("--runs ruby-custom --ref HEAD --allow-network\n", versions)
 
     def check_env_reaches_the_container(self, setting: str) -> None:
         name, value = setting.split("=", 1)
@@ -1540,7 +1563,7 @@ class RunCampaignEnvTest(TempDirTest):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        calls = [c for c in log.read_text().splitlines() if "in-container.sh" in c]
+        calls = [c for c in log.read_text().splitlines() if "in-container.sh --result" in c]
         self.assertEqual(len(calls), 1, calls)
         self.assertIn(f" --env {setting}", calls[0])
         self.assertIn(f"env_{name}: {value}\n", (out / "versions.txt").read_text())
@@ -1646,9 +1669,10 @@ class RunCampaignValidityTest(TempDirTest):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        calls = [c for c in log.read_text().splitlines() if "in-container.sh" in c]
+        calls = [c for c in log.read_text().splitlines() if "in-container.sh --result" in c]
         self.assertEqual(len(calls), 1, calls)
         self.assertTrue(calls[0].endswith("in-container.sh --result /results/check --validity --ruby-seeds generated"))
+        self.assertIn(" --network none ", calls[0])
         versions = (out / "versions.txt").read_text()
         self.assertIn("command: campaign/run-campaign.sh --validity --ref HEAD --ruby-seeds generated\n", versions)
 
@@ -1732,13 +1756,17 @@ class RunCampaignRepeatTest(TempDirTest):
         calls, versions = self.run_campaign(
             "--runs", "ruby-status,js-status", "--repeat", "2", "--parallel", "0,1,2,3", "--cpuset-cpus", "0-3"
         )
-        runs = [c for c in calls if "in-container.sh" in c]
+        runs = [c for c in calls if "in-container.sh --result" in c]
         self.assertEqual(len(runs), 1, runs)
         self.assertIn(" --runs ruby-status,js-status ", runs[0])
         self.assertIn(" --repeat 2 ", runs[0])
         # The CPUs go to the repeats in the run order
         self.assertIn(" --parallel js-status-1@0,js-status-2@1,ruby-status-1@2,ruby-status-2@3", runs[0])
-        self.assertTrue(runs[0].startswith("run --rm --init --cpuset-cpus 0-3 "), runs[0])
+        self.assertTrue(runs[0].startswith("run --rm --init --network none --cpuset-cpus 0-3 "), runs[0])
+        # The container of the download gets the same CPUs
+        downloads = [c for c in calls if "in-container.sh --fetch-only" in c]
+        self.assertEqual(len(downloads), 1, calls)
+        self.assertTrue(downloads[0].startswith("run --rm --init --cpuset-cpus 0-3 "), downloads[0])
         command = [line for line in versions.splitlines() if line.startswith("command: ")]
         self.assertEqual(len(command), 1)
         self.assertIn(" --repeat 2", command[0])
@@ -1754,10 +1782,10 @@ class RunCampaignRepeatTest(TempDirTest):
 
     def test_one_repeat_keeps_the_run_names(self) -> None:
         calls, versions = self.run_campaign("--runs", "js-status", "--parallel", "5")
-        runs = [c for c in calls if "in-container.sh" in c]
+        runs = [c for c in calls if "in-container.sh --result" in c]
         self.assertEqual(len(runs), 1, runs)
         self.assertNotIn("--repeat", runs[0])
-        self.assertNotIn("--cpuset-cpus", runs[0])
+        self.assertNotIn("--cpuset-cpus", "\n".join(calls))
         self.assertIn(" --parallel js-status@5", runs[0])
         self.assertNotIn("--repeat", versions)
 

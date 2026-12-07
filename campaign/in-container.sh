@@ -9,6 +9,11 @@
 #                        [--repeat N] [--parallel MAP] [--dry-run]
 #                        [--ruby-seeds SET]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
+#        in-container.sh --fetch-only
+#
+# With --fetch-only, the script only downloads the JavaScript test suites
+# into the volume, and stops. run-campaign.sh runs this step with the
+# network, and the other steps with no network.
 #
 # With --validity, the script makes and checks the seeds as for a campaign,
 # and then runs the validity check in place of the fuzzing runs.
@@ -40,6 +45,7 @@ validity=no
 repeat=1
 dry_run=no
 ruby_seeds=mruby
+fetch_only=no
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -58,6 +64,7 @@ while [ $# -gt 0 ]; do
     --dry-run) dry_run=yes ;;
     --validity) validity=yes ;;
     --ruby-seeds) ruby_seeds=$2; shift ;;
+    --fetch-only) fetch_only=yes ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -188,6 +195,17 @@ read_or_unknown() {
   value=$(head -n 1 "$1" 2>/dev/null) || value=
   echo "${value:-unknown}"
 }
+
+# The JavaScript seed recipe downloads the test suites only once for each
+# volume. Later fetch steps find the download and need no network.
+if [ "$fetch_only" = yes ]; then
+  mkdir -p "$LOGS"
+  log "download the JavaScript test suites"
+  rm -rf "${FETCH:?}/seeds"
+  step "${PY[@]}" -m grammar_mutator.seeds.javascript fetch "$FETCH" > "$LOGS/fetch.log" 2>&1 \
+    || { tail -20 "$LOGS/fetch.log"; die "the seed download failed"; }
+  exit 0
+fi
 
 # The selected runs in the run order
 selected=()
