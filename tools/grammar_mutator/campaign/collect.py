@@ -171,22 +171,26 @@ def select_seeds(names_file: Path, fetched: Path, dest: Path) -> int:
     return len(names)
 
 
-def count_labels(names: list) -> dict:
-    """Count queue file names by their "op:" label.
+def label_of(name: str) -> str:
+    """Return the "op:" label of a queue file name: the stage that found it.
 
     A name with "orig:" and no "op:" is a seed. Any other name without "op:"
-    counts as "other".
+    is "other".
     """
+    parts = name.split(",")
+    for part in parts:
+        if part.startswith("op:"):
+            return part[len("op:") :]
+    if any(part.startswith("orig:") for part in parts):
+        return "seed"
+    return "other"
+
+
+def count_labels(names: list) -> dict:
+    """Count queue file names by their "op:" label (see label_of)."""
     counts = {}
     for name in names:
-        label = "other"
-        for part in name.split(","):
-            if part.startswith("op:"):
-                label = part[len("op:") :]
-                break
-        else:
-            if any(part.startswith("orig:") for part in name.split(",")):
-                label = "seed"
+        label = label_of(name)
         counts[label] = counts.get(label, 0) + 1
     return counts
 

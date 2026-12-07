@@ -49,6 +49,8 @@ MARKER = "@@"
 # disk. A raw profile of JerryScript or mruby has some hundred KB.
 BATCH = 256
 RESULTS = ("ok", "exit", "timeout", "signal")
+# The results of the runs that write no profile
+LOST = ("timeout", "signal")
 KINDS = ("lines", "regions", "functions")
 
 
@@ -112,7 +114,15 @@ def merge_profiles(inputs: list, out: Path, llvm_profdata: str) -> list:
 
 
 def make_profile(
-    cmd: list, files: list, out: Path, *, timeout_ms: int, jobs: int, llvm_profdata: str, batch: int = BATCH
+    cmd: list,
+    files: list,
+    out: Path,
+    *,
+    timeout_ms: int,
+    jobs: int,
+    llvm_profdata: str,
+    batch: int = BATCH,
+    lost: list | None = None,
 ) -> Counter:
     """Run each test case of FILES with CMD and merge the profiles into OUT.
 
@@ -121,7 +131,8 @@ def make_profile(
     file at the start and writes it at the exit. So a run that stops at the
     time limit or at a signal leaves an empty file. Return the count of each
     run result, and the count of the raw profiles that llvm-profdata cannot
-    read ("unreadable").
+    read ("unreadable"). If LOST is a list, add (file name, result) of each
+    run that stops at the time limit or at a signal to it.
     """
     counts: Counter = Counter(dict.fromkeys((*RESULTS, "unreadable"), 0))
     out.unlink(missing_ok=True)
@@ -135,8 +146,12 @@ def make_profile(
             return result_class(returncode, timed_out)
 
         for start in range(0, len(files), batch):
+            chunk = files[start : start + batch]
             with ThreadPoolExecutor(max_workers=jobs) as pool:
-                counts.update(pool.map(run_one, enumerate(files[start : start + batch], start)))
+                results = list(pool.map(run_one, enumerate(chunk, start)))
+            counts.update(results)
+            if lost is not None:
+                lost.extend((path.name, result) for path, result in zip(chunk, results) if result in LOST)
             raws = sorted(raw_dir.glob("*.profraw"))
             written = [raw for raw in raws if raw.stat().st_size > 0]
             if written:

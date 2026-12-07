@@ -8,4 +8,4 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""The source coverage tools: run a corpus through a coverage build of a target (doc/coverage.md)."""
+"""The source coverage tools: replay a corpus on a coverage build, and report the coverage (doc/coverage.md)."""

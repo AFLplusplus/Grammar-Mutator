@@ -8,7 +8,7 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Unit tests for grammar_mutator.coverage.profile and campaign/coverage/.
+"""Unit tests for grammar_mutator.coverage and campaign/coverage/.
 
 Run them with `make test-python`. The profile tests need clang with the
 profile runtime, and llvm-profdata and llvm-cov in one folder: the folder in
@@ -28,10 +28,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import NoReturn
+from typing import ClassVar, NoReturn
 from unittest import mock
 
 from grammar_mutator.coverage import profile as p
+from grammar_mutator.coverage import replay
+from grammar_mutator.coverage import report as r
 
 ROOT = Path(__file__).resolve().parents[2]
 COV_CLANG = ROOT / "campaign" / "coverage" / "cov-clang"
@@ -177,7 +179,9 @@ class CorpusTest(unittest.TestCase):
                 self.assertIn(word, err)
 
 
-class ProfileTest(unittest.TestCase):
+class CompiledTargetTest(unittest.TestCase):
+    """A test with the coverage build of TARGET in a temporary folder."""
+
     def skip_or_fail(self, reason: str) -> NoReturn:
         """Skip the test. With REQUIRE_COVERAGE_TEST=1 (the CI), fail it."""
         if os.environ.get("REQUIRE_COVERAGE_TEST") == "1":
@@ -218,6 +222,8 @@ class ProfileTest(unittest.TestCase):
             (folder / f"id:{i:06d}").write_text(data, encoding="utf-8")
         return folder
 
+
+class ProfileTest(CompiledTargetTest):
     def make_profile(self, corpus: Path, batch: int, timeout_ms: int = 10000, out: Path | None = None) -> tuple:
         out = out or self.tmp / "out.profdata"
         counts = p.make_profile(
@@ -325,6 +331,423 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(lines[0], "runs: 3 (ok 2, exit 1, timeout 0, signal 0)")
         self.assertEqual(lines[1], "unreadable profiles: 0")
         self.assertIn("functions: 3 of 4 (75.00%)", lines)
+
+
+def summary_of(lines: tuple, regions: tuple, functions: tuple) -> dict:
+    """Return a summary of llvm-cov export from (covered, count) pairs."""
+    return {
+        "lines": {"count": lines[1], "covered": lines[0], "percent": 0},
+        "regions": {"count": regions[1], "covered": regions[0], "notcovered": regions[1] - regions[0], "percent": 0},
+        "functions": {"count": functions[1], "covered": functions[0], "percent": 0},
+        "instantiations": {"count": functions[1], "covered": functions[0], "percent": 0},
+        "branches": {"count": 0, "covered": 0, "notcovered": 0, "percent": 0},
+    }
+
+
+def function_record(name: str, filenames: list, regions: list) -> dict:
+    """Return a function of llvm-cov export.
+
+    A region is [line start, column start, line end, column end, execution
+    count, file ID, expanded file ID, kind]. The count of the function is the
+    count of its first region.
+    """
+    return {
+        "name": name,
+        "count": regions[0][4],
+        "filenames": filenames,
+        "regions": regions,
+        "branches": [],
+        "mcdc_records": [],
+    }
+
+
+def export_text(functions: list, files: dict | None = None) -> str:
+    """Return the text of llvm-cov export with FUNCTIONS and the file summaries FILES."""
+    files = files or {}
+    total = {kind: [0, 0] for kind in ("lines", "regions", "functions")}
+    for summary in files.values():
+        for kind, pair in total.items():
+            pair[0] += summary[kind]["covered"]
+            pair[1] += summary[kind]["count"]
+    data = {
+        "files": [{"filename": name, "summary": summary, "segments": []} for name, summary in files.items()],
+        "functions": functions,
+        "totals": summary_of(tuple(total["lines"]), tuple(total["regions"]), tuple(total["functions"])),
+    }
+    return json.dumps({"data": [data], "type": "llvm.coverage.json.export", "version": "2.0.1"})
+
+
+def two_files(p_counts: tuple, q_counts: tuple) -> r.Coverage:
+    """Return a coverage of the function p in /src/p.c and q in /src/q.c.
+
+    Each function has two code regions. The counts give the execution count
+    of each region.
+    """
+    functions = [
+        function_record("p", ["/src/p.c"], [[1, 1, 5, 2, p_counts[0], 0, 0, 0], [2, 3, 2, 9, p_counts[1], 0, 0, 0]]),
+        function_record("q", ["/src/q.c"], [[1, 1, 5, 2, q_counts[0], 0, 0, 0], [3, 3, 3, 9, q_counts[1], 0, 0, 0]]),
+    ]
+
+    def summary(counts: tuple) -> dict:
+        covered = sum(1 for n in counts if n)
+        return summary_of((covered * 2, 5), (covered, 2), (int(counts[0] > 0), 1))
+
+    return r.parse_export(export_text(functions, {"/src/p.c": summary(p_counts), "/src/q.c": summary(q_counts)}))
+
+
+class ExportTest(unittest.TestCase):
+    def test_parse_export_reads_totals_and_files(self) -> None:
+        coverage = two_files((3, 1), (0, 0))
+        self.assertEqual(coverage.totals, {"lines": (4, 10), "regions": (2, 4), "functions": (1, 2)})
+        self.assertEqual(coverage.files["/src/p.c"], {"lines": (4, 5), "regions": (2, 2), "functions": (1, 1)})
+        self.assertEqual(coverage.files["/src/q.c"]["regions"], (0, 2))
+
+    def test_instantiations_of_one_function_count_once(self) -> None:
+        # A static inline function of a header in two translation units: two
+        # records with other names, but one function for llvm-cov. Each
+        # record covers another region.
+        header = ["/src/h.h"]
+        coverage = r.parse_export(
+            export_text(
+                [
+                    function_record(
+                        "a.c:f",
+                        header,
+                        [[10, 1, 14, 2, 5, 0, 0, 0], [11, 3, 11, 9, 5, 0, 0, 0], [12, 3, 12, 9, 0, 0, 0, 0]],
+                    ),
+                    function_record(
+                        "b.c:f",
+                        header,
+                        [[10, 1, 14, 2, 2, 0, 0, 0], [11, 3, 11, 9, 0, 0, 0, 0], [12, 3, 12, 9, 2, 0, 0, 0]],
+                    ),
+                ]
+            )
+        )
+        self.assertEqual(list(coverage.functions), [("/src/h.h", 10, 1)])
+        function = coverage.functions[("/src/h.h", 10, 1)]
+        self.assertEqual((function.name, function.count), ("a.c:f", 7))
+        # The regions of the function as llvm-cov counts them: the best
+        # record. The covered regions of the corpus: all records.
+        self.assertEqual(function.regions, (2, 3))
+        self.assertEqual(len(coverage.regions), 3)
+
+    def test_each_expansion_of_a_macro_counts(self) -> None:
+        # A macro of m.h, expanded two times in g. The code region of the
+        # macro has the same place in both expansions.
+        files = ["/src/f.c", "/src/m.h", "/src/m.h"]
+        regions = [
+            [1, 1, 9, 2, 1, 0, 0, 0],
+            [3, 5, 3, 20, 1, 0, 1, 1],
+            [5, 5, 5, 20, 1, 0, 2, 1],
+            [7, 1, 7, 30, 1, 1, 0, 0],
+            [7, 1, 7, 30, 1, 2, 0, 0],
+        ]
+        coverage = r.parse_export(export_text([function_record("f.c:g", files, regions)]))
+        self.assertEqual(list(coverage.functions), [("/src/f.c", 1, 1)])
+        self.assertEqual(coverage.functions[("/src/f.c", 1, 1)].regions, (3, 3))
+        self.assertEqual(len(coverage.regions), 3)
+
+
+class DiffTest(unittest.TestCase):
+    def test_diff_counts_what_each_corpus_adds(self) -> None:
+        a = two_files((1, 1), (0, 0))
+        b = two_files((1, 0), (1, 1))
+        diff = r.diff(a, b)
+        self.assertEqual(diff["regions"], {"both": 1, "only_a": 1, "only_b": 2})
+        self.assertEqual(diff["functions"], {"both": 1, "only_a": 0, "only_b": 1})
+        self.assertEqual(
+            diff["files"],
+            [{"file": "/src/p.c", "only_a": 1, "only_b": 0}, {"file": "/src/q.c", "only_a": 0, "only_b": 2}],
+        )
+        self.assertEqual(diff["functions_only_a"], [])
+        self.assertEqual(diff["functions_only_b"], [{"name": "q", "file": "/src/q.c", "line": 1}])
+
+    def test_diff_of_the_included_files(self) -> None:
+        a = two_files((1, 1), (0, 0))
+        b = two_files((1, 0), (1, 1))
+        diff = r.diff(a, b, lambda name: name != "/src/q.c")
+        self.assertEqual(diff["regions"], {"both": 1, "only_a": 1, "only_b": 0})
+        self.assertEqual(diff["functions"], {"both": 1, "only_a": 0, "only_b": 0})
+        self.assertEqual([row["file"] for row in diff["files"]], ["/src/p.c"])
+
+
+class ExcludeTest(unittest.TestCase):
+    def test_read_exclude_keeps_the_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "exclude.txt"
+            path.write_text("# The shell\n/src/q.c\n\n  # The library\n  /src/lib/  \n", encoding="utf-8")
+            self.assertEqual(r.read_exclude(path), ["/src/q.c", "/src/lib/"])
+
+    def test_a_path_is_a_prefix(self) -> None:
+        keep = r.keeper(["/src/lib/", "/src/q.c"])
+        self.assertFalse(keep("/src/lib/x.c"))
+        self.assertFalse(keep("/src/q.c"))
+        self.assertTrue(keep("/src/libx.c"))
+        self.assertTrue(keep("/src/p.c"))
+
+    def test_unused_paths_match_no_file(self) -> None:
+        # A path that matches no file is a mistake in the list, or the list
+        # is for another build
+        coverage = two_files((1, 1), (0, 0))
+        self.assertEqual(r.unused_paths(["/src/q.c", "/src/lib/", "/src/"], coverage), ["/src/lib/"])
+
+    def test_scopes_give_the_totals_of_all_and_of_the_included_files(self) -> None:
+        corpus = two_files((1, 1), (1, 0))
+        seeds = two_files((1, 0), (0, 0))
+        stages = [r.Stage("seed", r.Runs(1, {"ok": 1}, []), seeds), r.Stage("havoc", r.Runs(1, {"ok": 1}, []), corpus)]
+        report = r.build_report(["t", "@@"], 1000, corpus, stages, seeds, None, ["/src/q.c"])
+        everything = report["scopes"]["all"]
+        included = report["scopes"]["included"]
+        self.assertEqual(everything["totals"]["corpus"]["regions"], {"covered": 3, "count": 4})
+        self.assertEqual(included["totals"]["corpus"]["regions"], {"covered": 2, "count": 2})
+        self.assertEqual(everything["above_seeds"], {"regions": 2, "functions": 1})
+        self.assertEqual(included["above_seeds"], {"regions": 1, "functions": 0})
+        self.assertEqual(report["exclude"], ["/src/q.c"])
+        self.assertEqual([f["excluded"] for f in report["files"]], [False, True])
+
+
+class StageTest(unittest.TestCase):
+    def test_group_by_stage_puts_the_seeds_first(self) -> None:
+        names = [
+            "id:000000,time:0,execs:0,orig:a.rb",
+            "id:000001,src:000000,time:5,execs:9,op:havoc,rep:2",
+            "id:000002,src:000000,time:6,execs:12,op:gm-rules,+cov",
+            "id:000003,src:000001,time:7,execs:20,op:gm-rules",
+            "seed.js",
+        ]
+        groups = r.group_by_stage([Path("/q") / name for name in names])
+        self.assertEqual(list(groups), ["seed", "gm-rules", "havoc", "other"])
+        self.assertEqual([path.name for path in groups["gm-rules"]], names[2:4])
+
+    def test_unique_regions_and_regions_above_the_seeds(self) -> None:
+        seeds = two_files((1, 0), (0, 0))
+        rules = two_files((1, 1), (0, 0))
+        havoc = two_files((1, 0), (1, 0))
+        stages = [
+            r.Stage("seed", r.Runs(1, {"ok": 1}, []), seeds),
+            r.Stage("gm-rules", r.Runs(2, {"ok": 2}, []), rules),
+            r.Stage("havoc", r.Runs(3, {"ok": 2, "timeout": 1}, [("id:9", "timeout")]), havoc),
+            r.Stage("gm-splice", r.Runs(1, {"signal": 1}, [("id:8", "signal")]), None),
+        ]
+        corpus = two_files((1, 1), (1, 0))
+        report = r.build_report(["t", "@@"], 1000, corpus, stages, seeds, None, [])
+        rows = {row["stage"]: row for row in report["scopes"]["all"]["stages"]}
+        self.assertEqual(rows["seed"]["unique_regions"], 0)
+        self.assertEqual((rows["gm-rules"]["unique_regions"], rows["gm-rules"]["above_seeds"]), (1, 1))
+        self.assertEqual((rows["havoc"]["unique_regions"], rows["havoc"]["above_seeds"]), (1, 1))
+        self.assertEqual((rows["havoc"]["entries"], rows["havoc"]["lost"]), (3, 1))
+        self.assertEqual((rows["gm-splice"]["regions"], rows["gm-splice"]["functions"]), (0, 0))
+        self.assertEqual(report["corpus"]["files"], 7)
+        self.assertEqual(report["corpus"]["runs"], {"ok": 5, "exit": 0, "timeout": 1, "signal": 1})
+        self.assertEqual(
+            report["corpus"]["lost"], [{"file": "id:8", "result": "signal"}, {"file": "id:9", "result": "timeout"}]
+        )
+
+
+class SummaryTest(unittest.TestCase):
+    def test_summary_has_a_row_for_each_report(self) -> None:
+        corpus = two_files((1, 1), (1, 0))
+        seeds = two_files((1, 0), (0, 0))
+        stages = [r.Stage("havoc", r.Runs(4, {"ok": 4}, []), corpus)]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name, report in (
+                ("ruby-custom", r.build_report(["t", "@@"], 1000, corpus, stages, seeds, None, ["/src/q.c"])),
+                ("seeds-ruby", r.build_report(["t", "@@"], 1000, seeds, stages, None, None, ["/src/q.c"])),
+            ):
+                (folder / name).mkdir()
+                (folder / name / "coverage.json").write_text(json.dumps(report), encoding="utf-8")
+            (folder / "other").mkdir()
+            lines = r.summary(folder).splitlines()
+        rows = [line for line in lines if line.startswith(("| ruby-custom", "| seeds-ruby"))]
+        self.assertEqual(len(rows), 2, lines)
+        cells = [cell.strip() for cell in rows[0].strip("|").split("|")]
+        # Run, test cases, lost, regions of all files, regions of the included
+        # files, and the regions and functions above the seeds (included files)
+        self.assertEqual(cells[:7], ["ruby-custom", "4", "0", "3 of 4 (75.00%)", "2 of 2 (100.00%)", "1", "0"])
+        self.assertIn("n/a", rows[1])
+
+
+class ReplayTest(CompiledTargetTest):
+    QUEUE: ClassVar[dict] = {
+        "id:000000,time:0,execs:0,orig:s1": "a",
+        "id:000001,src:000000,time:1,execs:5,op:gm-rules,+cov": "b",
+        "id:000002,src:000000,time:2,execs:9,op:havoc,rep:2": "c",
+        "id:000003,src:000001,time:3,execs:12,op:gm-rules": "a",
+        "id:000004,src:000001,time:4,execs:20,op:gm-splice": "k",
+    }
+
+    def queue(self) -> Path:
+        folder = self.tmp / "queue"
+        folder.mkdir()
+        for name, data in self.QUEUE.items():
+            (folder / name).write_text(data, encoding="utf-8")
+        (folder / ".state").mkdir()
+        return folder
+
+    def seeds(self) -> Path:
+        folder = self.tmp / "seeds"
+        folder.mkdir()
+        (folder / "s1").write_text("a", encoding="utf-8")
+        return folder
+
+    def run_replay(self, *args: str) -> tuple:
+        out = self.tmp / "out"
+        status, stdout, err = run_replay_cli(
+            [
+                "run",
+                str(self.queue()),
+                str(out),
+                *args,
+                "--llvm-profdata",
+                self.profdata_tool,
+                "--llvm-cov",
+                self.cov_tool,
+                "--",
+                str(self.target),
+                "@@",
+            ]
+        )
+        self.assertEqual(status, 0, err)
+        report = json.loads((out / "coverage.json").read_text(encoding="utf-8"))
+        return report, out, stdout
+
+    def test_replay_splits_the_queue_by_stage(self) -> None:
+        report, _out, _stdout = self.run_replay("--seeds", str(self.seeds()))
+        scope = report["scopes"]["all"]
+        self.assertEqual(scope["totals"]["corpus"]["functions"], {"covered": 4, "count": 4})
+        self.assertEqual(scope["totals"]["seeds"]["functions"], {"covered": 2, "count": 4})
+        self.assertEqual(scope["above_seeds"]["functions"], 2)
+        self.assertEqual(sorted(short(f["name"]) for f in scope["diff"]["functions_only_a"]), ["on_b", "on_c"])
+        # The queue holds the seeds, so it covers all that the seeds cover
+        self.assertEqual(scope["diff"]["regions"]["only_b"], 0)
+        rows = scope["stages"]
+        self.assertEqual([row["stage"] for row in rows], ["seed", "gm-rules", "gm-splice", "havoc"])
+        self.assertEqual([row["entries"] for row in rows], [1, 2, 1, 1])
+        by_stage = {row["stage"]: row for row in rows}
+        # gm-rules also runs "a", so no region is only in the seed stage
+        self.assertEqual(by_stage["seed"]["unique_regions"], 0)
+        self.assertGreater(by_stage["gm-rules"]["unique_regions"], 0)
+        self.assertGreater(by_stage["havoc"]["unique_regions"], 0)
+        self.assertEqual(by_stage["seed"]["above_seeds"], 0)
+        self.assertEqual((by_stage["gm-splice"]["regions"], by_stage["gm-splice"]["lost"]), (0, 1))
+        # The profile of the queue is the merge of the stage profiles
+        diff = scope["diff"]["regions"]
+        self.assertEqual(scope["totals"]["corpus"]["regions"]["covered"], diff["both"] + diff["only_a"])
+
+    def test_replay_records_the_lost_runs(self) -> None:
+        report, _out, _stdout = self.run_replay("--seeds", str(self.seeds()))
+        self.assertEqual(
+            report["corpus"]["lost"],
+            [{"file": "id:000004,src:000001,time:4,execs:20,op:gm-splice", "result": "signal"}],
+        )
+        self.assertEqual(report["corpus"]["runs"], {"ok": 4, "exit": 0, "timeout": 0, "signal": 1})
+        self.assertEqual(
+            report["seeds"], {"files": 1, "runs": {"ok": 1, "exit": 0, "timeout": 0, "signal": 0}, "lost": []}
+        )
+
+    def test_json_report_has_the_stable_fields(self) -> None:
+        report, out, stdout = self.run_replay("--seeds", str(self.seeds()))
+        self.assertEqual((report["format"], report["version"]), ("grammar-mutator-coverage", 1))
+        self.assertEqual(
+            sorted(report),
+            [
+                "command",
+                "corpus",
+                "exclude",
+                "files",
+                "format",
+                "functions",
+                "scopes",
+                "seeds",
+                "timeout_ms",
+                "version",
+            ],
+        )
+        self.assertEqual(report["command"], [str(self.target), "@@"])
+        self.assertEqual(sorted(report["scopes"]), ["all", "included"])
+        self.assertEqual(sorted(report["scopes"]["all"]), ["above_seeds", "diff", "stages", "totals"])
+        self.assertEqual(
+            sorted(report["scopes"]["all"]["stages"][0]),
+            ["above_seeds", "entries", "functions", "lost", "regions", "stage", "unique_regions"],
+        )
+        self.assertEqual(sorted(report["files"][0]), ["excluded", "file", "functions", "lines", "regions"])
+        self.assertEqual(sorted(report["functions"][0]), ["count", "excluded", "file", "line", "name", "regions"])
+        # In the order of the source
+        self.assertEqual([short(f["name"]) for f in report["functions"]], ["on_a", "on_b", "on_c", "main"])
+        for name in ("corpus.profdata", "seeds.profdata", "coverage.md"):
+            self.assertTrue((out / name).is_file(), name)
+        self.assertEqual([p.name for p in out.iterdir() if p.name.startswith(".")], [])
+        self.assertIn("## Stages", (out / "coverage.md").read_text(encoding="utf-8"))
+        self.assertIn("regions", stdout)
+
+    def test_seeds_profile_and_exclude_list(self) -> None:
+        seeds_out = self.tmp / "seeds-out"
+        status, _stdout, err = run_replay_cli(
+            [
+                "run",
+                str(self.seeds()),
+                str(seeds_out),
+                "--llvm-profdata",
+                self.profdata_tool,
+                "--llvm-cov",
+                self.cov_tool,
+                "--",
+                str(self.target),
+                "@@",
+            ]
+        )
+        self.assertEqual(status, 0, err)
+        exclude = self.tmp / "exclude.txt"
+        exclude.write_text(f"# The whole target\n{self.tmp}/\n", encoding="utf-8")
+        report, _out, _stdout = self.run_replay(
+            "--seeds-profile", str(seeds_out / "corpus.profdata"), "--exclude", str(exclude)
+        )
+        self.assertIsNone(report["seeds"])
+        self.assertEqual(report["scopes"]["all"]["above_seeds"]["functions"], 2)
+        self.assertEqual(report["scopes"]["included"]["totals"]["corpus"]["functions"], {"covered": 0, "count": 0})
+        self.assertEqual(report["scopes"]["included"]["above_seeds"], {"regions": 0, "functions": 0})
+
+    def test_diff_cli_compares_two_profiles(self) -> None:
+        profiles = []
+        for name, inputs in (("one", ("a",)), ("two", ("a", "b"))):
+            out = self.tmp / f"{name}.profdata"
+            p.make_profile(
+                [str(self.target), "@@"],
+                p.corpus_files(self.corpus(*inputs)),
+                out,
+                timeout_ms=10000,
+                jobs=2,
+                llvm_profdata=self.profdata_tool,
+            )
+            profiles.append(str(out))
+        json_out = self.tmp / "diff.json"
+        status, stdout, err = run_replay_cli(
+            ["diff", str(self.target), *profiles, "--llvm-cov", self.cov_tool, "--json", str(json_out)]
+        )
+        self.assertEqual(status, 0, err)
+        data = json.loads(json_out.read_text(encoding="utf-8"))
+        diff = data["scopes"]["all"]
+        self.assertEqual(diff["functions"], {"both": 2, "only_a": 0, "only_b": 1})
+        self.assertEqual([short(f["name"]) for f in diff["functions_only_b"]], ["on_b"])
+        self.assertIn("on_b", stdout)
+
+
+def short(name: str) -> str:
+    """Return a function name without the file prefix of a static function."""
+    return name.rsplit(":", 1)[-1]
+
+
+def run_replay_cli(argv: list) -> tuple:
+    """Run replay.main() and return the status, stdout, and stderr."""
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            status = replay.main(argv)
+        except SystemExit as stop:
+            status = stop.code
+    return status, out.getvalue(), err.getvalue()
 
 
 if __name__ == "__main__":
