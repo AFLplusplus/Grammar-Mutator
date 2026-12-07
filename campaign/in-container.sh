@@ -28,9 +28,9 @@
 #
 # With --dry-run, the script prints the plan of each run and stops: the
 # first lines of its run.txt, the target, the mutator library, the seeds, the
-# mode, and the working folder of the target. With --replay, it prints the
-# replay plan of each run folder: the target, the exclude list, and the
-# command. It needs no container. The tests use it.
+# mode, the working folder of the target, and the kind of the run. With
+# --replay, it prints the replay plan of each run folder: the target, the
+# exclude list, and the command. It needs no container. The tests use it.
 #
 # With --replay, the script makes and checks the seeds as for a campaign.
 # Then it replays the seed sets and the queues of the campaign result folder
@@ -237,8 +237,10 @@ step_pid=
 # The process and the AFL++ output folder of each active run (by the name of
 # the repeat)
 declare -A RUN_PID=() RUN_OUT=()
-# The names of the repeats of the selected runs, in their order (set below)
+# The names of the repeats of the selected runs, in their order, and the run
+# and the repeat number of each name (set below)
 instances=()
+declare -A INSTANCE_RUN=() INSTANCE_REPEAT=()
 report_failed=no
 
 report() {
@@ -252,10 +254,11 @@ report() {
   fi
 }
 
-# The kind of a run: the mutator (custom, mixed, status), AFL++ with a
-# dictionary (afl-dict), Nautilus, or Fuzzilli
+# The kind of a run or of a repeat (see instances): the mutator (custom,
+# mixed, status), AFL++ with a dictionary (afl-dict), Nautilus, or Fuzzilli.
+# A repeat <run>-<i> has the kind of its run (INSTANCE_RUN).
 run_kind() {
-  case "$1" in
+  case "${INSTANCE_RUN[$1]:-$1}" in
     *-afl-dict) echo afl-dict ;;
     *-nautilus) echo nautilus ;;
     *-fuzzilli|*-fuzzilli-seeded) echo fuzzilli ;;
@@ -354,7 +357,6 @@ done
 case "$repeat" in
   ''|*[!0-9]*|0*) die "--repeat must be a whole number greater than 0" ;;
 esac
-declare -A INSTANCE_RUN=() INSTANCE_REPEAT=()
 for run in "${selected[@]}"; do
   if [ "$repeat" -eq 1 ]; then
     instances+=("$run")
@@ -400,7 +402,7 @@ RUNS_DIR=$WORK/runs/$stamp
 # (see doc/ruby-seeds.md), so each run has its own working folder.
 plan_run() {
   RUN_BASE=${INSTANCE_RUN[$1]}
-  RUN_KIND=$(run_kind "$RUN_BASE")
+  RUN_KIND=$(run_kind "$1")
   RUN_DIR=$RUNS_DIR/$1
   RUN_WORK=$RUN_DIR/work
   RUN_MODE=()
@@ -553,6 +555,7 @@ if [ "$dry_run" = yes ]; then
     echo "library: $RUN_LIBRARY"
     echo "seeds_dir: $RUN_SEEDS"
     echo "work_dir: $RUN_WORK"
+    echo "kind: $RUN_KIND"
     if [ "${#RUN_MODE[@]}" -gt 0 ]; then
       echo "mode: ${RUN_MODE[*]}"
     else

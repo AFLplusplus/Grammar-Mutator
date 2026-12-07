@@ -350,7 +350,10 @@ was still in its minimization after 51 minutes.
 
 The default import of the full seed sets has not run yet. The first
 scoreboard round does it. Plan the round so that the imports run once,
-before the runs of all repetitions.
+before the runs of all repetitions. One campaign imports the seeds once
+for each target, before its first run. So give the repetitions to one
+campaign with `--repeat N`: each repeat of a seeded run starts from a copy
+of the same import. A second campaign imports the seeds again.
 
 ## Result files
 

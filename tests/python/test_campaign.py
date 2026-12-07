@@ -2402,6 +2402,29 @@ class InContainerPlanTest(TempDirTest):
         self.assertIn("the mutator commit has no Ruby .g4 grammar", result.stdout)
         self.assertEqual(self.runs(result.stdout)["ruby-custom"]["library"], f"{opt}/gm-ruby/libgrammarmutator-ruby.so")
 
+    def test_repeats_of_the_other_fuzzers_keep_their_kind(self) -> None:
+        # A repeat <run>-<i> has the kind of its run, so that the collect step
+        # of a Nautilus or Fuzzilli repeat reads the files of its tool
+        runs_arg = "js-custom,js-afl-dict,js-fuzzilli,js-fuzzilli-seeded,ruby-nautilus"
+        result = self.plan("--runs", runs_arg, "--repeat", "2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        kinds = {
+            "js-custom": "mutator",
+            "js-afl-dict": "afl-dict",
+            "js-fuzzilli": "fuzzilli",
+            "js-fuzzilli-seeded": "fuzzilli",
+            "ruby-nautilus": "nautilus",
+        }
+        for run, kind in kinds.items():
+            for i in (1, 2):
+                with self.subTest(run=f"{run}-{i}"):
+                    self.assertEqual(runs[f"{run}-{i}"]["kind"], kind)
+        self.assertEqual(runs["js-fuzzilli-2"]["seeds_dir"], "none")
+        self.assertEqual(runs["js-fuzzilli-seeded-2"]["seeds_dir"], "/work/seeds/js")
+        self.assertTrue(runs["ruby-nautilus-2"]["corpus_path"].endswith("/ruby-nautilus-2/workdir/outputs/queue"))
+        self.assertTrue(runs["js-fuzzilli-2"]["corpus_path"].endswith("/js-fuzzilli-2/corpus"))
+
     def test_qjs_runs(self) -> None:
         result = self.plan("--runs", "qjs-status,qjs-mixed,qjs-custom")
         self.assertEqual(result.returncode, 0, result.stderr)
