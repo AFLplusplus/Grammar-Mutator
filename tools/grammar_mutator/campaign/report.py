@@ -89,7 +89,7 @@ OTHER_HEADINGS = [
 OTHER_TEXT = (
     "The runs of the other fuzzers (doc/baselines.md of the mutator). "
     "Compiled: the seeds that Fuzzilli's compiler turned into FuzzIL "
-    "programs. Imported: the programs that the seed import of the campaign "
+    "programs (of the seed sample, if the note names one). Imported: the programs that the seed import of the campaign "
     "kept. The note gives the times of the seed compile and of the seed "
     "import; they do not count as run time. Import: the time in which a "
     "seeded run imports the imported corpus again; the run time starts after "
@@ -634,6 +634,14 @@ def other_rows(runs: list, versions: dict) -> list:
         stop = info.get("stop")
         if stop and stop != "deadline":
             notes.append(f"stop {stop}")
+        sampled = number(info.get("seeds_sampled"))
+        if sampled is not None:
+            notes.append(f"seed sample {count(sampled)}")
+        too_large = number(info.get("seeds_too_large"))
+        if too_large is not None:
+            notes.append(
+                f"{count(too_large)} programs above {count(number(info.get('max_instructions')))} instructions left out"
+            )
         compiled = number(info.get("compile_seconds"))
         if compiled is not None:
             notes.append(f"seed compile {duration(compiled)}")

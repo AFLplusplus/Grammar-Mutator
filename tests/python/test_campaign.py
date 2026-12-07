@@ -1046,6 +1046,21 @@ class ReportTest(TempDirTest):
         self.assertEqual(self.row(out, "Other fuzzers", "ruby-nautilus")[-1], "stopped early; exit code 1; stop exit")
         self.assertEqual(self.row(out, "Other fuzzers", "qjs-fuzzilli-seeded")[-1], "stopped early; stop start-limit")
 
+    def test_other_fuzzers_note_the_seed_sample_and_the_size_limit(self) -> None:
+        self.make_tool_run(
+            "qjs-fuzzilli-seeded",
+            tool="fuzzilli",
+            seeds=5423,
+            seeds_sampled=300,
+            seeds_compiled=290,
+            seeds_too_large=3,
+            max_instructions=10000,
+            seeds_imported=200,
+        )
+        row = self.row(self.render(), "Other fuzzers", "qjs-fuzzilli-seeded")
+        self.assertEqual(row[6:9], ["5,423", "290", "200"])
+        self.assertEqual(row[-1], "seed sample 300; 3 programs above 10,000 instructions left out")
+
     def test_other_fuzzers_note_another_commit_and_run_mode(self) -> None:
         write(self.dir / "versions.txt", "mutator_commit: abc\nrun_mode: parallel js-nautilus@1\n")
         self.make_tool_run("js-nautilus", mutator_commit="abc", run_mode="parallel js-nautilus@1")
@@ -1296,6 +1311,7 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--new-seed-sets"], "--new-seed-sets"),
             (["--repeat", "2"], "--repeat"),
             (["--fuzzilli-import-mode", "full"], "--fuzzilli-import-mode"),
+            (["--fuzzilli-seed-sample", "300"], "--fuzzilli-seed-sample"),
         ]
         for args, name in cases:
             for argv in (["--validity", *args], [*args, "--validity"]):
@@ -1502,6 +1518,15 @@ class RunCampaignOptionsTest(TempDirTest):
         self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
         result = self.run_script("--runs", "ruby-fuzzilli")
         self.assertIn("unknown run ruby-fuzzilli", result.stderr)
+
+    def test_fuzzilli_seed_sample_option(self) -> None:
+        result = self.run_script("--runs", "js-fuzzilli-seeded", "--fuzzilli-seed-sample", "300")
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+        for value in ("", "0", "030", "x"):
+            with self.subTest(value=value):
+                result = self.run_script("--fuzzilli-seed-sample", value)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("--fuzzilli-seed-sample must be a whole number greater than 0", result.stderr)
 
     def test_fuzzilli_import_mode_option(self) -> None:
         for mode in ("default", "unminimized", "full"):

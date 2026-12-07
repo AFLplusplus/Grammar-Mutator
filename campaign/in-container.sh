@@ -9,6 +9,7 @@
 #                        [--repeat N] [--parallel MAP] [--dry-run]
 #                        [--ruby-seeds SET] [--ruby-grammar GRAMMAR]
 #                        [--fuzzilli-import-mode MODE]
+#                        [--fuzzilli-seed-sample N]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
 #                        [--ruby-grammar GRAMMAR]
 #        in-container.sh --replay CAMPAIGN [--result DIR] [--ruby-seeds SET]
@@ -104,8 +105,10 @@ ruby_seeds=mruby
 fetch_only=no
 replay=
 ruby_grammar=g4
-# The corpus import mode of Fuzzilli for the seeded Fuzzilli runs
+# The corpus import mode of Fuzzilli for the seeded Fuzzilli runs, and the
+# size of a fixed sample of the seeds for the import (0: all seeds)
 fuzzilli_import_mode=default
+fuzzilli_seed_sample=0
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -128,6 +131,7 @@ while [ $# -gt 0 ]; do
     --replay) replay=$2; shift ;;
     --ruby-grammar) ruby_grammar=$2; shift ;;
     --fuzzilli-import-mode) fuzzilli_import_mode=$2; shift ;;
+    --fuzzilli-seed-sample) fuzzilli_seed_sample=$2; shift ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -202,6 +206,13 @@ PARSE_LIMIT=3600
 COMPILE_LIMIT=3600
 IMPORT_LIMIT=43200
 RESUME_LIMIT=3600
+# The largest seed program (in FuzzIL instructions) of an import with no
+# minimization. A FuzzIL program can have at most 65,535 instructions, and
+# one round of Fuzzilli does 5 mutations, each of which can append a whole
+# corpus program. So a program of the corpus must stay below 65,535 / 6.
+FUZZILLI_MAX_INSTRUCTIONS=10000
+# The random seed of the sample of --fuzzilli-seed-sample
+FUZZILLI_SAMPLE_RNG_SEED=1
 
 # The time limit of a run is the planned time plus GUARD_SECONDS. timeout
 # counts from the start of afl-fuzz, but -V counts from the end of the dry
@@ -922,27 +933,32 @@ esac
 # then starts from a copy of the imported corpus.
 fuzzilli_imported=$RUNS_DIR/fuzzilli-import
 fuzzilli_import() {
-  local prefix=$1 seeds profile target dir path name jobs
-  local -a programs=() parallel=()
+  local prefix=$1 seeds profile target dir jobs programs
+  local -a parallel=() select=()
   case "$prefix" in
     js) seeds=$SEEDS/js profile=jerryscript target=$FUZZILLI_JERRY ;;
     qjs) seeds=$SEEDS/qjs profile=qjs target=$FUZZILLI_QJS ;;
   esac
   dir=$fuzzilli_imported/$prefix
-  mkdir -p "$dir/programs"
-  for path in "$seeds"/*; do
-    name=${path##*/}
-    if [ -f "$fuzzilli_seeds/fzil/${name%.*}.fzil" ]; then
-      programs+=("$fuzzilli_seeds/fzil/${name%.*}.fzil")
-    fi
-  done
-  [ "${#programs[@]}" -gt 0 ] || die "$prefix: no seed of the target compiled to FuzzIL"
-  printf '%s\0' "${programs[@]}" | xargs -0 cp -t "$dir/programs" --
+  mkdir -p "$dir"
+  # A fixed sample of the seeds (--fuzzilli-seed-sample), and the size limit
+  # of the import modes with no minimization
+  if [ "$fuzzilli_seed_sample" -gt 0 ]; then
+    select+=(--sample "$fuzzilli_seed_sample" --rng-seed "$FUZZILLI_SAMPLE_RNG_SEED")
+  fi
+  if [ "$fuzzilli_import_mode" != default ]; then
+    select+=(--max-instructions "$FUZZILLI_MAX_INSTRUCTIONS")
+  fi
+  "${PY[@]}" -m grammar_mutator.campaign.baselines select "$fuzzilli_seeds/fzil" "$seeds" \
+    "$dir/programs" "${select[@]}" > "$dir/select.txt" \
+    || die "$prefix: the selection of the FuzzIL programs failed"
+  programs=$(find "$dir/programs" -name '*.fzil' | wc -l)
+  [ "$programs" -gt 0 ] || die "$prefix: no seed of the target compiled to FuzzIL"
   jobs=$(nproc)
   if [ "$jobs" -gt 1 ]; then
     parallel=(--jobs="$jobs" --parallelImport)
   fi
-  log "$prefix: import ${#programs[@]} FuzzIL programs into Fuzzilli ($fuzzilli_import_mode mode, $jobs jobs)"
+  log "$prefix: import $programs FuzzIL programs into Fuzzilli ($fuzzilli_import_mode mode, $jobs jobs)"
   step "${PY[@]}" -m grammar_mutator.campaign.baselines run --seconds "$IMPORT_LIMIT" \
     --log "$dir/tool.log" --times "$dir/times.txt" --start-after "$FUZZILLI_IMPORTED" \
     --start-limit "$IMPORT_LIMIT" --grace "$KILL_AFTER" -- \
@@ -951,7 +967,7 @@ fuzzilli_import() {
     --shutdownAfterImport "${parallel[@]}" "$target" > "$dir/run.log" 2>&1 \
     || { tail -20 "$dir/tool.log"; die "$prefix: the Fuzzilli import failed"; }
   {
-    echo "seeds_compiled: ${#programs[@]}"
+    grep -v '^seeds:' "$dir/select.txt"
     echo "compile_seconds: $(sed -n 's/^compile_seconds: //p' "$fuzzilli_seeds/compile.txt")"
     echo "seed_import_seconds: $(sed -n 's/^import_seconds: //p' "$dir/times.txt")"
     echo "seeds_imported: $(find "$dir/storage/corpus" -name '*.fzil' | wc -l)"
