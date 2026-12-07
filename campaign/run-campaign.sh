@@ -26,7 +26,13 @@ Options:
                    campaign/harness/jerry-status.c and mruby-status.c.
                    qjs-custom, qjs-mixed, and qjs-status are the
                    JavaScript runs on QuickJS; qjs-status runs
-                   campaign/harness/qjs-status.c
+                   campaign/harness/qjs-status.c. The runs of the other
+                   fuzzers (doc/baselines.md) are js-afl-dict,
+                   ruby-afl-dict, qjs-afl-dict (AFL++ with a dictionary of
+                   the grammar), js-nautilus, ruby-nautilus, qjs-nautilus,
+                   js-fuzzilli, qjs-fuzzilli, js-fuzzilli-seeded, and
+                   qjs-fuzzilli-seeded; a Nautilus or Fuzzilli run also
+                   builds the image campaign/baselines/Dockerfile
   --repeat N       run each run N times (default: 1); repeat i of a run
                    has the result folder <run>-<i>, for example js-status-2
   --ref REF        the git commit of the mutator (default: HEAD)
@@ -34,9 +40,12 @@ Options:
                    CPUS has one CPU number for each run, in the run order
                    js-custom, js-mixed, js-status, ruby-custom, ruby-mixed,
                    ruby-status, qjs-custom, qjs-mixed, qjs-status,
-                   separated by commas (for example 1,4,2,5); with
-                   --repeat, one CPU for each repeat, the repeats of a run
-                   next to each other
+                   js-afl-dict, js-nautilus, js-fuzzilli,
+                   js-fuzzilli-seeded, ruby-afl-dict, ruby-nautilus,
+                   qjs-afl-dict, qjs-nautilus, qjs-fuzzilli,
+                   qjs-fuzzilli-seeded, separated by commas (for example
+                   1,4,2,5); with --repeat, one CPU for each repeat, the
+                   repeats of a run next to each other
   --cpuset-cpus LIST
                    the CPUs of the campaign container (docker run
                    --cpuset-cpus), for example 0-3
@@ -51,10 +60,10 @@ Options:
                    the validity check: g4 (default; grammars/g4/ruby/, the
                    Ruby .g4 grammar) or json (grammars/ruby.json). A
                    mutator commit without the .g4 grammar uses json
-  --build-only     build the image and stop
-  --jobs N         the number of parallel make jobs of the coverage builds
-                   and the mutator builds in the image (default: the number
-                   of CPUs)
+  --build-only     build the image (and the image of the other fuzzers,
+                   if a selected run needs it) and stop
+  --jobs N         the number of parallel make jobs of the builds in the
+                   images (default: the number of CPUs)
   --volume NAME    the Docker volume of the work data
                    (default: grammar-mutator-campaign)
   --out DIR        the result folder (default: doc/campaigns/<UTC date>,
@@ -63,13 +72,19 @@ Options:
   --validity       run the validity check: write the outputs of each stage
                    for a fixed sample of seeds, run them in JerryScript,
                    mruby, and QuickJS, and count the results (not with
-                   --runs, --seconds, --parallel, --env, --repeat, or
-                   --new-seed-sets)
+                   --runs, --seconds, --parallel, --env, --repeat,
+                   --fuzzilli-import-mode, or --new-seed-sets)
   --replay DIR     replay the queues of the campaign result DIR on the
                    source coverage builds, and write the coverage reports
                    to DIR/coverage (then -2, -3, ... if it exists; or to
                    --out); not with --runs, --seconds, --parallel, --env,
-                   --repeat, --new-seed-sets, or --validity
+                   --repeat, --fuzzilli-import-mode, --new-seed-sets, or
+                   --validity
+  --fuzzilli-import-mode MODE
+                   the corpus import mode of Fuzzilli for the seeded
+                   Fuzzilli runs: default (keep the programs with new
+                   coverage and minimize them), unminimized, or full
+                   (default: default)
   --env NAME=VALUE set a mutator setting for each run (once each). These
                    names take a whole number: RULES_MUTATION_STEPS,
                    RANDOM_MUTATION_STEPS, RANDOM_RECURSIVE_MUTATION_STEPS,
@@ -152,6 +167,7 @@ repeat=1
 repeat_set=no
 cpuset=
 cpuset_set=no
+fuzzilli_import_mode=default
 # The options that --validity and --replay cannot go with, as they were given
 run_options=
 
@@ -174,6 +190,15 @@ while [ $# -gt 0 ]; do
     --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; shift ;;
     --out) [ $# -ge 2 ] || die "--out needs a value"; out=$2; shift ;;
     --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; run_options="$run_options --env"; shift ;;
+    --fuzzilli-import-mode)
+      [ $# -ge 2 ] || die "--fuzzilli-import-mode needs a value"
+      case "$2" in
+        default|unminimized|full) fuzzilli_import_mode=$2 ;;
+        *) die "--fuzzilli-import-mode must be default, unminimized, or full" ;;
+      esac
+      run_options="$run_options --fuzzilli-import-mode"
+      shift
+      ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -236,16 +261,28 @@ for run in $(echo "$runs" | tr ',' ' '); do
   case "$run" in
     js-custom|js-mixed|js-status|ruby-custom|ruby-mixed|ruby-status) ;;
     qjs-custom|qjs-mixed|qjs-status) ;;
+    js-afl-dict|js-nautilus|js-fuzzilli|js-fuzzilli-seeded) ;;
+    ruby-afl-dict|ruby-nautilus) ;;
+    qjs-afl-dict|qjs-nautilus|qjs-fuzzilli|qjs-fuzzilli-seeded) ;;
     *) die "unknown run $run" ;;
   esac
 done
 
-# The selected runs in the run order, each once
+# The selected runs in the run order, each once. A Nautilus or Fuzzilli run
+# needs the image of the other fuzzers.
 selected=
+baselines=no
 for run in js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status \
-           qjs-custom qjs-mixed qjs-status; do
+           qjs-custom qjs-mixed qjs-status \
+           js-afl-dict js-nautilus js-fuzzilli js-fuzzilli-seeded \
+           ruby-afl-dict ruby-nautilus \
+           qjs-afl-dict qjs-nautilus qjs-fuzzilli qjs-fuzzilli-seeded; do
   case ",$runs," in
     *",$run,"*) selected="${selected:+$selected }$run" ;;
+    *) continue ;;
+  esac
+  case "$run" in
+    *-nautilus|*-fuzzilli|*-fuzzilli-seeded) baselines=yes ;;
   esac
 done
 
@@ -381,6 +418,16 @@ else
 fi
 docker build "$@" -f campaign/Dockerfile -t "$image" "$context"
 
+# The image of the other fuzzers starts from the campaign image. Its context
+# is campaign/baselines/ of the working tree.
+if [ "$baselines" = yes ]; then
+  campaign_image=$image
+  image="grammar-mutator-baselines:$short"
+  echo "[*] Build the image $image of the other fuzzers"
+  docker build "$@" --build-arg "BASE_IMAGE=$campaign_image" \
+    -f campaign/baselines/Dockerfile -t "$image" campaign/baselines
+fi
+
 if [ "$build_only" = yes ]; then
   echo "[+] The image $image is ready"
   exit 0
@@ -446,6 +493,9 @@ fi
 for pair in $envs; do
   command_line="$command_line --env $pair"
 done
+if [ "$fuzzilli_import_mode" != default ]; then
+  command_line="$command_line --fuzzilli-import-mode $fuzzilli_import_mode"
+fi
 
 image_id=$(docker image inspect -f '{{.Id}}' "$image")
 {
@@ -464,13 +514,26 @@ image_id=$(docker image inspect -f '{{.Id}}' "$image")
     echo "mruby: $(/opt/mruby-4.0.0/bin/mruby --version 2>&1 | head -n 1)"
     echo "quickjs: $(cat /opt/quickjs-2788d71e/VERSION) (commit 2788d71e)"
     echo "clang: $(clang-18 --version | head -n 1)"
-    dpkg-query -W -f="package_\${Package}: \${Version}\n" clang-18 llvm-18 libc6 gcc-13'
+    dpkg-query -W -f="package_\${Package}: \${Version}\n" clang-18 llvm-18 libc6 gcc-13
+    if [ -f /opt/fuzzilli/COMMIT ]; then
+      echo "fuzzilli_commit: $(cat /opt/fuzzilli/COMMIT)"
+      echo "swift: $(cat /opt/fuzzilli/SWIFT_VERSION)"
+      echo "nautilus_commit: $(cat /opt/nautilus/COMMIT)"
+      echo "rust: $(cat /opt/nautilus/RUST_VERSION)"
+      echo "node: $(node --version)"
+    fi'
+  if [ "$baselines" = yes ]; then
+    echo "campaign_image_id: $(docker image inspect -f '{{.Id}}' "$campaign_image")"
+  fi
   echo "image_id: $image_id"
   echo "command: $command_line"
   echo "run_mode: $run_mode"
   for pair in $envs; do
     echo "env_${pair%%=*}: ${pair#*=}"
   done
+  if [ "$baselines" = yes ]; then
+    echo "fuzzilli_import_mode: $fuzzilli_import_mode"
+  fi
 } > "$out/versions.txt"
 
 set -- --seconds "$seconds" --runs "$runs"
@@ -486,6 +549,9 @@ fi
 for pair in $envs; do
   set -- "$@" --env "$pair"
 done
+if [ "$fuzzilli_import_mode" != default ]; then
+  set -- "$@" --fuzzilli-import-mode "$fuzzilli_import_mode"
+fi
 if [ "$validity" = yes ]; then
   set -- --validity
 fi

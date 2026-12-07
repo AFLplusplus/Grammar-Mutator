@@ -77,6 +77,7 @@ OTHER_HEADINGS = [
     "Run time",
     "Seeds",
     "Compiled",
+    "Imported",
     "Executions",
     "Executions/s",
     "Corpus",
@@ -87,11 +88,14 @@ OTHER_HEADINGS = [
 ]
 OTHER_TEXT = (
     "The runs of the other fuzzers (doc/baselines.md of the mutator). "
-    "Import: the time of the corpus import of Fuzzilli; the run time starts "
-    "after it. Compiled: the seeds that Fuzzilli's compiler turned into FuzzIL "
-    "programs (the seed compile time is in the note). Executions: all "
-    "executions of the tool, also those of the import; executions/s divides "
-    "them by the import time plus the run time. Corpus: the files that a "
+    "Compiled: the seeds that Fuzzilli's compiler turned into FuzzIL "
+    "programs. Imported: the programs that the seed import of the campaign "
+    "kept. The note gives the times of the seed compile and of the seed "
+    "import; they do not count as run time. Import: the time in which a "
+    "seeded run imports the imported corpus again; the run time starts after "
+    "it. Executions: all executions of the tool in the run, also those of "
+    "its import; executions/s divides them by the import time plus the run "
+    "time. Corpus: the files that a "
     "replay can run (Fuzzilli: the JavaScript files of its corpus; Nautilus: "
     "its queue). Crashes: the crash files that the tool kept. Tool coverage: "
     "the share of the edges of its own build that Fuzzilli found; it does not "
@@ -625,6 +629,12 @@ def other_rows(runs: list) -> list:
         compiled = number(info.get("compile_seconds"))
         if compiled is not None:
             notes.append(f"seed compile {duration(compiled)}")
+        imported_seeds = number(info.get("seed_import_seconds"))
+        if imported_seeds is not None:
+            notes.append(f"seed import {duration(imported_seeds)}")
+        mode = info.get("fuzzilli_import_mode")
+        if mode and mode != "default":
+            notes.append(f"import mode {mode}")
         rows.append(
             [
                 run.name,
@@ -635,6 +645,7 @@ def other_rows(runs: list) -> list:
                 duration(seconds),
                 count(number(info.get("seeds"))),
                 count(number(info.get("seeds_compiled"))),
+                count(number(info.get("seeds_imported"))),
                 count(execs),
                 rate,
                 count(number(info.get("corpus"))),

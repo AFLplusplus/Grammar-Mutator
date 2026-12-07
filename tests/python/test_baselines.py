@@ -346,7 +346,11 @@ class CollectTest(TempDirTest):
         run_dir = self.dir / "run"
         write(run_dir / "tool.log", FUZZILLI_LOG)
         write(run_dir / "times.txt", "stop: deadline\nimport_seconds: 50\nfuzz_seconds: 600\nstart_unix: 1\n")
-        write(run_dir / "compile.txt", "seeds_compiled: 7\ncompile_seconds: 30\nseeds: 9\n")
+        write(
+            run_dir / "compile.txt",
+            "seeds_compiled: 7\ncompile_seconds: 30\nseed_import_seconds: 900\nseeds_imported: 6\n"
+            "fuzzilli_import_mode: default\nseeds: 9\n",
+        )
         for name in ("program_1_a.js", "program_1_a.fzil", "program_2_b.js"):
             write(run_dir / "storage" / "corpus" / name, "x")
         write(run_dir / "storage" / "crashes" / "program_3_c.js", "x")
@@ -362,6 +366,9 @@ class CollectTest(TempDirTest):
         self.assertEqual(info["fuzz_seconds"], "600")
         self.assertEqual(info["seeds_compiled"], "7")
         self.assertEqual(info["compile_seconds"], "30")
+        self.assertEqual(info["seed_import_seconds"], "900")
+        self.assertEqual(info["seeds_imported"], "6")
+        self.assertEqual(info["fuzzilli_import_mode"], "default")
         self.assertEqual(info["seeds"], "9")
         self.assertEqual(info["execs"], "90000")
         self.assertEqual(info["corpus"], "2")

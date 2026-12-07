@@ -37,8 +37,10 @@ collect   Add the result of a run of TOOL (fuzzilli or nautilus) to
           crashes, and the values of the tool. Copy the last statistics of
           the tool to DEST/stats.txt. RUN_DIR holds tool.log, times.txt,
           and the folder of the tool: storage/ (Fuzzilli) or workdir/
-          (Nautilus). For Fuzzilli, link the JavaScript files of the corpus
-          into RUN_DIR/corpus, the folder that a replay reads.
+          (Nautilus). A seeded Fuzzilli run also has compile.txt, the
+          counts and times of the seed compile and of the seed import.
+          For Fuzzilli, link the JavaScript files of the corpus into
+          RUN_DIR/corpus, the folder that a replay reads.
 """
 
 from __future__ import annotations
@@ -472,7 +474,13 @@ def collect_run(tool: str, run_dir: Path, dest: Path, exit_code: int) -> None:
     compiled = run_dir / "compile.txt"
     if compiled.is_file():
         found = read_key_values(compiled)
-        for key in ("seeds_compiled", "compile_seconds"):
+        for key in (
+            "seeds_compiled",
+            "compile_seconds",
+            "seed_import_seconds",
+            "seeds_imported",
+            "fuzzilli_import_mode",
+        ):
             if key in found:
                 lines[key] = found[key]
     text = ""

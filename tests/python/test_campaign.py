@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -993,7 +994,10 @@ class ReportTest(TempDirTest):
             tool="fuzzilli",
             seeds=5000,
             seeds_compiled=4000,
+            seeds_imported=1500,
             compile_seconds=400,
+            seed_import_seconds=7200,
+            fuzzilli_import_mode="unminimized",
             import_seconds=300,
             execs=90000,
             tool_coverage="12.34%",
@@ -1001,7 +1005,7 @@ class ReportTest(TempDirTest):
         out = self.render()
         table = self.section(out, "Other fuzzers")
         self.assertIn(
-            "| Run | Tool | Start (UTC) | Planned | Import | Run time | Seeds | Compiled |"
+            "| Run | Tool | Start (UTC) | Planned | Import | Run time | Seeds | Compiled | Imported |"
             " Executions | Executions/s | Corpus | Crashes | Timeouts | Tool coverage | Note |",
             table,
         )
@@ -1016,6 +1020,7 @@ class ReportTest(TempDirTest):
                 "0:10:00",
                 "0",
                 "n/a",
+                "n/a",
                 "60,000",
                 "100.0",
                 "321",
@@ -1027,8 +1032,8 @@ class ReportTest(TempDirTest):
         )
         row = self.row(out, "Other fuzzers", "js-fuzzilli-seeded")
         # The rate counts the import time: 90,000 / (300 + 600)
-        self.assertEqual(row[4:10], ["0:05:00", "0:10:00", "5,000", "4,000", "90,000", "100.0"])
-        self.assertEqual(row[13:], ["12.34%", "seed compile 0:06:40"])
+        self.assertEqual(row[4:11], ["0:05:00", "0:10:00", "5,000", "4,000", "1,500", "90,000", "100.0"])
+        self.assertEqual(row[14:], ["12.34%", "seed compile 0:06:40; seed import 2:00:00; import mode unminimized"])
         # The tool runs have no AFL++ files, so they are not in the AFL++ tables
         for title in ("Runs", "Coverage over time", "Parse cache"):
             self.assertNotIn("js-nautilus", self.section(out, title))
@@ -1282,6 +1287,7 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--env", "TRIMMING_STEPS=1"], "--env"),
             (["--new-seed-sets"], "--new-seed-sets"),
             (["--repeat", "2"], "--repeat"),
+            (["--fuzzilli-import-mode", "full"], "--fuzzilli-import-mode"),
         ]
         for args, name in cases:
             for argv in (["--validity", *args], [*args, "--validity"]):
@@ -1469,6 +1475,37 @@ class RunCampaignOptionsTest(TempDirTest):
         result = self.run_script("--runs", "qjs-custom,qjs-mixed,qjs-status", "--parallel", "1,2,3,4")
         self.assertIn("(runs: 3, CPUs: 4)", result.stderr)
 
+    def test_runs_of_the_other_fuzzers_accepted(self) -> None:
+        runs = [
+            "js-afl-dict",
+            "js-nautilus",
+            "js-fuzzilli",
+            "js-fuzzilli-seeded",
+            "ruby-afl-dict",
+            "ruby-nautilus",
+            "qjs-afl-dict",
+            "qjs-nautilus",
+            "qjs-fuzzilli",
+            "qjs-fuzzilli-seeded",
+        ]
+        cpus = ",".join(str(cpu) for cpu in range(len(runs)))
+        result = self.run_script("--runs", ",".join(runs), "--parallel", cpus)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+        result = self.run_script("--runs", "ruby-fuzzilli")
+        self.assertIn("unknown run ruby-fuzzilli", result.stderr)
+
+    def test_fuzzilli_import_mode_option(self) -> None:
+        for mode in ("default", "unminimized", "full"):
+            with self.subTest(mode=mode):
+                result = self.run_script("--runs", "js-fuzzilli-seeded", "--fuzzilli-import-mode", mode)
+                self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+        for args in (["--fuzzilli-import-mode"], ["--fuzzilli-import-mode", "minimized"]):
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("--fuzzilli-import-mode", result.stderr)
+
     def test_parallel_option_accepted(self) -> None:
         # CPU 0 is valid. The script passes the option checks and stops at
         # the repository check, because the test runs outside the repository.
@@ -1572,6 +1609,12 @@ class RunCampaignBuildTest(TempDirTest):
 
     def build(self, *args: str) -> tuple:
         """Return the "docker build" call and the files of the context."""
+        calls, files = self.builds(*args)
+        self.assertEqual(len(calls), 1, calls)
+        return calls[0], files
+
+    def builds(self, *args: str) -> tuple:
+        """Return all "docker build" calls and the files of the last context."""
         bin_dir = self.dir / "bin"
         write(bin_dir / "docker", FAKE_DOCKER_BUILD)
         (bin_dir / "docker").chmod(0o755)
@@ -1596,8 +1639,7 @@ class RunCampaignBuildTest(TempDirTest):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [line for line in log.read_text().splitlines() if line.startswith("build ")]
-        self.assertEqual(len(calls), 1, calls)
-        return calls[0], {line[2:] for line in files.read_text().splitlines() if line != "."}
+        return calls, {line[2:] for line in files.read_text().splitlines() if line != "."}
 
     def test_context_has_the_tools_of_the_working_tree(self) -> None:
         _, files = self.build()
@@ -1636,6 +1678,73 @@ class RunCampaignBuildTest(TempDirTest):
         self.assertIn(" --build-arg MAKE_JOBS=4 ", call)
         call, _ = self.build()
         self.assertNotIn("--build-arg", call)
+
+    def test_nautilus_and_fuzzilli_runs_build_the_image_of_the_other_fuzzers(self) -> None:
+        short = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=CAMPAIGN_DIR.parent,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        for run in ("js-nautilus", "qjs-fuzzilli-seeded"):
+            with self.subTest(run=run):
+                calls, files = self.builds("--runs", run, "--jobs", "4")
+                self.assertEqual(len(calls), 2, calls)
+                words = calls[1].split()
+                self.assertEqual(words[-1], "campaign/baselines")
+                self.assertIn("--build-arg MAKE_JOBS=4", calls[1])
+                self.assertIn(f"--build-arg BASE_IMAGE=grammar-mutator-campaign:{short}", calls[1])
+                self.assertIn("-f campaign/baselines/Dockerfile", calls[1])
+                self.assertIn(f"-t grammar-mutator-baselines:{short}", calls[1])
+                for path in (
+                    "fuzzilli/Package.resolved",
+                    "fuzzilli-parser/package.json",
+                    "fuzzilli-parser/package-lock.json",
+                    "old-forkserver.sh",
+                ):
+                    self.assertIn(path, files)
+        # AFL++ with a dictionary needs only the campaign image
+        calls, _ = self.builds("--runs", "js-afl-dict,ruby-afl-dict")
+        self.assertEqual(len(calls), 1, calls)
+
+
+class CampaignFilesTest(unittest.TestCase):
+    """Checks that tie the files of the campaign together."""
+
+    @staticmethod
+    def tarball_pins(path: Path) -> dict:
+        """Return the SHA-256 of each tarball URL of a Dockerfile."""
+        text = path.read_text(encoding="utf-8")
+        pins = {}
+        for match in re.finditer(r"(https://\S+\.tar\.gz)\s.*?\b([0-9a-f]{64})\b", text, re.S):
+            pins[match.group(1)] = match.group(2)
+        return pins
+
+    def test_baselines_image_fetches_the_targets_of_the_campaign_image(self) -> None:
+        main = self.tarball_pins(CAMPAIGN_DIR / "Dockerfile")
+        baselines = self.tarball_pins(CAMPAIGN_DIR / "baselines" / "Dockerfile")
+        self.assertEqual(len(main), 3, main)
+        self.assertEqual(baselines, main)
+
+    def test_nautilus_builds_on_the_ubuntu_image_of_the_campaign_image(self) -> None:
+        # Nautilus links the Python library of the image of the runs
+        main = re.findall(r"^FROM (ubuntu:\S+)", (CAMPAIGN_DIR / "Dockerfile").read_text(), re.M)
+        baselines = re.findall(
+            r"^FROM (\S+) AS nautilus$", (CAMPAIGN_DIR / "baselines" / "Dockerfile").read_text(), re.M
+        )
+        self.assertEqual(len(main), 1)
+        self.assertEqual(baselines, main)
+
+    def test_run_orders_agree(self) -> None:
+        text = (CAMPAIGN_DIR / "in-container.sh").read_text(encoding="utf-8")
+        in_container = re.search(r'^RUN_ORDER="([^"]*)"', text, re.M)
+        assert in_container is not None
+        self.assertEqual(in_container.group(1).split(), list(report.RUN_ORDER))
+        text = (CAMPAIGN_DIR / "run-campaign.sh").read_text(encoding="utf-8")
+        loop = re.search(r"^for run in (js-custom .*?); do$", text, re.M | re.S)
+        assert loop is not None
+        self.assertEqual(loop.group(1).replace("\\", " ").split(), list(report.RUN_ORDER))
 
 
 @unittest.skipUnless(
