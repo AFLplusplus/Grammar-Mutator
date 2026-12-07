@@ -249,6 +249,13 @@ of Fuzzilli for the seed import:
 
 Both take minutes, not hours. A quick check can use them,
 but the comparison uses the default mode. The report notes another mode.
+These modes keep the large programs of the seeds (`shims.js` and the
+seed). In the 10-minute check of 2026-12-07, `js-fuzzilli-seeded` with
+`unminimized` stopped with SIGILL after 499 s. The trap was in
+`Code.append` of Fuzzilli, with no message. The probable cause is the
+limit of 65,535 instructions in a program of Fuzzilli (the index of an
+instruction is a 16-bit number), which a mutation of a large program can
+pass.
 
 ## Result files
 
