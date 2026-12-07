@@ -59,9 +59,12 @@ def llvm_bindir() -> Path | None:
 
 # A target with one function for each of the inputs a, b, and c. The input e
 # exits with 1, the input k stops with SIGABRT, and the input h never stops.
+# The input t writes the start of a raw profile into its profile file and
+# exits without the profile runtime, as a run that stops while it writes.
 TARGET = r"""
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 static int on_a(void) { return 1; }
 static int on_b(void) { return 2; }
@@ -77,6 +80,17 @@ int main(int argc, char **argv) {
   if (c == 'e') exit(1);
   if (c == 'k') abort();
   if (c == 'h') for (;;) sleep(1);
+  if (c == 't') {
+    const char *pattern = getenv("LLVM_PROFILE_FILE");
+    const char *pid = strstr(pattern, "%p");
+    char name[4096];
+    snprintf(name, sizeof name, "%.*s%d%s", (int)(pid - pattern), pattern, (int)getpid(), pid + 2);
+    static const unsigned char magic[16] = {0x81, 'r', 'f', 'o', 'r', 'p', 'l', 0xff};
+    FILE *g = fopen(name, "wb");
+    fwrite(magic, 1, sizeof magic, g);
+    fclose(g);
+    _exit(0);
+  }
   return 0;
 }
 """
@@ -169,8 +183,8 @@ class ProfileTest(unittest.TestCase):
             (folder / f"id:{i:06d}").write_text(data, encoding="utf-8")
         return folder
 
-    def make_profile(self, corpus: Path, batch: int, timeout_ms: int = 10000) -> tuple:
-        out = self.tmp / "out.profdata"
+    def make_profile(self, corpus: Path, batch: int, timeout_ms: int = 10000, out: Path | None = None) -> tuple:
+        out = out or self.tmp / "out.profdata"
         counts = p.make_profile(
             [str(self.target), "@@"],
             p.corpus_files(corpus),
@@ -197,6 +211,25 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual((counts["ok"], counts["exit"], counts["signal"], counts["timeout"]), (1, 1, 1, 0))
         # A run that exits with an error code still writes its profile
         self.assertEqual(totals["functions"], (2, 4))
+
+    def test_time_limit_counts_as_timeout(self) -> None:
+        counts, _totals = self.make_profile(self.corpus("a", "h"), batch=10, timeout_ms=500)
+        self.assertEqual((counts["ok"], counts["timeout"], counts["signal"]), (1, 1, 0))
+
+    def test_new_profile_replaces_the_old_one(self) -> None:
+        self.make_profile(self.corpus("a", "b", "c"), batch=10)
+        _counts, totals = self.make_profile(self.corpus("a"), batch=10)
+        self.assertEqual(totals["functions"], (2, 4))
+
+    def test_unreadable_profile_does_not_stop_the_run(self) -> None:
+        _counts, totals = self.make_profile(self.corpus("a", "t"), batch=10)
+        self.assertEqual(totals["functions"], (2, 4))
+
+    def test_profile_folder_can_hold_a_comma(self) -> None:
+        folder = self.tmp / "a,b"
+        folder.mkdir()
+        _counts, totals = self.make_profile(self.corpus("a", "b"), batch=10, out=folder / "out.profdata")
+        self.assertEqual(totals["functions"], (3, 4))
 
     def test_no_profile_is_an_error(self) -> None:
         # A signal and the time limit stop the runs before they write their
