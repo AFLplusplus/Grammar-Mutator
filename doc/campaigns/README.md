@@ -439,6 +439,9 @@ already, and the script does not change them.
     of seeds that timed out (`seed_timeouts`), and the queue entries by
     stage;
   - `fuzzer_stats` and `plot_data` of AFL++;
+  - `queue.tar.gz`: the test cases of the AFL++ queue (`queue/<name>`),
+    without the tree files, for the coverage replay (see
+    [Replay the queues](#replay-the-queues));
   - `grammar_mutator_stats` of the mutator;
   - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed.
 - `seed-sets/`: only with `--new-seed-sets`.

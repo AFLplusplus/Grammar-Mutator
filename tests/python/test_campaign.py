@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -182,6 +183,23 @@ class CollectTest(TempDirTest):
                 "op.seed: 1",
             ],
         )
+
+    def test_collect_run_keeps_the_queue_files(self) -> None:
+        # The coverage replay needs the queue files: not the dot files of
+        # AFL++, and not the tree files of the mutator
+        instance = self.make_instance()
+        write(instance / "queue" / QUEUE_NAMES[1], "rules output")
+        write(instance / "queue" / ".state" / "auto_extras" / "x", "e")
+        write(instance / "trees" / QUEUE_NAMES[0], "tree")
+        dest = self.dir / "result" / "ruby-custom"
+        write(dest / "run.txt", "run: ruby-custom\n")
+        collect.collect_run(instance, dest, 0, self.make_log())
+        with tarfile.open(dest / "queue.tar.gz", "r:gz") as archive:
+            self.assertEqual(sorted(archive.getnames()), sorted(f"queue/{name}" for name in QUEUE_NAMES))
+            member = archive.extractfile(f"queue/{QUEUE_NAMES[1]}")
+            assert member is not None
+            self.assertEqual(member.read(), b"rules output")
+        self.assertEqual([p.name for p in dest.iterdir() if p.name.startswith(".")], [])
 
     def test_collect_run_missing_instance(self) -> None:
         dest = self.dir / "result" / "js-custom"
