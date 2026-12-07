@@ -23,31 +23,30 @@ Usage: python -m grammar_mutator.campaign.baselines compile SEED_DIR SHIMS DEST 
 compile   Compile each seed of SEED_DIR to a FuzzIL program with the tool
           FuzzILTool of Fuzzilli (PATH). A seed runs after SHIMS in the
           campaign, so the program is SHIMS and then the seed. Write the
-          programs to DEST/fzil/<seed name without .js>.fzil, one line for
-          each seed to DEST/compile.tsv, and the counts and the time to
-          DEST/compile.txt.
+          programs to DEST/fzil/<seed name without .js>.fzil. Write one
+          line for each seed to DEST/compile.tsv. Write the counts and the
+          time to DEST/compile.txt.
 check-cpus
-          Exit with 1 and a message if this process can use fewer CPUs
-          than the seed compile and the seed import of the seeded
-          Fuzzilli runs need in their time limits: 4 for the default
-          import mode with all seeds, else 2.
+          Exit with 1 and a message if this process has too few CPUs for
+          the seed compile and the seed import in their time limits. The
+          default import mode with all seeds needs 4 CPUs, else 2.
 select    Copy the FuzzIL programs (FZIL_DIR, from compile) of the seeds
-          of SEED_DIR to DEST: with --sample, only those of a fixed sample
-          of N seeds (the sample of the validity check, with the random
-          seed --rng-seed); with --max-instructions, not those with more
-          instructions. Print the counts as "key: value" lines.
+          of SEED_DIR to DEST. With --sample, copy only the programs of a
+          fixed sample of N seeds (the sample of the validity check, with
+          the random seed --rng-seed). With --max-instructions, leave out
+          the larger programs. Print the counts as "key: value" lines.
 run       Run COMMAND in its own process group for N seconds and stop it with
           SIGINT (SIGKILL after the grace time, default 60 s). Write its
           output to LOG: the first and the last MiB, if it is longer. With
           --start-after, the N seconds start at the first output line that
-          holds TEXT (the end of an import); the time before is the import
+          holds TEXT (the end of an import). The time before is the import
           time. Without the line after --start-limit seconds (default 3600),
           stop. SIGINT or SIGTERM stops COMMAND in the same way. Write the
           times to TIMES. Exit with 0 if the time ran out or a signal
           stopped the run.
 collect   Add the result of a run of TOOL (fuzzilli or nautilus) to
-          DEST/run.txt: the times, the executions, the corpus files, the
-          crashes, and the values of the tool. Copy the last statistics of
+          DEST/run.txt. The result has the times, the executions, the
+          corpus files, the crashes, and the values of the tool. Copy the last statistics of
           the tool to DEST/stats.txt. RUN_DIR holds tool.log, times.txt,
           and the folder of the tool: storage/ (Fuzzilli) or workdir/
           (Nautilus). A seeded Fuzzilli run also has compile.txt, the
@@ -225,9 +224,9 @@ def check_cpus(import_mode: str, sample: int) -> None:
     cpus = usable_cpus()
     if cpus < minimum:
         raise BaselineError(
-            f"the seeded Fuzzilli runs need at least {minimum} CPUs for the seed compile and the "
-            f"{import_mode} seed import in their time limits, but this container has {cpus}; "
-            "give the container more CPUs, or use --fuzzilli-seed-sample or another --fuzzilli-import-mode"
+            f"the seeded Fuzzilli runs need at least {minimum} CPUs, and this container has {cpus}. "
+            f"The seed compile and the {import_mode} seed import must end in their time limits. "
+            "Give the container more CPUs, or use --fuzzilli-seed-sample or another --fuzzilli-import-mode."
         )
 
 

@@ -341,7 +341,7 @@ class CpuMinimumTest(unittest.TestCase):
         status, _, err = self.check(3, "--import-mode", "default", "--sample", "0")
         self.assertEqual(status, 1)
         self.assertIn("at least 4 CPUs", err)
-        self.assertIn("has 3", err)
+        self.assertIn("this container has 3", err)
         status, _, err = self.check(1, "--import-mode", "unminimized", "--sample", "0")
         self.assertEqual(status, 1)
         self.assertIn("at least 2 CPUs", err)

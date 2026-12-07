@@ -2,7 +2,7 @@
 # and the target builds that they need (doc/baselines.md).
 #
 # The image starts from the campaign image of one mutator commit
-# (BASE_IMAGE), so it has the same AFL++, targets, seeds, and campaign tools.
+# (BASE_IMAGE). So it has the same AFL++, targets, seeds, and campaign tools.
 # campaign/run-campaign.sh builds it when a selected run needs it. The build
 # context is campaign/baselines/. Each tool and each target build is fetched
 # at a fixed commit or checksum.
@@ -35,16 +35,16 @@ RUN cd /src/fuzzilli \
  && git rev-parse HEAD > /out/fuzzilli/COMMIT \
  && swift --version 2>&1 | head -n 1 > /out/fuzzilli/SWIFT_VERSION
 
-# Stage 2: Nautilus at a fixed commit, built with a fixed Rust release on the
-# Ubuntu image of the campaign image (the same digest), so that it links the
-# Python library of the last stage. This stage does not depend on the
-# mutator commit, so a new commit does not build it again. The
-# Python bindings of Nautilus (pyo3 0.18) know Python 3.11 at most;
-# PYO3_USE_ABI3_FORWARD_COMPATIBILITY lets them build for Python 3.12 of the
-# base image. Cargo.lock of Nautilus fixes the versions of the crates. It
-# names the old version 0.3.0 of the Nautilus crates, so "cargo update
-# --workspace" sets their version first; the check after it stops the build
-# if any other line of the file changed.
+# Stage 2: Nautilus at a fixed commit, built with a fixed Rust release. The
+# stage uses the Ubuntu image of the campaign image (the same digest). So
+# Nautilus links the Python library of the last stage. This stage does not
+# depend on the mutator commit, so a new commit does not build it again.
+# The Python bindings of Nautilus (pyo3 0.18) know Python 3.11 at most.
+# PYO3_USE_ABI3_FORWARD_COMPATIBILITY lets them build for Python 3.12.
+# Cargo.lock of Nautilus fixes the versions of the crates. It names the old
+# version 0.3.0 of the Nautilus crates, so "cargo update --workspace" sets
+# their version first. The check after it stops the build if any other line
+# of the file changed.
 FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS nautilus
 ARG DEBIAN_FRONTEND=noninteractive
 ARG MAKE_JOBS
@@ -92,9 +92,10 @@ FROM ${BASE_IMAGE}
 ARG DEBIAN_FRONTEND=noninteractive
 ARG MAKE_JOBS
 
-# Layer 1: Node.js for the JavaScript parser of Fuzzilli (the seeded runs),
-# the clang runtime libraries (clang links one for -fsanitize-coverage of the
-# Fuzzilli builds), and the Python library that Nautilus links
+# Layer 1: the packages of the tools:
+# - Node.js for the JavaScript parser of Fuzzilli (the seeded runs);
+# - the clang runtime libraries (clang links one for -fsanitize-coverage);
+# - the Python library that Nautilus links.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends nodejs npm libclang-rt-18-dev \
       libpython3.12t64 \

@@ -106,10 +106,11 @@ ruby_seeds=mruby
 fetch_only=no
 replay=
 ruby_grammar=g4
-# The corpus import mode of Fuzzilli for the seeded Fuzzilli runs, the size
-# of a fixed sample of the seeds for the import (0: all seeds), and the
-# largest seed program in FuzzIL instructions (0: no limit). run-campaign.sh
-# gives the defaults.
+# The settings of the seed import of the seeded Fuzzilli runs:
+# - the corpus import mode of Fuzzilli;
+# - the size of a fixed sample of the seeds (0: all seeds);
+# - the largest seed program in FuzzIL instructions (0: no limit).
+# run-campaign.sh gives the defaults.
 fuzzilli_import_mode=default
 fuzzilli_seed_sample=0
 fuzzilli_max_instructions=0
@@ -185,8 +186,8 @@ NAUTILUS_TARGET=/opt/nautilus-targets/old-forkserver.sh
 NAUTILUS_JERRY=/opt/nautilus-targets/jerryscript-3.0.0/build/bin/jerry
 NAUTILUS_QJS=/opt/nautilus-targets/quickjs-2788d71e/qjs
 NAUTILUS_MRUBY=/opt/nautilus-targets/mruby-4.0.0/bin/mruby
-# The log lines of Fuzzilli at the end of a corpus import, and at the end of
-# the import of the corpus of its storage folder (--resume)
+# The log lines of Fuzzilli at the end of a corpus import (--importCorpus)
+# and at the end of an import of its storage folder (--resume)
 FUZZILLI_IMPORTED="Existing corpus import took"
 FUZZILLI_RESUMED="Corpus import after resume took"
 WORK=/work
@@ -204,10 +205,12 @@ qjs-afl-dict qjs-nautilus qjs-fuzzilli qjs-fuzzilli-seeded"
 # seed without a tree file is parsed by the mutator instead.
 PARSE_LIMIT=3600
 
-# The time limits of the seeded Fuzzilli runs in seconds: the compile of the
-# seeds to FuzzIL (once for each campaign), the corpus import of the
-# programs (once for each target), and the import of the imported corpus at
-# the start of a run. The import times do not count as run time.
+# The time limits of the seeded Fuzzilli runs in seconds:
+# - the compile of the seeds to FuzzIL (once for each campaign);
+# - the corpus import of the programs (once for each target);
+# - the import of the imported corpus at the start of a run.
+# The import times do not count as run time. The step check-cpus stops a
+# campaign with too few CPUs for these limits (doc/baselines.md).
 COMPILE_LIMIT=3600
 IMPORT_LIMIT=43200
 RESUME_LIMIT=3600

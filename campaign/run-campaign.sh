@@ -178,9 +178,9 @@ cpuset=
 cpuset_set=no
 fuzzilli_import_mode=default
 fuzzilli_seed_sample=0
-# A FuzzIL program can have at most 65,535 instructions, and one round of
-# Fuzzilli does 5 mutations, each of which can append a whole corpus program.
-# So a seed program must stay below 65,535 / 6 instructions.
+# A FuzzIL program can have at most 65,535 instructions. One round of
+# Fuzzilli does 5 mutations, and each can append a whole corpus program. So
+# a seed program must stay below 65,535 / 6 instructions.
 fuzzilli_max_instructions=10000
 # The options that --validity and --replay cannot go with, as they were given
 run_options=
