@@ -42,9 +42,9 @@
 # mruby (the default) or generated.
 #
 # GRAMMAR is the grammar of the Ruby mutator of the Ruby runs and of the
-# validity check: json (the default, grammars/ruby.json in /opt/gm-ruby) or g4
-# (the Ruby .g4 grammar in /opt/gm-ruby-g4). The image has no g4 build for a
-# mutator commit without the .g4 grammar. Then the script uses json.
+# validity check: g4 (the default, the Ruby .g4 grammar in /opt/gm-ruby-g4)
+# or json (grammars/ruby.json in /opt/gm-ruby). The image has no g4 build for
+# a mutator commit without the .g4 grammar. Then the script uses json.
 set -eu
 
 seconds=14400
@@ -60,7 +60,7 @@ dry_run=no
 ruby_seeds=mruby
 fetch_only=no
 replay=
-ruby_grammar=json
+ruby_grammar=g4
 
 die() {
   echo "in-container.sh: $*" >&2

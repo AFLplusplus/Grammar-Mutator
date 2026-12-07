@@ -173,7 +173,7 @@ They do not have to match the grammar.
 The mutator parses each seed when AFL++ loads it.
 What happens with a seed that the grammar does not cover depends on the kind of grammar:
 
-- **A JSON grammar:** the parser keeps a bad part as a terminal node in the tree. But the lexer drops the text that no token of the grammar matches. For example, `grammars/ruby.json` is a small Ruby grammar, so the tree of a real Ruby file loses most of its text (see [ruby-seeds.md](doc/ruby-seeds.md#validity-of-the-outputs)).
+- **A JSON grammar:** the parser keeps a bad part as a terminal node in the tree. But the lexer drops the text that no token of the grammar matches. For example, `grammars/ruby.json` is a small Ruby grammar, so the tree of a real Ruby file loses most of its text (see [ruby-seeds.md](doc/ruby-seeds.md#validity-of-the-outputs)). For real Ruby files, use the Ruby `.g4` grammar in `grammars/g4/ruby`.
 - **A `.g4` grammar:** a seed with a syntax error gets no tree, and the grammar mutator does not change it. The other AFL++ stages change it, unless `AFL_CUSTOM_MUTATOR_ONLY` is set. With `AFL_CUSTOM_MUTATOR_ONLY=1`, AFL++ does not fuzz this seed at all.
 
 For Ruby, [ruby-seeds.md](doc/ruby-seeds.md) gives a recipe that makes seeds from the tests and benchmarks of mruby 4.0.0.

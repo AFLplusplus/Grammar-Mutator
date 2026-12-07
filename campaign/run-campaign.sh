@@ -48,8 +48,8 @@ Options:
                    4.0.0, campaign/seeds/ruby.txt) or generated (the seeds
                    of the grammar generator, campaign/seeds/ruby-generated)
   --ruby-grammar G the grammar of the Ruby mutator of the Ruby runs and of
-                   the validity check: json (default; grammars/ruby.json)
-                   or g4 (grammars/g4/ruby/, the Ruby .g4 grammar). A
+                   the validity check: g4 (default; grammars/g4/ruby/, the
+                   Ruby .g4 grammar) or json (grammars/ruby.json). A
                    mutator commit without the .g4 grammar uses json
   --build-only     build the image and stop
   --jobs N         the number of parallel make jobs of the coverage builds
@@ -140,7 +140,7 @@ parallel=
 new_seed_sets=no
 ruby_seeds=mruby
 allow_network=no
-ruby_grammar=json
+ruby_grammar=g4
 build_only=no
 volume=grammar-mutator-campaign
 out=
@@ -434,7 +434,7 @@ fi
 if [ "$ruby_seeds" != mruby ]; then
   command_line="$command_line --ruby-seeds $ruby_seeds"
 fi
-if [ "$ruby_grammar" != json ]; then
+if [ "$ruby_grammar" != g4 ]; then
   command_line="$command_line --ruby-grammar $ruby_grammar"
 fi
 if [ "$allow_network" = yes ]; then

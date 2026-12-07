@@ -1592,14 +1592,14 @@ class RunCampaignEnvTest(TempDirTest):
         self.assertNotIn("--ruby-seeds", versions)
 
     def test_ruby_grammar_reaches_the_container(self) -> None:
-        call, versions = self.run_campaign("--ruby-grammar", "g4")
-        self.assertIn(" --ruby-grammar g4", call)
-        self.assertIn("--runs ruby-custom --ref HEAD --ruby-grammar g4\n", versions)
+        call, versions = self.run_campaign("--ruby-grammar", "json")
+        self.assertIn(" --ruby-grammar json", call)
+        self.assertIn("--runs ruby-custom --ref HEAD --ruby-grammar json\n", versions)
 
     def test_default_ruby_grammar(self) -> None:
         # The container gets the default grammar; the command stays as before
         call, versions = self.run_campaign()
-        self.assertIn(" --ruby-grammar json", call)
+        self.assertIn(" --ruby-grammar g4", call)
         self.assertNotIn("--ruby-grammar", versions)
 
     def run_campaign(self, *args: str) -> tuple:
@@ -1796,7 +1796,7 @@ class RunCampaignValidityTest(TempDirTest):
         self.assertEqual(len(calls), 1, calls)
         self.assertTrue(
             calls[0].endswith(
-                "in-container.sh --result /results/check --validity --ruby-seeds generated --ruby-grammar json"
+                "in-container.sh --result /results/check --validity --ruby-seeds generated --ruby-grammar g4"
             )
         )
         self.assertIn(" --network none ", calls[0])
@@ -1959,9 +1959,12 @@ class InContainerPlanTest(TempDirTest):
         )
 
     def runs(self, out: str) -> dict:
-        """The "key: value" lines of each run of the plan, by run name."""
+        """The "key: value" lines of each run of the plan, by run name. A
+        log line ("[*] ...") is not a part of the plan."""
         runs = {}
         for line in out.splitlines():
+            if line.startswith("[*] "):
+                continue
             if line.startswith("== "):
                 current = runs.setdefault(line[3:], {})
             else:

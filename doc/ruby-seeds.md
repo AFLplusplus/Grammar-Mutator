@@ -29,8 +29,10 @@ You need:
 - For the filter, an mruby 4.0.0 build (see
   [sample-fuzzing-targets.md](sample-fuzzing-targets.md#mruby)).
 
-Start in the root of a repository with a `ruby.json` build. `DEST` is the
-absolute path of a work folder outside the repository.
+Start in the root of a repository with a Ruby build. Use the Ruby `.g4`
+grammar (`grammars/g4/ruby/`, see
+[Validity of the Outputs](#validity-of-the-outputs)). `DEST` is the absolute
+path of a work folder outside the repository.
 
 ```bash
 REPO=$PWD
@@ -62,7 +64,8 @@ uv run python -m grammar_mutator.campaign.collect select \
 ```
 
 With `grammars/ruby.json`, the grammar stages cannot use the text of these
-seeds. See [Validity of the Outputs](#validity-of-the-outputs).
+seeds. With the Ruby `.g4` grammar, they can use the seeds that parse. See
+[Validity of the Outputs](#validity-of-the-outputs).
 
 ## How It Works
 
@@ -238,7 +241,12 @@ text.
 
 The mruby seeds give the AFL++ stages (the `ruby-mixed` run) real code, and
 the runs start with more coverage. To use the seeds in the grammar stages,
-the mutator needs a grammar of the full language.
+the mutator needs a grammar of more of the language. The Ruby `.g4` grammar
+(`grammars/g4/ruby/`) parses 702 of the 1,191 seeds, and its trees hold all
+of their text. With this grammar, the validity check gave 21.5% of 3,252
+outputs with no error (27 of the 50 sample seeds have a tree). The smoke
+campaign uses it for its Ruby runs. See
+[customizing-grammars.md](customizing-grammars.md#the-ruby-g4-grammar).
 
 ### Time
 
