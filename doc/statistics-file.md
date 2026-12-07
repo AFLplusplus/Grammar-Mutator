@@ -18,11 +18,12 @@ The values come in these groups:
 | Fuzz outputs | `fuzz_outputs`, `dup_outputs`, `big_outputs` | [Dropped Outputs](mutations.md#dropped-outputs) |
 | Harness results | `status_ok`, `status_syntax`, `status_error`, `status_other`, `status_none` | [harness-status.md](harness-status.md) |
 | Chunk store | `chunks`, `chunk_kb`, `full_adds` | [Limits](chunk-store.md#limits) |
+| Stages | `<stage>_outputs`, `<stage>_ok`, `<stage>_syntax`, `<stage>_error`, `<stage>_other`, `<stage>_none` for each stage | [Results for Each Stage](#results-for-each-stage) |
 
 The file starts with this header line:
 
 ```
-# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, status_ok, status_syntax, status_error, status_other, status_none, chunks, chunk_kb, full_adds
+# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, status_ok, status_syntax, status_error, status_other, status_none, chunks, chunk_kb, full_adds, rules_outputs, rules_ok, rules_syntax, rules_error, rules_other, rules_none, random_outputs, random_ok, random_syntax, random_error, random_other, random_none, recursive_outputs, recursive_ok, recursive_syntax, recursive_error, recursive_other, recursive_none, splice_outputs, splice_ok, splice_syntax, splice_error, splice_other, splice_none
 ```
 
 Each line after it holds these values:
@@ -53,7 +54,29 @@ Each line after it holds these values:
 | `chunk_kb` | The memory of the chunk store, in KB |
 | `full_adds` | The new queue entries that the chunk store did not add, because of `CHUNK_STORE_MAX_MB`, or because the store could get more than 2<sup>30</sup> subtrees. A picked entry or a trimmed entry does not count again. |
 
+| `<stage>_outputs` | The outputs of the stage, also the dropped ones. See [Results for Each Stage](#results-for-each-stage). |
+| `<stage>_ok`, `<stage>_syntax`, `<stage>_error`, `<stage>_other`, `<stage>_none` | The runs of the fuzz outputs of the stage, by the result that the harness reported, as for the `status_` values |
+
 `parses` is the sum of `pick_parses` and `new_parses`.
+
+## Results for Each Stage
+
+The last 24 values give the outputs and the harness results for each stage of the fuzz stage.
+The stages come in this order, with six values each:
+
+| Stage | Prefix | Label in the queue file names |
+|---|---|---|
+| Rules mutation | `rules_` | `op:gm-rules` |
+| Random mutation | `random_` | `op:gm-random` |
+| Random recursive mutation | `recursive_` | `op:gm-recursive` |
+| Splicing mutation | `splice_` | `op:gm-splice` |
+
+The stage of an output is the stage that `afl_custom_describe` gives for it.
+So a test of a change to one stage can read the validity of the outputs of that stage.
+The sum of `<stage>_outputs` over the four stages is `fuzz_outputs`.
+The sum of `<stage>_ok` over the four stages is `status_ok`, and the same for the other results.
+A dropped output counts in `<stage>_outputs`, but it has no run, so it has no result.
+The [campaign report](campaigns/README.md) shows a table of these values when the file has them.
 
 ## When the Mutator Writes a Line
 

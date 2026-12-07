@@ -3,7 +3,7 @@ Harness Status
 
 A harness can tell the mutator how each run of the target ended.
 The input ran with no error, the parser of the target rejected it, or the run stopped at an error.
-The mutator counts these results for its fuzz outputs in the [statistics file](statistics-file.md).
+The mutator counts these results for its fuzz outputs in the [statistics file](statistics-file.md), in total and for each stage.
 The counts show how many outputs the target accepts, which coverage alone does not show.
 The mutator works the same way without a harness that reports. The counts then show "no report".
 
@@ -18,7 +18,7 @@ So the harness needs no file, no pipe, and no library of the mutator:
 1. `afl_custom_init` makes the segment before AFL++ starts the target. It puts the id of the segment in the environment variable `GRAMMAR_MUTATOR_STATUS_SHM_ID`. The target gets this variable from `afl-fuzz`.
 2. The harness attaches the segment once, with `gm_status_attach()`.
 3. At the end of each run, the harness writes the record with `gm_status_report()`.
-4. `afl_custom_post_run` reads the record after each run of the target, and counts the result.
+4. `afl_custom_post_run` reads the record after each run of the target, and counts the result. It counts the result also for the stage of the output (see [Results for Each Stage](statistics-file.md#results-for-each-stage)).
 5. The mutator then sets the result to `GM_RESULT_NONE`, so a run with no report reads as no report.
 
 AFL++ calls `afl_custom_post_run` from version 4.09c.
@@ -58,7 +58,14 @@ The record has these fields:
 | `error` | The error class. The harness defines the values; 0 means none. |
 | `stop` | The byte offset in the input where the run stopped, or `GM_STOP_NONE` if the harness does not know it. |
 
-## Sample Harness
+## Sample Harnesses
+
+The sample harnesses are in [campaign/harness/](../campaign/harness/).
+They share the code that reads an input file ([harness-common.h](../campaign/harness/harness-common.h)).
+The campaign image builds them and checks them with `python -m grammar_mutator.campaign.harness_check jerry|mruby HARNESS TARGET`.
+The check runs the harness on small files, and compares the record and the exit code with the expected values and with the exit code of the target.
+
+### JerryScript
 
 [campaign/harness/jerry-status.c](../campaign/harness/jerry-status.c) is a sample harness for JerryScript.
 It runs the files of its command line as the `jerry` shell does.
@@ -68,3 +75,24 @@ The line information of JerryScript makes this location exact only to the line.
 It can be in an earlier statement on the same line.
 In top-level code, it can be on an earlier line.
 The smoke campaign runs this harness in its `js-status` run (see [campaigns/README.md](campaigns/README.md)).
+
+### mruby
+
+[campaign/harness/mruby-status.c](../campaign/harness/mruby-status.c) is a sample harness for mruby 4.0.0.
+It runs a file as the `mruby` command runs its program file.
+More files run in order, each with its own top-level local variables, as the `-r` option of `mruby` loads them.
+An error in an earlier file ends the run with `GM_RESULT_OTHER`.
+For the last file, the results are:
+
+| Result | When |
+|---|---|
+| `GM_RESULT_SYNTAX` | The mruby parser rejected the file (a `SyntaxError`), or the code generation failed |
+| `GM_RESULT_ERROR` | The run stopped at an exception. A `SyntaxError` of `eval` at run time is also an error of the run. |
+| `GM_RESULT_OK` | The run ended with no exception, or with a call of `exit` |
+
+The error class is the number of the exception class in the list at the top of the file, for example 1 for `SyntaxError` and 4 for `NoMethodError`.
+For a parse error, the stop offset is the last byte that the lexer read when it found the first error.
+For a single-byte token, this is the bad token.
+For a run error, mruby keeps only the line, so the stop offset is the start of the line of the innermost frame in the file.
+The harness compiles with the flags of `mruby-config`, because the flags of the mruby build change its data structures.
+The smoke campaign runs this harness in its `ruby-status` run.

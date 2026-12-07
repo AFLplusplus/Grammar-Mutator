@@ -4,8 +4,8 @@ This folder holds the results of the smoke campaign. A smoke campaign runs
 real `afl-fuzz` runs with the mutator. A result is a comparison point for a
 later change.
 
-A campaign is a quick engineering check. It does one run for each setup, so
-it gives no statistics over many trials. A small difference between two
+A campaign is a quick engineering check. By default, it does one run for each
+setup, so it gives no statistics over many trials. A small difference between two
 results can be noise.
 
 ## What a campaign runs
@@ -30,6 +30,16 @@ then shows the harness results of the run. Select it with
 `--runs js-status`, for example next to `js-custom`. The harness comes from
 the working tree, also for an older mutator commit. A mutator commit without
 the status channel (before release 1.6.0) gives no harness results.
+
+`ruby-status` is the same extra run for mruby. It is like `ruby-custom`, but
+its target is the sample harness `campaign/harness/mruby-status.c` (mruby
+4.0.0). The harness runs the file as `mruby` runs it, and reports a parse
+error, an exception, or no error. The two status runs are custom-only runs,
+so a test of a mutator change can read the validity of each stage from them
+(see the [statistics file](../statistics-file.md#results-for-each-stage)),
+next to the edges and the executions per second. For each run with a reporting
+harness, the report shows the harness results and a table of the validity of
+each stage.
 
 A check ran 1,000 outputs of the `outputs` mode (40 JavaScript seeds). For 997
 outputs, the harness gave the same result class as the validity module
@@ -160,16 +170,18 @@ Options:
 | Option | Default | Description |
 |---|---|---|
 | `--seconds N` | 14400 | The time of each run in seconds. |
-| `--runs LIST` | all four | The runs to do, separated by commas, for example `ruby-custom,ruby-mixed`. |
+| `--runs LIST` | all four | The runs to do, separated by commas, for example `ruby-custom,ruby-mixed`. The extra runs are `js-status` and `ruby-status`. |
+| `--repeat N` | 1 | Run each selected run N times. See [Repeat the runs](#repeat-the-runs). |
 | `--ref REF` | `HEAD` | The git commit of the mutator. |
-| `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, separated by commas. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
+| `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, `ruby-status`, separated by commas. With `--repeat`, give one CPU for each repeat. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
+| `--cpuset-cpus LIST` | all CPUs | The CPUs that the container can use (`docker run --cpuset-cpus`), for example `0-3` or `2,3,8,9`. The CPUs of `--parallel` must be in this list. |
 | `--new-seed-sets` | off | Make new seed sets (see above). |
 | `--build-only` | off | Build the image and stop. |
 | `--jobs N` | the number of CPUs | The number of parallel make jobs of the mutator builds in the image. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. |
-| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, or `--new-seed-sets`. |
-| `--env NAME=VALUE` | none | Set a mutator setting for each run, for example `--env RANDOM_MUTATION_STEPS=100`. `NAME` is one of `RULES_MUTATION_STEPS`, `RANDOM_MUTATION_STEPS`, `RANDOM_RECURSIVE_MUTATION_STEPS`, `SPLICING_MUTATION_STEPS`, `TRIMMING_STEPS`, `PARSE_TIME_BUDGET_MS`, `PARSE_CACHE_STATES`, `OUTPUT_HASHES`, `RULES_MUTATION_ONCE`, and `FUZZ_STEPS_MAX` (see the main `README.md`). The value is a whole number. Give the option once for each setting. |
+| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, or `--new-seed-sets`. |
+| `--env NAME=VALUE` | none | Set a mutator setting for each run, for example `--env RANDOM_MUTATION_STEPS=100`. These names take a whole number: `RULES_MUTATION_STEPS`, `RANDOM_MUTATION_STEPS`, `RANDOM_RECURSIVE_MUTATION_STEPS`, `SPLICING_MUTATION_STEPS`, `TRIMMING_STEPS`, `PARSE_TIME_BUDGET_MS`, `PARSE_CACHE_STATES`, `OUTPUT_HASHES`, `RULES_MUTATION_ONCE`, `FUZZ_STEPS_MAX`, `CHUNK_STORE_MAX_MB`, `SPLICE_RARE_DONORS`, and `SPLICE_MAX_NODES` (see the main `README.md`). These names take a word or a path: `ALTERNATIVE_WEIGHTS` and `STAGE_WEIGHTS`. A word or a path can hold letters, digits, and `_ . / : + -`. A path is a path in the container, for example a file of the mutator commit under `/opt/gm-js/`. Give the option once for each setting. |
 
 A failed run does not stop the next run. Each run writes its files to the
 result folder when it ends. A run that does not stop at its time (for
@@ -188,9 +200,11 @@ the volume, so a second campaign with the same volume stops at once.
 
 With `--parallel`, the runs go at the same time, and `afl-fuzz -b` keeps each
 run on one CPU. The first CPU of the list goes to the first run in the run
-order (`js-custom`, `js-mixed`, `ruby-custom`, `ruby-mixed`), the second CPU
-to the second run, and so on. With `--runs`, only the selected runs count.
-Without `--parallel`, AFL++ picks the CPU of each run.
+order (`js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`,
+`ruby-status`), the second CPU to the second run, and so on. With `--runs`,
+only the selected runs count. With `--repeat`, each repeat counts, and the
+repeats of one run are next to each other. Without `--parallel`, AFL++ picks
+the CPU of each run.
 
 Choose the CPUs with care:
 
@@ -220,6 +234,25 @@ the same run mode (see [How to compare two results](#how-to-compare-two-results)
 
 Do not use `--parallel` on macOS. Docker Desktop runs in a VM, and a CPU of
 the VM can move between the performance cores and the efficiency cores.
+
+### Repeat the runs
+
+A test of a mutator change needs more than one run of each setup.
+`--repeat N` runs each selected run N times in one campaign. Repeat i of a
+run has its own result folder, `<run>-<i>`, and its `run.txt` has the lines
+`repeat: i` and `repeats: N`. Without `--repeat`, a run folder has the name
+of the run. For example, this command runs two repeats of each status run
+for 1 hour. The four runs go at the same time, on four cores of a Ryzen 5
+3600X, and the container can use only these CPUs:
+
+```bash
+campaign/run-campaign.sh --runs js-status,ruby-status --repeat 2 \
+  --seconds 3600 --cpuset-cpus 1,2,4,5 --parallel 1,2,4,5
+```
+
+The report then has a table of the repeats: for each run, the median, the
+lowest, and the highest edges, the median executions per second, and the
+median share of OK results.
 
 ### Run one run again
 
@@ -279,11 +312,12 @@ already, and the script does not change them.
   mode (`run_mode: sequential`, or `run_mode: parallel` and the CPU of each
   run, for example `js-custom@1`), the mutator settings of `--env`
   (`env_<NAME>` lines), and the SHA-256 of each seed set.
-- One folder for each run:
+- One folder for each run (for each repeat with `--repeat`):
   - `run.txt`: the start time, the planned time, the seed and tree counts,
     the run mode, the CPU (`any` if AFL++ picks it), the mutator commit and
-    image ID, the exit code, the number of seeds that timed out
-    (`seed_timeouts`), and the queue entries by stage;
+    image ID, the repeat (only with `--repeat`), the exit code, the number
+    of seeds that timed out (`seed_timeouts`), and the queue entries by
+    stage;
   - `fuzzer_stats` and `plot_data` of AFL++;
   - `grammar_mutator_stats` of the mutator;
   - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed.
@@ -323,9 +357,16 @@ The generated part has these tables:
   and the hangs of each run. The note column names a run of another
   mutator commit or run mode than `versions.txt`, and the seeds that timed
   out.
+- Repeats (only with `--repeat`): the median, the lowest, and the highest
+  edges, the median executions per second, and the median share of OK
+  results of the repeats of each run.
 - Coverage over time: the edges at 15 minutes, 1 hour, 2 hours, and 4 hours.
 - Finds by stage: the queue entries of each run by the stage that found
   them.
+- Validity by stage (only if a harness reported and the statistics files
+  have the stage values): the outputs of each stage, and the shares of the
+  harness results of their runs. A line under the table tells if the sums
+  over the stages are equal to the totals.
 - Parse cache: the parse counts, the ANTLR prediction states, and the heap,
   next to the `cache` mode result in
   [../benchmarks/2026-11-27-2/](../benchmarks/2026-11-27-2/README.md). If
