@@ -210,10 +210,10 @@ WEIGHT_STAGES = ("random", "recursive", "splice")
 WEIGHT_COLUMNS = tuple(f"{stage}_weight" for stage in WEIGHT_STAGES)
 WEIGHT_HEADINGS = ["Run", "Stage", "First", "Last", "Lowest", "Highest"]
 WEIGHT_TEXT = (
-    "The weights of the random, random recursive, and splicing mutations in "
-    "the statistics file (`STAGE_WEIGHTS=adaptive`): at the first and the last "
-    "line, and the lowest and the highest over all lines. A run whose weights "
-    "never changed has no rows."
+    "The weights of the random, random recursive, and splicing mutations "
+    "(`STAGE_WEIGHTS=adaptive`). The columns give the weight at the first and "
+    "the last line of the statistics file, and the lowest and the highest "
+    "weight. A run whose weights never changed has no rows."
 )
 
 WEIGHT_SECTION = """
