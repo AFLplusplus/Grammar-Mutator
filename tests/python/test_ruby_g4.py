@@ -20,7 +20,6 @@ jar is missing (set ANTLR_JAR; `make test-python` sets it).
 from __future__ import annotations
 
 import contextlib
-import importlib
 import io
 import os
 import shutil
@@ -34,11 +33,13 @@ from pathlib import Path
 from g4_helpers import DEFAULT_ANTLR_JAR, ROOT
 
 from grammar_mutator.grammar import fetch_g4
+from grammar_mutator.grammar.g4_to_json import load_module
 from grammar_mutator.seeds import ruby as rb_seeds
 
 
-def syntax_errors(text: str) -> list[str]:
-    """Parse `text` with the generated Python parser. Return the errors."""
+def syntax_errors(lexer_class: type, parser_class: type, text: str) -> list[str]:
+    """Parse `text` with the generated Python lexer and parser. Return the
+    errors."""
     from antlr4 import CommonTokenStream, InputStream  # noqa: PLC0415
     from antlr4.error.ErrorListener import ErrorListener  # noqa: PLC0415
 
@@ -49,13 +50,11 @@ def syntax_errors(text: str) -> list[str]:
         def syntaxError(self, recognizer, offendingSymbol, line, column, msg, e) -> None:  # noqa: N802, N803, ARG002
             self.errors.append(f"{line}:{column}: {msg}")
 
-    lexer_module = importlib.import_module("RubyLexer")
-    parser_module = importlib.import_module("RubyParser")
     errors = Collect()
-    lexer = lexer_module.RubyLexer(InputStream(text))
+    lexer = lexer_class(InputStream(text))
     lexer.removeErrorListeners()
     lexer.addErrorListener(errors)
-    parser = parser_module.RubyParser(CommonTokenStream(lexer))
+    parser = parser_class(CommonTokenStream(lexer))
     parser.removeErrorListeners()
     parser.addErrorListener(errors)
     # The parser recurses deeply; run it in a thread with a large stack
@@ -71,8 +70,9 @@ def syntax_errors(text: str) -> list[str]:
 
 
 class RubyGrammarTest(unittest.TestCase):
-    gen: Path
     tmp: tempfile.TemporaryDirectory
+    lexer: type
+    parser: type
     recursion_limit: int
 
     @classmethod
@@ -90,23 +90,22 @@ class RubyGrammarTest(unittest.TestCase):
         except SystemExit as err:
             cls.tmp.cleanup()
             raise unittest.SkipTest(f"cannot fetch the Ruby grammar (no network?): {err}") from err
-        cls.gen = work / "gen"
+        gen = work / "gen"
         subprocess.run(
-            ["java", "-jar", str(jar), "-Dlanguage=Python3", "-o", str(cls.gen), *map(str, files)],
+            ["java", "-jar", str(jar), "-Dlanguage=Python3", "-Xexact-output-dir", "-o", str(gen), *map(str, files)],
             check=True,
             capture_output=True,
         )
         # The generated modules have the names of the grammars
-        cls.gen = next(p.parent for p in cls.gen.rglob("RubyParser.py"))
-        sys.path.insert(0, str(cls.gen))
+        cls.lexer = load_module("RubyLexer", gen / "RubyLexer.py").RubyLexer
+        cls.parser = load_module("RubyParser", gen / "RubyParser.py").RubyParser
         cls.recursion_limit = sys.getrecursionlimit()
         sys.setrecursionlimit(100000)
 
     @classmethod
     def tearDownClass(cls) -> None:
         sys.setrecursionlimit(cls.recursion_limit)
-        sys.path.remove(str(cls.gen))
-        for name in ["RubyLexer", "RubyParser", "RubyParserListener"]:
+        for name in ["RubyLexer", "RubyParser"]:
             sys.modules.pop(name, None)
         cls.tmp.cleanup()
 
@@ -114,12 +113,12 @@ class RubyGrammarTest(unittest.TestCase):
         # The prelude of a seed must not stop the parse of the whole seed
         for helper in rb_seeds.HELPERS:
             with self.subTest(helper=helper.name):
-                self.assertEqual(syntax_errors(helper.source), [])
+                self.assertEqual(syntax_errors(self.lexer, self.parser, helper.source), [])
 
     def test_parser_reports_errors(self) -> None:
         # The check of the helpers is not empty: the grammar has no splat in
         # a rescue clause
-        self.assertNotEqual(syntax_errors("begin\n  x\nrescue *list => e\n  e\nend\n"), [])
+        self.assertNotEqual(syntax_errors(self.lexer, self.parser, "begin\n  x\nrescue *list => e\n  e\nend\n"), [])
 
 
 if __name__ == "__main__":
