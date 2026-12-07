@@ -89,6 +89,10 @@ typedef struct my_mutator {
   gm_status_t last_status;
   // The results of the runs of the fuzz outputs, by GM_RESULT_* value
   uint64_t status_counts[GM_RESULT_COUNT];
+  // The same results for each stage (MUTATOR_STAGE_*): the stage of the
+  // output is `described_stage`. A run of an output with no stage counts
+  // only in `status_counts`.
+  uint64_t stage_status_counts[MUTATOR_STAGE_COUNT][GM_RESULT_COUNT];
 
   const uint8_t *filename_cur;
   tree_t        *tree_cur;

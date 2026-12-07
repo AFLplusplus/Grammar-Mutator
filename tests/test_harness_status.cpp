@@ -111,6 +111,53 @@ TEST_F(HarnessStatusTest, ChildReportIsCountedForFuzzOutput) {
 
 }
 
+// The sum of the counts of all stages and results
+static uint64_t stage_count_sum(const my_mutator_t *data) {
+
+  uint64_t sum = 0;
+  for (int s = 0; s < MUTATOR_STAGE_COUNT; ++s)
+    for (int r = 0; r < GM_RESULT_COUNT; ++r)
+      sum += data->stage_status_counts[s][r];
+  return sum;
+
+}
+
+// The result of a fuzz output counts for the stage of the output
+TEST_F(HarnessStatusTest, ChildReportIsCountedForItsStage) {
+
+  data->described_stage = MUTATOR_STAGE_SPLICE;
+  data->status_pending = true;
+  run_reporter("2", "5", "3");  // GM_RESULT_SYNTAX
+  afl_custom_post_run(data);
+  data->described_stage = MUTATOR_STAGE_RULES;
+  data->status_pending = true;
+  run_reporter("none");
+  afl_custom_post_run(data);
+
+  EXPECT_EQ(data->stage_status_counts[MUTATOR_STAGE_SPLICE][GM_RESULT_SYNTAX],
+            1u);
+  EXPECT_EQ(data->stage_status_counts[MUTATOR_STAGE_RULES][GM_RESULT_NONE], 1u);
+  EXPECT_EQ(stage_count_sum(data), 2u);
+
+  // A run that is not of a fuzz output counts for no stage
+  run_reporter("1", "0", "5");
+  afl_custom_post_run(data);
+  EXPECT_EQ(stage_count_sum(data), 2u);
+
+}
+
+// A run of an output with no known stage counts only in the totals
+TEST_F(HarnessStatusTest, RunWithoutStageCountsOnlyInTotals) {
+
+  data->described_stage = UINT8_MAX;
+  data->status_pending = true;
+  run_reporter("1", "0", "5");  // GM_RESULT_OK
+  afl_custom_post_run(data);
+  EXPECT_EQ(data->status_counts[GM_RESULT_OK], 1u);
+  EXPECT_EQ(stage_count_sum(data), 0u);
+
+}
+
 TEST_F(HarnessStatusTest, RunWithoutReportCountsNone) {
 
   data->status_pending = true;
@@ -405,6 +452,127 @@ TEST(HarnessStatusStats, PostRunCountsReachStatsFile) {
   ASSERT_GE(fields.size(), 20u);
   EXPECT_EQ(vector<string>(fields.begin() + 15, fields.begin() + 20),
             vector<string>({"1", "0", "0", "0", "1"}));
+
+  remove_directory(out_dir.c_str());
+
+}
+
+// The values of the last line of a statistics file
+static vector<string> last_stats_fields(const string &path) {
+
+  std::ifstream in(path);
+  string        line, last;
+  while (std::getline(in, line))
+    last = line;
+  vector<string> fields;
+  size_t         pos = 0;
+  while (pos <= last.size()) {
+
+    size_t comma = last.find(',', pos);
+    if (comma == string::npos) comma = last.size();
+    string cell = last.substr(pos, comma - pos);
+    cell.erase(0, cell.find_first_not_of(' '));
+    fields.push_back(cell);
+    pos = comma + 1;
+
+  }
+
+  return fields;
+
+}
+
+// The outputs of afl_custom_fuzz and the results of their runs reach the
+// stage columns of the statistics file. The sums of the stage columns are
+// the totals.
+TEST(HarnessStatusStats, FuzzOutputResultsReachStageColumns) {
+
+  string out_dir = "afl_test_status_stage";
+  ASSERT_TRUE(create_directory(out_dir.c_str()));
+  ASSERT_TRUE(create_directory((out_dir + "/queue").c_str()));
+  ASSERT_TRUE(create_directory((out_dir + "/trees").c_str()));
+  string fn = out_dir + "/queue/entry";
+
+  tree_set_max_len(100);
+  random_set_seed(1234);
+  tree_t *tree = gen_init__(20);
+  ASSERT_NE(tree, nullptr);
+  ASSERT_TRUE(tree_to_buf(tree));
+  ASSERT_TRUE(dump_tree_to_test_case(tree, fn.c_str()));
+  ASSERT_TRUE(write_tree_to_file(tree, (out_dir + "/trees/entry").c_str()));
+  tree_free(tree);
+
+  setenv("GRAMMAR_MUTATOR_STATS_SECONDS", "60", 1);
+  my_mutator_t *data = afl_custom_init(nullptr, 0);
+  unsetenv("GRAMMAR_MUTATOR_STATS_SECONDS");
+  ASSERT_NE(data, nullptr);
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)fn.c_str()), 1);
+  uint32_t count = grammar_mutator_fuzz_steps(data);
+  ASSERT_GT(count, 0u);
+
+  // The expected values: for each stage, the outputs and the counts by
+  // GM_RESULT_* value
+  uint64_t          outputs[MUTATOR_STAGE_COUNT] = {};
+  uint64_t          results[MUTATOR_STAGE_COUNT][GM_RESULT_COUNT] = {};
+  const char *const reports[] = {"none", "1", "2", "3", "4"};
+  uint64_t          total = 0, runs = 0;
+  for (uint32_t i = 0; i < count && i < 60; ++i) {
+
+    data->described_stage = UINT8_MAX;
+    uint8_t *buf = nullptr;
+    size_t   n = afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+    if (data->described_stage == UINT8_MAX) continue;
+    ASSERT_LT(data->described_stage, MUTATOR_STAGE_COUNT);
+    ++outputs[data->described_stage];
+    ++total;
+    if (!n) continue;  // a dropped output gives AFL++ no run
+    int r = (int)(runs++ % GM_RESULT_COUNT);
+    if (r == GM_RESULT_NONE)
+      run_reporter(reports[r]);
+    else
+      run_reporter(reports[r], "0", "0");
+    afl_custom_post_run(data);
+    ++results[data->described_stage][r];
+
+  }
+
+  afl_custom_deinit(data);  // writes the last line
+  ASSERT_GT(runs, 10u);
+
+  vector<string> fields = last_stats_fields(out_dir + "/grammar_mutator_stats");
+  ASSERT_EQ(fields.size(), 47u);
+  EXPECT_EQ(fields[12], to_string(total));  // fuzz_outputs
+  uint64_t sums[GM_RESULT_COUNT] = {};
+  size_t   stages_with_runs = 0;
+  for (int s = 0; s < MUTATOR_STAGE_COUNT; ++s) {
+
+    // outputs, ok, syntax, error, other, none
+    vector<string> want = {to_string(outputs[s])};
+    for (int r : {GM_RESULT_OK, GM_RESULT_SYNTAX, GM_RESULT_ERROR,
+                  GM_RESULT_OTHER, GM_RESULT_NONE}) {
+
+      want.push_back(to_string(results[s][r]));
+      sums[r] += results[s][r];
+
+    }
+
+    auto begin = fields.begin() + 23 + 6 * s;
+    EXPECT_EQ(vector<string>(begin, begin + 6), want) << s;
+    uint64_t got = 0;
+    for (int r = 0; r < GM_RESULT_COUNT; ++r)
+      got += results[s][r];
+    if (got) ++stages_with_runs;
+
+  }
+
+  // The totals: status_ok, status_syntax, status_error, status_other,
+  // status_none
+  EXPECT_EQ(
+      vector<string>(fields.begin() + 15, fields.begin() + 20),
+      vector<string>(
+          {to_string(sums[GM_RESULT_OK]), to_string(sums[GM_RESULT_SYNTAX]),
+           to_string(sums[GM_RESULT_ERROR]), to_string(sums[GM_RESULT_OTHER]),
+           to_string(sums[GM_RESULT_NONE])}));
+  EXPECT_GE(stages_with_runs, 2u);
 
   remove_directory(out_dir.c_str());
 

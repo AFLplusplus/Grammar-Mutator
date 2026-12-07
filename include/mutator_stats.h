@@ -19,7 +19,8 @@ extern "C" {
 
 // The statistics file of one mutator: the parse counts, the prediction states
 // of the parse cache, the heap in use, the new entries that got a tree from
-// the mutator, and the clears of the parse cache. All functions accept NULL and
+// the mutator, the clears of the parse cache, and the fuzz outputs and their
+// harness results, in total and for each stage. All functions accept NULL and
 // then do nothing. The functions draw no random numbers and change no cache.
 typedef struct mutator_stats mutator_stats_t;
 
@@ -69,15 +70,32 @@ typedef enum {
 
 } mutator_output_t;
 
-// Count one output of afl_custom_fuzz
-void mutator_stats_count_output(mutator_stats_t *stats,
+// The stage of a fuzz output, as afl_custom_describe gives it. The file
+// writes the columns of the stages in this order.
+typedef enum {
+
+  MUTATOR_STAGE_RULES,      // the rules mutation
+  MUTATOR_STAGE_RANDOM,     // the random mutation
+  MUTATOR_STAGE_RECURSIVE,  // the random recursive mutation
+  MUTATOR_STAGE_SPLICE      // the splicing mutation
+
+} mutator_stage_t;
+
+// The number of stages
+#define MUTATOR_STAGE_COUNT 4
+
+// Count one output of afl_custom_fuzz for its stage (MUTATOR_STAGE_*). An
+// output of another stage value counts only in the total.
+void mutator_stats_count_output(mutator_stats_t *stats, uint8_t stage,
                                 mutator_output_t result);
 
 // Set the results of the harness status for the next lines: the runs of the
-// fuzz outputs, by GM_RESULT_* value (index 0 is "no report"). The file writes
-// them in the order ok, syntax, error, other, none.
-void mutator_stats_set_status(mutator_stats_t *stats,
-                              const uint64_t   counts[GM_RESULT_COUNT]);
+// fuzz outputs, by GM_RESULT_* value (index 0 is "no report"), in total and
+// for each stage. The file writes them in the order ok, syntax, error, other,
+// none.
+void mutator_stats_set_status(
+    mutator_stats_t *stats, const uint64_t counts[GM_RESULT_COUNT],
+    const uint64_t stage_counts[MUTATOR_STAGE_COUNT][GM_RESULT_COUNT]);
 
 // Open the file in the folder "instance_dir", write the header if the file is
 // empty, and write the first line. "now_ns" is the monotonic time in ns. Only
