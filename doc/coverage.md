@@ -145,11 +145,15 @@ A stage in which no run writes a readable profile has no coverage; that is not a
 A target can use the path of the test case.
 For example, mruby makes a symbol of the script name, and a short symbol takes another path in `symbol.c` than a long one.
 The names of queue entries and seeds have different lengths, and each tool names its files in another way.
-So each run reads a copy of the test case with a path of one length: `<temporary folder>/<8 digits>`.
-The temporary folder is in the temporary folder of the system (`TMPDIR`), so its path also has one length.
+Also the length of the path can change the coverage: two replays of one JerryScript queue with paths of other lengths gave 4 other regions in the error printer.
+So each run reads a copy of the test case with a path of one length on each machine: `/tmp/gm-coverage/slot-NN/<8 digits>`.
+The path does not use `TMPDIR`.
+A slot (`slot-00` to `slot-99`) is the copy folder of one process.
+A process locks the first free slot with a lock file, so replays can run at the same time.
+A single replay gets `slot-00` on each machine.
+The process makes the slot folder at the start and removes it at the end.
+If a process stops before its end, the next process that locks the slot removes the old copies.
 The module `grammar_mutator.coverage.profile` makes the copies, so its profiles and the replay profiles can be compared.
-The length of the path can still change the coverage a little: two replays of one JerryScript queue with paths of other lengths gave 4 other regions in the error printer.
-So compare only replays with the same `TMPDIR`.
 
 ### The Stages of a Queue
 

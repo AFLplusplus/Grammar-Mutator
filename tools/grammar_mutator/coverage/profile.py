@@ -31,6 +31,8 @@ profiles ("unreadable profiles"). See doc/coverage.md.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import shutil
@@ -40,6 +42,7 @@ import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Generator
 
 from grammar_mutator.campaign.validity import run_output
 
@@ -49,11 +52,13 @@ MARKER = "@@"
 # disk. A raw profile of JerryScript or mruby has some hundred KB.
 BATCH = 256
 RESULTS = ("ok", "exit", "timeout", "signal")
-# The width of the names of the test case copies. A target can use the path
-# of the test case: mruby makes a symbol of the script name, and a short
-# symbol takes another path than a long one. So each run reads a copy with a
-# path of one length, <temporary folder>/<8 digits>. The temporary folders
-# of tempfile have names of one length.
+# A target can use the path of the test case: mruby makes a symbol of the
+# script name, and a short symbol takes another path than a long one. So each
+# run reads a copy with a path of one length on each machine:
+# /tmp/gm-coverage/slot-NN/<8 digits>. The path does not use TMPDIR. A slot
+# is the copy folder of one process (see copy_folder).
+COPY_ROOT = Path("/tmp/gm-coverage")
+SLOTS = 100
 NAME_WIDTH = 8
 # The results of the runs that write no profile
 LOST = ("timeout", "signal")
@@ -119,6 +124,41 @@ def merge_profiles(inputs: list, out: Path, llvm_profdata: str) -> list:
     return unreadable
 
 
+@contextlib.contextmanager
+def copy_folder() -> Generator[Path, None, None]:
+    """Lock a free slot folder for the test case copies, and give its path.
+
+    The slots are COPY_ROOT/slot-00 to slot-99. A process takes the first
+    slot whose lock file it can lock, so a replay on one machine and a
+    replay on another machine get the same path. The lock ends with the
+    process, and the next process removes the copies that it left.
+    """
+    COPY_ROOT.mkdir(exist_ok=True)
+    with contextlib.suppress(PermissionError):
+        # Each user can make a slot. The sticky bit keeps the files of a user.
+        COPY_ROOT.chmod(0o1777)
+    for slot in range(SLOTS):
+        folder = COPY_ROOT / f"slot-{slot:02d}"
+        try:
+            lock = os.open(f"{folder}.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        except PermissionError:
+            continue
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(lock)
+            continue
+        try:
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir()
+            yield folder
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+            os.close(lock)
+        return
+    raise CoverageError(f"no free slot for the test case copies in {COPY_ROOT}")
+
+
 def make_profile(
     cmd: list,
     files: list,
@@ -144,18 +184,17 @@ def make_profile(
     only if REQUIRED is true.
 
     Each run reads a copy of its test case with a path of one length (see
-    NAME_WIDTH), so that the name of a test case does not change the coverage.
+    COPY_ROOT), so that the name of a test case does not change the coverage.
     """
     counts: Counter = Counter(dict.fromkeys((*RESULTS, "unreadable"), 0))
     out.unlink(missing_ok=True)
     raws_folder = tempfile.TemporaryDirectory(dir=out.parent, prefix=".profraw-")
-    copies_folder = tempfile.TemporaryDirectory(prefix="gm-coverage-")
-    with raws_folder as tmp, copies_folder as copies:
+    with raws_folder as tmp, copy_folder() as copies:
         raw_dir = Path(tmp)
 
         def run_one(item: tuple) -> str:
             index, path = item
-            copy = Path(copies) / f"{index:0{NAME_WIDTH}d}"
+            copy = copies / f"{index:0{NAME_WIDTH}d}"
             shutil.copyfile(path, copy)
             env = {**os.environ, "LLVM_PROFILE_FILE": str(raw_dir / f"{index}-%p.profraw")}
             try:

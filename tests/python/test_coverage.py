@@ -118,6 +118,14 @@ static int on_short(void) { return 0; }
 int main(int argc, char **argv) { return strlen(argv[1]) > 64 ? on_long() : on_short(); }
 """
 
+# A target that takes another path for each length of the test case path
+LENGTH_TARGET = r"""
+#include <string.h>
+static int on_odd(void) { return 0; }
+static int on_even(void) { return 0; }
+int main(int argc, char **argv) { return strlen(argv[1]) % 2 ? on_odd() : on_even(); }
+"""
+
 
 class TotalsTest(unittest.TestCase):
     def test_parse_totals_reads_covered_and_count(self) -> None:
@@ -166,6 +174,17 @@ class CorpusTest(unittest.TestCase):
             ["/bin/jerry", "shims.js", "/q/id:1"],
         )
         self.assertEqual(p.command_for(["t", "--file=@@"], Path("x")), ["t", "--file=x"])
+
+    def test_copy_folders_of_two_processes_differ_and_have_one_length(self) -> None:
+        # A lock is for one open file, so two locks in one process act as
+        # two processes
+        with p.copy_folder() as first, p.copy_folder() as second:
+            self.assertNotEqual(first, second)
+            self.assertEqual(len(str(first)), len(str(second)))
+            self.assertEqual(first.parent, p.COPY_ROOT)
+            (first / "00000000").write_text("x", encoding="utf-8")
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
 
     def test_command_without_marker_is_an_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -223,11 +242,11 @@ class CompiledTargetTest(unittest.TestCase):
         env = {**os.environ, "COV_LLVM_BINDIR": str(bindir)}
         subprocess.run([str(COV_CLANG), "-o", str(self.target), str(source)], env=env, check=True)
 
-    def compile_name_target(self) -> Path:
-        """Compile NAME_TARGET with the coverage flags and return its path."""
-        source = self.tmp / "name.c"
-        source.write_text(NAME_TARGET, encoding="utf-8")
-        target = self.tmp / "name"
+    def compile_name_target(self, text: str = "", name: str = "name") -> Path:
+        """Compile NAME_TARGET (or TEXT) with the coverage flags and return its path."""
+        source = self.tmp / f"{name}.c"
+        source.write_text(text or NAME_TARGET, encoding="utf-8")
+        target = self.tmp / name
         env = {**os.environ, "COV_LLVM_BINDIR": str(self.bindir)}
         subprocess.run([str(COV_CLANG), "-o", str(target), str(source)], env=env, check=True)
         return target
@@ -930,6 +949,35 @@ class ReplayTest(CompiledTargetTest):
         report = json.loads((self.tmp / "out" / "coverage.json").read_text(encoding="utf-8"))
         self.assertEqual(report["scopes"]["all"]["diff"]["regions"]["only_a"], 0)
         self.assertEqual(report["scopes"]["all"]["diff"]["regions"]["only_b"], 0)
+
+    def test_the_temporary_folder_does_not_change_the_coverage(self) -> None:
+        # The copies have one path on each machine, so TMPDIR (one character
+        # longer here) does not change the path length
+        target = self.compile_name_target(LENGTH_TARGET, "length")
+        corpus = self.corpus("x", "y")
+        regions = []
+        for name in ("a", "bb"):
+            tmpdir = self.tmp / name
+            tmpdir.mkdir()
+            out = self.tmp / f"out-{name}"
+            with mock.patch.dict(os.environ, {"TMPDIR": str(tmpdir)}), mock.patch.object(tempfile, "tempdir", None):
+                status, _stdout, err = run_replay_cli(
+                    [
+                        "run",
+                        str(corpus),
+                        str(out),
+                        "--llvm-profdata",
+                        self.profdata_tool,
+                        "--llvm-cov",
+                        self.cov_tool,
+                        "--",
+                        str(target),
+                        "@@",
+                    ]
+                )
+            self.assertEqual(status, 0, err)
+            regions.append(r.export(str(target), out / "corpus.profdata", self.cov_tool).regions)
+        self.assertEqual(regions[0], regions[1])
 
     def test_diff_cli_compares_two_profiles(self) -> None:
         profiles = []
