@@ -287,6 +287,21 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) \
   || die "run the script in the Grammar-Mutator repository"
 cd "$root"
 
+# A replay makes the seed sets of campaign/seeds again. So the campaign must
+# have used them: each hash of campaign/seeds/hashes.txt must be in its
+# versions.txt. A campaign with --new-seed-sets used other seed sets.
+if [ -n "$replay" ]; then
+  while IFS= read -r line; do
+    case "$line" in
+      *:*) ;;
+      *) continue ;;
+    esac
+    if ! grep -qxF "$line" "$replay/versions.txt"; then
+      die "--replay: the campaign in $replay used other seeds than campaign/seeds (${line%%:*} differs); a replay needs the seed sets of the campaign in campaign/seeds"
+    fi
+  done < campaign/seeds/hashes.txt
+fi
+
 commit=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref $ref"
 short=$(git rev-parse --short "$commit")
 working_tree=clean
@@ -418,6 +433,9 @@ image_id=$(docker image inspect -f '{{.Id}}' "$image")
   echo "mutator_ref: $ref"
   echo "mutator_commit: $commit"
   echo "working_tree: $working_tree"
+  # The campaign tools (scripts, Python package, harnesses, exclude lists)
+  # come from the working tree
+  echo "tools_commit: $(git rev-parse HEAD)"
   echo "base_image: $(sed -n 's/^FROM //p' campaign/Dockerfile)"
   # The versions in the image, read from the image
   # shellcheck disable=SC2016

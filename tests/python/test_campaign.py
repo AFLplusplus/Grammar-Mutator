@@ -2004,13 +2004,19 @@ class InContainerPlanTest(TempDirTest):
 class RunCampaignReplayTest(TempDirTest):
     """run-campaign.sh --replay with a fake docker."""
 
-    def replay(self, *args: str, result_file: str = "") -> tuple:
-        """Run --replay on a campaign result. Return the result, the docker calls, and the campaign folder."""
+    def replay(self, *args: str, result_file: str = "", hashes: str | None = None) -> tuple:
+        """Run --replay on a campaign result. Return the result, the docker calls, and the campaign folder.
+
+        The campaign has the seed hashes HASHES, by default those of
+        campaign/seeds/hashes.txt.
+        """
         bin_dir = self.dir / "bin"
         write(bin_dir / "docker", FAKE_DOCKER_RESULT)
         (bin_dir / "docker").chmod(0o755)
         campaign = self.dir / "my campaign"
-        write(campaign / "versions.txt", "mutator_commit: x\n")
+        if hashes is None:
+            hashes = (CAMPAIGN_DIR / "seeds" / "hashes.txt").read_text(encoding="utf-8")
+        write(campaign / "versions.txt", "mutator_commit: x\n" + hashes + "seed_sets: committed\n")
         write(campaign / "ruby-custom" / "queue.tar.gz", b"")
         log = self.dir / "docker.log"
         log.write_text("")
@@ -2049,10 +2055,25 @@ class RunCampaignReplayTest(TempDirTest):
         self.assertIn("run_mode: replay\n", versions)
         command = [line for line in versions.splitlines() if line.startswith("command: ")]
         self.assertEqual(command, ["command: campaign/run-campaign.sh --replay my campaign --ref HEAD"])
+        # The coverage tools and the exclude lists come from the working tree
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=CAMPAIGN_DIR, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        self.assertIn(f"tools_commit: {head}\n", versions)
         # A second replay gets its own folder
         result, calls, campaign = self.replay(result_file="README.md")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((campaign / "coverage-2" / "versions.txt").is_file())
+
+    def test_replay_needs_the_seeds_of_the_campaign(self) -> None:
+        # A campaign with other seed sets (for example --new-seed-sets), or
+        # one that stopped before its seeds: the replay stops at once
+        for hashes in ("seeds_javascript_sha256: 0\nseeds_ruby_sha256: 0\nshims_sha256: 0\n", ""):
+            with self.subTest(hashes=hashes):
+                result, calls, _campaign = self.replay(hashes=hashes)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("other seeds than campaign/seeds", result.stderr)
+                self.assertEqual([c for c in calls if c.startswith("build ")], [])
 
     def test_replay_without_result_leaves_no_folder(self) -> None:
         result, _calls, campaign = self.replay()

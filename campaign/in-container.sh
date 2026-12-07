@@ -492,7 +492,10 @@ elif ! collect check-hashes "$TOOLS/seeds/hashes.txt" \
     "$SEEDS/qjs"; then
   # The seed names are the same, but the seed tool or shims.js changed the
   # content. A campaign with other seeds cannot be compared with the
-  # baseline.
+  # baseline. A replay cannot make new seed sets.
+  if [ -n "$replay" ]; then
+    die "the seeds are not the committed seed sets; a replay needs the seed sets of the campaign"
+  fi
   die "the seeds are not the committed seed sets; make new seed sets with --new-seed-sets (this starts a new baseline)"
 fi
 {
@@ -601,6 +604,8 @@ replay_queues() {
     run=$(basename "$folder")
     if [ -f "$folder/queue.tar.gz" ]; then
       runs+=("$run")
+    elif [ -f "$folder/run.txt" ]; then
+      log "$run: no queue.tar.gz (the run failed, or it is older than the queue archive); skip it"
     fi
   done
   [ "${#runs[@]}" -gt 0 ] || die "no run folder in $replay has queue.tar.gz"
