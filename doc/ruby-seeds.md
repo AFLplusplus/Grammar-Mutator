@@ -12,9 +12,9 @@ do not run. In the validity check of
 with no error. A real test calls real methods, so the target runs much more
 of its code.
 
-In the recorded run, the recipe gives 1,536 seeds, and mruby 4.0.0 runs
-1,208 of them (78.6%) with no error. Together, these 1,208 seeds reach
-13,503 edges of the instrumented mruby. The 100 generated seeds reach 2,684
+In the recorded run, the recipe gives 1,513 seeds, and mruby 4.0.0 runs
+1,191 of them (78.7%) with no error. Together, these 1,191 seeds reach
+13,426 edges of the instrumented mruby. The 100 generated seeds reach 2,684
 edges.
 
 ## Quick Start
@@ -22,34 +22,39 @@ edges.
 You need:
 
 - uv (see the [Prerequisites](../README.md#prerequisites)). The recipe needs
-  only the standard library, so `PYTHONPATH=tools python3` also works.
+  only the standard library, so `env PYTHONPATH=$REPO/tools python3` also
+  works in place of `uv run --project $REPO python`.
 - `git` 2.27 or later and a network connection, or an mruby 4.0.0 source
   folder.
 - For the filter, an mruby 4.0.0 build (see
   [sample-fuzzing-targets.md](sample-fuzzing-targets.md#mruby)).
 
-`DEST` is a work folder outside the repository.
+Start in the root of a repository with a `ruby.json` build. `DEST` is the
+absolute path of a work folder outside the repository.
 
 ```bash
-TOOL="uv run python -m grammar_mutator.seeds.ruby"
+REPO=$PWD
+TOOL="uv run --project $REPO python -m grammar_mutator.seeds.ruby"
 
 # 1. Get mruby 4.0.0, and write the seeds to DEST/seeds/<suite>/.
 #    With a source folder, add --source /path/to/mruby-4.0.0.
 $TOOL fetch DEST
 
-# 2. Keep the seeds that mruby runs with no error. Some tests write files
+# 2. Keep the seeds that mruby runs with no error. Some seeds write files
 #    to the current folder, so run the filter in an empty folder.
-mkdir DEST/run && cd DEST/run
-$TOOL filter --cmd '/path/to/mruby {seed}' ../seeds ../kept
-cd -
+mkdir DEST/filter && cd DEST/filter
+$TOOL filter --cmd '/path/to/mruby {seed}' DEST/seeds DEST/kept
 
-# 3. Fuzz.
-export AFL_CUSTOM_MUTATOR_LIBRARY=./libgrammarmutator-ruby.so
+# 3. Fuzz, also in an empty folder.
+mkdir DEST/fuzz && cd DEST/fuzz
+export AFL_CUSTOM_MUTATOR_LIBRARY=$REPO/libgrammarmutator-ruby.so
 afl-fuzz -i DEST/kept -o out -- /path/to/mruby @@
+cd "$REPO"
 ```
 
-To get the seed set of the smoke campaign without mruby, select the names of
-`campaign/seeds/ruby.txt` after step 1:
+See [Files That Seeds Write](#files-that-seeds-write) for the files. To get
+the seed set of the smoke campaign without mruby, select the names of
+`campaign/seeds/ruby.txt` after step 1, in the repository root:
 
 ```bash
 uv run python -m grammar_mutator.campaign.collect select \
@@ -101,8 +106,10 @@ it fails the filter.
 
 The mruby test runner defines the assert helpers in `test/assert.rb` and in
 C. A seed must run alone, as `mruby FILE`. So each seed starts with the
-definitions of the helpers that its body calls, and of no other helper. Each
-definition has the check of `test/assert.rb` in a few lines:
+definitions of the helpers that its body calls, and of the helpers that
+these call (`_str_match?` and `assert_raise`). It has no other helper. Each
+definition has the check of `test/assert.rb` in a few lines. Where mruby
+compares a result with `true` or `false`, the definition does too:
 
 `assert`, `assert_true`, `assert_false`, `assert_equal`, `assert_not_equal`,
 `assert_same`, `assert_not_same`, `assert_nil`, `assert_not_nil`,
@@ -150,9 +157,25 @@ each suite.
 |---|---|
 | `no-end` | The block has no end line with the indent of its head. |
 | `empty` | The body has only white space. |
-| `process` | The body starts a shell command: `IO.popen`, a backtick command, or `%x(...)`. Under AFL++, each run then starts a shell, and a mutated command runs in it. |
+| `process` | The body can start a shell command: it has `IO.popen`, `IO._popen`, `open("|...`, `%x(`, or a pair of backticks on one line. The pair also counts in a string or a comment. Under AFL++, each run then starts a shell, and a mutated command runs in it. |
+| `network` | The body uses a socket class: `Socket`, `Addrinfo`, `BasicSocket`, `IPSocket`, `TCPSocket`, `TCPServer`, `UDPSocket`, `UNIXSocket`, or `UNIXServer`. A mutated host name or address makes each run send packets, for example DNS queries. |
 | `too-large` | The seed is larger than 16,384 bytes (16 KiB). A large seed parses slowly, and one mutation changes only a small part of it. |
 | `duplicate` | An earlier seed has the same bytes. |
+
+### Files That Seeds Write
+
+Five kept seeds write files to the current folder:
+`mrbgems_mruby-io_file_0144.rb`, `_0157`, `_0170`, `_0183`, and `_0378`.
+Their C test library gives the global `$mrbtest_io_wfname` a file name, but
+in a seed it is `nil`. So they create files such as `.atime` and
+`.chmod-test` in the current folder. They change the size or the mode of a
+file, and then delete it. A mutated output can skip the delete, and it can
+leave a file with mode 0400. So run the filter and afl-fuzz in an empty
+folder.
+
+The smoke campaign runs each run in its own folder (`runs/<time>/<run>/work`
+in the Docker volume), and with no network (see
+[campaigns/README.md](campaigns/README.md#how-it-works)).
 
 ### filter
 
@@ -172,24 +195,25 @@ jobs on 4 CPUs. A second filter run kept the same seeds.
 | Suite | Files | Dropped (reason: count) | Seeds | Kept by mruby |
 |---|---:|---|---:|---:|
 | test | 43 | process: 3; duplicate: 1 | 610 | 552 (90.5%) |
-| mrbgems | 63 | process: 8; duplicate: 4 | 919 | 655 (71.3%) |
+| mrbgems | 63 | network: 23; process: 8; duplicate: 4 | 896 | 638 (71.2%) |
 | benchmark | 7 | | 7 | 1 |
-| total | 113 | 16 | 1,536 | 1,208 (78.6%) |
+| total | 113 | 39 | 1,513 | 1,191 (78.7%) |
 
-The kept seeds have 113 to 5,551 bytes, and half of them have less than
-340 bytes.
+The kept seeds have 113 to 5,569 bytes, and half of them have less than
+350 bytes. 3 of the 11 `process` drops are backticks in a string or a
+comment; none of these 3 seeds passes the filter.
 
 ### Why Seeds Fail the Filter
 
 | Cause | Seeds |
 |---|---:|
-| `NoMethodError` for a method of the test file or of a C test library, such as `ar_entries`, `assert_complex`, and `assert_pack` | 129 |
-| `NameError` for a constant of the test file or of a C test library, such as `Benchmark`, `Task`, and `InlineStructTest` | 104 |
+| `NoMethodError` for a method of the test file or of a C test library, such as `ar_entries`, `assert_complex`, and `assert_pack` | 126 |
+| `NameError` for a constant of the test file or of a C test library, such as `Benchmark`, `Task`, and `InlineStructTest` | 101 |
 | A failed check (the `RuntimeError` of a helper) | 47 |
 | `TypeError` in the `mruby-io` tests: a global of their C test library is `nil` | 36 |
 | Time-out: 6 benchmarks take from 1.8 s to 25 s | 6 |
 | Other errors | 6 |
-| total | 328 |
+| total | 322 |
 
 ### Validity of the Outputs
 
@@ -199,7 +223,7 @@ and `--ruby-seeds generated`), with the mutator of `grammars/ruby.json`:
 
 | Seed set | Seeds | Edges of the set (`afl-showmap -C`) | Outputs with no error |
 |---|---:|---:|---:|
-| mruby tests (`ruby.txt`) | 1,208 | 13,503 (40.2%) | 1.7% of 4,030 |
+| mruby tests (`ruby.txt`) | 1,191 | 13,426 (40.0%) | 1.6% of 3,926 |
 | generated (`ruby-generated/`) | 100 | 2,684 (8.0%) | 9.4% of 4,026 |
 
 The mruby seeds reach five times the edges, but their outputs have fewer
@@ -207,7 +231,7 @@ runs with no error. `grammars/ruby.json` is a small grammar: four variable
 names (`a` to `d`), ten statement forms, and a fixed list of method names.
 Its lexer has no token for most of the text of a real test, and it drops
 this text. So the tree of an mruby seed holds little of the seed, and the
-outputs are not valid Ruby. 96.2% of these outputs give a `SyntaxError`. In
+outputs are not valid Ruby. 96.1% of these outputs give a `SyntaxError`. In
 the rules, recursive, and splice stages, all outputs give a `SyntaxError`.
 The generated seeds follow the grammar, so their trees hold all of their
 text.

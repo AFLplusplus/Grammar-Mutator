@@ -51,8 +51,10 @@ campaign/run-campaign.sh --validity
 
 The check takes a few minutes. Most of the time goes to the image build and
 to the JavaScript seeds. The options `--ref`, `--volume`, `--out`,
-`--build-only`, and `--ruby-seeds` work as for a campaign. Do not do other heavy work on the
-computer during the check, because the timeouts depend on the speed.
+`--build-only`, `--ruby-seeds`, and `--allow-network` work as for a
+campaign. As the runs of a campaign, the check runs with no network. Do not
+do other heavy work on the computer during the check, because the timeouts
+depend on the speed.
 
 ## The result classes
 

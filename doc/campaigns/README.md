@@ -103,8 +103,16 @@ The targets are `jerry shims.js @@` (see
    The image builds a mutator commit with the Python package, and an older
    commit (release 1.6.0 and before) with the old Python scripts.
 2. It writes `versions.txt` to the result folder.
-3. It starts the container. The container makes the seeds, runs the runs,
-   and writes the report.
+3. It starts a container that downloads the JavaScript test suites into
+   the Docker volume. Only the first campaign of a volume downloads them.
+   This step needs the network.
+4. It starts the container of the campaign with no network
+   (`--network none`), so that a seed or an output cannot send packets.
+   `--allow-network` gives this container the default Docker network. The
+   container makes the seeds, runs the runs, and writes the report. Each
+   run starts the target in its own folder, `runs/<UTC time>/<run>/work` in
+   the volume, because some seeds write files to the current folder (see
+   [ruby-seeds.md](../ruby-seeds.md#files-that-seeds-write)).
 
 The work data (the JavaScript test suites, the seeds, and the AFL++ output
 folders) stays in a Docker volume, because a bind mount on macOS is slow for
@@ -127,7 +135,7 @@ can be compared.
   `qjs --script -I {shims} {seed}` (see
   [Make the QuickJS list again](#make-the-quickjs-list-again)). The qjs runs
   get the tree files of these seeds.
-- `ruby.txt`: the names of the Ruby seeds, the default Ruby set (1,208
+- `ruby.txt`: the names of the Ruby seeds, the default Ruby set (1,191
   seeds). The campaign makes the seeds from the tests and benchmarks of the
   mruby 4.0.0 source in the image, with the Ruby seed recipe
   (`python -m grammar_mutator.seeds.ruby fetch`, see
@@ -251,6 +259,7 @@ Options:
 | `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, `ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`, separated by commas. With `--repeat`, give one CPU for each repeat. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
 | `--cpuset-cpus LIST` | all CPUs | The CPUs that the container can use (`docker run --cpuset-cpus`), for example `0-3` or `2,3,8,9`. The CPUs of `--parallel` must be in this list. |
 | `--new-seed-sets` | off | Make new seed sets (see above). |
+| `--allow-network` | off | Give the container of the runs the default Docker network. By default, it has no network (see [How it works](#how-it-works)). |
 | `--ruby-seeds SET` | `mruby` | The Ruby seed set of the Ruby runs and of the validity check: `mruby` (`campaign/seeds/ruby.txt`) or `generated` (`campaign/seeds/ruby-generated/`). See [Seeds](#seeds). |
 | `--build-only` | off | Build the image and stop. |
 | `--jobs N` | the number of CPUs | The number of parallel make jobs of the mutator builds in the image. |
