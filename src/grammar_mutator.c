@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 
 #include "helpers.h"
+#include "alt_weights.h"
 #include "tree.h"
 #include "custom_mutator.h"
 #include "f1_c_fuzz.h"
@@ -272,6 +273,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   chunk_store_set_max_nodes(splice_max_nodes_from_env());
   tree_set_regen_factor(regen_size_factor_from_env());
   tree_set_pool_first_percent(pool_first_percent_from_env());
+  alt_weights_load_from_env();
 
   my_mutator_t *data = (my_mutator_t *)calloc(1, sizeof(my_mutator_t));
   if (!data) {
@@ -414,6 +416,7 @@ void afl_custom_deinit(my_mutator_t *data) {
   free(data);
 
   chunk_store_clear();
+  alt_weights_clear();
 
 }
 

@@ -35,6 +35,7 @@
 #include "utils.h"
 
 #include "gtest/gtest.h"
+#include "alt_weights_helpers.h"
 #include "tree_edit_helpers.h"
 
 using namespace std;
@@ -104,6 +105,7 @@ class CustomMutatorTest : public ::testing::Test {
     unsetenv("OUTPUT_HASHES");
     unsetenv("RULES_MUTATION_STEPS");
     unsetenv("RULES_MUTATION_ONCE");
+    unsetenv("ALTERNATIVE_WEIGHTS");
     mutator = (struct custom_mutator *)calloc(1, sizeof(struct custom_mutator));
     ASSERT_NE(mutator, nullptr);
 
@@ -2088,6 +2090,40 @@ TEST(CustomMutatorEnv, RulesMutationStepsDefault) {
   EXPECT_EQ(default_rules_mutation_steps, 1000u);
   EXPECT_TRUE(data->rules_mutation_once);
   afl_custom_deinit(data);
+
+}
+
+TEST(CustomMutatorEnv, AlternativeWeights) {
+
+  uint32_t type = 1;
+  while (node_num_rules[type] < 2) {
+
+    ++type;
+    ASSERT_LT(type, sizeof(node_num_rules) / sizeof(node_num_rules[0]));
+
+  }
+
+  const char *path = "alt_weights_env.json";
+  ASSERT_TRUE(write_text_file(path, one_weight_file(type, 1, "0.5")));
+  setenv("ALTERNATIVE_WEIGHTS", path, 1);
+  my_mutator_t *data = afl_custom_init(nullptr, 0);
+  ASSERT_NE(data, nullptr);
+  EXPECT_EQ(alt_weights_get(type, 1), 0.5);
+  afl_custom_deinit(data);
+  EXPECT_FALSE(alt_weights_active());
+
+  // A bad file gives a warning and no weights. The mutator still starts.
+  ASSERT_TRUE(write_text_file(path, "{"));
+  testing::internal::CaptureStderr();
+  data = afl_custom_init(nullptr, 0);
+  string err = testing::internal::GetCapturedStderr();
+  ASSERT_NE(data, nullptr);
+  EXPECT_FALSE(alt_weights_active());
+  EXPECT_NE(err.find("ALTERNATIVE_WEIGHTS"), string::npos) << err;
+  afl_custom_deinit(data);
+
+  unsetenv("ALTERNATIVE_WEIGHTS");
+  remove(path);
 
 }
 

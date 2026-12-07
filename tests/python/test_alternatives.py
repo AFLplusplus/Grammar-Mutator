@@ -20,12 +20,14 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
 from grammar_mutator.grammar import alternatives
 from grammar_mutator.grammar.alternatives import alternative_text, check_weights, weights_template
+from grammar_mutator.grammar.f1_c_gen import CFuzzer
 
 # "y" costs 1 and "<x> q" costs 2, so the F1 order puts "y" first
 GRAMMAR = {
@@ -109,6 +111,17 @@ class CommandTest(unittest.TestCase):
         weights = Path(self.tmp.name) / "weights.json"
         weights.write_text("{")
         self.assertEqual(self.run_main("--check", str(weights))[0], 1)
+
+
+class KeyTableTest(unittest.TestCase):
+    def test_table_follows_the_rule_ids(self) -> None:
+        _hdr, src = CFuzzer(json.loads(json.dumps(GRAMMAR))).fuzz_src()
+        texts = re.search(r"node_rule_texts_k1\[\] = \{(.*)\};", src)
+        assert texts is not None
+        # The rule ids follow the F1 cost order, not the JSON order
+        self.assertEqual(texts.group(1), '{"y", 1}, {"<x> q", 5}')
+        self.assertIn('{"<start>", 7}', src)
+        self.assertIn("val = alt_weights_pick(1, rules_that_fit);", src)
 
 
 if __name__ == "__main__":

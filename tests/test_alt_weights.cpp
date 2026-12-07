@@ -1,0 +1,333 @@
+/*
+   american fuzzy lop++ - grammar mutator
+   --------------------------------------
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at:
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+ */
+
+#include <cstdio>
+#include <cstdlib>
+
+#include <set>
+#include <string>
+#include <vector>
+
+#include "alt_weights.h"
+#include "f1_c_fuzz.h"
+#include "flat_tree.h"
+#include "tree.h"
+#include "tree_mutation.h"
+#include "utils.h"
+
+#include "gtest/gtest.h"
+#include "alt_weights_helpers.h"
+
+using std::string;
+
+static const uint32_t kNumTypes =
+    sizeof(node_num_rules) / sizeof(node_num_rules[0]);
+
+// Return true if each rule of the node type has its own text, so that a key
+// names one rule
+static bool texts_are_unique(uint32_t type) {
+
+  std::set<string> texts;
+  for (uint32_t rule = 0; rule < node_num_rules[type]; ++rule)
+    texts.insert(text_of(type, rule));
+  return texts.size() == node_num_rules[type];
+
+}
+
+// The first node type with at least `rules` rules, each with its own text.
+// Return 0 if the grammar has none.
+static uint32_t type_with_rules(size_t rules) {
+
+  for (uint32_t type = 1; type < kNumTypes; ++type)
+    if (node_num_rules[type] >= rules && texts_are_unique(type)) return type;
+  return 0;
+
+}
+
+class AltWeightsTest : public ::testing::Test {
+
+ protected:
+  const char *path = "alt_weights_test.json";
+  uint32_t    type = 0;
+
+  void SetUp() override {
+
+    type = type_with_rules(3);
+    if (!type) GTEST_SKIP() << "the grammar has no node type with 3 rules";
+
+  }
+
+  void TearDown() override {
+
+    alt_weights_clear();
+    remove(path);
+
+  }
+
+  // Write `text` to the weight file and load it
+  bool load(const string &text, size_t *unknown = nullptr) {
+
+    EXPECT_TRUE(write_text_file(path, text));
+    return alt_weights_load(path, unknown);
+
+  }
+
+  // A weight file that gives `weights` to the first rules of `type`
+  string file_of(const std::vector<string> &weights) {
+
+    string text = "{" + json_str(name_of(type)) + ": {";
+    for (size_t i = 0; i < weights.size(); ++i) {
+
+      if (i) text += ", ";
+      text += json_str(text_of(type, i)) + ": " + weights[i];
+
+    }
+
+    return text + "}}";
+
+  }
+
+  // The rules that `count` picks of the first `n` rules of `type` give
+  std::vector<size_t> pick_counts(int n, int count) {
+
+    std::vector<size_t> counts(node_num_rules[type], 0);
+    for (int i = 0; i < count; ++i) {
+
+      int rule = alt_weights_pick(type, n);
+      EXPECT_GE(rule, 0);
+      EXPECT_LT(rule, n);
+      if (rule >= 0 && rule < n) ++counts[rule];
+
+    }
+
+    return counts;
+
+  }
+
+};
+
+TEST_F(AltWeightsTest, GoodFileSetsTheWeights) {
+
+  size_t unknown = 99;
+  ASSERT_TRUE(load(file_of({"1", "0.5", "0"}), &unknown));
+  EXPECT_EQ(unknown, 0u);
+  EXPECT_TRUE(alt_weights_active());
+  EXPECT_EQ(alt_weights_get(type, 0), 1.0);
+  EXPECT_EQ(alt_weights_get(type, 1), 0.5);
+  EXPECT_EQ(alt_weights_get(type, 2), 0.0);
+  EXPECT_EQ(alt_weights_rules_on(type), node_num_rules[type] - 1);
+
+  // The other node types keep the weight 1 for each rule
+  uint32_t other = type == 1 ? 2 : 1;
+  EXPECT_EQ(alt_weights_get(other, 0), 1.0);
+  EXPECT_EQ(alt_weights_rules_on(other), node_num_rules[other]);
+
+}
+
+TEST_F(AltWeightsTest, EscapesInKeysAreDecoded) {
+
+  string text = "{" + json_str(name_of(type), true) + ": {" +
+                json_str(text_of(type, 1), true) + ": 2.5e-1}}";
+  size_t unknown = 99;
+  ASSERT_TRUE(load(text, &unknown));
+  EXPECT_EQ(unknown, 0u);
+  EXPECT_EQ(alt_weights_get(type, 1), 0.25);
+
+}
+
+TEST_F(AltWeightsTest, UnknownKeysAreCountedAndIgnored) {
+
+  string text = "{\"<no such nonterminal>\": {\"x\": 2}, " +
+                json_str(name_of(type)) + ": {\"no such text\": 3, " +
+                json_str(text_of(type, 1)) + ": 4}}";
+  size_t unknown = 0;
+  ASSERT_TRUE(load(text, &unknown));
+  EXPECT_EQ(unknown, 2u);
+  EXPECT_EQ(alt_weights_get(type, 1), 4.0);
+  EXPECT_EQ(alt_weights_get(type, 0), 1.0);
+
+}
+
+TEST_F(AltWeightsTest, FileWithOnlyUnknownKeysGivesNoWeights) {
+
+  size_t unknown = 0;
+  ASSERT_TRUE(load("{\"<no such nonterminal>\": {\"x\": 0}}", &unknown));
+  EXPECT_EQ(unknown, 1u);
+  EXPECT_FALSE(alt_weights_active());
+
+}
+
+TEST_F(AltWeightsTest, BadFileGivesNoWeights) {
+
+  string name = json_str(name_of(type)), text = json_str(text_of(type, 1));
+  std::vector<string> bad = {
+
+      "",
+      "{",
+      "[]",
+      "{" + name + ": 1}",
+      "{" + name + ": {" + text + ": -1}}",
+      "{" + name + ": {" + text + ": \"1\"}}",
+      "{" + name + ": {" + text + ": true}}",
+      "{" + name + ": {" + text + ": 1e999}}",
+      "{" + name + ": {" + text + ": 2e9}}",
+      "{" + name + ": {" + text + ": 01}}",
+      "{" + name + ": {" + text + ": 1.}}",
+      "{" + name + ": {" + text + ": 1},}",
+      "{" + name + ": {" + text + ": 1}} x",
+      "{" + name + ": {" + text + " 1}}",
+      "{" + name + ": {\"a\\qb\": 1}}",
+      "{" + name + ": {\"a\\u12\": 1}}",
+      "{" + name + ": {\"a\nb\": 1}}",
+
+  };
+
+  for (const string &file : bad) {
+
+    ASSERT_TRUE(load(file_of({"1", "0.5"})));
+    ASSERT_TRUE(alt_weights_active());
+    EXPECT_FALSE(load(file)) << file;
+    EXPECT_FALSE(alt_weights_active()) << file;
+    EXPECT_EQ(alt_weights_get(type, 1), 1.0) << file;
+
+  }
+
+  ASSERT_TRUE(load(file_of({"1", "0.5"})));
+  remove(path);
+  EXPECT_FALSE(alt_weights_load(path, nullptr));
+  EXPECT_FALSE(alt_weights_active());
+
+}
+
+// Without a weight for the node type, a pick makes the same random draw as
+// the generator without weights
+TEST_F(AltWeightsTest, PickWithoutWeightsDrawsAsRandomBelow) {
+
+  uint32_t other = type == 1 ? 2 : 1;
+  for (int with_file = 0; with_file < 2; ++with_file) {
+
+    alt_weights_clear();
+    if (with_file) {
+
+      ASSERT_TRUE(load(one_weight_file(other, 0, "0")));
+      ASSERT_TRUE(alt_weights_active());
+
+    }
+
+    std::vector<int> picks, draws;
+    random_set_seed(42);
+    for (int i = 0; i < 300; ++i)
+      picks.push_back(alt_weights_pick(type, 1 + i % node_num_rules[type]));
+    random_set_seed(42);
+    for (int i = 0; i < 300; ++i)
+      draws.push_back(
+          (int)random_below((uint32_t)(1 + i % node_num_rules[type])));
+    EXPECT_EQ(picks, draws) << "with a file: " << with_file;
+
+  }
+
+}
+
+TEST_F(AltWeightsTest, PickNeverGivesARuleOfWeightZero) {
+
+  ASSERT_TRUE(load(file_of({"0"})));
+  random_set_seed(1);
+  int                 n = (int)node_num_rules[type];
+  std::vector<size_t> counts = pick_counts(n, 3000);
+  EXPECT_EQ(counts[0], 0u);
+  for (int rule = 1; rule < n; ++rule)
+    EXPECT_GT(counts[rule], 0u) << rule;
+
+}
+
+TEST_F(AltWeightsTest, WeightsChangeTheShares) {
+
+  std::vector<string> weights(node_num_rules[type], "0");
+  weights[0] = "9";
+  weights[1] = "1";
+  ASSERT_TRUE(load(file_of(weights)));
+  random_set_seed(2);
+  std::vector<size_t> counts = pick_counts((int)node_num_rules[type], 4000);
+  EXPECT_EQ(counts[0] + counts[1], 4000u);
+  double share = (double)counts[0] / 4000.0;
+  EXPECT_GT(share, 0.85);
+  EXPECT_LT(share, 0.95);
+
+}
+
+// If the rules that fit all have the weight 0, the pick is the same as
+// without weights
+TEST_F(AltWeightsTest, AllZeroRulesThatFitArePickedAsWithoutWeights) {
+
+  ASSERT_TRUE(load(file_of({"0", "0"})));
+  std::vector<int> picks, draws;
+  random_set_seed(3);
+  for (int i = 0; i < 300; ++i)
+    picks.push_back(alt_weights_pick(type, 2));
+  random_set_seed(3);
+  for (int i = 0; i < 300; ++i)
+    draws.push_back((int)random_below(2));
+  EXPECT_EQ(picks, draws);
+  EXPECT_NE(std::set<int>(picks.begin(), picks.end()).size(), 1u);
+
+}
+
+// The rule of the root of `count` generated subtrees of `node_type`
+static std::vector<size_t> root_rules(uint32_t node_type, int count) {
+
+  std::vector<size_t> counts(node_num_rules[node_type], 0);
+  ftree_t             t;
+  ftree_init(&t);
+  for (int i = 0; i < count; ++i) {
+
+    ftree_clear(&t);
+    int consumed = 0;
+    if (gen_funcs[node_type](&t, FT_NONE, 200, &consumed, -1) == FT_NONE ||
+        t.oom) {
+
+      ADD_FAILURE() << "the generator failed";
+      break;
+
+    }
+
+    uint32_t rule = t.nodes[0].rule;
+    if (rule < counts.size()) ++counts[rule];
+
+  }
+
+  ftree_free(&t);
+  return counts;
+
+}
+
+TEST_F(AltWeightsTest, GeneratorDoesNotPickARuleOfWeightZero) {
+
+  // A node type that the generator makes with rule 0 and with another rule
+  uint32_t found = 0;
+  random_set_seed(4);
+  for (uint32_t t = 1; t < kNumTypes && !found; ++t) {
+
+    // Below the minimal length, the generator copies a minimal tree
+    if (node_num_rules[t] < 2 || node_min_lens[t] > 200 || !texts_are_unique(t))
+      continue;
+    std::vector<size_t> counts = root_rules(t, 50);
+    if (counts[0] > 0 && counts[0] < 50) found = t;
+
+  }
+
+  if (!found) GTEST_SKIP() << "no node type has two rules that fit";
+  type = found;
+  ASSERT_TRUE(load(file_of({"0"})));
+  std::vector<size_t> counts = root_rules(type, 300);
+  EXPECT_EQ(counts[0], 0u);
+
+}
