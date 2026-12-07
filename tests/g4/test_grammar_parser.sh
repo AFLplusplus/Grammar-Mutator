@@ -96,14 +96,19 @@ expect_tree() {
   expect_file "$dir/tree_text" "$2"
 }
 
-# Write an input with more than 200,000 rule levels: nested arrays for JSON,
-# nested parentheses for JavaScript
+# Write an input with more than 200,000 rule levels: nested arrays for JSON
+# and Ruby, nested parentheses for JavaScript. Each Ruby array level has
+# about 27 rule levels, and the parse time grows faster than the depth
+# (grammars/g4/ruby/README.md). So Ruby gets 9,000 levels (about 15 s), not
+# 110,000 (more than 3 minutes and 7 GB).
 deep_input() {
+  depth=110000
   case $name in
     javascript) open='(' close=')' ;;
+    ruby) open='[' close=']' depth=9000 ;;
     *) open='[' close=']' ;;
   esac
-  awk -v n=110000 -v o="$open" -v c="$close" \
+  awk -v n="$depth" -v o="$open" -v c="$close" \
     'BEGIN { for (i = 0; i < n; i++) printf "%s", o; printf "1"; for (i = 0; i < n; i++) printf "%s", c }'
 }
 
