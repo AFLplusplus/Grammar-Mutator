@@ -185,6 +185,9 @@ def make_profile(
 
     Each run reads a copy of its test case with a path of one length (see
     COPY_ROOT), so that the name of a test case does not change the coverage.
+    Each run also gets an empty working folder of its own in the slot folder.
+    Some test cases write files to the current folder, so parallel runs must
+    not share a folder.
     """
     counts: Counter = Counter(dict.fromkeys((*RESULTS, "unreadable"), 0))
     out.unlink(missing_ok=True)
@@ -195,12 +198,15 @@ def make_profile(
         def run_one(item: tuple) -> str:
             index, path = item
             copy = copies / f"{index:0{NAME_WIDTH}d}"
+            work = copies / f"work-{index:0{NAME_WIDTH}d}"
             shutil.copyfile(path, copy)
+            work.mkdir()
             env = {**os.environ, "LLVM_PROFILE_FILE": str(raw_dir / f"{index}-%p.profraw")}
             try:
-                returncode, timed_out, _text = run_output(command_for(cmd, copy), timeout_ms, env=env)
+                returncode, timed_out, _text = run_output(command_for(cmd, copy), timeout_ms, cwd=work, env=env)
             finally:
                 copy.unlink()
+                shutil.rmtree(work, ignore_errors=True)
             return result_class(returncode, timed_out)
 
         for start in range(0, len(files), batch):

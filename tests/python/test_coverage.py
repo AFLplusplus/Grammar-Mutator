@@ -186,6 +186,44 @@ class CorpusTest(unittest.TestCase):
         self.assertFalse(first.exists())
         self.assertFalse(second.exists())
 
+    def test_each_run_has_an_empty_working_folder_of_its_own(self) -> None:
+        # Some test cases write and delete files in the current folder (for
+        # example the mruby file tests). The target fails if its working
+        # folder is not empty at the start, or if the file of another run is
+        # there. No file goes to the working folder of the replay.
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            target = folder / "target.sh"
+            target.write_text(
+                '#!/bin/sh\n[ -z "$(ls -A)" ] || exit 2\n: > mark\nsleep 0.05\nrm mark\n',
+                encoding="utf-8",
+            )
+            target.chmod(0o755)
+            corpus = folder / "corpus"
+            corpus.mkdir()
+            files = []
+            for i in range(12):
+                files.append(corpus / f"id:{i:06d}")
+                files[-1].write_text(str(i), encoding="utf-8")
+            cwd = folder / "cwd"
+            cwd.mkdir()
+            old = Path.cwd()
+            os.chdir(cwd)
+            try:
+                counts = p.make_profile(
+                    [str(target), "@@"],
+                    files,
+                    folder / "out.profdata",
+                    timeout_ms=5000,
+                    jobs=4,
+                    llvm_profdata="llvm-profdata",
+                    required=False,
+                )
+            finally:
+                os.chdir(old)
+            self.assertEqual(counts["ok"], 12, counts)
+            self.assertEqual(list(cwd.iterdir()), [])
+
     def test_command_without_marker_is_an_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             status, _out, err = run_cli([tmp, str(Path(tmp) / "out.profdata"), "--", "/bin/true"])

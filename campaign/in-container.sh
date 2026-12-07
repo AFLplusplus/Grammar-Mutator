@@ -634,12 +634,14 @@ validity_check() {
 REPLAY_TIMEOUT_MS=5000
 
 # Replay one corpus with the coverage module. The output folder gets the
-# output of the module in replay.log.
+# output of the module in replay.log. The module runs in the empty folder
+# REPLAY_CWD, and each test case runs in an empty folder of its own (some
+# test cases write files to the current folder).
 replay_corpus() {
   local name=$1 corpus=$2
   shift 2
   mkdir -p "$RESULT/$name"
-  step "${PY[@]}" -m grammar_mutator.coverage.replay run "$corpus" "$RESULT/$name" \
+  step env -C "$REPLAY_CWD" "${PY[@]}" -m grammar_mutator.coverage.replay run "$corpus" "$RESULT/$name" \
     --timeout-ms "$REPLAY_TIMEOUT_MS" "$@" > "$RESULT/$name/replay.log" 2>&1 \
     || { tail -20 "$RESULT/$name/replay.log"; die "$name: the coverage replay failed"; }
 }
@@ -661,7 +663,8 @@ replay_queues() {
   replay_runs
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
   dir=$WORK/replay/$stamp
-  mkdir -p "$dir"
+  REPLAY_CWD=$dir/cwd
+  mkdir -p "$dir" "$REPLAY_CWD"
   for run in "${REPLAY_RUNS[@]}"; do
     if ! replay_plan "$run"; then
       log "$run: no coverage build for this run; skip it"

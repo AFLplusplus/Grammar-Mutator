@@ -68,6 +68,7 @@ python -m grammar_mutator.coverage.profile CORPUS PROFDATA [--timeout-ms N] [--j
 - `COMMAND` is the target command, as for `afl-fuzz`. `@@` stands for the path of the test case. The first word is the coverage binary.
 - The module replaces `PROFDATA`. It makes the folder of `PROFDATA` if necessary.
 - Each run reads a copy of its test case with a path of one length (see [Replay and Coverage Reports](#replay-and-coverage-reports)).
+- Each run has an empty working folder of its own, `/tmp/gm-coverage/slot-NN/work-<8 digits>`. Some test cases write and delete files in the current folder, for example the mruby file tests. So two runs at the same time must not share a folder.
 - Each run writes its own raw profile, `<index>-%p.profraw`: the index of the test case and the process id. The raw profiles go to a temporary folder next to `PROFDATA`.
 - After each 256 runs, the module merges the raw profiles into `PROFDATA`, and removes them. So the raw profiles of a large queue do not fill the disk.
 - The module skips the empty raw profiles. With `--failure-mode=all`, a raw profile that `llvm-profdata` cannot read gives a warning, not an error. The module shows the warning and counts these profiles (`unreadable profiles`).
