@@ -62,10 +62,10 @@ libgrammarmutator-*.so
 # ANTLR
 antlr-*.jar
 
-# Python virtual environment (make format-deps)
+# Python virtual environment (uv, make deps)
 .venv/
 
-# Format cache (.custom-format.py)
+# Format cache (grammar_mutator.format.custom_format)
 .format-cache/
 
 # clangd index

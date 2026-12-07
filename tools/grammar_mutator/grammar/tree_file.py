@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------

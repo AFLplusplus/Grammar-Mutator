@@ -27,6 +27,8 @@ Options:
                    separated by commas (for example 1,4,2,5)
   --new-seed-sets  make new seed sets and write them to the result folder
   --build-only     build the image and stop
+  --jobs N         the number of parallel make jobs of the mutator builds
+                   in the image (default: the number of CPUs)
   --volume NAME    the Docker volume of the work data
                    (default: grammar-mutator-campaign)
   --out DIR        the result folder (default: doc/campaigns/<UTC date>,
@@ -95,6 +97,8 @@ build_only=no
 volume=grammar-mutator-campaign
 out=
 validity=no
+jobs=
+jobs_set=no
 # The options that --validity cannot go with, as they were given
 run_options=
 
@@ -107,6 +111,7 @@ while [ $# -gt 0 ]; do
     --new-seed-sets) new_seed_sets=yes; run_options="$run_options --new-seed-sets" ;;
     --validity) validity=yes ;;
     --build-only) build_only=yes ;;
+    --jobs) [ $# -ge 2 ] || die "--jobs needs a value"; jobs=$2; jobs_set=yes; shift ;;
     --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; shift ;;
     --out) [ $# -ge 2 ] || die "--out needs a value"; out=$2; shift ;;
     --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; run_options="$run_options --env"; shift ;;
@@ -125,6 +130,11 @@ fi
 case "$seconds" in
   ''|*[!0-9]*|0*) die "--seconds must be a whole number of seconds without a leading 0" ;;
 esac
+if [ "$jobs_set" = yes ]; then
+  case "$jobs" in
+    ''|*[!0-9]*|0*) die "--jobs must be a whole number greater than 0" ;;
+  esac
+fi
 for run in $(echo "$runs" | tr ',' ' '); do
   case "$run" in
     js-custom|js-mixed|js-status|ruby-custom|ruby-mixed) ;;
@@ -205,20 +215,29 @@ fi
 
 image="grammar-mutator-campaign:$short"
 
-# The context folder holds the mutator commit and the tools of the working tree
+# The context folder holds the mutator commit and the tools of the working
+# tree: the scripts, the Python package (python/: the campaign modules, the
+# JavaScript seed recipe, and the harness check), and the harness sources
+# with the status header (harness/)
 context=$(mktemp -d "${TMPDIR:-/tmp}/gm-campaign.XXXXXX")
 trap 'rm -rf "${context:?}"' EXIT
 git archive --format=tar -o "$context/mutator.tar" "$commit"
-mkdir "$context/tools"
-cp campaign/in-container.sh campaign/collect.py campaign/report.py \
-  campaign/validity.py src/benchmark/platform.sh "$context/tools/"
-cp -R grammars/g4/javascript/seeds "$context/tools/js-seed-tool"
+mkdir "$context/tools" "$context/tools/python" "$context/tools/harness"
+cp campaign/in-container.sh src/benchmark/platform.sh "$context/tools/"
+cp pyproject.toml uv.lock .python-version "$context/tools/python/"
+tar -cf - --exclude=__pycache__ tools | tar -xf - -C "$context/tools/python"
+cp campaign/harness/*.c include/grammar_mutator_status.h "$context/tools/harness/"
 if [ -d campaign/seeds ]; then
   cp -R campaign/seeds "$context/tools/seeds"
 fi
 
 echo "[*] Build the image $image (mutator commit $commit)"
-docker build -f campaign/Dockerfile -t "$image" "$context"
+if [ -n "$jobs" ]; then
+  set -- --build-arg "MAKE_JOBS=$jobs"
+else
+  set --
+fi
+docker build "$@" -f campaign/Dockerfile -t "$image" "$context"
 
 if [ "$build_only" = yes ]; then
   echo "[+] The image $image is ready"

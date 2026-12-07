@@ -8,7 +8,7 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Unit tests for grammars/tree_file.py.
+"""Unit tests for grammar_mutator.grammar.tree_file.
 
 Run them with `make test-python`.
 """
@@ -21,10 +21,17 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "grammars"))
-
-from f1_c_gen import CFuzzer
-from tree_file import FT_NONE, RULE_ID_UNKNOWN, TERM_ID, Node, deserialize, flat_records, serialize, text
+from grammar_mutator.grammar.f1_c_gen import CFuzzer
+from grammar_mutator.grammar.tree_file import (
+    FT_NONE,
+    RULE_ID_UNKNOWN,
+    TERM_ID,
+    Node,
+    deserialize,
+    flat_records,
+    serialize,
+    text,
+)
 
 
 class TreeFileTest(unittest.TestCase):

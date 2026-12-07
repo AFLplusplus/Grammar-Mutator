@@ -1,6 +1,3 @@
-#!/usr/bin/env python
-# -*- coding: utf-8 -*-
-
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -32,8 +29,8 @@ import os
 import string
 import json
 
-from f1_common import LimitFuzzer
-from tree_file import FT_NONE, TERM_ID, Node, flat_records
+from grammar_mutator.grammar.f1_common import LimitFuzzer
+from grammar_mutator.grammar.tree_file import FT_NONE, TERM_ID, Node, flat_records
 
 
 def bytes_to_c_str(data: bytes):

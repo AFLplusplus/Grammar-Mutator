@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -11,8 +10,8 @@
 #
 """Write the generated part of the README.md of a smoke campaign result.
 
-Usage: report.py RESULT_DIR [--check]
-       report.py -h | --help
+Usage: python -m grammar_mutator.campaign.report RESULT_DIR [--check]
+       python -m grammar_mutator.campaign.report -h | --help
 
 RESULT_DIR holds platform.txt, versions.txt, and one folder for each run.
 A run folder holds run.txt and the copied AFL++ files fuzzer_stats,
@@ -32,7 +31,7 @@ from pathlib import Path
 START_MARKER = "<!-- report.py: start of the generated part -->"
 END_MARKER = "<!-- report.py: end of the generated part -->"
 
-USAGE = "usage: report.py RESULT_DIR [--check]\n       report.py -h | --help"
+USAGE = "usage: python -m grammar_mutator.campaign.report RESULT_DIR [--check]\n       python -m grammar_mutator.campaign.report -h | --help"
 
 # The runs of a campaign, in their run order. Other run folders follow in
 # name order.

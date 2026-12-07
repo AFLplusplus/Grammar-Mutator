@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -11,8 +10,8 @@
 #
 """Write the generated part of the README.md of a benchmark result.
 
-Usage: report.py RESULT_DIR [--check]
-       report.py -h | --help
+Usage: python -m grammar_mutator.benchmark.report RESULT_DIR [--check]
+       python -m grammar_mutator.benchmark.report -h | --help
 
 RESULT_DIR holds the raw output files (*.txt) of benchmark-<name> and
 platform.sh. The script writes the tables between two marker lines of
@@ -154,7 +153,7 @@ CACHE_CLEARS_NOTE = (
 CACHE_WINDOW_QUARTER = "over the last quarter of the mutants"
 CACHE_WINDOW_FALLBACK = "over the last two records"
 
-USAGE = "usage: report.py RESULT_DIR [--check]\n       report.py -h | --help"
+USAGE = "usage: python -m grammar_mutator.benchmark.report RESULT_DIR [--check]\n       python -m grammar_mutator.benchmark.report -h | --help"
 
 PLACEHOLDER = "Write this section by hand."
 

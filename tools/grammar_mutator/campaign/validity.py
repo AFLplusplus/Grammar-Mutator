@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -11,12 +10,13 @@
 #
 """The validity check of the mutator outputs.
 
-Usage: validity.py sample SEED_DIR COUNT RNG_SEED DEST
-       validity.py classify TARGET OUT_DIR RESULTS_TSV [--timeout-ms N]
-                   [--jobs N] [--jerry PATH] [--shims PATH] [--mruby PATH]
-       validity.py report RESULT_DIR [--check]
-       validity.py targets
-       validity.py -h | --help
+Usage: python -m grammar_mutator.campaign.validity sample SEED_DIR COUNT RNG_SEED DEST
+       python -m grammar_mutator.campaign.validity classify TARGET OUT_DIR RESULTS_TSV
+           [--timeout-ms N] [--jobs N] [--jerry PATH] [--shims PATH]
+           [--mruby PATH]
+       python -m grammar_mutator.campaign.validity report RESULT_DIR [--check]
+       python -m grammar_mutator.campaign.validity targets
+       python -m grammar_mutator.campaign.validity -h | --help
 
 sample    Copy COUNT seeds of SEED_DIR to DEST. The choice depends only on
           the names and RNG_SEED, so it is the same on each run.
@@ -513,7 +513,7 @@ def update_readme(folder: Path, check: bool) -> int:
 
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(
-        prog="validity.py", description="The validity check of the mutator outputs."
+        prog="python -m grammar_mutator.campaign.validity", description="The validity check of the mutator outputs."
     )
     commands = parser.add_subparsers(dest="command", required=True)
 

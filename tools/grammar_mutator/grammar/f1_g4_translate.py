@@ -1,6 +1,3 @@
-#!/usr/bin/env python
-# -*- coding: utf-8 -*-
-
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -23,7 +20,7 @@ import sys
 import json
 import random
 
-from f1_common import LimitFuzzer
+from grammar_mutator.grammar.f1_common import LimitFuzzer
 
 
 #

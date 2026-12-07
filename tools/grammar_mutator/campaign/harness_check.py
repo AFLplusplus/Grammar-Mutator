@@ -1,8 +1,18 @@
-"""Check the sample harness jerry-status.
+#
+# american fuzzy lop++ - grammar mutator
+# --------------------------------------
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+"""Check the sample harness jerry-status (campaign/harness/jerry-status.c).
 
-Usage: test_jerry_status.py JERRY_STATUS JERRY
+Usage: python -m grammar_mutator.campaign.harness_check JERRY_STATUS JERRY
 
-The script makes a status segment as the mutator does, runs the harness on
+The module makes a status segment as the mutator does, runs the harness on
 small JavaScript files, and checks the record and the exit code. It also
 checks that the harness and the jerry shell give the same exit code. The
 campaign image runs it after the build of the harness. The exit code is 0 if

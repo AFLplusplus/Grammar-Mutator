@@ -1,0 +1,31 @@
+# The Python tools of the Grammar Mutator: the grammar code generators, and
+# the campaign, benchmark, seed, and format tools. The package is not
+# published, so its version stays 0.0.0. Release Please sets the version of
+# the mutator in include/version.h.
+#
+# Add or remove a dependency only with "uv add" or "uv remove".
+
+[project]
+name = "grammar-mutator"
+version = "0.0.0"
+description = "The Python tools of the Grammar Mutator"
+requires-python = ">=3.8"
+dependencies = [
+    "antlr4-python3-runtime==4.13.2",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+# The package source is in tools/, because src/ holds the C code
+[tool.uv.build-backend]
+module-name = "grammar_mutator"
+module-root = "tools"
+
+[dependency-groups]
+dev = [
+    "clang-format==23.1.5",
+    "ruff>=0.17.6",
+    "ty>=1.2.0",
+]

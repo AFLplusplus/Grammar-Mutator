@@ -8,7 +8,7 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Unit tests for campaign/validity.py.
+"""Unit tests for grammar_mutator.campaign.validity.
 
 Run them with `make test-python`.
 """
@@ -16,7 +16,6 @@ Run them with `make test-python`.
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import sys
 import tempfile
@@ -25,19 +24,9 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-CAMPAIGN_DIR = Path(__file__).resolve().parents[2] / "campaign"
+from grammar_mutator.campaign import validity as v
 
-
-def load(name: str, file_name: str):
-    """Load a campaign script under its own module name."""
-    spec = importlib.util.spec_from_file_location(name, CAMPAIGN_DIR / file_name)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-v = load("campaign_validity", "validity.py")
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def write(path: Path, data: str | bytes) -> None:
@@ -438,7 +427,7 @@ class TargetTableTest(TempDirTest):
 
 class CommittedResultsTest(unittest.TestCase):
     def test_committed_results_are_up_to_date(self) -> None:
-        root = CAMPAIGN_DIR.parent / "doc" / "validity"
+        root = ROOT / "doc" / "validity"
         folders = sorted(p for p in root.glob("*") if (p / "README.md").is_file())
         for folder in folders:
             with self.subTest(folder=folder.name):

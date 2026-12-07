@@ -8,7 +8,7 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Unit tests for grammars/g4/javascript/seeds/get_seeds.py.
+"""Unit tests for grammar_mutator.seeds.javascript.
 
 Run them with `make test-python`.
 """
@@ -28,11 +28,9 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[2]
-SEEDS_DIR = ROOT / "grammars" / "g4" / "javascript" / "seeds"
-sys.path.insert(0, str(SEEDS_DIR))
+from grammar_mutator.seeds import javascript as js_seeds
 
-import get_seeds
+SEEDS_DIR = Path(js_seeds.__file__).resolve().parent
 
 CHANGED = [
     (
@@ -135,12 +133,12 @@ class RewriteNativesTest(unittest.TestCase):
     def test_changed(self) -> None:
         for src, expected in CHANGED:
             with self.subTest(src=src):
-                self.assertEqual(get_seeds.rewrite_natives(src), expected)
+                self.assertEqual(js_seeds.rewrite_natives(src), expected)
 
     def test_unchanged(self) -> None:
         for src in UNCHANGED:
             with self.subTest(src=src):
-                self.assertEqual(get_seeds.rewrite_natives(src), src)
+                self.assertEqual(js_seeds.rewrite_natives(src), src)
 
 
 class Test262RulesTest(unittest.TestCase):
@@ -151,13 +149,13 @@ class Test262RulesTest(unittest.TestCase):
                 "---*/\n" % phase
             )
 
-        drop = get_seeds.test262_drop_reason
+        drop = js_seeds.test262_drop_reason
         self.assertEqual(drop(src("parse"), "a.js"), "negative-parse")
         self.assertEqual(drop(src("resolution"), "a.js"), "negative-resolution")
         self.assertIsNone(drop(src("runtime"), "a.js"))
 
     def test_flags_and_fixture(self) -> None:
-        drop = get_seeds.test262_drop_reason
+        drop = js_seeds.test262_drop_reason
         self.assertEqual(
             drop("/*---\nflags: [module]\n---*/", "a.js"), "module"
         )
@@ -168,16 +166,16 @@ class Test262RulesTest(unittest.TestCase):
         self.assertEqual(drop("", "x_FIXTURE.js"), "fixture")
 
     def test_crlf(self) -> None:
-        drop = get_seeds.test262_drop_reason
+        drop = js_seeds.test262_drop_reason
         neg = "/*---\r\nnegative:\r\n  phase: parse\r\n  type: X\r\n---*/\r\n"
         self.assertEqual(drop(neg, "a.js"), "negative-parse")
         mod = "/*---\r\nflags:\r\n  - module\r\n---*/\r\n"
         self.assertEqual(drop(mod, "a.js"), "module")
         strict = "/*---\r\nflags: [onlyStrict]\r\n---*/\r\n"
-        self.assertTrue(get_seeds.test262_only_strict(strict))
+        self.assertTrue(js_seeds.test262_only_strict(strict))
 
     def test_only_strict(self) -> None:
-        strict = get_seeds.test262_only_strict
+        strict = js_seeds.test262_only_strict
         self.assertTrue(strict("/*---\nflags: [onlyStrict]\n---*/"))
         self.assertTrue(strict("/*---\nflags: [async, onlyStrict]\n---*/"))
         self.assertFalse(strict("/*---\nflags: [noStrict]\n---*/"))
@@ -186,7 +184,7 @@ class Test262RulesTest(unittest.TestCase):
 
 class DropReasonTest(unittest.TestCase):
     def test_paths(self) -> None:
-        drop = get_seeds.drop_reason
+        drop = js_seeds.drop_reason
         self.assertEqual(drop("mjsunit", "mjsunit.js", b""), "harness")
         for rel in ("mozilla/ecma/shell.js", "mozilla/ecma/browser.js"):
             self.assertEqual(drop("jstests", rel, b""), "harness")
@@ -195,7 +193,7 @@ class DropReasonTest(unittest.TestCase):
         )
 
     def test_size(self) -> None:
-        drop = get_seeds.drop_reason
+        drop = js_seeds.drop_reason
         self.assertIsNone(drop("jstests", "stress/a.js", b"x" * 1048576))
         self.assertEqual(
             drop("jstests", "stress/a.js", b"x" * 1048577), "too-large"
@@ -204,7 +202,7 @@ class DropReasonTest(unittest.TestCase):
 
 class SeedNameTest(unittest.TestCase):
     def test_names(self) -> None:
-        name = get_seeds.seed_name
+        name = js_seeds.seed_name
         self.assertEqual(
             name("test262", "built-ins/Array/a b.js"),
             "test262_built-ins_Array_a_b.js",
@@ -214,10 +212,10 @@ class SeedNameTest(unittest.TestCase):
         )
 
     def test_long_names(self) -> None:
-        a = get_seeds.seed_name("test262", "a" * 300 + "/x.js")
-        b = get_seeds.seed_name("test262", "a" * 300 + "/y.js")
+        a = js_seeds.seed_name("test262", "a" * 300 + "/x.js")
+        b = js_seeds.seed_name("test262", "a" * 300 + "/y.js")
         for n in (a, b):
-            self.assertLessEqual(len(n.encode()), get_seeds.MAX_NAME_BYTES)
+            self.assertLessEqual(len(n.encode()), js_seeds.MAX_NAME_BYTES)
             self.assertTrue(n.endswith(".js"))
         self.assertNotEqual(a, b)
         rel = "a" * 300 + "/x.js"
@@ -226,26 +224,26 @@ class SeedNameTest(unittest.TestCase):
 
     def test_name_limit(self) -> None:
         # AFL++ adds about 31 bytes to an input name, so the limit is 200.
-        self.assertEqual(get_seeds.MAX_NAME_BYTES, 200)
+        self.assertEqual(js_seeds.MAX_NAME_BYTES, 200)
         rel = "a" * (200 - len("jstests_") - 3) + ".js"
         self.assertEqual(
-            get_seeds.seed_name("jstests", rel), "jstests_" + rel
+            js_seeds.seed_name("jstests", rel), "jstests_" + rel
         )
-        longer = get_seeds.seed_name("jstests", "b" + rel)
+        longer = js_seeds.seed_name("jstests", "b" + rel)
         self.assertEqual(len(longer), 200)
         self.assertNotEqual(longer, "jstests_b" + rel)
 
     def test_unique_long(self) -> None:
-        name = "x" * (get_seeds.MAX_NAME_BYTES - 3) + ".js"
-        names = get_seeds.unique_names([name, name, name])
+        name = "x" * (js_seeds.MAX_NAME_BYTES - 3) + ".js"
+        names = js_seeds.unique_names([name, name, name])
         self.assertEqual(len(set(names)), 3)
         for n in names:
-            self.assertLessEqual(len(n.encode()), get_seeds.MAX_NAME_BYTES)
+            self.assertLessEqual(len(n.encode()), js_seeds.MAX_NAME_BYTES)
             self.assertTrue(n.endswith(".js"))
 
     def test_unique(self) -> None:
         self.assertEqual(
-            get_seeds.unique_names(["a.js", "a.js", "b.js", "a.js"]),
+            js_seeds.unique_names(["a.js", "a.js", "b.js", "a.js"]),
             ["a.js", "a_2.js", "b.js", "a_3.js"],
         )
 
@@ -271,7 +269,7 @@ class BuildSeedsTest(unittest.TestCase):
         strict = b"/*---\nflags: [onlyStrict]\n---*/\nvar c;\n"
         self.write("t262", "language/c.js", strict)
         out = self.tmp / "seeds"
-        summary = get_seeds.build_seeds({"test262": self.tmp / "t262"}, out)
+        summary = js_seeds.build_seeds({"test262": self.tmp / "t262"}, out)
         self.assertEqual(len(list((out / "test262").iterdir())), 2)
         self.assertEqual(
             (out / "test262" / "test262_language_c.js").read_bytes(),
@@ -286,7 +284,7 @@ class BuildSeedsTest(unittest.TestCase):
     def test_mjsunit(self) -> None:
         self.write("mj", "a.js", b"// \xff\xfe\n%Foo(x);\n")
         out = self.tmp / "seeds"
-        get_seeds.build_seeds({"mjsunit": self.tmp / "mj"}, out)
+        js_seeds.build_seeds({"mjsunit": self.tmp / "mj"}, out)
         self.assertEqual(
             (out / "mjsunit" / "mjsunit_a.js").read_bytes(),
             b'// \xff\xfe\n__v8native("Foo")(x);\n',
@@ -297,8 +295,8 @@ class BuildSeedsTest(unittest.TestCase):
         out = self.tmp / "seeds"
         out.mkdir()
         (out / "x").write_bytes(b"")
-        with self.assertRaises(get_seeds.CliError) as ctx:
-            get_seeds.build_seeds({"mjsunit": self.tmp / "mj"}, out)
+        with self.assertRaises(js_seeds.CliError) as ctx:
+            js_seeds.build_seeds({"mjsunit": self.tmp / "mj"}, out)
         self.assertIn(str(out), ctx.exception.message)
         self.assertTrue(ctx.exception.message.startswith("[-]"))
 
@@ -306,8 +304,8 @@ class BuildSeedsTest(unittest.TestCase):
         self.write("jt", "stress/a b.js", b"var a;")
         self.write("jt", "stress/a_b.js", b"var b;")
         roots = {"jstests": self.tmp / "jt"}
-        get_seeds.build_seeds(roots, self.tmp / "one")
-        get_seeds.build_seeds(roots, self.tmp / "two")
+        js_seeds.build_seeds(roots, self.tmp / "one")
+        js_seeds.build_seeds(roots, self.tmp / "two")
 
         def snap(d: Path) -> dict:
             return {p.name: p.read_bytes() for p in (d / "jstests").iterdir()}
@@ -326,7 +324,7 @@ class BuildSeedsTest(unittest.TestCase):
         self.write("mj", "a.js", b"var a;")
         self.write("t262", "built-ins/big.js", b"x" * 1048577)
         roots = {"mjsunit": self.tmp / "mj", "test262": self.tmp / "t262"}
-        summary = get_seeds.build_seeds(roots, self.tmp / "seeds")
+        summary = js_seeds.build_seeds(roots, self.tmp / "seeds")
         self.assertEqual(summary.dropped["mjsunit"], Counter({"harness": 1}))
         self.assertEqual(summary.dropped["test262"], Counter({"too-large": 1}))
         self.assertEqual(summary.seeds["mjsunit"], 1)
@@ -334,7 +332,7 @@ class BuildSeedsTest(unittest.TestCase):
 
     def test_exclude(self) -> None:
         self.write("mj", "a.js", b"var a;")
-        summary = get_seeds.build_seeds(
+        summary = js_seeds.build_seeds(
             {"mjsunit": self.tmp / "mj"},
             self.tmp / "seeds",
             frozenset({"mjsunit/a.js"}),
@@ -345,8 +343,8 @@ class BuildSeedsTest(unittest.TestCase):
     def test_exclude_entries_name_suite_files(self) -> None:
         # A wrong entry excludes nothing and gives no error, so check each
         # entry against the suite folders.
-        folders = {s.name: s.folders for s in get_seeds.SUITES}
-        for entry in get_seeds.EXCLUDE:
+        folders = {s.name: s.folders for s in js_seeds.SUITES}
+        for entry in js_seeds.EXCLUDE:
             suite, _, rel = entry.partition("/")
             self.assertIn(suite, folders, entry)
             self.assertTrue(rel.endswith(".js"), entry)
@@ -359,14 +357,14 @@ class BuildSeedsTest(unittest.TestCase):
             )
 
     def test_write_summary(self) -> None:
-        summary = get_seeds.BuildSummary(
+        summary = js_seeds.BuildSummary(
             files=Counter({"test262": 3}),
             seeds=Counter({"test262": 2}),
             dropped={"test262": Counter({"negative-parse": 1})},
         )
-        suites = tuple(s for s in get_seeds.SUITES if s.name == "test262")
+        suites = tuple(s for s in js_seeds.SUITES if s.name == "test262")
         path = self.tmp / "SUMMARY.txt"
-        get_seeds.write_summary(path, suites, summary)
+        js_seeds.write_summary(path, suites, summary)
         text = path.read_text()
         self.assertIn("test262", text)
         self.assertIn(suites[0].commit, text)
@@ -425,26 +423,26 @@ class FetchRepoTest(unittest.TestCase):
 
     def test_fetch_and_update(self) -> None:
         work = self.tmp / "work"
-        get_seeds.fetch_repo(self.url, self.commits[0], ["a"], work)
+        js_seeds.fetch_repo(self.url, self.commits[0], ["a"], work)
         self.assertEqual((work / "a" / "x.js").read_text(), "var v1 = x.js;\n")
         self.assertFalse((work / "b").exists())
         self.assertEqual(run_git(work, "rev-parse", "HEAD"), self.commits[0])
         # A new commit replaces the stale cache.
-        result = get_seeds.fetch_repo(self.url, self.commits[1], ["a"], work)
+        result = js_seeds.fetch_repo(self.url, self.commits[1], ["a"], work)
         self.assertEqual(result, work)
         self.assertEqual((work / "a" / "x.js").read_text(), "var v2 = x.js;\n")
         self.assertEqual(run_git(work, "rev-parse", "HEAD"), self.commits[1])
 
     def test_cache_hit_does_not_fetch(self) -> None:
         work = self.tmp / "work"
-        get_seeds.fetch_repo(self.url, self.commits[1], ["a"], work)
+        js_seeds.fetch_repo(self.url, self.commits[1], ["a"], work)
         shutil.rmtree(self.src)
-        get_seeds.fetch_repo(self.url, self.commits[1], ["a"], work)
+        js_seeds.fetch_repo(self.url, self.commits[1], ["a"], work)
         self.assertEqual(run_git(work, "rev-parse", "HEAD"), self.commits[1])
 
     def test_missing_path(self) -> None:
         with self.assertRaises(SystemExit) as ctx:
-            get_seeds.fetch_repo(
+            js_seeds.fetch_repo(
                 self.url, self.commits[0], ["missing"], self.tmp / "work2"
             )
         self.assertIn("missing", str(ctx.exception))
@@ -457,24 +455,24 @@ class FetchRepoTest(unittest.TestCase):
                 kwargs.setdefault("stderr", subprocess.DEVNULL)
             return real_run(*args, **kwargs)
 
-        with mock.patch.object(get_seeds.subprocess, "run", quiet_run):
+        with mock.patch.object(js_seeds.subprocess, "run", quiet_run):
             with self.assertRaises(SystemExit) as ctx:
-                get_seeds.fetch_repo(
+                js_seeds.fetch_repo(
                     self.url, "1" * 40, ["a"], self.tmp / "work3"
                 )
         self.assertIn(self.url, str(ctx.exception))
 
     def test_ls_tree_failure(self) -> None:
-        real_git = get_seeds._git
+        real_git = js_seeds._git
 
         def fake_git(work, url, *args, **kwargs):
             if "ls-tree" in args:
                 return subprocess.CompletedProcess(args, 1, "", "")
             return real_git(work, url, *args, **kwargs)
 
-        with mock.patch.object(get_seeds, "_git", fake_git):
+        with mock.patch.object(js_seeds, "_git", fake_git):
             with self.assertRaises(SystemExit) as ctx:
-                get_seeds.fetch_repo(
+                js_seeds.fetch_repo(
                     self.url, self.commits[0], ["a"], self.tmp / "work5"
                 )
         message = str(ctx.exception)
@@ -483,28 +481,28 @@ class FetchRepoTest(unittest.TestCase):
         self.assertNotIn("missing", message)
 
     def test_unreadable_head(self) -> None:
-        with mock.patch.object(get_seeds, "_head", lambda work, url: ""):
+        with mock.patch.object(js_seeds, "_head", lambda work, url: ""):
             with self.assertRaises(SystemExit) as ctx:
-                get_seeds.fetch_repo(
+                js_seeds.fetch_repo(
                     self.url, self.commits[0], ["a"], self.tmp / "work6"
                 )
         self.assertIn("cannot read HEAD", str(ctx.exception))
 
     def test_missing_git(self) -> None:
-        with mock.patch.object(get_seeds, "GIT_PROGRAM", "no-such-git-xyz"):
+        with mock.patch.object(js_seeds, "GIT_PROGRAM", "no-such-git-xyz"):
             with self.assertRaises(SystemExit) as ctx:
-                get_seeds.fetch_repo(
+                js_seeds.fetch_repo(
                     self.url, self.commits[0], ["a"], self.tmp / "work4"
                 )
         self.assertIn("Cannot run no-such-git-xyz", str(ctx.exception))
 
     def test_main_fetch(self) -> None:
-        suite = get_seeds.Suite("local", self.url, self.commits[0], "a", (".",))
+        suite = js_seeds.Suite("local", self.url, self.commits[0], "a", (".",))
         dest = self.tmp / "dest"
         out = io.StringIO()
-        with mock.patch.object(get_seeds, "SUITES", (suite,)):
+        with mock.patch.object(js_seeds, "SUITES", (suite,)):
             with contextlib.redirect_stdout(out):
-                code = get_seeds.main(["fetch", str(dest)])
+                code = js_seeds.main(["fetch", str(dest)])
         self.assertEqual(code, 0)
         self.assertEqual(
             (dest / "seeds" / "local" / "local_x.js").read_text(),
@@ -518,9 +516,9 @@ class FetchRepoTest(unittest.TestCase):
         (dest / "seeds").mkdir(parents=True)
         (dest / "seeds" / "x").write_text("x")
         err = io.StringIO()
-        with mock.patch.object(get_seeds, "fetch_repo") as fetch:
+        with mock.patch.object(js_seeds, "fetch_repo") as fetch:
             with contextlib.redirect_stderr(err):
-                code = get_seeds.main(["fetch", str(dest)])
+                code = js_seeds.main(["fetch", str(dest)])
         fetch.assert_not_called()
         self.assertEqual(code, 2)
         lines = err.getvalue().splitlines()
@@ -905,7 +903,7 @@ class FilterTest(unittest.TestCase):
         self.out = self.tmp / "OUT"
 
     def run_filter(self, template):
-        return get_seeds.run_filter(
+        return js_seeds.run_filter(
             template, self.shims, self.seeds, self.out, 1.0, 4
         )
 
@@ -945,7 +943,7 @@ class FilterTest(unittest.TestCase):
     def test_missing_engine(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            code = get_seeds.main(
+            code = js_seeds.main(
                 [
                     "filter",
                     "--cmd",
@@ -963,7 +961,7 @@ class FilterTest(unittest.TestCase):
     def run_main(self, argv):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            code = get_seeds.main(argv)
+            code = js_seeds.main(argv)
         return code, err.getvalue()
 
     def assert_one_line_error(self, code, text):
@@ -1020,11 +1018,11 @@ class FilterTest(unittest.TestCase):
 
     def test_interrupt(self):
         with mock.patch.object(
-            get_seeds, "run_filter", side_effect=KeyboardInterrupt
+            js_seeds, "run_filter", side_effect=KeyboardInterrupt
         ):
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
-                code = get_seeds.main(
+                code = js_seeds.main(
                     ["filter", "--cmd", "sh {seed}", str(self.seeds),
                      str(self.tmp / "OUT8")]
                 )
@@ -1039,9 +1037,9 @@ class FilterTest(unittest.TestCase):
             calls.append(argv)
             raise KeyboardInterrupt
 
-        with mock.patch.object(get_seeds, "_run_one", side_effect=fake_run):
+        with mock.patch.object(js_seeds, "_run_one", side_effect=fake_run):
             with self.assertRaises(KeyboardInterrupt):
-                get_seeds.run_filter(
+                js_seeds.run_filter(
                     ["sh", "{seed}"], self.shims, self.seeds, self.out, 1.0, 1
                 )
         self.assertEqual(len(calls), 1)
@@ -1084,7 +1082,7 @@ class FilterTest(unittest.TestCase):
             'case $(cat "$2") in ok) exit 0 ;; *) exit 1 ;; esac\n'
         )
         fake.chmod(0o755)
-        summary = get_seeds.run_filter(
+        summary = js_seeds.run_filter(
             [str(fake), "{shims}", "{seed}"],
             shims,
             self.seeds,
@@ -1099,7 +1097,7 @@ class FilterTest(unittest.TestCase):
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 with self.assertRaises(SystemExit) as ctx:
-                    get_seeds.main(
+                    js_seeds.main(
                         ["filter", "--cmd", "sh", flag, value,
                          str(self.seeds), str(self.tmp / "OUT5")]
                     )
@@ -1118,7 +1116,7 @@ class FilterTest(unittest.TestCase):
         seeds = self.tmp / "G"
         (seeds / "mjsunit").mkdir(parents=True)
         (seeds / "mjsunit" / "mjsunit_a.js").write_text(str(mark))
-        summary = get_seeds.run_filter(
+        summary = js_seeds.run_filter(
             [str(fake), "{shims}", "{seed}"],
             self.shims,
             seeds,
@@ -1142,7 +1140,7 @@ class FilterTest(unittest.TestCase):
         seeds = self.tmp / "H"
         (seeds / "mjsunit").mkdir(parents=True)
         (seeds / "mjsunit" / "mjsunit_a.js").write_text(str(mark))
-        summary = get_seeds.run_filter(
+        summary = js_seeds.run_filter(
             [str(fake), "{shims}", "{seed}"],
             self.shims,
             seeds,
@@ -1173,7 +1171,7 @@ class CountTest(unittest.TestCase):
 
     def test_count_by_suite(self):
         self.assertEqual(
-            get_seeds.count_by_suite(self.seeds),
+            js_seeds.count_by_suite(self.seeds),
             Counter(mjsunit=3, jstests=2),
         )
 
@@ -1184,7 +1182,7 @@ class CountTest(unittest.TestCase):
         (trees / ".DS_Store").write_text("x")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            get_seeds.main(["count", str(self.seeds), str(trees)])
+            js_seeds.main(["count", str(self.seeds), str(trees)])
         rows = [line.split() for line in out.getvalue().splitlines()]
         self.assertEqual(rows[-1], ["total", "5", "0"])
 
@@ -1194,7 +1192,7 @@ class CountTest(unittest.TestCase):
         (trees / "mjsunit_ok.js").write_text("t")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = get_seeds.main(["count", str(self.seeds), str(trees)])
+            code = js_seeds.main(["count", str(self.seeds), str(trees)])
         self.assertEqual(code, 0)
         rows = [line.split() for line in out.getvalue().splitlines()]
         self.assertEqual(rows[0], ["Suite", "Seeds", "Trees"])
@@ -1209,7 +1207,7 @@ class CountTest(unittest.TestCase):
         ):
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
-                code = get_seeds.main(argv)
+                code = js_seeds.main(argv)
             self.assertEqual(code, 2)
             self.assertEqual(len(err.getvalue().splitlines()), 1)
             self.assertTrue(err.getvalue().startswith("[-]"))
@@ -1217,7 +1215,7 @@ class CountTest(unittest.TestCase):
     def test_count_without_trees(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            get_seeds.main(["count", str(self.seeds)])
+            js_seeds.main(["count", str(self.seeds)])
         rows = [line.split() for line in out.getvalue().splitlines()]
         self.assertEqual(rows[0], ["Suite", "Seeds"])
         self.assertEqual(rows[-1], ["total", "5"])

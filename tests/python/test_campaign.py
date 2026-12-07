@@ -8,7 +8,7 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Unit tests for campaign/collect.py and campaign/report.py.
+"""Unit tests for grammar_mutator.campaign.collect and .report.
 
 Run them with `make test-python`.
 """
@@ -16,7 +16,6 @@ Run them with `make test-python`.
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import os
 import shutil
@@ -26,24 +25,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from grammar_mutator.campaign import collect, report
+
 CAMPAIGN_DIR = Path(__file__).resolve().parents[2] / "campaign"
-
-
-def load(name: str, file_name: str):
-    """Load a campaign script under its own module name.
-
-    test_benchmark_report.py imports a module named "report". The tests run
-    in one process, so the campaign scripts must use other names.
-    """
-    spec = importlib.util.spec_from_file_location(name, CAMPAIGN_DIR / file_name)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-collect = load("campaign_collect", "collect.py")
-report = load("campaign_report", "report.py")
 
 QUEUE_NAMES = [
     "id:000000,time:0,execs:0,orig:a.rb",
@@ -1016,6 +1000,20 @@ class RunCampaignOptionsTest(TempDirTest):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
 
+    def test_jobs_option_errors(self) -> None:
+        cases = [
+            (["--jobs"], "--jobs needs a value"),
+            (["--jobs", ""], "--jobs must be a whole number greater than 0"),
+            (["--jobs", "0"], "--jobs must be a whole number greater than 0"),
+            (["--jobs", "04"], "--jobs must be a whole number greater than 0"),
+            (["--jobs", "x"], "--jobs must be a whole number greater than 0"),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
     def test_js_status_run_accepted(self) -> None:
         # The run is known, so the script stops at the repository check
         result = self.run_script("--runs", "js-status,js-custom", "--parallel", "1,2")
@@ -1040,6 +1038,78 @@ case "$1" in
 esac
 exit 0
 """
+
+
+# A fake docker that also lists the files of the build context (the last
+# argument of "docker build") in FAKE_CONTEXT_LIST
+FAKE_DOCKER_BUILD = """#!/bin/sh
+echo "$*" >> "$FAKE_DOCKER_LOG"
+if [ "$1" = build ]; then
+  for context; do :; done
+  (cd "$context" && find . -print) > "$FAKE_CONTEXT_LIST"
+fi
+exit 0
+"""
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "the fake docker runs on Linux")
+class RunCampaignBuildTest(TempDirTest):
+    """The image build of run-campaign.sh --build-only with a fake docker."""
+
+    def build(self, *args: str) -> tuple:
+        """Return the "docker build" call and the files of the context."""
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER_BUILD)
+        (bin_dir / "docker").chmod(0o755)
+        log = self.dir / "docker.log"
+        log.write_text("")
+        files = self.dir / "context.txt"
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_CONTEXT_LIST=str(files),
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--build-only", *args],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [line for line in log.read_text().splitlines() if line.startswith("build ")]
+        self.assertEqual(len(calls), 1, calls)
+        return calls[0], {line[2:] for line in files.read_text().splitlines() if line != "."}
+
+    def test_context_has_the_tools_of_the_working_tree(self) -> None:
+        _, files = self.build()
+        for path in [
+            "mutator.tar",
+            "tools/in-container.sh",
+            "tools/platform.sh",
+            "tools/seeds/hashes.txt",
+            "tools/python/pyproject.toml",
+            "tools/python/uv.lock",
+            "tools/python/.python-version",
+            "tools/python/tools/grammar_mutator/__init__.py",
+            "tools/python/tools/grammar_mutator/campaign/collect.py",
+            "tools/python/tools/grammar_mutator/campaign/harness_check.py",
+            "tools/python/tools/grammar_mutator/seeds/shims.js",
+            "tools/harness/jerry-status.c",
+            "tools/harness/grammar_mutator_status.h",
+        ]:
+            with self.subTest(path=path):
+                self.assertTrue(path in files, f"{path} is not in the build context")
+        self.assertEqual([f for f in files if "__pycache__" in f], [])
+
+    def test_jobs_reaches_the_build(self) -> None:
+        call, _ = self.build("--jobs", "4")
+        self.assertIn(" --build-arg MAKE_JOBS=4 ", call)
+        call, _ = self.build()
+        self.assertNotIn("--build-arg", call)
 
 
 @unittest.skipUnless(

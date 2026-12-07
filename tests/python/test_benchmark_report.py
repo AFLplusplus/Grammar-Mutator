@@ -8,7 +8,7 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Unit tests for src/benchmark/report.py.
+"""Unit tests for grammar_mutator.benchmark.report.
 
 Run them with `make test-python`.
 """
@@ -24,9 +24,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "benchmark"))
-
-import report
+from grammar_mutator.benchmark import report
 
 PLATFORM = "date: 2026-11-27\nsystem: TestOS 1\ncpu: Test CPU\n"
 
@@ -413,12 +411,12 @@ class ReportTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(report.main(["-h"]), 0)
             self.assertEqual(report.main(["--help"]), 0)
-        self.assertIn("usage: report.py", out.getvalue())
+        self.assertIn("usage: python -m grammar_mutator.benchmark.report", out.getvalue())
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(report.main(["--bogus"]), 2)
             self.assertEqual(report.main([str(self.dir), "-x"]), 2)
-        self.assertIn("usage: report.py", err.getvalue())
+        self.assertIn("usage: python -m grammar_mutator.benchmark.report", err.getvalue())
 
     @unittest.skipIf(
         not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root user"

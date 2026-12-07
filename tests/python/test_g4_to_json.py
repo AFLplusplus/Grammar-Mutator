@@ -8,10 +8,10 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Unit tests for grammars/g4_to_json.py.
+"""Unit tests for grammar_mutator.grammar.g4_to_json.
 
 Run them with `make test-python`. The tests need the generated meta-grammar
-parser and the antlr4 package in .venv.
+parser and the antlr4 package (uv installs it in .venv).
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shutil
 import sys
 import tempfile
 import textwrap
@@ -26,10 +27,8 @@ import unittest
 from pathlib import Path
 from typing import Dict, List
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "grammars"))
-
-import g4_to_json
-from g4_to_json import START_KEY, G4Error, convert, convert_with_map
+from grammar_mutator.grammar import g4_to_json
+from grammar_mutator.grammar.g4_to_json import START_KEY, G4Error, convert, convert_with_map
 
 # typing.Dict, not dict[...]: this alias runs at import time on Python 3.8.
 Rules = Dict[str, List[List[str]]]
@@ -463,6 +462,26 @@ class ConverterTest(unittest.TestCase):
     def test_syntax_error_in_the_grammar_file(self) -> None:
         with self.assertRaises(G4Error):
             self.convert_text("grammar T;\ns : 'a' \n")
+
+
+
+class MetaParserTest(unittest.TestCase):
+    """The load of the generated meta-grammar parser."""
+
+    def test_load_does_not_change_sys_path(self) -> None:
+        convert([Path(__file__).resolve().parents[2] / "grammars" / "g4" / "JSON.g4"])
+        for folder in (g4_to_json.META_DIR, g4_to_json.DEFAULT_META_PARSER_DIR):
+            self.assertNotIn(str(folder), sys.path)
+
+    def test_load_from_another_folder_loads_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            other = Path(tmp) / "meta"
+            shutil.copytree(g4_to_json.DEFAULT_META_PARSER_DIR, other, ignore=shutil.ignore_patterns("__pycache__"))
+            lexer, parser = g4_to_json.load_meta_parser(other)
+            self.assertEqual(Path(sys.modules[lexer.__module__].__file__).parent, other)
+            self.assertEqual(Path(sys.modules[parser.__module__].__file__).parent, other)
+        lexer, _ = g4_to_json.load_meta_parser(g4_to_json.DEFAULT_META_PARSER_DIR)
+        self.assertEqual(Path(sys.modules[lexer.__module__].__file__).parent, g4_to_json.DEFAULT_META_PARSER_DIR)
 
 
 if __name__ == "__main__":

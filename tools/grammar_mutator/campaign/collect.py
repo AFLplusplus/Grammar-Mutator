@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -11,12 +10,12 @@
 #
 """Helper steps of the smoke campaign.
 
-Usage: collect.py seed-sha DIR
-       collect.py hashes JS_DIR RUBY_DIR SHIMS
-       collect.py check-hashes EXPECTED JS_DIR RUBY_DIR SHIMS
-       collect.py select LIST FETCHED DEST
-       collect.py run INSTANCE DEST --exit-code N --log LOG
-       collect.py -h | --help
+Usage: python -m grammar_mutator.campaign.collect seed-sha DIR
+       python -m grammar_mutator.campaign.collect hashes JS_DIR RUBY_DIR SHIMS
+       python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR SHIMS
+       python -m grammar_mutator.campaign.collect select LIST FETCHED DEST
+       python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG
+       python -m grammar_mutator.campaign.collect -h | --help
 
 seed-sha  Print the SHA-256 of a seed set: the sorted relative paths of all
           files in DIR and the SHA-256 of each file.
@@ -41,12 +40,12 @@ import sys
 from pathlib import Path
 
 USAGE = (
-    "usage: collect.py seed-sha DIR\n"
-    "       collect.py hashes JS_DIR RUBY_DIR SHIMS\n"
-    "       collect.py check-hashes EXPECTED JS_DIR RUBY_DIR SHIMS\n"
-    "       collect.py select LIST FETCHED DEST\n"
-    "       collect.py run INSTANCE DEST --exit-code N --log LOG\n"
-    "       collect.py -h | --help"
+    "usage: python -m grammar_mutator.campaign.collect seed-sha DIR\n"
+    "       python -m grammar_mutator.campaign.collect hashes JS_DIR RUBY_DIR SHIMS\n"
+    "       python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR SHIMS\n"
+    "       python -m grammar_mutator.campaign.collect select LIST FETCHED DEST\n"
+    "       python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG\n"
+    "       python -m grammar_mutator.campaign.collect -h | --help"
 )
 
 # The files of an AFL++ instance folder that a result keeps

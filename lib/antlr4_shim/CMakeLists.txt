@@ -27,7 +27,7 @@ if (G4_BUILD)
     message(FATAL_ERROR "CMake step for ANTLR lexer and parser failed: ${result}")
   endif ()
   execute_process(
-    COMMAND ${GRAMMAR_VENV}/bin/python ${CMAKE_SOURCE_DIR}/grammars/g4_c_gen.py
+    COMMAND ${GRAMMAR_PYTHON} -m grammar_mutator.grammar.g4_c_gen
             --grammar ${GRAMMAR_JSON} --parse-map ${PARSE_MAP} --namespace g4build
             -o ${ANTLR4_GENERATED_DIR}
     RESULT_VARIABLE result)

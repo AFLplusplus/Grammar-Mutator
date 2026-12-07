@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - custom code formatter
 # --------------------------------------------
@@ -18,7 +17,10 @@
 #
 # - It requires one clang-format major version on every path, because other
 #   major versions give different output.
-# - It also looks for clang-format in the .venv folder (see `make deps`).
+# - It also looks for clang-format in the bin folder of the Python
+#   environment that runs it, and in .venv (see `make deps`).
+# - It is the module grammar_mutator.format.custom_format. Run it with
+#   `uv run python -m grammar_mutator.format.custom_format`.
 # - It also runs on systems other than Linux. The pinned clang-format version
 #   gives the same output on all systems.
 # - It does not add a blank line at the end of each file.
@@ -32,12 +34,20 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
+from typing import NamedTuple
 
 CLANG_FORMAT_MAJOR = os.getenv("LLVM_VERSION", "23")
 
-ROOT_DIR = Path(__file__).resolve().parent
-VENV_BIN = ROOT_DIR / ".venv" / "bin" / "clang-format"
+# The repository root: tools/grammar_mutator/format/custom_format.py
+ROOT_DIR = Path(__file__).resolve().parents[3]
+# clang-format of the Python environment that runs the module (uv run), and
+# of .venv
+ENV_BINS = (
+    Path(sysconfig.get_path("scripts")) / "clang-format",
+    ROOT_DIR / ".venv" / "bin" / "clang-format",
+)
 FORMAT_CACHE_DIR = ROOT_DIR / ".format-cache"
 
 
@@ -69,7 +79,7 @@ def find_clang_format() -> str:
             sys.exit(1)
         return override
 
-    candidates = (str(VENV_BIN), f"clang-format-{CLANG_FORMAT_MAJOR}", "clang-format")
+    candidates = (*map(str, ENV_BINS), f"clang-format-{CLANG_FORMAT_MAJOR}", "clang-format")
     for candidate in candidates:
         if has_major_version(clang_format_version(candidate)):
             return candidate
@@ -89,14 +99,23 @@ def read_column_limit() -> int:
     return column_limit
 
 
-CLANG_FORMAT_BIN = find_clang_format()
-CLANG_FORMAT_VERSION = subprocess.check_output([CLANG_FORMAT_BIN, "--version"])
-COLUMN_LIMIT = read_column_limit()
+class Formatter(NamedTuple):
+    """The clang-format binary, its version text, and the column limit."""
+
+    binary: str
+    version: bytes
+    column_limit: int
 
 
-def custom_format(filename: str) -> str:
+def make_formatter() -> Formatter:
+    binary = find_clang_format()
+    version = subprocess.check_output([binary, "--version"])
+    return Formatter(binary, version, read_column_limit())
+
+
+def custom_format(formatter: Formatter, filename: str) -> str:
     result = subprocess.run(
-        [CLANG_FORMAT_BIN, filename], stdout=subprocess.PIPE, check=False
+        [formatter.binary, filename], stdout=subprocess.PIPE, check=False
     )
     if result.returncode != 0:
         print(f"[!] clang-format failed on {filename}. Aborted.")
@@ -123,12 +142,12 @@ def custom_format(filename: str) -> str:
             "/*" in new_line
             and not new_line.strip().startswith("/*")
             and new_line.endswith("*/")
-            and len(new_line) < (COLUMN_LIMIT - 2)
+            and len(new_line) < (formatter.column_limit - 2)
         ):
             cmt_start = new_line.rfind("/*")
             new_line = (
                 new_line[:cmt_start]
-                + " " * (COLUMN_LIMIT - 2 - len(new_line))
+                + " " * (formatter.column_limit - 2 - len(new_line))
                 + new_line[cmt_start:]
             )
 
@@ -156,32 +175,32 @@ def custom_format(filename: str) -> str:
     return out
 
 
-def hash_code_and_formatter(code: str) -> str:
+def hash_code_and_formatter(formatter: Formatter, code: str) -> str:
     hasher = hashlib.sha256()
     hasher.update(code.encode())
-    hasher.update(CLANG_FORMAT_VERSION)
+    hasher.update(formatter.version)
     hasher.update(Path(__file__).read_bytes())
     return hasher.hexdigest()
 
 
-def custom_format_cached(filename: str) -> str:
+def custom_format_cached(formatter: Formatter, filename: str) -> str:
     FORMAT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     filename_hash = hashlib.sha256(str(Path(filename).resolve()).encode()).hexdigest()
     cache_file = FORMAT_CACHE_DIR / filename_hash
 
     if cache_file.exists():
         code = Path(filename).read_text()
-        if cache_file.read_text() == hash_code_and_formatter(code):
+        if cache_file.read_text() == hash_code_and_formatter(formatter, code):
             return code
 
-    code = custom_format(filename)
-    cache_file.write_text(hash_code_and_formatter(code))
+    code = custom_format(formatter, filename)
+    cache_file.write_text(hash_code_and_formatter(formatter, code))
     return code
 
 
 def main(args: list[str]) -> None:
     if not args:
-        print("Usage: ./.custom-format.py [-i] <filename>")
+        print("Usage: python -m grammar_mutator.format.custom_format [-i] <filename>...")
         print()
         print(" The -i option, if specified, let the script to modify in-place")
         print(" the source files. By default the results are written to stdout.")
@@ -193,8 +212,9 @@ def main(args: list[str]) -> None:
         in_place = True
         args = args[1:]
 
+    formatter = make_formatter()
     for filename in args:
-        code = custom_format_cached(filename)
+        code = custom_format_cached(formatter, filename)
         if in_place:
             Path(filename).write_text(code)
         else:

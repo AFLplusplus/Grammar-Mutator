@@ -8,7 +8,7 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Unit tests for grammars/g4_c_gen.py.
+"""Unit tests for grammar_mutator.grammar.g4_c_gen.
 
 Run them with `make test-python`. Some tests need java, the ANTLR jar (see
 g4_helpers.py), and a C++ compiler. They skip if one of these is missing.
@@ -30,17 +30,20 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "grammars"))
-
-from f1_c_gen import CFuzzer
-import g4_c_gen
-from g4_c_gen import GrammarError, check_helpers, cpp_method_name, cpp_string, f1_order, generate
 from g4_helpers import DEFAULT_ANTLR_JAR, ROOT
-import g4_to_json
-from g4_to_json import convert_with_map
 
-SCRIPT = ROOT / "grammars" / "g4_c_gen.py"
+from grammar_mutator.grammar import g4_c_gen, g4_to_json
+from grammar_mutator.grammar.f1_c_gen import CFuzzer
+from grammar_mutator.grammar.g4_c_gen import (
+    GrammarError,
+    check_helpers,
+    cpp_method_name,
+    cpp_string,
+    f1_order,
+    generate,
+)
+from grammar_mutator.grammar.g4_to_json import convert_with_map
+
 JSON_G4 = ROOT / "grammars" / "g4" / "JSON.g4"
 JS_G4 = [ROOT / "grammars" / "g4" / "javascript" / f"JavaScript{part}.g4" for part in ("Lexer", "Parser")]
 RUNTIME = ROOT / "third_party" / "antlr4-cpp-runtime"
@@ -328,7 +331,7 @@ class CommandLineTest(unittest.TestCase):
     def run_script(self, grammar: Rules, parse_map: dict[str, Any], *args: str) -> subprocess.CompletedProcess[str]:
         (self.tmp / "g.json").write_text(json.dumps(grammar))
         (self.tmp / "m.json").write_text(json.dumps(parse_map))
-        command = [sys.executable, str(SCRIPT), "--grammar", str(self.tmp / "g.json")]
+        command = [sys.executable, "-m", g4_c_gen.__name__, "--grammar", str(self.tmp / "g.json")]
         command += ["--parse-map", str(self.tmp / "m.json"), *args]
         return subprocess.run(command, capture_output=True, text=True, check=False)
 

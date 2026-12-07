@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -11,10 +10,10 @@
 #
 """Turn the test suites of JavaScript engines into JavaScript seeds.
 
-Usage: get_seeds.py fetch ...
-       get_seeds.py filter ...
-       get_seeds.py count ...
-       get_seeds.py -h | --help
+Usage: python -m grammar_mutator.seeds.javascript fetch ...
+       python -m grammar_mutator.seeds.javascript filter ...
+       python -m grammar_mutator.seeds.javascript count ...
+       python -m grammar_mutator.seeds.javascript -h | --help
 
 The subcommands are:
 
@@ -817,7 +816,8 @@ def _count(args: argparse.Namespace) -> int:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        description="Turn engine test suites into JavaScript seeds."
+        prog="python -m grammar_mutator.seeds.javascript",
+        description="Turn engine test suites into JavaScript seeds.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     fetch = sub.add_parser("fetch", help="download the suites, select seeds")

@@ -4,7 +4,9 @@
 # Run it from the repository root after a build of a .g4 grammar. Set
 # BUILD_DIR for CMake. The grammar must accept JSON arrays of numbers, for
 # example "[1, [2]]". The JSON and the JavaScript grammars both do.
-# The script needs python3 to read the tree files (grammars/tree_file.py).
+# The script reads the tree files with the Python package (tree_file in
+# tools/grammar_mutator/grammar). It runs the package with uv, or with
+# python3 if uv is missing.
 set -eu
 
 if [ $# -lt 1 ]; then
@@ -28,6 +30,13 @@ case $parser in
   *) parser=$(pwd)/$parser ;;
 esac
 root=$(pwd)
+
+# Run the Python package. tree_file needs only the standard library.
+if command -v uv > /dev/null 2>&1; then
+  py() { uv run --project "$root" --frozen --no-dev --quiet python "$@"; }
+else
+  py() { PYTHONPATH="$root/tools${PYTHONPATH:+:$PYTHONPATH}" python3 "$@"; }
+fi
 
 work=$(mktemp -d)
 trap 'chmod -R u+rwx "$work" 2>/dev/null; rm -rf "$work"' EXIT
@@ -73,10 +82,9 @@ expect_in_file() {
 
 # The leaves of a tree file, joined
 tree_text() {
-  python3 -c 'import sys
-sys.path.insert(0, sys.argv[1])
-from tree_file import deserialize, text
-sys.stdout.write(text(deserialize(open(sys.argv[2], "rb").read())))' "$root/grammars" "$1"
+  py -c 'import sys
+from grammar_mutator.grammar.tree_file import deserialize, text
+sys.stdout.write(text(deserialize(open(sys.argv[1], "rb").read())))' "$1"
 }
 
 expect_tree() {
@@ -321,10 +329,9 @@ test_removes_an_old_format_one_tree() {
   mkdir seeds trees
   printf '[' > seeds/a.json
   # A tree file of format 1: four little-endian uint32 fields, then the value
-  python3 -c 'import sys
-sys.path.insert(0, sys.argv[1])
-from tree_file import Node, serialize
-open(sys.argv[2], "wb").write(serialize(Node(0, 0, "[1]"), version=1))' "$root/grammars" trees/a.json
+  py -c 'import sys
+from grammar_mutator.grammar.tree_file import Node, serialize
+open(sys.argv[1], "wb").write(serialize(Node(0, 0, "[1]"), version=1))' trees/a.json
   if [ "$(head -c 4 trees/a.json | od -An -tx1 | tr -d ' \n')" = 89474d54 ]; then
     fail "trees/a.json is not a format 1 file"
   fi
