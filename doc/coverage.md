@@ -27,13 +27,16 @@ Only the compiler is different: [campaign/coverage/cov-clang](../campaign/covera
 The coverage builds do not add them.
 These flags change the speed, the machine code, and the debug information.
 The two targets do not use the macros, so the program behavior stays the same.
-Only the stack use of a function can be different.
-This can change a run that comes near the stack limit of JerryScript (`--stack-limit=15`, in KB).
+Only the stack use can be different: the coverage counters and the flags change the size of the stack frames.
+So a deep recursion can stop at another depth.
+This can occur near the stack limit of JerryScript (`--stack-limit=15`, in KB).
+It can also occur near the stack size of the process (8 MB by default), for example in mruby.
 
 The image puts `llvm-profdata` and `llvm-cov` of the same LLVM on the PATH.
 The profile runtime comes from the `libclang-rt-18-dev` package of the installed clang version.
 The package holds all sanitizer runtimes (about 60 MB with its dependencies), so the image keeps only the profile runtime (about 160 KB).
 After each coverage build, [campaign/coverage/cov-check](../campaign/coverage/cov-check) runs the binary once and prints the totals line of `llvm-cov report`.
+`cov-check` fails if a step fails, or if `llvm-cov` gives no totals line (for example, for a binary without coverage mapping).
 So the image build stops if a coverage build gives no coverage data.
 
 ### Adding a Target
@@ -61,10 +64,11 @@ python -m grammar_mutator.coverage.profile CORPUS PROFDATA [--timeout-ms N] [--j
 
 - `CORPUS` is a seed folder or an AFL++ queue folder. Folders and hidden files (for example `.state`) are not test cases.
 - `COMMAND` is the target command, as for `afl-fuzz`. `@@` stands for the path of the test case. The first word is the coverage binary.
+- The module replaces `PROFDATA`. It makes the folder of `PROFDATA` if necessary.
 - Each run writes its own raw profile, `<index>-%p.profraw`: the index of the test case and the process id. The raw profiles go to a temporary folder next to `PROFDATA`.
 - After each 256 runs, the module merges the raw profiles into `PROFDATA`, and removes them. So the raw profiles of a large queue do not fill the disk.
-- The module skips the empty raw profiles. With `--failure-mode=all`, a raw profile that `llvm-profdata` cannot read gives a warning, not an error.
-- The time limit of a run is 5000 ms by default. `--jobs` runs this many test cases at the same time (default: the CPUs that the process can use).
+- The module skips the empty raw profiles. With `--failure-mode=all`, a raw profile that `llvm-profdata` cannot read gives a warning, not an error. The module shows the warning and counts these profiles (`unreadable profiles`).
+- The time limit of a run is 5000 ms by default. `--jobs` runs this many test cases at the same time (default: the CPUs that the process can use). Both values must be 1 or more.
 - At the end, the module prints the run results and the totals of `llvm-cov`: the covered lines, regions, and functions, and their share.
 
 The run results are `ok` (exit code 0), `exit` (another exit code), `timeout`, and `signal`.
@@ -84,12 +88,14 @@ The output has this form:
 
 ```text
 runs: <runs> (ok <n>, exit <n>, timeout <n>, signal <n>)
+unreadable profiles: <n>
 lines: <covered> of <count> (<share>)
 regions: <covered> of <count> (<share>)
 functions: <covered> of <count> (<share>)
 ```
 
-In the image, `llvm-cov` then reads the profile, for example for the totals of each file, or for the counts of each line of one file:
+In the image, `llvm-cov` then reads the profile.
+For example, `report` gives the totals of each file, and `show` gives the counts of each line of one file:
 
 ```bash
 llvm-cov report -instr-profile=/out/js.profdata /opt/coverage/jerryscript/jerry
