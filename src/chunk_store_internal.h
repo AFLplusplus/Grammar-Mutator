@@ -43,6 +43,9 @@ void chunk_store_set_max_chunks(uint32_t n);
 // the store does not have it
 uint32_t chunk_store_find(const ftree_t *t, uint32_t i);
 
+// For tests: set the seen count of a chunk
+void chunk_store_set_seen(uint32_t id, uint32_t seen);
+
 #ifdef __cplusplus
 
 }

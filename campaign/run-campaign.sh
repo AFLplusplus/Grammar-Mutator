@@ -41,8 +41,8 @@ Options:
                    RANDOM_RECURSIVE_MUTATION_STEPS, SPLICING_MUTATION_STEPS,
                    TRIMMING_STEPS, PARSE_TIME_BUDGET_MS,
                    PARSE_CACHE_STATES, OUTPUT_HASHES, RULES_MUTATION_ONCE,
-                   FUZZ_STEPS_MAX, CHUNK_STORE_MAX_MB
-                   (once each)
+                   FUZZ_STEPS_MAX, CHUNK_STORE_MAX_MB, SPLICE_RARE_DONORS,
+                   SPLICE_MAX_NODES (once each)
   -h, --help       show this text
 EOF
 }
@@ -62,7 +62,7 @@ add_env() {
     RULES_MUTATION_STEPS|RANDOM_MUTATION_STEPS|RANDOM_RECURSIVE_MUTATION_STEPS|\
     SPLICING_MUTATION_STEPS|TRIMMING_STEPS|PARSE_TIME_BUDGET_MS|\
     PARSE_CACHE_STATES|OUTPUT_HASHES|RULES_MUTATION_ONCE|FUZZ_STEPS_MAX) ;;
-    CHUNK_STORE_MAX_MB) ;;
+    CHUNK_STORE_MAX_MB|SPLICE_RARE_DONORS|SPLICE_MAX_NODES) ;;
     *) die "--env: $name is not a mutator setting" ;;
   esac
   case "$1" in
