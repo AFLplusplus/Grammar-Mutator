@@ -46,8 +46,9 @@ Options:
                    4.0.0, campaign/seeds/ruby.txt) or generated (the seeds
                    of the grammar generator, campaign/seeds/ruby-generated)
   --build-only     build the image and stop
-  --jobs N         the number of parallel make jobs of the mutator builds
-                   in the image (default: the number of CPUs)
+  --jobs N         the number of parallel make jobs of the coverage builds
+                   and the mutator builds in the image (default: the number
+                   of CPUs)
   --volume NAME    the Docker volume of the work data
                    (default: grammar-mutator-campaign)
   --out DIR        the result folder (default: doc/campaigns/<UTC date>,
