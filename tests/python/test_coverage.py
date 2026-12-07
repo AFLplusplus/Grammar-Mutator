@@ -287,6 +287,23 @@ class ProfileTest(CompiledTargetTest):
         _counts, totals = self.make_profile(self.corpus("a", "b"), batch=10, out=folder / "out.profdata")
         self.assertEqual(totals["functions"], (3, 4))
 
+    def test_no_profile_is_allowed_if_not_required(self) -> None:
+        out = self.tmp / "none.profdata"
+        lost: list = []
+        counts = p.make_profile(
+            [str(self.target), "@@"],
+            p.corpus_files(self.corpus("k", "h")),
+            out,
+            timeout_ms=300,
+            jobs=2,
+            llvm_profdata=self.profdata_tool,
+            lost=lost,
+            required=False,
+        )
+        self.assertEqual((counts["signal"], counts["timeout"]), (1, 1))
+        self.assertEqual(sorted(result for _name, result in lost), ["signal", "timeout"])
+        self.assertFalse(out.exists())
+
     def test_no_profile_is_an_error(self) -> None:
         # A signal and the time limit stop the runs before they write their
         # profiles. Each run leaves an empty file.
@@ -652,8 +669,52 @@ class ReplayTest(CompiledTargetTest):
         )
         self.assertEqual(report["corpus"]["runs"], {"ok": 4, "exit": 0, "timeout": 0, "signal": 1})
         self.assertEqual(
-            report["seeds"], {"files": 1, "runs": {"ok": 1, "exit": 0, "timeout": 0, "signal": 0}, "lost": []}
+            report["seeds"],
+            {"files": 1, "runs": {"ok": 1, "exit": 0, "timeout": 0, "signal": 0}, "lost": [], "unreadable": 0},
         )
+
+    def test_replay_counts_the_unreadable_profiles(self) -> None:
+        # The input t writes a raw profile that llvm-profdata cannot read
+        queue = self.tmp / "unreadable"
+        queue.mkdir()
+        (queue / "id:000000,time:0,execs:0,orig:a").write_text("a", encoding="utf-8")
+        (queue / "id:000001,src:000000,time:1,execs:2,op:havoc,rep:2").write_text("t", encoding="utf-8")
+        status, _stdout, err = run_replay_cli(
+            [
+                "run",
+                str(queue),
+                str(self.tmp / "out"),
+                "--seeds",
+                str(self.seeds()),
+                "--llvm-profdata",
+                self.profdata_tool,
+                "--llvm-cov",
+                self.cov_tool,
+                "--",
+                str(self.target),
+                "@@",
+            ]
+        )
+        self.assertEqual(status, 0, err)
+        report = json.loads((self.tmp / "out" / "coverage.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["corpus"]["unreadable"], 1)
+        self.assertEqual(report["seeds"]["unreadable"], 0)
+        self.assertIn("unreadable", (self.tmp / "out" / "coverage.md").read_text(encoding="utf-8"))
+
+    def test_bad_inputs_are_errors(self) -> None:
+        out = str(self.tmp / "out")
+        cmd = ["--", str(self.target), "@@"]
+        queue = str(self.queue())
+        cases = {
+            "--jobs": ["run", queue, out, "--jobs", "0", *cmd],
+            "--timeout-ms": ["run", queue, out, "--timeout-ms", "0", *cmd],
+            "missing": ["run", str(self.tmp / "missing"), out, *cmd],
+            "no-seeds": ["run", queue, out, "--seeds", str(self.tmp / "no-seeds"), *cmd],
+        }
+        for word, argv in cases.items():
+            status, _out, err = run_replay_cli(argv)
+            self.assertEqual(status, 2, word)
+            self.assertIn(word, err)
 
     def test_json_report_has_the_stable_fields(self) -> None:
         report, out, stdout = self.run_replay("--seeds", str(self.seeds()))

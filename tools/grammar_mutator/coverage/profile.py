@@ -123,6 +123,7 @@ def make_profile(
     llvm_profdata: str,
     batch: int = BATCH,
     lost: list | None = None,
+    required: bool = True,
 ) -> Counter:
     """Run each test case of FILES with CMD and merge the profiles into OUT.
 
@@ -132,7 +133,9 @@ def make_profile(
     time limit or at a signal leaves an empty file. Return the count of each
     run result, and the count of the raw profiles that llvm-profdata cannot
     read ("unreadable"). If LOST is a list, add (file name, result) of each
-    run that stops at the time limit or at a signal to it.
+    run that stops at the time limit or at a signal to it. If no run writes a
+    profile that llvm-profdata can read, OUT does not exist: that is an error
+    only if REQUIRED is true.
     """
     counts: Counter = Counter(dict.fromkeys((*RESULTS, "unreadable"), 0))
     out.unlink(missing_ok=True)
@@ -159,7 +162,7 @@ def make_profile(
                 counts["unreadable"] += len(merge_profiles(inputs, out, llvm_profdata))
             for raw in raws:
                 raw.unlink()
-    if not out.exists():
+    if required and not out.exists():
         raise CoverageError("no run wrote a profile that llvm-profdata can read")
     return counts
 

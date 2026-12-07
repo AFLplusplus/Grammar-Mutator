@@ -42,9 +42,7 @@ import json
 import shutil
 import sys
 import tempfile
-from collections import Counter
 from pathlib import Path
-from typing import Callable
 
 from grammar_mutator.coverage.profile import (
     KINDS,
@@ -94,23 +92,6 @@ def stage(files: list, folder: Path) -> tuple:
     return copies, names
 
 
-def replay_group(run: Callable, files: list, out: Path) -> tuple:
-    """Replay FILES into the profile OUT. Return the runs, and True if OUT exists.
-
-    RUN(FILES, OUT, LOST) runs the test cases as make_profile does. A group in
-    which every run stops at the time limit or at a signal has no profile.
-    That is not an error.
-    """
-    lost: list = []
-    try:
-        counts = run(files, out, lost)
-    except CoverageError:
-        if len(lost) < len(files):
-            raise
-        return Runs(len(files), Counter(result for _name, result in lost), lost), False
-    return Runs(len(files), counts, lost), True
-
-
 def replay(
     corpus: Path,
     out: Path,
@@ -131,23 +112,27 @@ def replay(
         raise CoverageError(f"no test case in {corpus}")
     out.mkdir(parents=True, exist_ok=True)
 
-    def run(group: list, profile: Path, lost: list) -> Counter:
+    def run(group: list, profile: Path, *, required: bool) -> Runs:
+        """Replay GROUP into PROFILE, as make_profile does, from copies of the test cases.
+
+        A group in which no run writes a profile that llvm-profdata can read
+        has no profile. That is an error only if REQUIRED is true.
+        """
         # The temporary folders of tempfile have names of one length
         with tempfile.TemporaryDirectory(prefix="gm-replay-") as tmp:
             copies, names = stage(group, Path(tmp))
-            lost_copies: list = []
-            try:
-                return make_profile(
-                    cmd,
-                    copies,
-                    profile,
-                    timeout_ms=timeout_ms,
-                    jobs=jobs,
-                    llvm_profdata=llvm_profdata,
-                    lost=lost_copies,
-                )
-            finally:
-                lost.extend((names[name], result) for name, result in lost_copies)
+            lost: list = []
+            counts = make_profile(
+                cmd,
+                copies,
+                profile,
+                timeout_ms=timeout_ms,
+                jobs=jobs,
+                llvm_profdata=llvm_profdata,
+                lost=lost,
+                required=required,
+            )
+        return Runs(len(group), counts, [(names[name], result) for name, result in lost])
 
     stages = []
     corpus_profile = out / "corpus.profdata"
@@ -155,7 +140,8 @@ def replay(
         profiles = []
         for index, (label, group) in enumerate(group_by_stage(files).items()):
             profile = Path(tmp) / f"{index}.profdata"
-            runs, written = replay_group(run, group, profile)
+            runs = run(group, profile, required=False)
+            written = profile.exists()
             if written:
                 profiles.append(profile)
             stages.append(Stage(label, runs, export(binary, profile, llvm_cov) if written else None))
@@ -169,9 +155,7 @@ def replay(
         seed_files = corpus_files(seeds)
         if not seed_files:
             raise CoverageError(f"no test case in {seeds}")
-        lost: list = []
-        counts = run(seed_files, out / "seeds.profdata", lost)
-        seed_runs = Runs(len(seed_files), counts, lost)
+        seed_runs = run(seed_files, out / "seeds.profdata", required=True)
         seed_coverage = export(binary, out / "seeds.profdata", llvm_cov)
     elif seeds_profile is not None:
         seed_coverage = export(binary, seeds_profile, llvm_cov)
@@ -250,6 +234,13 @@ def main(argv: list) -> int:
             sys.stdout.write(format_diff(report))
             return 0
         cmd = argv[split + 1 :]
+        if args.jobs < 1:
+            parser.error("--jobs must be 1 or more")
+        if args.timeout_ms < 1:
+            parser.error("--timeout-ms must be 1 or more")
+        for folder in (args.corpus, args.seeds):
+            if folder is not None and not folder.is_dir():
+                parser.error(f"{folder} is not a folder")
         if not any(MARKER in arg for arg in cmd):
             parser.error(f'give the command after "--", with "{MARKER}" for the test case')
         binary = shutil.which(cmd[0])

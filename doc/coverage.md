@@ -138,6 +138,8 @@ Each test case runs as in `grammar_mutator.coverage.profile` (see [How a Profile
 `COMMAND`, the time limit, the jobs, and the run results are the same.
 A run that stops at the time limit or at a signal writes no profile.
 The report gives the name and the result of each such run ("lost runs").
+It also counts the raw profiles that `llvm-profdata` cannot read ("unreadable profiles").
+A stage in which no run writes a readable profile has no coverage; that is not an error.
 
 A target can use the path of the test case.
 For example, mruby makes a symbol of the script name, and a short symbol takes another path in `symbol.c` than a long one.
@@ -233,7 +235,7 @@ Change a list only with a reason for each path, and change this table too.
 
 `coverage.md` has these sections:
 
-- Runs: the test cases and the run results of the corpus and of the seeds.
+- Runs: the test cases, the run results, and the unreadable profiles of the corpus and of the seeds.
 - Totals: the lines, regions, and functions of the corpus and of the seeds, in both scopes.
 - Above the seeds: the regions and functions above the seeds and only in the seeds, in both scopes.
 - Stages: one table for each scope (see [The Stages of a Queue](#the-stages-of-a-queue)).
@@ -258,7 +260,7 @@ A count of `null` means "no seeds".
 | `command` | The command of a run, with `@@`. |
 | `timeout_ms` | The time limit of a run. |
 | `exclude` | The paths of the exclude list. |
-| `corpus` | `files`: the test cases. `runs`: the count of each result (`ok`, `exit`, `timeout`, `signal`). `lost`: a list of `{"file", "result"}`. |
+| `corpus` | `files`: the test cases. `runs`: the count of each result (`ok`, `exit`, `timeout`, `signal`). `lost`: a list of `{"file", "result"}`. `unreadable`: the raw profiles that `llvm-profdata` cannot read. |
 | `seeds` | The same for the seed folder of `--seeds`, or `null`. |
 | `scopes` | `all` and `included`, each with the fields of the next table. |
 | `files` | One object for each file, by name: `file`, `excluded`, and the pairs `lines`, `regions`, and `functions`. |

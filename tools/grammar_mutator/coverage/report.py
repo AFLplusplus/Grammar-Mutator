@@ -81,7 +81,8 @@ class Runs:
     """The runs of a group of test cases."""
 
     files: int
-    # Result class -> count (see profile.RESULTS)
+    # Result class -> count (see profile.RESULTS), and "unreadable": the raw
+    # profiles that llvm-profdata cannot read
     counts: dict
     # (file name, result class) of each run that wrote no profile
     lost: list
@@ -271,7 +272,12 @@ def lost_rows(lost: list) -> list:
 
 
 def runs_json(runs: Runs) -> dict:
-    return {"files": runs.files, "runs": counts_of(runs.counts), "lost": lost_rows(runs.lost)}
+    return {
+        "files": runs.files,
+        "runs": counts_of(runs.counts),
+        "lost": lost_rows(runs.lost),
+        "unreadable": runs.counts.get("unreadable", 0),
+    }
 
 
 def kinds_json(sums: dict) -> dict:
@@ -421,8 +427,15 @@ def format_runs(report: dict) -> str:
         runs = report[name]
         if runs is None:
             continue
-        rows.append([name, number(runs["files"]), *(number(runs["runs"][result]) for result in RESULTS)])
-    return table(["Corpus", "Test cases", *RESULTS], rows)
+        rows.append(
+            [
+                name,
+                number(runs["files"]),
+                *(number(runs["runs"][result]) for result in RESULTS),
+                number(runs["unreadable"]),
+            ]
+        )
+    return table(["Corpus", "Test cases", *RESULTS, "unreadable profiles"], rows)
 
 
 def format_totals(report: dict) -> str:
