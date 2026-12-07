@@ -11,7 +11,8 @@
 """The grammar tools.
 
 The code generators of a JSON or .g4 grammar, the check of a JSON grammar,
-the fetch of the sample .g4 grammars that the repository does not hold, the
-tree file format, the list of the alternatives for a weight file, the
-converter of Nautilus grammars, and the AFL++ dictionary of a grammar.
+the tree file format, and the converter of Nautilus grammars. The fetch
+module gets the sample .g4 grammars that the repository does not hold. The
+alternatives module lists the keys of a weight file. The afl_dict module
+writes the AFL++ dictionary of a grammar.
 """
