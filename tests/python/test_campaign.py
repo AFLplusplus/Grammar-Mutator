@@ -1311,6 +1311,9 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--replay", folder, "--parallel", "1"], "--replay cannot go with --parallel"),
             (["--replay", folder, "--env", "TRIMMING_STEPS=1"], "--replay cannot go with --env"),
             (["--replay", folder, "--new-seed-sets"], "--replay cannot go with --new-seed-sets"),
+            # The replay replays the folders of the repeats of a campaign;
+            # it has no repeats of its own
+            (["--replay", folder, "--repeat", "2"], "--replay cannot go with --repeat"),
             (["--replay", folder, "--validity"], "--replay cannot go with --validity"),
             (["--replay", str(self.dir / "missing")], "no campaign result"),
             (["--replay", str(self.dir)], "no campaign result"),

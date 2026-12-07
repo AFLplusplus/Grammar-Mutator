@@ -65,7 +65,7 @@ Options:
                    source coverage builds, and write the coverage reports
                    to DIR/coverage (then -2, -3, ... if it exists; or to
                    --out); not with --runs, --seconds, --parallel, --env,
-                   --new-seed-sets, or --validity
+                   --repeat, --new-seed-sets, or --validity
   --env NAME=VALUE set a mutator setting for each run (once each). These
                    names take a whole number: RULES_MUTATION_STEPS,
                    RANDOM_MUTATION_STEPS, RANDOM_RECURSIVE_MUTATION_STEPS,
