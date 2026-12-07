@@ -28,8 +28,8 @@ from pathlib import Path
 from grammar_mutator.campaign import reprl
 
 # A fake REPRL target. It runs a script as Python. With "persist", the
-# globals of a script stay for the next script, as in one QuickJS context;
-# else each script gets new globals, as a new JerryScript engine does. The
+# globals of a script stay for the next script, as in one QuickJS context.
+# Else each script gets new globals, as a new JerryScript engine does. The
 # exit status is 1 for an exception. "bad-helo" sends a wrong greeting, and
 # "die" exits after the first script.
 FAKE_TARGET = """\

@@ -70,8 +70,8 @@ See [../baselines.md](../baselines.md).
 |---|---|---|
 | `js-afl-dict`, `ruby-afl-dict`, `qjs-afl-dict` | AFL++ with `-x`, no custom mutator | the target builds of the campaign |
 | `js-nautilus`, `ruby-nautilus`, `qjs-nautilus` | Nautilus with its own grammars | builds with the classic AFL instrumentation |
-| `js-fuzzilli`, `qjs-fuzzilli` | Fuzzilli, no seeds | builds with the Fuzzilli patches |
-| `js-fuzzilli-seeded`, `qjs-fuzzilli-seeded` | Fuzzilli with the seeds, compiled to FuzzIL | builds with the Fuzzilli patches |
+| `js-fuzzilli`, `qjs-fuzzilli` | Fuzzilli, no seeds | builds with the Fuzzilli patches (QuickJS: also our patch, a new context for each script) |
+| `js-fuzzilli-seeded`, `qjs-fuzzilli-seeded` | Fuzzilli with the seeds, compiled to FuzzIL | builds with the Fuzzilli patches (QuickJS: also our patch) |
 
 A Nautilus or Fuzzilli run needs a second image,
 `campaign/baselines/Dockerfile`. The script builds it from the campaign

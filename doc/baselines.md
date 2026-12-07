@@ -36,8 +36,8 @@ campaign/run-campaign.sh --seconds 21600 --jobs 4 \
 | `qjs-nautilus` | Nautilus | QuickJS `2788d71e`, classic AFL instrumentation | `javascript_new.py` of Nautilus | none |
 | `js-fuzzilli` | Fuzzilli | JerryScript v3.0.0 with the Fuzzilli patch | none (FuzzIL) | none |
 | `js-fuzzilli-seeded` | Fuzzilli | JerryScript v3.0.0 with the Fuzzilli patch | none (FuzzIL) | the JavaScript seed set, compiled to FuzzIL |
-| `qjs-fuzzilli` | Fuzzilli | QuickJS `2788d71e` with the Fuzzilli patch | none (FuzzIL) | none |
-| `qjs-fuzzilli-seeded` | Fuzzilli | QuickJS `2788d71e` with the Fuzzilli patch | none (FuzzIL) | the QuickJS seed set, compiled to FuzzIL |
+| `qjs-fuzzilli` | Fuzzilli | QuickJS `2788d71e` with the Fuzzilli patch and our patch | none (FuzzIL) | none |
+| `qjs-fuzzilli-seeded` | Fuzzilli | QuickJS `2788d71e` with the Fuzzilli patch and our patch | none (FuzzIL) | the QuickJS seed set, compiled to FuzzIL |
 
 Fuzzilli has no Ruby support, so there is no `ruby-fuzzilli` run.
 
@@ -161,11 +161,11 @@ start:
 [Fuzzer] Initial corpus generation failed, corpus is still empty. Is the evaluator working correctly?
 ```
 
-In a check of 2026-12-07, 8 of 10 starts of
-`FuzzilliCli --profile=qjs` stopped in this way (exit 255 after about 2 s;
-correctness rate about 3%; each valid program had "Aspect Intersection
-Nil"). The JerryScript target has no such problem, because its REPRL loop
-starts the engine again for each script.
+In a check of 2026-12-07, 8 of 10 starts of `FuzzilliCli --profile=qjs`
+stopped in this way, with exit 255 after about 2 s. The correctness rate
+was about 3%, and each valid program had "Aspect Intersection Nil". The
+JerryScript target has no such problem, because its REPRL loop starts the
+engine again for each script.
 
 Our patch gives each script a new context of the same runtime. The new
 context gets the same helpers (`print`, `console`, `scriptArgs`, and the
@@ -226,9 +226,9 @@ these runs keep it. AFL++ uses the tokens in three stages
   3516).
 
 The JavaScript dictionary has 182 tokens, so the first stage uses all of
-them. The Ruby dictionary has 1,295 tokens (1,173 from `ruby.json`, 168 from
-the `.g4` grammar, and 46 in both), so the first stage uses about 20% of
-them at each position. The 10-minute check of 2026-12-07 used the
+them. The Ruby dictionary has 1,295 tokens: 1,173 from `ruby.json`, 168
+from the `.g4` grammar, and 46 in both. So the first stage uses about 20%
+of them at each position. The 10-minute check of 2026-12-07 used the
 dictionary of `ruby.json` alone.
 
 The run is plain AFL++, with no custom mutator, on the target build of the
@@ -445,17 +445,21 @@ all corpus files run in the targets of the campaign with the target
 commands above.
 
 The collect step also writes the corpus files to `queue.tar.gz` in the
-result folder of the run (members `queue/<name>`), as an AFL++ run keeps its
-queue. So `run-campaign.sh --replay` replays the Nautilus and Fuzzilli runs
+result folder of the run (members `queue/<name>`). An AFL++ run keeps its
+queue in the same way. So `run-campaign.sh --replay` replays the Nautilus and Fuzzilli runs
 on the coverage builds, with the command of the campaign target (see
 [campaigns/README.md](campaigns/README.md#replay-the-queues)).
 
 ## Limits
 
 - The QuickJS Fuzzilli build has our patch on top of the patch of
-  Fuzzilli (a new context for each script). A new context costs some
-  speed for each execution, and the runtime (for example its atoms and
-  shapes) still stays from one script to the next.
+  Fuzzilli (a new context for each script). A new context costs about
+  0.18 ms for each execution. The runtime still stays from one script to
+  the next, for example its atoms and shapes.
+- Both Fuzzilli patches (JerryScript and QuickJS) open a new FILE for each
+  `fuzzilli('FUZZILLI_PRINT', ...)` call and do not close it. Fuzzilli
+  starts the target again after 1,000 executions, so the leak stays
+  small. Our patch does not change this.
 - The JavaScript compiler of Fuzzilli does not read all JavaScript. A seed
   that it cannot read does not reach the seeded runs.
 - The executions of a seeded Fuzzilli run include the executions of its

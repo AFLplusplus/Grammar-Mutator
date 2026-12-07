@@ -22,10 +22,10 @@ check     Start COMMAND (a Fuzzilli build of a JavaScript engine with its
           so a state that stays from one script to the next makes this
           check fail.
 
-The protocol is the one of libreprl of Fuzzilli: the target writes "HELO"
+The protocol is the one of libreprl of Fuzzilli. The target writes "HELO"
 on fd 101 and reads the answer on fd 100. For each script, the target reads
-"exec" and the script size on fd 100, reads the script from fd 102, and
-writes its status (the exit code in the second byte) on fd 101.
+"exec" and the script size on fd 100. Then it reads the script from fd 102.
+It writes its status (the exit code in the second byte) on fd 101.
 """
 
 from __future__ import annotations
