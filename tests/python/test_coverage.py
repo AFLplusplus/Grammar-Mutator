@@ -223,6 +223,15 @@ class CompiledTargetTest(unittest.TestCase):
         env = {**os.environ, "COV_LLVM_BINDIR": str(bindir)}
         subprocess.run([str(COV_CLANG), "-o", str(self.target), str(source)], env=env, check=True)
 
+    def compile_name_target(self) -> Path:
+        """Compile NAME_TARGET with the coverage flags and return its path."""
+        source = self.tmp / "name.c"
+        source.write_text(NAME_TARGET, encoding="utf-8")
+        target = self.tmp / "name"
+        env = {**os.environ, "COV_LLVM_BINDIR": str(self.bindir)}
+        subprocess.run([str(COV_CLANG), "-o", str(target), str(source)], env=env, check=True)
+        return target
+
     def corpus(self, *inputs: str) -> Path:
         folder = self.tmp / "corpus"
         shutil.rmtree(folder, ignore_errors=True)
@@ -286,6 +295,28 @@ class ProfileTest(CompiledTargetTest):
         folder.mkdir()
         _counts, totals = self.make_profile(self.corpus("a", "b"), batch=10, out=folder / "out.profdata")
         self.assertEqual(totals["functions"], (3, 4))
+
+    def test_the_file_name_does_not_change_the_profile(self) -> None:
+        # Each run reads a copy with a short path of one length, so the long
+        # name of this test case does not reach the target
+        target = self.compile_name_target()
+        corpus = self.tmp / "long"
+        corpus.mkdir()
+        (corpus / ("id:000000,time:0,execs:0,orig:" + "s" * 40)).write_text("x", encoding="utf-8")
+        out = self.tmp / "name.profdata"
+        lost: list = []
+        p.make_profile(
+            [str(target), "@@"],
+            p.corpus_files(corpus),
+            out,
+            timeout_ms=10000,
+            jobs=1,
+            llvm_profdata=self.profdata_tool,
+            lost=lost,
+        )
+        coverage = r.export(str(target), out, self.cov_tool)
+        covered = sorted(short(f.name) for f in coverage.functions.values() if f.count > 0)
+        self.assertEqual(covered, ["main", "on_short"])
 
     def test_no_profile_is_allowed_if_not_required(self) -> None:
         out = self.tmp / "none.profdata"
@@ -491,37 +522,99 @@ class DiffTest(unittest.TestCase):
     def test_diff_of_the_included_files(self) -> None:
         a = two_files((1, 1), (0, 0))
         b = two_files((1, 0), (1, 1))
-        diff = r.diff(a, b, lambda name: name != "/src/q.c")
+        diff = r.diff(a, b, r.Exclusion.of(["/src/q.c"]))
         self.assertEqual(diff["regions"], {"both": 1, "only_a": 1, "only_b": 0})
         self.assertEqual(diff["functions"], {"both": 1, "only_a": 0, "only_b": 0})
         self.assertEqual([row["file"] for row in diff["files"]], ["/src/p.c"])
 
 
 class ExcludeTest(unittest.TestCase):
-    def test_read_exclude_keeps_the_paths(self) -> None:
+    def test_read_exclude_keeps_the_paths_and_the_functions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "exclude.txt"
-            path.write_text("# The shell\n/src/q.c\n\n  # The library\n  /src/lib/  \n", encoding="utf-8")
-            self.assertEqual(r.read_exclude(path), ["/src/q.c", "/src/lib/"])
+            path.write_text(
+                "# The shell\n/src/q.c\n\n  # The library\n  /src/lib/  \n# One function\n/src/p.c   f\n",
+                encoding="utf-8",
+            )
+            exclusion = r.read_exclude(path)
+        self.assertEqual(exclusion.entries, ("/src/q.c", "/src/lib/", "/src/p.c f"))
+        self.assertEqual(exclusion.paths, ("/src/q.c", "/src/lib/"))
+        self.assertEqual(exclusion.functions, frozenset({("/src/p.c", "f")}))
 
     def test_a_path_is_a_prefix(self) -> None:
-        keep = r.keeper(["/src/lib/", "/src/q.c"])
-        self.assertFalse(keep("/src/lib/x.c"))
-        self.assertFalse(keep("/src/q.c"))
-        self.assertTrue(keep("/src/libx.c"))
-        self.assertTrue(keep("/src/p.c"))
+        exclusion = r.Exclusion.of(["/src/lib/", "/src/q.c"])
+        self.assertFalse(exclusion.keeps_file("/src/lib/x.c"))
+        self.assertFalse(exclusion.keeps_file("/src/q.c"))
+        self.assertTrue(exclusion.keeps_file("/src/libx.c"))
+        self.assertTrue(exclusion.keeps_file("/src/p.c"))
 
-    def test_unused_paths_match_no_file(self) -> None:
-        # A path that matches no file is a mistake in the list, or the list
+    def test_a_function_entry_matches_the_name_without_the_file_prefix(self) -> None:
+        # llvm-cov names a static function "<file>:<name>"
+        self.assertEqual(r.plain_name("main-desktop.c:main_init_debugger"), "main_init_debugger")
+        self.assertEqual(r.plain_name("jerry_module_link"), "jerry_module_link")
+
+    def test_unused_entries_match_nothing(self) -> None:
+        # An entry that matches nothing is a mistake in the list, or the list
         # is for another build
         coverage = two_files((1, 1), (0, 0))
-        self.assertEqual(r.unused_paths(["/src/q.c", "/src/lib/", "/src/"], coverage), ["/src/lib/"])
+        exclusion = r.Exclusion.of(["/src/q.c", "/src/lib/", "/src/", "/src/p.c p", "/src/p.c nothing"])
+        self.assertEqual(r.unused_entries(exclusion, coverage), ["/src/lib/", "/src/p.c nothing"])
+
+    def test_a_function_entry_leaves_out_the_function(self) -> None:
+        corpus = two_files((1, 1), (1, 0))
+        # The lines of each function, from llvm-cov report -show-functions
+        corpus.function_lines = {("/src/p.c", "p"): (3, 4), ("/src/q.c", "q"): (2, 5)}
+        seeds = two_files((1, 0), (0, 0))
+        seeds.function_lines = {("/src/p.c", "p"): (2, 4), ("/src/q.c", "q"): (0, 5)}
+        stages = [r.Stage("havoc", r.Runs(1, {"ok": 1}, []), corpus)]
+        report = r.build_report(["t", "@@"], 1000, corpus, stages, seeds, None, r.Exclusion.of(["/src/p.c p"]))
+        included = report["scopes"]["included"]
+        self.assertEqual(
+            included["totals"]["corpus"],
+            {
+                "lines": {"covered": 3, "count": 6},
+                "regions": {"covered": 1, "count": 2},
+                "functions": {"covered": 1, "count": 1},
+            },
+        )
+        self.assertEqual(included["above_seeds"], {"regions": 1, "functions": 1})
+        self.assertEqual(included["stages"][0]["regions"], 1)
+        self.assertEqual([f["excluded"] for f in report["files"]], [False, False])
+        self.assertEqual([(f["name"], f["excluded"]) for f in report["functions"]], [("p", True), ("q", False)])
+        self.assertEqual(report["exclude"], ["/src/p.c p"])
+
+    def test_function_lines_without_the_report_are_an_error(self) -> None:
+        corpus = two_files((1, 1), (1, 0))
+        with self.assertRaises(r.CoverageError):
+            r.build_report(["t", "@@"], 1000, corpus, [], None, None, r.Exclusion.of(["/src/p.c p"]))
+
+    def test_parse_function_lines_reads_llvm_cov_report(self) -> None:
+        text = (
+            "File '/src/p.c':\n"
+            "Name        Regions    Miss   Cover     Lines    Miss   Cover  Branches    Miss   Cover\n"
+            "---------------------------------------------------------------------------------------\n"
+            "p                 6       1  83.33%         7       3  57.14%         4       2  50.00%\n"
+            "p.c:helper        1       0 100.00%         2       0 100.00%         0       0   0.00%\n"
+            "p.c:helper        1       1   0.00%         2       2   0.00%         0       0   0.00%\n"
+            "---------------------------------------------------------------------------------------\n"
+            "TOTAL             8       2  75.00%        11       5  54.55%         4       2  50.00%\n"
+            "\n"
+            "File '/src/q.c':\n"
+            "Name        Regions    Miss   Cover     Lines    Miss   Cover  Branches    Miss   Cover\n"
+            "---------------------------------------------------------------------------------------\n"
+            "q                 2       2   0.00%         5       5   0.00%         0       0   0.00%\n"
+        )
+        # Two instantiations of one function: the best one, as llvm-cov counts it
+        self.assertEqual(
+            r.parse_function_lines(text),
+            {("/src/p.c", "p"): (4, 7), ("/src/p.c", "helper"): (2, 2), ("/src/q.c", "q"): (0, 5)},
+        )
 
     def test_scopes_give_the_totals_of_all_and_of_the_included_files(self) -> None:
         corpus = two_files((1, 1), (1, 0))
         seeds = two_files((1, 0), (0, 0))
         stages = [r.Stage("seed", r.Runs(1, {"ok": 1}, []), seeds), r.Stage("havoc", r.Runs(1, {"ok": 1}, []), corpus)]
-        report = r.build_report(["t", "@@"], 1000, corpus, stages, seeds, None, ["/src/q.c"])
+        report = r.build_report(["t", "@@"], 1000, corpus, stages, seeds, None, r.Exclusion.of(["/src/q.c"]))
         everything = report["scopes"]["all"]
         included = report["scopes"]["included"]
         self.assertEqual(everything["totals"]["corpus"]["regions"], {"covered": 3, "count": 4})
@@ -556,7 +649,7 @@ class StageTest(unittest.TestCase):
             r.Stage("gm-splice", r.Runs(1, {"signal": 1}, [("id:8", "signal")]), None),
         ]
         corpus = two_files((1, 1), (1, 0))
-        report = r.build_report(["t", "@@"], 1000, corpus, stages, seeds, None, [])
+        report = r.build_report(["t", "@@"], 1000, corpus, stages, seeds, None, r.ALL)
         rows = {row["stage"]: row for row in report["scopes"]["all"]["stages"]}
         self.assertEqual(rows["seed"]["unique_regions"], 0)
         self.assertEqual((rows["gm-rules"]["unique_regions"], rows["gm-rules"]["above_seeds"]), (1, 1))
@@ -578,8 +671,14 @@ class SummaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             for name, report in (
-                ("ruby-custom", r.build_report(["t", "@@"], 1000, corpus, stages, seeds, None, ["/src/q.c"])),
-                ("seeds-ruby", r.build_report(["t", "@@"], 1000, seeds, stages, None, None, ["/src/q.c"])),
+                (
+                    "ruby-custom",
+                    r.build_report(["t", "@@"], 1000, corpus, stages, seeds, None, r.Exclusion.of(["/src/q.c"])),
+                ),
+                (
+                    "seeds-ruby",
+                    r.build_report(["t", "@@"], 1000, seeds, stages, None, None, r.Exclusion.of(["/src/q.c"])),
+                ),
             ):
                 (folder / name).mkdir()
                 (folder / name / "coverage.json").write_text(json.dumps(report), encoding="utf-8")
@@ -778,14 +877,22 @@ class ReplayTest(CompiledTargetTest):
         self.assertEqual(report["scopes"]["included"]["totals"]["corpus"]["functions"], {"covered": 0, "count": 0})
         self.assertEqual(report["scopes"]["included"]["above_seeds"], {"regions": 0, "functions": 0})
 
+    def test_exclude_one_function(self) -> None:
+        # on_c is one line of target.c. llvm-cov names it target.c:on_c.
+        exclude = self.tmp / "exclude.txt"
+        exclude.write_text(f"# One function\n{self.tmp / 'target.c'} on_c\n", encoding="utf-8")
+        report, _out, _stdout = self.run_replay("--seeds", str(self.seeds()), "--exclude", str(exclude))
+        everything = report["scopes"]["all"]["totals"]["corpus"]
+        included = report["scopes"]["included"]["totals"]["corpus"]
+        self.assertEqual(included["functions"], {"covered": 3, "count": 3})
+        self.assertEqual(included["lines"]["count"], everything["lines"]["count"] - 1)
+        self.assertEqual(report["scopes"]["included"]["above_seeds"]["functions"], 1)
+        self.assertEqual([short(f["name"]) for f in report["functions"] if f["excluded"]], ["on_c"])
+
     def test_the_file_name_does_not_change_the_coverage(self) -> None:
         # mruby makes a symbol of the script name, and a short name takes
         # another path than a long name. This target does the same.
-        source = self.tmp / "name.c"
-        source.write_text(NAME_TARGET, encoding="utf-8")
-        target = self.tmp / "name"
-        env = {**os.environ, "COV_LLVM_BINDIR": str(Path(self.profdata_tool).parent)}
-        subprocess.run([str(COV_CLANG), "-o", str(target), str(source)], env=env, check=True)
+        target = self.compile_name_target()
         queue = self.tmp / "long-queue"
         queue.mkdir()
         (queue / ("id:000000,time:0,execs:0,orig:" + "s" * 40)).write_text("x", encoding="utf-8")

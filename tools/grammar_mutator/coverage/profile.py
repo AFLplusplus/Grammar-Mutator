@@ -49,6 +49,12 @@ MARKER = "@@"
 # disk. A raw profile of JerryScript or mruby has some hundred KB.
 BATCH = 256
 RESULTS = ("ok", "exit", "timeout", "signal")
+# The width of the names of the test case copies. A target can use the path
+# of the test case: mruby makes a symbol of the script name, and a short
+# symbol takes another path than a long one. So each run reads a copy with a
+# path of one length, <temporary folder>/<8 digits>. The temporary folders
+# of tempfile have names of one length.
+NAME_WIDTH = 8
 # The results of the runs that write no profile
 LOST = ("timeout", "signal")
 KINDS = ("lines", "regions", "functions")
@@ -136,16 +142,26 @@ def make_profile(
     run that stops at the time limit or at a signal to it. If no run writes a
     profile that llvm-profdata can read, OUT does not exist: that is an error
     only if REQUIRED is true.
+
+    Each run reads a copy of its test case with a path of one length (see
+    NAME_WIDTH), so that the name of a test case does not change the coverage.
     """
     counts: Counter = Counter(dict.fromkeys((*RESULTS, "unreadable"), 0))
     out.unlink(missing_ok=True)
-    with tempfile.TemporaryDirectory(dir=out.parent, prefix=".profraw-") as tmp:
+    raws_folder = tempfile.TemporaryDirectory(dir=out.parent, prefix=".profraw-")
+    copies_folder = tempfile.TemporaryDirectory(prefix="gm-coverage-")
+    with raws_folder as tmp, copies_folder as copies:
         raw_dir = Path(tmp)
 
         def run_one(item: tuple) -> str:
             index, path = item
+            copy = Path(copies) / f"{index:0{NAME_WIDTH}d}"
+            shutil.copyfile(path, copy)
             env = {**os.environ, "LLVM_PROFILE_FILE": str(raw_dir / f"{index}-%p.profraw")}
-            returncode, timed_out, _text = run_output(command_for(cmd, path), timeout_ms, env=env)
+            try:
+                returncode, timed_out, _text = run_output(command_for(cmd, copy), timeout_ms, env=env)
+            finally:
+                copy.unlink()
             return result_class(returncode, timed_out)
 
         for start in range(0, len(files), batch):

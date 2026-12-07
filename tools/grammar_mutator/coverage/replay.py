@@ -26,8 +26,6 @@ run      Run each test case of CORPUS (a seed folder or an AFL++ queue) with
          folder (OUT/seeds.profdata); --seeds-profile reads the profile of
          an earlier seed replay. The reports then give the coverage above
          the seeds. --exclude names the exclude list of the target.
-         Each run reads a copy of the test case with a name of one length
-         in a temporary folder, because the target can use the name.
 diff     Compare the profiles A and B of BINARY: the covered regions and
          functions of both, only of A, and only of B.
 summary  Print a Markdown table of FOLDER/*/coverage.json.
@@ -55,6 +53,8 @@ from grammar_mutator.coverage.profile import (
     merge_profiles,
 )
 from grammar_mutator.coverage.report import (
+    ALL,
+    Exclusion,
     Runs,
     Stage,
     build_report,
@@ -66,30 +66,8 @@ from grammar_mutator.coverage.report import (
     read_exclude,
     share,
     summary,
-    unused_paths,
+    unused_entries,
 )
-
-# The width of the names of the test case copies. A target can use the path
-# of the test case: mruby makes a symbol of the script name, and a short
-# symbol takes another path than a long one. So each run reads a copy with a
-# path of one length, <temporary folder>/<8 digits>.
-NAME_WIDTH = 8
-
-
-def stage(files: list, folder: Path) -> tuple:
-    """Copy FILES to FOLDER with names of one length.
-
-    Return the paths of the copies, and the name of each original by the
-    name of its copy.
-    """
-    copies = []
-    names = {}
-    for index, path in enumerate(files):
-        copy = folder / f"{index:0{NAME_WIDTH}d}"
-        shutil.copyfile(path, copy)
-        copies.append(copy)
-        names[copy.name] = path.name
-    return copies, names
 
 
 def replay(
@@ -100,7 +78,7 @@ def replay(
     binary: str,
     seeds: Path | None = None,
     seeds_profile: Path | None = None,
-    exclude: list | None = None,
+    exclusion: Exclusion = ALL,
     timeout_ms: int,
     jobs: int,
     llvm_profdata: str,
@@ -113,26 +91,23 @@ def replay(
     out.mkdir(parents=True, exist_ok=True)
 
     def run(group: list, profile: Path, *, required: bool) -> Runs:
-        """Replay GROUP into PROFILE, as make_profile does, from copies of the test cases.
+        """Replay GROUP into PROFILE with make_profile.
 
         A group in which no run writes a profile that llvm-profdata can read
         has no profile. That is an error only if REQUIRED is true.
         """
-        # The temporary folders of tempfile have names of one length
-        with tempfile.TemporaryDirectory(prefix="gm-replay-") as tmp:
-            copies, names = stage(group, Path(tmp))
-            lost: list = []
-            counts = make_profile(
-                cmd,
-                copies,
-                profile,
-                timeout_ms=timeout_ms,
-                jobs=jobs,
-                llvm_profdata=llvm_profdata,
-                lost=lost,
-                required=required,
-            )
-        return Runs(len(group), counts, [(names[name], result) for name, result in lost])
+        lost: list = []
+        counts = make_profile(
+            cmd,
+            group,
+            profile,
+            timeout_ms=timeout_ms,
+            jobs=jobs,
+            llvm_profdata=llvm_profdata,
+            lost=lost,
+            required=required,
+        )
+        return Runs(len(group), counts, lost)
 
     stages = []
     corpus_profile = out / "corpus.profdata"
@@ -156,13 +131,13 @@ def replay(
         if not seed_files:
             raise CoverageError(f"no test case in {seeds}")
         seed_runs = run(seed_files, out / "seeds.profdata", required=True)
-        seed_coverage = export(binary, out / "seeds.profdata", llvm_cov)
+        seed_coverage = export(binary, out / "seeds.profdata", llvm_cov, exclusion)
     elif seeds_profile is not None:
-        seed_coverage = export(binary, seeds_profile, llvm_cov)
-    coverage = export(binary, corpus_profile, llvm_cov)
-    for path in unused_paths(exclude or [], coverage):
-        print(f"coverage.replay: warning: the excluded path {path} matches no file", file=sys.stderr)
-    report = build_report(cmd, timeout_ms, coverage, stages, seed_coverage, seed_runs, exclude or [])
+        seed_coverage = export(binary, seeds_profile, llvm_cov, exclusion)
+    coverage = export(binary, corpus_profile, llvm_cov, exclusion)
+    for entry in unused_entries(exclusion, coverage):
+        print(f"coverage.replay: warning: the exclude entry {entry} matches no file or function", file=sys.stderr)
+    report = build_report(cmd, timeout_ms, coverage, stages, seed_coverage, seed_runs, exclusion)
     (out / "coverage.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     (out / "coverage.md").write_text(format_report(report), encoding="utf-8")
     return report
@@ -223,11 +198,14 @@ def main(argv: list) -> int:
         if args.command == "summary":
             sys.stdout.write(summary(args.folder))
             return 0
-        exclude = read_exclude(args.exclude) if args.exclude else []
+        exclusion = read_exclude(args.exclude) if args.exclude else ALL
         if args.command == "diff":
             names = tuple(args.names) if args.names else (args.a.name, args.b.name)
             report = diff_report(
-                export(args.binary, args.a, args.llvm_cov), export(args.binary, args.b, args.llvm_cov), names, exclude
+                export(args.binary, args.a, args.llvm_cov, exclusion),
+                export(args.binary, args.b, args.llvm_cov, exclusion),
+                names,
+                exclusion,
             )
             if args.json:
                 args.json.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
@@ -253,7 +231,7 @@ def main(argv: list) -> int:
             binary=binary,
             seeds=args.seeds,
             seeds_profile=args.seeds_profile,
-            exclude=exclude,
+            exclusion=exclusion,
             timeout_ms=args.timeout_ms,
             jobs=args.jobs,
             llvm_profdata=args.llvm_profdata,

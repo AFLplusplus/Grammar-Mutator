@@ -13,8 +13,9 @@
 The module reads the JSON of "llvm-cov export" and makes the reports: the
 totals, the coverage by file and by function, the difference between two
 corpora, and the coverage of each stage of an AFL++ queue. Each report has
-two scopes: all files, and the files that the exclude list of the target
-does not name. replay.py writes the reports as JSON and as Markdown.
+two scopes: all code, and the code that the exclude list of the target
+does not name (files and functions). replay.py writes the reports as JSON
+and as Markdown.
 """
 
 from __future__ import annotations
@@ -22,9 +23,8 @@ from __future__ import annotations
 import json
 import subprocess
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 from grammar_mutator.campaign.collect import label_of
 from grammar_mutator.campaign.report import NA, table
@@ -71,6 +71,10 @@ class Coverage:
     # column end, occurrence). The occurrence counts the regions at the same
     # place in one function, for example in two expansions of one macro.
     regions: frozenset
+    # (file, name without the file prefix) -> (covered, count) of the lines
+    # of a function, from "llvm-cov report -show-functions". export() reads
+    # them only for the files with a function entry in the exclude list.
+    function_lines: dict = field(default_factory=dict)
 
     def covered_functions(self) -> set:
         return {key for key, function in self.functions.items() if function.count > 0}
@@ -163,62 +167,160 @@ def parse_export(text: str) -> Coverage:
     return Coverage(pairs(data["totals"]), files, functions, regions)
 
 
-def export(binary: str, profdata: Path, llvm_cov: str) -> Coverage:
-    """Return the coverage of BINARY with the indexed profile PROFDATA."""
-    # The expansions of the file part repeat the regions of the functions
-    proc = subprocess.run(
-        [llvm_cov, "export", "-skip-expansions", f"-instr-profile={profdata}", binary],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def plain_name(name: str) -> str:
+    """Return a function name without the file prefix of llvm-cov.
+
+    llvm-cov names a static function "<file>:<name>", for example
+    "main-desktop.c:main_init_debugger".
+    """
+    prefix, colon, rest = name.partition(":")
+    return rest if colon and "." in prefix and rest else name
+
+
+def run_llvm_cov(args: list) -> str:
+    proc = subprocess.run(args, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
-        raise CoverageError(f"llvm-cov export failed: {proc.stderr.strip()}")
-    return parse_export(proc.stdout)
+        raise CoverageError(f"llvm-cov {args[1]} failed: {proc.stderr.strip()}")
+    return proc.stdout
 
 
-def read_exclude(path: Path) -> list:
-    """Return the paths of an exclude list: one path for each line.
+def parse_function_lines(text: str) -> dict:
+    """Return (covered, count) of the lines of each function of "llvm-cov report -show-functions".
+
+    The key is (file, name without the file prefix). For the instantiations
+    of one function, the best one counts, as in the llvm-cov totals.
+    """
+    lines: dict = {}
+    source = None
+    header: list = []
+    for row in text.splitlines():
+        if row.startswith("File '") and row.endswith("':"):
+            source = row[len("File '") : -len("':")]
+            header = []
+            continue
+        words = row.split()
+        if not words or set(row.strip()) == {"-"}:
+            continue
+        if words[0] == "Name":
+            header = words
+            continue
+        values = len(header) - 1
+        if source is None or not header or words[0] == "TOTAL" or len(words) <= values:
+            continue
+        name = plain_name(" ".join(words[:-values]))
+        column = header.index("Lines") - 1
+        count = int(words[-values:][column])
+        covered = count - int(words[-values:][column + 1])
+        old = lines.get((source, name), (0, 0))
+        lines[(source, name)] = (max(old[0], covered), max(old[1], count))
+    return lines
+
+
+@dataclass(frozen=True)
+class Exclusion:
+    """An exclude list (doc/coverage.md).
+
+    An entry is a path prefix (a folder ends with "/"), or a file and a
+    function name, separated by spaces. A path entry leaves out all code of
+    its files. A function entry leaves out one function of a file that holds
+    other code.
+    """
+
+    # The entries in the order of the list
+    entries: tuple = ()
+    paths: tuple = ()
+    # (file, function name without the file prefix)
+    functions: frozenset = frozenset()
+
+    @staticmethod
+    def of(entries: list) -> Exclusion:
+        paths = []
+        functions = set()
+        for entry in entries:
+            words = entry.split()
+            if len(words) == 2:
+                functions.add((words[0], words[1]))
+            elif len(words) == 1:
+                paths.append(words[0])
+            else:
+                raise CoverageError(f"bad exclude entry: {entry}")
+        return Exclusion(tuple(" ".join(entry.split()) for entry in entries), tuple(paths), frozenset(functions))
+
+    def keeps_file(self, name: str) -> bool:
+        """Return True if no path entry names the file."""
+        return not self.paths or not name.startswith(self.paths)
+
+    def kept_functions(self, coverage: Coverage) -> set:
+        """Return the functions of COVERAGE that the list keeps."""
+        return {
+            key
+            for key, function in coverage.functions.items()
+            if self.keeps_file(key[0]) and (key[0], plain_name(function.name)) not in self.functions
+        }
+
+
+# The exclusion of the scope "all"
+ALL = Exclusion()
+
+
+def export(binary: str, profdata: Path, llvm_cov: str, exclusion: Exclusion = ALL) -> Coverage:
+    """Return the coverage of BINARY with the indexed profile PROFDATA.
+
+    For the function entries of EXCLUSION, also read the lines of each
+    function of their files.
+    """
+    # The expansions of the file part repeat the regions of the functions
+    coverage = parse_export(
+        run_llvm_cov([llvm_cov, "export", "-skip-expansions", f"-instr-profile={profdata}", binary])
+    )
+    files = sorted({source for source, _name in exclusion.functions})
+    if files:
+        text = run_llvm_cov([llvm_cov, "report", "-show-functions", f"-instr-profile={profdata}", binary, *files])
+        coverage.function_lines = parse_function_lines(text)
+    return coverage
+
+
+def read_exclude(path: Path) -> Exclusion:
+    """Return the exclude list in PATH: one entry for each line.
 
     A line that starts with "#" is a comment. Blank lines do not count.
     """
     lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
-    return [line for line in lines if line and not line.startswith("#")]
+    return Exclusion.of([line for line in lines if line and not line.startswith("#")])
 
 
-def keeper(exclude: list) -> Callable:
-    """Return a function that tells if a file is not excluded.
-
-    An excluded path is a prefix of the file name: a folder ends with "/".
-    """
-    prefixes = tuple(exclude)
-    return lambda name: not name.startswith(prefixes)
-
-
-def unused_paths(exclude: list, coverage: Coverage) -> list:
-    """Return the paths of an exclude list that match no file of COVERAGE."""
-    return [path for path in exclude if not any(name.startswith(path) for name in coverage.files)]
-
-
-def keep_all(_name: str) -> bool:
-    return True
+def unused_entries(exclusion: Exclusion, coverage: Coverage) -> list:
+    """Return the entries of an exclude list that match no file or function of COVERAGE."""
+    names = {(key[0], plain_name(function.name)) for key, function in coverage.functions.items()}
+    unused = []
+    for entry in exclusion.entries:
+        words = entry.split()
+        if len(words) == 2:
+            if (words[0], words[1]) not in names:
+                unused.append(entry)
+        elif not any(name.startswith(words[0]) for name in coverage.files):
+            unused.append(entry)
+    return unused
 
 
-def regions_of(coverage: Coverage, keep: Callable) -> set:
-    """Return the covered regions of the functions in the kept files."""
-    return {region for region in coverage.regions if keep(region[0])}
+def regions_of(coverage: Coverage, exclusion: Exclusion) -> set:
+    """Return the covered regions of the kept functions."""
+    if exclusion is ALL:
+        return set(coverage.regions)
+    kept = exclusion.kept_functions(coverage)
+    return {region for region in coverage.regions if region[:3] in kept}
 
 
-def functions_of(coverage: Coverage, keep: Callable) -> set:
-    """Return the covered functions in the kept files."""
-    return {key for key in coverage.covered_functions() if keep(key[0])}
+def functions_of(coverage: Coverage, exclusion: Exclusion) -> set:
+    """Return the covered functions that the list keeps."""
+    return coverage.covered_functions() & exclusion.kept_functions(coverage)
 
 
 def function_rows(coverage: Coverage, keys: set) -> list:
     return [{"name": coverage.functions[key].name, "file": key[0], "line": key[1]} for key in sorted(keys)]
 
 
-def diff(a: Coverage, b: Coverage, keep: Callable = keep_all) -> dict:
+def diff(a: Coverage, b: Coverage, keep: Exclusion = ALL) -> dict:
     """Return the difference between the coverage of two corpora A and B.
 
     The counts are covered regions and covered functions: in both corpora,
@@ -284,23 +386,39 @@ def kinds_json(sums: dict) -> dict:
     return {kind: {"covered": sums[kind][0], "count": sums[kind][1]} for kind in KINDS}
 
 
-def scope_totals(coverage: Coverage, keep: Callable) -> dict:
-    """Return the llvm-cov totals of the kept files.
+def scope_totals(coverage: Coverage, keep: Exclusion) -> dict:
+    """Return the llvm-cov totals of the kept code.
 
-    The totals of llvm-cov are the sums of its file totals.
+    The totals of llvm-cov are the sums of its file totals, and a file total
+    is the sum of its function totals. So the totals of the kept files lose
+    the totals of each function that a function entry names.
     """
-    if keep is keep_all:
+    if keep is ALL:
         return kinds_json(coverage.totals)
     sums = {kind: [0, 0] for kind in KINDS}
     for name, summary in coverage.files.items():
-        if keep(name):
+        if keep.keeps_file(name):
             for kind in KINDS:
                 sums[kind][0] += summary[kind][0]
                 sums[kind][1] += summary[kind][1]
+    kept = keep.kept_functions(coverage)
+    for key, function in coverage.functions.items():
+        if key in kept or not keep.keeps_file(key[0]):
+            continue
+        lines = coverage.function_lines.get((key[0], plain_name(function.name)))
+        if lines is None:
+            raise CoverageError(f"no line totals for the excluded function {function.name} in {key[0]}")
+        for kind, (covered, count) in (
+            ("lines", lines),
+            ("regions", function.regions),
+            ("functions", (int(function.count > 0), 1)),
+        ):
+            sums[kind][0] -= covered
+            sums[kind][1] -= count
     return kinds_json(sums)
 
 
-def stage_rows(stages: list, seeds: Coverage | None, keep: Callable) -> list:
+def stage_rows(stages: list, seeds: Coverage | None, keep: Exclusion) -> list:
     """Return the coverage of each stage in the kept files.
 
     unique_regions: the regions that no other stage of the queue covers.
@@ -325,7 +443,7 @@ def stage_rows(stages: list, seeds: Coverage | None, keep: Callable) -> list:
     return rows
 
 
-def scope_report(corpus: Coverage, stages: list, seeds: Coverage | None, keep: Callable) -> dict:
+def scope_report(corpus: Coverage, stages: list, seeds: Coverage | None, keep: Exclusion) -> dict:
     """Return the totals, the difference to the seeds, and the stages of one scope."""
     difference = diff(corpus, seeds, keep) if seeds else None
     return {
@@ -350,7 +468,7 @@ def build_report(
     stages: list,
     seeds: Coverage | None,
     seed_runs: Runs | None,
-    exclude: list,
+    exclusion: Exclusion,
 ) -> dict:
     """Return the report of a replayed corpus as a JSON object (doc/coverage.md).
 
@@ -362,21 +480,21 @@ def build_report(
     for stage in stages:
         counts.update(stage.runs.counts)
         lost.extend(stage.runs.lost)
-    keep = keeper(exclude)
+    kept = exclusion.kept_functions(corpus)
     return {
         "format": FORMAT,
         "version": VERSION,
         "command": list(command),
         "timeout_ms": timeout_ms,
-        "exclude": list(exclude),
+        "exclude": list(exclusion.entries),
         "corpus": runs_json(Runs(sum(stage.runs.files for stage in stages), counts, lost)),
         "seeds": runs_json(seed_runs) if seed_runs else None,
         "scopes": {
-            "all": scope_report(corpus, stages, seeds, keep_all),
-            "included": scope_report(corpus, stages, seeds, keep),
+            "all": scope_report(corpus, stages, seeds, ALL),
+            "included": scope_report(corpus, stages, seeds, exclusion),
         },
         "files": [
-            {"file": name, "excluded": not keep(name), **kinds_json(summary)}
+            {"file": name, "excluded": not exclusion.keeps_file(name), **kinds_json(summary)}
             for name, summary in sorted(corpus.files.items())
         ],
         "functions": [
@@ -385,7 +503,7 @@ def build_report(
                 "file": key[0],
                 "line": key[1],
                 "count": function.count,
-                "excluded": not keep(key[0]),
+                "excluded": key not in kept,
                 "regions": {"covered": function.regions[0], "count": function.regions[1]},
             }
             for key, function in sorted(corpus.functions.items())
@@ -393,16 +511,15 @@ def build_report(
     }
 
 
-def diff_report(a: Coverage, b: Coverage, names: tuple, exclude: list) -> dict:
+def diff_report(a: Coverage, b: Coverage, names: tuple, exclusion: Exclusion) -> dict:
     """Return the difference between two profiles in both scopes as a JSON object."""
-    keep = keeper(exclude)
     return {
         "format": FORMAT,
         "version": VERSION,
         "a": names[0],
         "b": names[1],
-        "exclude": list(exclude),
-        "scopes": {"all": diff(a, b), "included": diff(a, b, keep)},
+        "exclude": list(exclusion.entries),
+        "scopes": {"all": diff(a, b), "included": diff(a, b, exclusion)},
     }
 
 
@@ -514,7 +631,7 @@ def format_report(report: dict) -> str:
         f"Command: {code(' '.join(report['command']))}. Time limit of a run: {report['timeout_ms']} ms.",
         "",
         "Scopes: `all` counts all files of the coverage build.",
-        "`included` leaves out the files under the excluded paths:",
+        "`included` leaves out the code of the exclude list (paths, and functions of a file):",
         "",
     ]
     parts += [f"- {code(path)}" for path in report["exclude"]] or ["- none"]
@@ -544,7 +661,7 @@ def format_diff(report: dict) -> str:
             counts = difference[kind]
             rows.append([scope, kind, number(counts["both"]), number(counts["only_a"]), number(counts["only_b"])])
     parts = [
-        f"A: {code(a)}. B: {code(b)}. Excluded paths: {', '.join(code(p) for p in report['exclude']) or 'none'}.",
+        f"A: {code(a)}. B: {code(b)}. Exclude list: {', '.join(code(p) for p in report['exclude']) or 'none'}.",
         "",
         table(["Files", "Kind", "Both", "Only A", "Only B"], rows),
     ]
