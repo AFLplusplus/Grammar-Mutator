@@ -229,17 +229,41 @@ The campaign does two steps before the first run:
 
    The default import mode of Fuzzilli keeps the programs that find new
    coverage and minimizes them, so that the corpus holds small programs.
-   The minimization needs many executions. On one CPU of a Ryzen 5 3600X,
-   it takes about 7 s for each seed program. So the 5,574 JavaScript seeds
-   need about 10 CPU hours. So the import uses all CPUs of the container (`N`, the
-   parallel import of Fuzzilli), and it runs only once for each target.
-   The import time is not run time. The step stops the campaign if the
-   import takes more than 12 hours.
+   The minimization needs many executions, so the import uses all CPUs of
+   the container (`N`, the parallel import of Fuzzilli). It runs only once
+   for each target. The import time is not run time. The step stops the
+   campaign if the import takes more than 12 hours. The parallel import
+   keeps its programs in the import workers until the end, so a stopped
+   import keeps no program.
+
+Before the import, the step `grammar_mutator.campaign.baselines select`
+picks the programs of the seeds of the target. It leaves out each program
+with more than 10,000 FuzzIL instructions (`--fuzzilli-max-instructions N`
+sets another limit; `0` turns it off). There are two reasons:
+
+- A FuzzIL program can have at most 65,535 instructions (the index of an
+  instruction is a 16-bit number). One round of Fuzzilli does 5 mutations
+  in a row, and each can append a whole corpus program (the combine
+  mutator). So a corpus program must stay below 65,535 / 6 instructions.
+  A release build of Fuzzilli does not check this limit: above it,
+  Fuzzilli stops with SIGILL (a trap in `Code.append`, with no message).
+- The minimization of the default mode takes much longer for a large
+  program, and the import waits for its slowest program.
+
+The limit leaves out 42 of the 5,254 compiled JavaScript seed programs
+(0.8%). The largest compiled seed programs have 60,581, 60,000, 57,867, and
+40,005 instructions; half of the programs have at most 810.
+
+`--fuzzilli-seed-sample N` imports only the programs of a fixed sample of
+`N` seeds of each target. The sample follows the rule of the validity
+check, with the random seed 1. Use it for a quick check of the default
+mode.
 
 Each seeded run then starts from a copy of the imported corpus (`--resume`).
-Fuzzilli imports it again with no minimization, which takes seconds. The
-time of the run starts at the log line `Corpus import after resume took ...`
-of Fuzzilli. So this import does not count as run time either.
+Fuzzilli imports it again with no minimization, which takes seconds to
+minutes. The time of the run starts at the log line `Corpus import after
+resume took ...` of Fuzzilli. So this import does not count as run time
+either.
 
 `run-campaign.sh --fuzzilli-import-mode MODE` selects another import mode
 of Fuzzilli for the seed import:
@@ -247,15 +271,33 @@ of Fuzzilli for the seed import:
 - `unminimized`: keep the programs with new coverage, with no minimization;
 - `full`: keep all programs that run with no error.
 
-Both take minutes, not hours. A quick check can use them,
-but the comparison uses the default mode. The report notes another mode.
-These modes keep the large programs of the seeds (`shims.js` and the
-seed). In the 10-minute check of 2026-12-07, `js-fuzzilli-seeded` with
-`unminimized` stopped with SIGILL after 499 s. The trap was in
-`Code.append` of Fuzzilli, with no message. The probable cause is the
-limit of 65,535 instructions in a program of Fuzzilli (the index of an
-instruction is a 16-bit number), which a mutation of a large program can
-pass.
+Both take minutes, not hours. A quick check can use them, but the
+comparison uses the default mode. The report notes another mode. These
+modes keep the whole programs of the seeds (`shims.js` and the seed), so
+the size limit is important for them. In the first 10-minute check of
+2026-12-07 (no size limit), `js-fuzzilli-seeded` with `unminimized`
+stopped with SIGILL after 499 s. Its imported corpus held programs of
+60,581 and 25,851 instructions.
+
+#### Cost of the default seed import
+
+A check on 2026-12-07 measured the default import on a fixed sample of 300
+seeds of each target (`--fuzzilli-seed-sample 300`), with 4 import jobs on
+4 CPUs of a Ryzen 5 3600X:
+
+| Target | Programs (300 seeds) | Kept | Import time | Time for each program |
+|---|---|---|---|---|
+| JerryScript | 277 | 255 | 1,259 s | 4.5 s |
+| QuickJS | 285 | 161 | 1,778 s | 6.2 s |
+
+The last minutes of each import had only one busy worker, which minimized
+the slowest program. So the time for each program is an upper value. At
+the same rate, the full JerryScript set (5,212 programs) takes about 6.6
+hours on 4 CPUs. The full QuickJS set (5,088 programs) takes about 8.8
+hours. Both targets together take about 15 hours, or 60 CPU hours. Plan a
+scoreboard round so that the imports run once, before the runs of all
+repetitions. With no size limit, one program of 60,000 instructions in the
+JerryScript sample was still in its minimization after 51 minutes.
 
 ## Result files
 
@@ -307,8 +349,12 @@ commands above.
 - The executions of a seeded Fuzzilli run include the executions of its
   import of the imported corpus. The report divides them by the import
   time plus the run time.
-- The seed import in the default mode takes hours, and all runs of the
-  campaign wait for it. Put the seeded Fuzzilli runs in their own campaign.
+- The seed import in the default mode takes hours (see
+  [Cost of the default seed import](#cost-of-the-default-seed-import)), and
+  all runs of the campaign wait for it. Put the seeded Fuzzilli runs in
+  their own campaign.
+- The size limit leaves out the largest seed programs (0.8% of the
+  JavaScript seeds), so the seeded runs do not get all seeds.
 - The seed import and the seeded runs find the end of an import from a log
   line of Fuzzilli. A new Fuzzilli release that changes these lines stops
   the import or the run with `stop: no-start` or `stop: start-limit`.
