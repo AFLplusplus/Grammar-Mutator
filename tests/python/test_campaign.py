@@ -942,8 +942,110 @@ class ReportTest(TempDirTest):
     def test_run_order_has_the_qjs_runs_after_the_ruby_runs(self) -> None:
         # The order of run-campaign.sh: a new run comes after the old ones
         order = list(report.RUN_ORDER)
-        self.assertEqual(order[-3:], ["qjs-custom", "qjs-mixed", "qjs-status"])
+        start = order.index("qjs-custom")
+        self.assertEqual(order[start : start + 3], ["qjs-custom", "qjs-mixed", "qjs-status"])
         self.assertLess(order.index("ruby-mixed"), order.index("qjs-custom"))
+
+    def test_run_order_has_the_other_fuzzers_last(self) -> None:
+        order = list(report.RUN_ORDER)
+        self.assertEqual(
+            order[order.index("qjs-status") + 1 :],
+            [
+                "js-afl-dict",
+                "js-nautilus",
+                "js-fuzzilli",
+                "js-fuzzilli-seeded",
+                "ruby-afl-dict",
+                "ruby-nautilus",
+                "qjs-afl-dict",
+                "qjs-nautilus",
+                "qjs-fuzzilli",
+                "qjs-fuzzilli-seeded",
+            ],
+        )
+
+    def make_tool_run(self, name: str, **values) -> Path:
+        """A run of Fuzzilli or Nautilus: run.txt and stats.txt, no AFL++ files."""
+        fields = {
+            "run": name,
+            "start_utc": "2026-12-07T00:00:00Z",
+            "planned_seconds": 600,
+            "seeds": 0,
+            "exit_code": 0,
+            "tool": "nautilus",
+            "stop": "deadline",
+            "fuzz_seconds": 600,
+            "execs": 60000,
+            "corpus": 321,
+            "crashes": 2,
+            "timeouts": 4,
+        }
+        fields.update(values)
+        folder = self.dir / name
+        write(folder / "run.txt", "".join(f"{key}: {value}\n" for key, value in fields.items()))
+        write(folder / "stats.txt", "Execution Count: 60000\n")
+        return folder
+
+    def test_other_fuzzers_table(self) -> None:
+        self.make_tool_run("js-nautilus")
+        self.make_tool_run(
+            "js-fuzzilli-seeded",
+            tool="fuzzilli",
+            seeds=5000,
+            seeds_compiled=4000,
+            compile_seconds=400,
+            import_seconds=300,
+            execs=90000,
+            tool_coverage="12.34%",
+        )
+        out = self.render()
+        table = self.section(out, "Other fuzzers")
+        self.assertIn(
+            "| Run | Tool | Start (UTC) | Planned | Import | Run time | Seeds | Compiled |"
+            " Executions | Executions/s | Corpus | Crashes | Timeouts | Tool coverage | Note |",
+            table,
+        )
+        self.assertEqual(
+            self.row(out, "Other fuzzers", "js-nautilus"),
+            [
+                "js-nautilus",
+                "nautilus",
+                "2026-12-07T00:00:00Z",
+                "0:10:00",
+                "n/a",
+                "0:10:00",
+                "0",
+                "n/a",
+                "60,000",
+                "100.0",
+                "321",
+                "2",
+                "4",
+                "n/a",
+                "",
+            ],
+        )
+        row = self.row(out, "Other fuzzers", "js-fuzzilli-seeded")
+        # The rate counts the import time: 90,000 / (300 + 600)
+        self.assertEqual(row[4:10], ["0:05:00", "0:10:00", "5,000", "4,000", "90,000", "100.0"])
+        self.assertEqual(row[13:], ["12.34%", "seed compile 0:06:40"])
+        # The tool runs have no AFL++ files, so they are not in the AFL++ tables
+        for title in ("Runs", "Coverage over time", "Parse cache"):
+            self.assertNotIn("js-nautilus", self.section(out, title))
+        self.assertNotIn("js-nautilus", self.section(out, "Finds by stage"))
+
+    def test_other_fuzzers_notes(self) -> None:
+        self.make_tool_run("ruby-nautilus", exit_code=1, stop="exit", fuzz_seconds=100)
+        self.make_tool_run("qjs-fuzzilli-seeded", tool="fuzzilli", stop="start-limit", fuzz_seconds=0)
+        out = self.render()
+        self.assertEqual(self.row(out, "Other fuzzers", "ruby-nautilus")[-1], "stopped early; exit code 1; stop exit")
+        self.assertEqual(self.row(out, "Other fuzzers", "qjs-fuzzilli-seeded")[-1], "stopped early; stop start-limit")
+
+    def test_afl_dict_run_is_an_afl_run(self) -> None:
+        self.make_run("js-afl-dict", run_text("js-afl-dict", tool="afl++", seed_trees=0))
+        out = self.render()
+        self.assertEqual(self.row(out, "Runs", "js-afl-dict")[0], "js-afl-dict")
+        self.assertNotIn("## Other fuzzers", out)
 
     def test_cache_clears_without_own_columns(self) -> None:
         header = STATS_HEADER.rstrip("\n") + ", cache_clears\n"
