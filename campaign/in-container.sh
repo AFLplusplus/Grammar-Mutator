@@ -591,8 +591,10 @@ start_run() {
   out=$RUNS_DIR/$run
   dest=$RESULT/$run
   rm -rf "${dest:?}"
-  # Each run has its own AFL_TMPDIR, because AFL++ writes .cur_input there
-  mkdir -p "$out/default" "$dest" "/afl-tmp/$run"
+  # Each run has its own AFL_TMPDIR, because AFL++ writes .cur_input there.
+  # The target runs in the folder work/ of its run: some seeds and outputs
+  # write files to the current folder (see doc/ruby-seeds.md).
+  mkdir -p "$out/default" "$out/work" "$dest" "/afl-tmp/$run"
   if [ "${run%%-*}" = js ]; then
     cp -R "$js_trees" "$out/default/trees"
     trees=$(find "$out/default/trees" -type f | wc -l)
@@ -620,7 +622,7 @@ start_run() {
   fi
   # A custom mutator that hangs does not give control back to AFL++, so
   # SIGINT alone cannot stop the run. --kill-after sends SIGKILL then.
-  env AFL_CUSTOM_MUTATOR_LIBRARY="$RUN_LIBRARY" AFL_TMPDIR="/afl-tmp/$run" \
+  env -C "$out/work" AFL_CUSTOM_MUTATOR_LIBRARY="$RUN_LIBRARY" AFL_TMPDIR="/afl-tmp/$run" \
     "${RUN_MODE[@]}" \
     timeout --signal=INT --kill-after="$KILL_AFTER" \
     $((10#$seconds + GUARD_SECONDS)) \
