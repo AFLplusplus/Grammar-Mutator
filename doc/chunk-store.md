@@ -2,6 +2,7 @@ The Chunk Store
 ===
 
 The splicing mutation takes its donor subtrees from the chunk store.
+With `POOL_FIRST_PERCENT`, the random and rules mutations also take child subtrees from it.
 The store holds the subtrees of the queue entries that have a tree.
 This document explains how the store keeps the subtrees, how it adds a queue entry, and how a splice picks a donor.
 [chunk-store-performance.md](chunk-store-performance.md) gives the speed and the memory of the store.
@@ -60,6 +61,15 @@ So the weight of a chunk is about 1 / (seen count), and a subtree that many entr
 The splice does not copy the chunk into a tree.
 A walk over the ids of the children writes the text of the chunk directly into the output (see [Edits](mutations.md#edits)).
 The mutator copies the records of the chunk into a tree only if AFL++ keeps the output.
+
+## Children of Generated Subtrees
+
+With `POOL_FIRST_PERCENT`, the generator of the random and rules mutations also reads the store.
+For a nonterminal child, it picks a chunk of the type of the child from the same pick list, as a splice does.
+`SPLICE_RARE_DONORS` applies to this pick too.
+The generator keeps the chunk only if its text fits in the limit of the child.
+It then copies the records of the chunk under the parent of the child (`chunk_store_append`).
+See [Children from the Chunk Store](mutations.md#children-from-the-chunk-store).
 
 ## Limits
 

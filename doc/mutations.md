@@ -75,6 +75,7 @@ This table shows one possible output of each mutation for the entry `[1,22]`:
 
 The rules mutation tries every other rule at every nonterminal node of the tree, in tree order.
 For each node and rule pair, it gives the node a new subtree that starts with that rule.
+Parts of this subtree below its root can come from the chunk store (see [Children from the Chunk Store](#children-from-the-chunk-store)).
 It tries each pair once in a run, at most `RULES_MUTATION_STEPS` pairs in one pick of the entry.
 The next pick of the entry goes on from where the last pick stopped, so a large tree takes several picks.
 With `FUZZ_STEPS_MAX`, a pick has at most `FUZZ_STEPS_MAX / 2` rules mutations (rounded up), unless the weights of the other mutations are all 0.
@@ -92,6 +93,7 @@ A forced rule can need more bytes than that limit, because the generator always 
 
 The random mutation picks a random nonterminal node.
 It gives the node a new random subtree of the same node type.
+Parts of this subtree below its root can come from the chunk store (see [Children from the Chunk Store](#children-from-the-chunk-store)).
 The generator code of the grammar makes this subtree, as for `grammar_generator-<name>`.
 The new subtree has the generation limit of the node (see [Sized Regeneration](#sized-regeneration)).
 
@@ -129,6 +131,33 @@ The splicing mutation picks a random nonterminal node.
 It gives the node a subtree of the same type from another queue entry.
 The subtrees come from the [chunk store](chunk-store.md), which keeps each unique subtree of the queue once.
 `SPLICE_RARE_DONORS` and `SPLICE_MAX_NODES` change the choice of the subtree (see [Picking a Donor](chunk-store.md#picking-a-donor) and [Limits](chunk-store.md#limits)).
+
+### Children from the Chunk Store
+
+By default, the generator builds all parts of the new subtree of a random or rules mutation.
+With `POOL_FIRST_PERCENT=P`, a whole number from 1 to 100, parts of it can come from the [chunk store](chunk-store.md).
+The store keeps the subtrees of the queue entries, so these parts have the text of real test cases.
+
+The generator calls one hook for each nonterminal child that a rule makes.
+In P% of these calls, the hook picks a chunk of the type of the child.
+If the text of the chunk fits in the limit of the child, the chunk becomes the child.
+The generator then does not build the child.
+Else the hook picks again, with at most 8 picks in all.
+If no pick fits, or if the type has no chunk, the generator builds the child as usual.
+The limit of a child is the part of the generation limit that the generator gives to that child.
+
+In this example, the store has the chunks of the entry `[1,22]`.
+The rules mutation of node 6 with rule 1 can then give `22,1,22`.
+This is the `<number>` chunk `22`, a comma, and the `<items>` chunk `1,22`.
+The output is `[1,22,1,22]`.
+
+The root of the new subtree always comes from the generator, so the rules mutation keeps its rule.
+Below a chunk, no part comes from the generator.
+The picks follow `SPLICE_RARE_DONORS`, and `SPLICE_MAX_NODES` limits the chunks, as for the splicing mutation.
+`grammar_generator-<name>` and the trim steps do not use the hook.
+The default 0 turns the setting off.
+With the setting off, the generator does not call the hook, so the random draws and the outputs do not change.
+A bad value gives a warning and 0.
 
 ## Dropped Outputs
 
