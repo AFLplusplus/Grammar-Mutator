@@ -17,6 +17,7 @@ parser and the antlr4 package (uv installs it in .venv).
 from __future__ import annotations
 
 import contextlib
+import inspect
 import io
 import json
 import shutil
@@ -73,12 +74,19 @@ class ConverterTest(unittest.TestCase):
         self.assertEqual(rules["<s>"], [["a", " "]])
 
     def test_predicate_only_alternative_becomes_a_line_break(self) -> None:
-        rules, pmap = convert_with_map([self.write("T.g4", """
+        rules, pmap = convert_with_map(
+            [
+                self.write(
+                    "T.g4",
+                    """
             grammar T;
             s : A e ;
             e : ';' | EOF | {p()}? | {q()}? ;
             A : 'a' ;
-        """)])
+        """,
+                )
+            ]
+        )
         self.assertEqual(rules["<e>"], [[";", " "], ["\n"]])
         self.assertEqual(pmap["kinds"]["<e>"], [["literal", "sep"], ["break"]])
         self.assertEqual(pmap["version"], 2)
@@ -95,46 +103,74 @@ class ConverterTest(unittest.TestCase):
         self.assertEqual(rules["<f>"], [[";", " "], []])
 
     def test_no_break_when_another_alternative_can_be_empty(self) -> None:
-        rules, pmap = convert_with_map([self.write("T.g4", """
+        rules, pmap = convert_with_map(
+            [
+                self.write(
+                    "T.g4",
+                    """
             grammar T;
             s : A e ;
             e : ';' | {p()}? | B? ;
             A : 'a' ;
             B : 'b' ;
-        """)])
+        """,
+                )
+            ]
+        )
         self.assertIn([], rules["<e>"])
         self.assertNotIn(["\n"], rules["<e>"])
         self.assertFalse(any("break" in a for a in pmap["kinds"]["<e>"]))
 
     def test_no_break_when_another_alternative_reaches_an_empty_rule(self) -> None:
-        rules, pmap = convert_with_map([self.write("T.g4", """
+        rules, pmap = convert_with_map(
+            [
+                self.write(
+                    "T.g4",
+                    """
             grammar T;
             s : A e ;
             e : ';' | {p()}? | opt ;
             opt : B? ;
             A : 'a' ;
             B : 'b' ;
-        """)])
+        """,
+                )
+            ]
+        )
         self.assertIn([], rules["<e>"])
         self.assertNotIn(["\n"], rules["<e>"])
         self.assertFalse(any("break" in a for a in pmap["kinds"]["<e>"]))
 
     def test_single_predicate_alternative_is_a_line_break(self) -> None:
-        rules, pmap = convert_with_map([self.write("T.g4", """
+        rules, pmap = convert_with_map(
+            [
+                self.write(
+                    "T.g4",
+                    """
             grammar T;
             s : A e ;
             e : {p()}? ;
             A : 'a' ;
-        """)])
+        """,
+                )
+            ]
+        )
         self.assertEqual(rules["<e>"], [["\n"]])
         self.assertEqual(pmap["kinds"]["<e>"], [["break"]])
 
     def test_subrule_alternative_stays_empty(self) -> None:
-        rules, pmap = convert_with_map([self.write("T.g4", """
+        rules, pmap = convert_with_map(
+            [
+                self.write(
+                    "T.g4",
+                    """
             grammar T;
             s : A (';' | {p()}?) ;
             A : 'a' ;
-        """)])
+        """,
+                )
+            ]
+        )
         helpers = [k for k in rules if k.startswith("<s__")]
         self.assertTrue(any([] in rules[k] for k in helpers))
         self.assertFalse(any(["\n"] in rules[k] for k in helpers))
@@ -464,7 +500,6 @@ class ConverterTest(unittest.TestCase):
             self.convert_text("grammar T;\ns : 'a' \n")
 
 
-
 class MetaParserTest(unittest.TestCase):
     """The load of the generated meta-grammar parser."""
 
@@ -478,10 +513,10 @@ class MetaParserTest(unittest.TestCase):
             other = Path(tmp) / "meta"
             shutil.copytree(g4_to_json.DEFAULT_META_PARSER_DIR, other, ignore=shutil.ignore_patterns("__pycache__"))
             lexer, parser = g4_to_json.load_meta_parser(other)
-            self.assertEqual(Path(sys.modules[lexer.__module__].__file__).parent, other)
-            self.assertEqual(Path(sys.modules[parser.__module__].__file__).parent, other)
+            self.assertEqual(Path(inspect.getfile(lexer)).parent, other)
+            self.assertEqual(Path(inspect.getfile(parser)).parent, other)
         lexer, _ = g4_to_json.load_meta_parser(g4_to_json.DEFAULT_META_PARSER_DIR)
-        self.assertEqual(Path(sys.modules[lexer.__module__].__file__).parent, g4_to_json.DEFAULT_META_PARSER_DIR)
+        self.assertEqual(Path(inspect.getfile(lexer)).parent, g4_to_json.DEFAULT_META_PARSER_DIR)
 
 
 if __name__ == "__main__":

@@ -17,9 +17,7 @@ from __future__ import annotations
 
 import re
 import struct
-import sys
 import unittest
-from pathlib import Path
 
 from grammar_mutator.grammar.f1_c_gen import CFuzzer
 from grammar_mutator.grammar.tree_file import (
@@ -122,7 +120,13 @@ class TreeFileTest(unittest.TestCase):
         data = serialize(Node(1, 0, "", [Node(0, 0, "ab")]))
         old = serialize(Node(1, 0, "", [Node(0, 0, "ab")]), version=1)
         leaf_with_child = struct.pack("<8I", 0, 0, 1, 0, 0, 0, 0, 0)
-        bad_files = [data[:n] for n in range(len(data))] + [data + b"x", old[:10], old[:-1], old + b"x", leaf_with_child]
+        bad_files = [data[:n] for n in range(len(data))] + [
+            data + b"x",
+            old[:10],
+            old[:-1],
+            old + b"x",
+            leaf_with_child,
+        ]
         # another version, a node count one too high, a 6-byte varint, and a
         # 5th varint byte above 32 bits
         bad_files += [data[:4] + b"\x03" + data[5:], data[:5] + b"\x04" + data[6:]]

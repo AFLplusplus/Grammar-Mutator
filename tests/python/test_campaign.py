@@ -166,9 +166,7 @@ class CollectTest(TempDirTest):
         write(dest / "run.txt", "run: ruby-custom\n")
         collect.collect_run(instance, dest, 0, self.make_log())
         for name in ("fuzzer_stats", "plot_data", "grammar_mutator_stats"):
-            self.assertEqual(
-                (dest / name).read_bytes(), (instance / name).read_bytes()
-            )
+            self.assertEqual((dest / name).read_bytes(), (instance / name).read_bytes())
         self.assertEqual(
             (dest / "run.txt").read_text(encoding="utf-8").splitlines(),
             [
@@ -188,9 +186,7 @@ class CollectTest(TempDirTest):
     def test_collect_run_missing_instance(self) -> None:
         dest = self.dir / "result" / "js-custom"
         write(dest / "run.txt", "run: js-custom\n")
-        collect.collect_run(
-            self.dir / "missing" / "default", dest, 1, self.dir / "missing" / "log"
-        )
+        collect.collect_run(self.dir / "missing" / "default", dest, 1, self.dir / "missing" / "log")
         self.assertEqual(
             (dest / "run.txt").read_text(encoding="utf-8").splitlines(),
             ["run: js-custom", "exit_code: 1"],
@@ -252,16 +248,14 @@ class CollectTest(TempDirTest):
         write(fetched / "a" / "x.js", "x")
         names = self.dir / "list.txt"
         write(names, "x.js\n")
-        status, out, _ = run_cli(
-            collect, ["select", str(names), str(fetched), str(self.dir / "dest")]
-        )
+        status, out, _ = run_cli(collect, ["select", str(names), str(fetched), str(self.dir / "dest")])
         self.assertEqual((status, out), (0, "1\n"))
         status, out, _ = run_cli(collect, ["seed-sha", str(self.dir / "dest")])
         self.assertEqual(status, 0)
         self.assertEqual(out, collect.seed_sha(self.dir / "dest") + "\n")
         dest = self.dir / "result" / "js-custom"
         args = ["run", str(self.make_instance()), str(dest), "--exit-code", "3"]
-        status, _, _ = run_cli(collect, args + ["--log", str(self.make_log())])
+        status, _, _ = run_cli(collect, [*args, "--log", str(self.make_log())])
         self.assertEqual(status, 0)
         lines = (dest / "run.txt").read_text(encoding="utf-8").splitlines()
         self.assertEqual(lines[:2], ["exit_code: 3", "seed_timeouts: 2"])
@@ -286,10 +280,7 @@ class CollectTest(TempDirTest):
         self.assertFalse(dest.exists())
 
 
-STATS_HEADER = (
-    "# unix_time, parses, failed_parses, limit_parses, parser_states,"
-    " lexer_states, heap_kb\n"
-)
+STATS_HEADER = "# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb\n"
 PLOT_HEADER = (
     "# relative_time, cycles_done, cur_item, corpus_count, pending_total,"
     " pending_favs, map_size, saved_crashes, saved_hangs, max_depth,"
@@ -321,9 +312,7 @@ def stats_line(unix: int, parses: int, states: int, heap: int) -> str:
     return f"{unix}, {parses}, 0, 0, {states}, 300, {heap}\n"
 
 
-OWN_HEADER = (
-    STATS_HEADER.rstrip("\n") + ", pick_parses, new_parses, fuzz_trees, trim_trees\n"
-)
+OWN_HEADER = STATS_HEADER.rstrip("\n") + ", pick_parses, new_parses, fuzz_trees, trim_trees\n"
 
 
 def own_stats_line(unix: int, parses: int, pick: int, new: int, fuzz: int, trim: int) -> str:
@@ -338,24 +327,15 @@ def clears_stats_line(unix: int, parses: int, states: int, heap: int, clears: in
 
 
 OUTPUTS_HEADER = CLEARS_HEADER.rstrip("\n") + ", fuzz_outputs, dup_outputs, big_outputs\n"
-STATUS_HEADER = (
-    OUTPUTS_HEADER.rstrip("\n")
-    + ", status_ok, status_syntax, status_error, status_other, status_none\n"
-)
+STATUS_HEADER = OUTPUTS_HEADER.rstrip("\n") + ", status_ok, status_syntax, status_error, status_other, status_none\n"
 
 
 def status_stats_line(unix: int, ok: int, syntax: int, error: int, other: int, none: int) -> str:
-    return (
-        outputs_stats_line(unix, 0, 0, 0, 0).rstrip("\n")
-        + f", {ok}, {syntax}, {error}, {other}, {none}\n"
-    )
+    return outputs_stats_line(unix, 0, 0, 0, 0).rstrip("\n") + f", {ok}, {syntax}, {error}, {other}, {none}\n"
 
 
 def outputs_stats_line(unix: int, parses: int, outputs: int, dup: int, big: int) -> str:
-    return (
-        clears_stats_line(unix, parses, 100, 1000, 0).rstrip("\n")
-        + f", {outputs}, {dup}, {big}\n"
-    )
+    return clears_stats_line(unix, parses, 100, 1000, 0).rstrip("\n") + f", {outputs}, {dup}, {big}\n"
 
 
 def run_text(name: str, **values) -> str:
@@ -374,10 +354,7 @@ def run_text(name: str, **values) -> str:
     return "".join(f"{key}: {value}\n" for key, value in fields.items())
 
 
-HAND_TEXT = (
-    "# Smoke campaign x\n\nhand text\n\n"
-    + "{start}\nold\n{end}\n\nafter\n"
-)
+HAND_TEXT = "# Smoke campaign x\n\nhand text\n\n" + "{start}\nold\n{end}\n\nafter\n"
 
 
 class ReportTest(TempDirTest):
@@ -391,8 +368,7 @@ class ReportTest(TempDirTest):
         )
         self.make_run(
             "ruby-mixed",
-            run_text("ruby-mixed", seeds=100, seed_trees=0)
-            + "op.havoc: 5\nop.seed: 2\n",
+            run_text("ruby-mixed", seeds=100, seed_trees=0) + "op.havoc: 5\nop.seed: 2\n",
         )
 
     def make_run(self, name: str, run: str, stats: str | None = None) -> Path:
@@ -402,10 +378,7 @@ class ReportTest(TempDirTest):
         write(
             folder / "plot_data",
             PLOT_HEADER
-            + "".join(
-                plot_line(t, e)
-                for t, e in ((60, 5), (890, 10), (905, 12), (3600, 20), (7200, 30), (14400, 40))
-            ),
+            + "".join(plot_line(t, e) for t, e in ((60, 5), (890, 10), (905, 12), (3600, 20), (7200, 30), (14400, 40))),
         )
         if stats is None:
             stats = STATS_HEADER + "".join(
@@ -424,11 +397,7 @@ class ReportTest(TempDirTest):
         return out[start : end if end != -1 else len(out)]
 
     def row(self, out: str, title: str, first: str, nth: int = 0) -> list:
-        rows = [
-            line
-            for line in self.section(out, title).splitlines()
-            if line.startswith(f"| {first} |")
-        ]
+        rows = [line for line in self.section(out, title).splitlines() if line.startswith(f"| {first} |")]
         return [cell.strip() for cell in rows[nth].strip("|").split("|")]
 
     def test_platform_and_versions(self) -> None:
@@ -447,9 +416,21 @@ class ReportTest(TempDirTest):
         self.assertEqual(
             self.row(out, "Runs", "js-custom"),
             [
-                "js-custom", "2026-11-29T00:00:00Z", "4:00:00", "4:00:00",
-                "3,000", "2,950", "1,440,000", "100.0", "5,678", "12.34%",
-                "1,234", "0", "2", "99.50%", "",
+                "js-custom",
+                "2026-11-29T00:00:00Z",
+                "4:00:00",
+                "4:00:00",
+                "3,000",
+                "2,950",
+                "1,440,000",
+                "100.0",
+                "5,678",
+                "12.34%",
+                "1,234",
+                "0",
+                "2",
+                "99.50%",
+                "",
             ],
         )
 
@@ -495,9 +476,7 @@ class ReportTest(TempDirTest):
             write(self.dir / name / "fuzzer_stats", fuzzer_stats(run_time=301))
         out = self.render()
         self.assertIn("| Run | 5 min |", out)
-        self.assertEqual(
-            self.row(out, "Coverage over time", "js-custom"), ["js-custom", "5"]
-        )
+        self.assertEqual(self.row(out, "Coverage over time", "js-custom"), ["js-custom", "5"])
 
     def test_finds_by_stage(self) -> None:
         out = self.render()
@@ -508,28 +487,30 @@ class ReportTest(TempDirTest):
             if line.startswith("| ") and not line.startswith("| Label")
         ]
         self.assertEqual(labels, ["seed", "gm-rules", "havoc"])
-        self.assertEqual(
-            self.row(out, "Finds by stage", "havoc"), ["havoc", "0", "5"]
-        )
+        self.assertEqual(self.row(out, "Finds by stage", "havoc"), ["havoc", "0", "5"])
 
     def test_finds_without_counts(self) -> None:
         write(self.dir / "ruby-mixed" / "run.txt", run_text("ruby-mixed"))
-        self.assertEqual(
-            self.row(self.render(), "Finds by stage", "seed"), ["seed", "3", "n/a"]
-        )
+        self.assertEqual(self.row(self.render(), "Finds by stage", "seed"), ["seed", "3", "n/a"])
 
     def test_cache_lines(self) -> None:
         out = self.render()
         self.assertIn(
-            "| Run | Line | Time (UTC) | Parses | Failed | Limit | Parser states |"
-            " Lexer states | Heap |",
+            "| Run | Line | Time (UTC) | Parses | Failed | Limit | Parser states | Lexer states | Heap |",
             out,
         )
         self.assertEqual(
             self.row(out, "Parse cache", "js-custom", 1),
             [
-                "js-custom", "last", "1970-01-01 00:01:40", "3,000", "0", "0",
-                "500", "300", "6,000 KB",
+                "js-custom",
+                "last",
+                "1970-01-01 00:01:40",
+                "3,000",
+                "0",
+                "0",
+                "500",
+                "300",
+                "6,000 KB",
             ],
         )
 
@@ -545,9 +526,7 @@ class ReportTest(TempDirTest):
             self.row(out, "Parse cache", "js-custom", 2),
             ["js-custom", "2,000", "1,500", "20,000 KB", "1,340", "70,588 KB"],
         )
-        self.assertEqual(
-            self.row(out, "Parse cache", "ruby-mixed", 2)[-2:], ["0", "50 KB"]
-        )
+        self.assertEqual(self.row(out, "Parse cache", "ruby-mixed", 2)[-2:], ["0", "50 KB"])
 
     def test_cache_too_few_parses(self) -> None:
         stats = STATS_HEADER + stats_line(0, 0, 1, 1) + stats_line(100, 999, 2, 2)
@@ -556,21 +535,15 @@ class ReportTest(TempDirTest):
         self.assertEqual(row[1:4], ["999", "n/a", "n/a"])
 
     def test_cache_unknown_values(self) -> None:
-        stats = (
-            STATS_HEADER + stats_line(0, 0, 1, 1) + stats_line(100, 5000, -1, 9)
-        )
+        stats = STATS_HEADER + stats_line(0, 0, 1, 1) + stats_line(100, 5000, -1, 9)
         self.make_run("js-custom", run_text("js-custom"), stats)
         (self.dir / "ruby-mixed" / "grammar_mutator_stats").unlink()
         out = self.render()
         self.assertEqual(self.row(out, "Parse cache", "js-custom", 1)[6], "n/a")
-        self.assertEqual(
-            self.row(out, "Parse cache", "js-custom", 2)[2:4], ["n/a", "16 KB"]
-        )
+        self.assertEqual(self.row(out, "Parse cache", "js-custom", 2)[2:4], ["n/a", "16 KB"])
         ruby = self.row(out, "Parse cache", "ruby-mixed")
         self.assertEqual(ruby[2:], ["n/a"] * 7)
-        self.assertEqual(
-            self.row(out, "Parse cache", "ruby-mixed", 2)[1:4], ["n/a"] * 3
-        )
+        self.assertEqual(self.row(out, "Parse cache", "ruby-mixed", 2)[1:4], ["n/a"] * 3)
 
     def test_cache_columns_by_name(self) -> None:
         stats = (
@@ -614,25 +587,18 @@ class ReportTest(TempDirTest):
         self.make_run(
             "js-custom",
             run_text("js-custom"),
-            OWN_HEADER
-            + own_stats_line(0, 0, 0, 0, 0, 0)
-            + own_stats_line(100, 3000, 1, 2999, 5, 6),
+            OWN_HEADER + own_stats_line(0, 0, 0, 0, 0, 0) + own_stats_line(100, 3000, 1, 2999, 5, 6),
         )
         out = self.render()  # ruby-mixed keeps the old file of setUp
         self.assertIn("| Pick parses | New parses | Fuzz trees | Trim trees |", out)
-        self.assertEqual(
-            self.row(out, "Parse cache", "js-custom", 1)[6:10], ["1", "2,999", "5", "6"]
-        )
-        self.assertEqual(
-            self.row(out, "Parse cache", "ruby-mixed", 1)[6:10], ["n/a"] * 4
-        )
+        self.assertEqual(self.row(out, "Parse cache", "js-custom", 1)[6:10], ["1", "2,999", "5", "6"])
+        self.assertEqual(self.row(out, "Parse cache", "ruby-mixed", 1)[6:10], ["n/a"] * 4)
 
     def test_cache_table_without_own_columns_is_unchanged(self) -> None:
         out = self.render()
         self.assertNotIn("Pick parses", out)
         self.assertIn(
-            "| Run | Line | Time (UTC) | Parses | Failed | Limit | Parser states |"
-            " Lexer states | Heap |",
+            "| Run | Line | Time (UTC) | Parses | Failed | Limit | Parser states | Lexer states | Heap |",
             out,
         )
 
@@ -640,9 +606,7 @@ class ReportTest(TempDirTest):
         self.make_run(
             "js-custom",
             run_text("js-custom"),
-            CLEARS_HEADER
-            + clears_stats_line(0, 0, 100, 1000, 0)
-            + clears_stats_line(100, 3000, 50, 900, 1),
+            CLEARS_HEADER + clears_stats_line(0, 0, 100, 1000, 0) + clears_stats_line(100, 3000, 50, 900, 1),
         )
         out = self.render()  # ruby-mixed keeps the old file of setUp
         self.assertIn("| Parser states | Lexer states | Heap | Cache clears |", out)
@@ -664,9 +628,7 @@ class ReportTest(TempDirTest):
         self.make_run(
             "js-custom",
             run_text("js-custom"),
-            OUTPUTS_HEADER
-            + outputs_stats_line(0, 0, 0, 0, 0)
-            + outputs_stats_line(100, 3000, 20000, 4000, 1000),
+            OUTPUTS_HEADER + outputs_stats_line(0, 0, 0, 0, 0) + outputs_stats_line(100, 3000, 20000, 4000, 1000),
         )
         out = self.render()  # ruby-mixed keeps the old file of setUp
         self.assertIn("| Cache clears | Outputs | Known | Too big | Dropped |", out)
@@ -689,9 +651,7 @@ class ReportTest(TempDirTest):
         self.make_run(
             "js-status",
             run_text("js-status"),
-            STATUS_HEADER
-            + status_stats_line(0, 0, 0, 0, 0, 0)
-            + status_stats_line(100, 50, 30, 15, 0, 5),
+            STATUS_HEADER + status_stats_line(0, 0, 0, 0, 0, 0) + status_stats_line(100, 50, 30, 15, 0, 5),
         )
         out = self.render()
         self.assertIn(
@@ -719,9 +679,7 @@ class ReportTest(TempDirTest):
         self.make_run(
             "js-custom",
             run_text("js-custom"),
-            STATUS_HEADER
-            + status_stats_line(0, 0, 0, 0, 0, 0)
-            + status_stats_line(100, 0, 0, 0, 0, 500),
+            STATUS_HEADER + status_stats_line(0, 0, 0, 0, 0, 0) + status_stats_line(100, 0, 0, 0, 0, 500),
         )
         self.assertNotIn("No report", self.render())
         self.make_run(
@@ -731,12 +689,9 @@ class ReportTest(TempDirTest):
         )
         out = self.render()
         self.assertIn("No report", out)
-        rows = [r for r in self.section(out, "Parse cache").splitlines()
-                if r.startswith("| js-custom |")]
+        rows = [r for r in self.section(out, "Parse cache").splitlines() if r.startswith("| js-custom |")]
         self.assertEqual(len(rows), 3)  # first, last, growth; no status row
-        self.assertEqual(
-            self.row(out, "Parse cache", "js-status", 2)[1:3], ["10", "90.0%"]
-        )
+        self.assertEqual(self.row(out, "Parse cache", "js-status", 2)[1:3], ["10", "90.0%"])
 
     def test_run_order_has_js_status_after_js_mixed(self) -> None:
         order = list(report.RUN_ORDER)
@@ -746,8 +701,10 @@ class ReportTest(TempDirTest):
         header = STATS_HEADER.rstrip("\n") + ", cache_clears\n"
         stats = (
             header
-            + stats_line(0, 0, 100, 1000).rstrip("\n") + ", 0\n"
-            + stats_line(100, 3000, 500, 6000).rstrip("\n") + ", 2\n"
+            + stats_line(0, 0, 100, 1000).rstrip("\n")
+            + ", 0\n"
+            + stats_line(100, 3000, 500, 6000).rstrip("\n")
+            + ", 2\n"
         )
         self.make_run("js-custom", run_text("js-custom"), stats)
         out = self.render()
@@ -807,9 +764,7 @@ class ReportTest(TempDirTest):
             run_text("ruby-mixed", mutator_commit="abc"),
         )
         out = self.render()
-        self.assertEqual(
-            self.row(out, "Runs", "js-custom")[-1], "mutator commit def"
-        )
+        self.assertEqual(self.row(out, "Runs", "js-custom")[-1], "mutator commit def")
         self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
 
     def test_seed_timeouts_are_noted(self) -> None:
@@ -822,9 +777,7 @@ class ReportTest(TempDirTest):
             run_text("ruby-mixed", seed_timeouts=0),
         )
         out = self.render()
-        self.assertEqual(
-            self.row(out, "Runs", "js-custom")[-1], "1,234 seeds timed out"
-        )
+        self.assertEqual(self.row(out, "Runs", "js-custom")[-1], "1,234 seeds timed out")
         self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
 
     def test_other_run_mode_is_noted(self) -> None:
@@ -884,9 +837,7 @@ class ReportTest(TempDirTest):
     def test_keeps_text_outside_markers(self) -> None:
         text = self.hand_text()
         new = report.update_readme(text, self.render(), "x")
-        self.assertTrue(
-            new.startswith(text[: text.index(report.START_MARKER)] + report.START_MARKER)
-        )
+        self.assertTrue(new.startswith(text[: text.index(report.START_MARKER)] + report.START_MARKER))
         self.assertTrue(new.endswith(report.END_MARKER + "\n\nafter\n"))
         self.assertIn("## Runs", new)
         self.assertNotIn("\nold\n", new)
@@ -941,6 +892,7 @@ class RunCampaignOptionsTest(TempDirTest):
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
         )
 
     def test_env_option_errors(self) -> None:
@@ -1078,6 +1030,7 @@ class RunCampaignBuildTest(TempDirTest):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [line for line in log.read_text().splitlines() if line.startswith("build ")]
@@ -1139,13 +1092,22 @@ class RunCampaignOwnerTest(TempDirTest):
             FAKE_DOCKER_INFO=security_options,
         )
         result = subprocess.run(
-            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", "ruby-custom",
-             "--seconds", "60", "--out", str(out)],
+            [
+                "sh",
+                str(CAMPAIGN_DIR / "run-campaign.sh"),
+                "--runs",
+                "ruby-custom",
+                "--seconds",
+                "60",
+                "--out",
+                str(out),
+            ],
             cwd=CAMPAIGN_DIR.parent,
             env=env,
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return [line.split() for line in log.read_text().splitlines() if " chown " in line]
@@ -1155,9 +1117,16 @@ class RunCampaignOwnerTest(TempDirTest):
         self.assertEqual(len(calls), 1, calls)
         words = calls[0]
         self.assertEqual(
-            words[words.index("chown"):],
-            ["chown", "-R", f"{os.getuid()}:{os.getgid()}", "/result/README.md",
-             "/result/platform.txt", "/result/versions.txt", "/result/ruby-custom"],
+            words[words.index("chown") :],
+            [
+                "chown",
+                "-R",
+                f"{os.getuid()}:{os.getgid()}",
+                "/result/README.md",
+                "/result/platform.txt",
+                "/result/versions.txt",
+                "/result/ruby-custom",
+            ],
         )
 
     def test_rootless_docker_changes_no_owner(self) -> None:
@@ -1197,13 +1166,24 @@ class RunCampaignEnvTest(TempDirTest):
             FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
         )
         result = subprocess.run(
-            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", "ruby-custom",
-             "--seconds", "60", "--env", setting, "--out", str(out)],
+            [
+                "sh",
+                str(CAMPAIGN_DIR / "run-campaign.sh"),
+                "--runs",
+                "ruby-custom",
+                "--seconds",
+                "60",
+                "--env",
+                setting,
+                "--out",
+                str(out),
+            ],
             cwd=CAMPAIGN_DIR.parent,
             env=env,
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [c for c in log.read_text().splitlines() if "in-container.sh" in c]
@@ -1224,8 +1204,14 @@ class RunCampaignValidityTest(TempDirTest):
         write(bin_dir / "docker", FAKE_DOCKER)
         (bin_dir / "docker").chmod(0o755)
         out = self.dir / "check"
-        for name in ["README.md", "platform.txt", "settings.txt", "results-extra.tsv",
-                     "results-js.tsv", "results-ruby.tsv"]:
+        for name in [
+            "README.md",
+            "platform.txt",
+            "settings.txt",
+            "results-extra.tsv",
+            "results-js.tsv",
+            "results-ruby.tsv",
+        ]:
             write(out / name, "x\n")
         log = self.dir / "docker.log"
         env = dict(
@@ -1242,6 +1228,7 @@ class RunCampaignValidityTest(TempDirTest):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = log.read_text().splitlines()
@@ -1253,11 +1240,19 @@ class RunCampaignValidityTest(TempDirTest):
         self.assertEqual(len(chowns), 1, chowns)
         words = chowns[0]
         self.assertEqual(
-            words[words.index("chown"):],
-            ["chown", "-R", f"{os.getuid()}:{os.getgid()}", "/result/README.md",
-             "/result/platform.txt", "/result/versions.txt", "/result/settings.txt",
-             "/result/results-extra.tsv", "/result/results-js.tsv",
-             "/result/results-ruby.tsv"],
+            words[words.index("chown") :],
+            [
+                "chown",
+                "-R",
+                f"{os.getuid()}:{os.getgid()}",
+                "/result/README.md",
+                "/result/platform.txt",
+                "/result/versions.txt",
+                "/result/settings.txt",
+                "/result/results-extra.tsv",
+                "/result/results-js.tsv",
+                "/result/results-ruby.tsv",
+            ],
         )
         versions = (out / "versions.txt").read_text()
         self.assertIn("run_mode: validity\n", versions)
@@ -1288,11 +1283,12 @@ class RunCampaignValidityTest(TempDirTest):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         prefix = "[*] Run the validity check; the result goes to "
-        lines = [l for l in result.stdout.splitlines() if l.startswith(prefix)]
+        lines = [line for line in result.stdout.splitlines() if line.startswith(prefix)]
         self.assertEqual(len(lines), 1, result.stdout + result.stderr)
-        folder = Path(lines[0][len(prefix):])
+        folder = Path(lines[0][len(prefix) :])
         kept = folder.exists()
         if kept and folder.parent.name == "validity" and folder.name.startswith("20"):
             shutil.rmtree(folder)

@@ -29,3 +29,60 @@ dev = [
     "ruff>=0.17.6",
     "ty>=1.2.0",
 ]
+
+[tool.ruff]
+line-length = 120
+# Data files and the support files of grammars-v4 are not part of the package
+extend-exclude = [
+    "grammars/antlr4",
+    "grammars/g4/javascript/Cpp",
+    "grammars/nautilus_py_grammars",
+    "third_party",
+]
+
+[tool.ruff.lint]
+select = [
+    "A",    # flake8-builtins
+    "ARG",  # flake8-unused-arguments
+    "B",    # flake8-bugbear
+    "BLE",  # flake8-blind-except
+    "C4",   # flake8-comprehensions
+    "E",    # pycodestyle errors
+    "EXE",  # flake8-executable
+    "F",    # Pyflakes
+    "FA",   # flake8-future-annotations
+    "I",    # isort
+    "ISC",  # flake8-implicit-str-concat
+    "N",    # pep8-naming
+    "PERF", # Perflint
+    "PGH",  # pygrep-hooks
+    "PIE",  # flake8-pie
+    "PL",   # Pylint
+    "RET",  # flake8-return
+    "RUF",  # Ruff-specific rules
+    "SIM",  # flake8-simplify
+    "T10",  # flake8-debugger
+    "TID",  # flake8-tidy-imports
+    "UP",   # pyupgrade
+    "W",    # pycodestyle warnings
+]
+ignore = [
+    # The generators and the report tools have long functions with many
+    # branches, arguments, and constants.
+    "PLR0911",
+    "PLR0912",
+    "PLR0913",
+    "PLR0915",
+    "PLR0917",
+    "PLR2004",
+]
+# The report tables use the en dash for a missing value
+allowed-confusables = ["–"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["grammar_mutator"]
+
+[tool.ty.src]
+# The package and its tests. The grammars-v4 support files and the Nautilus
+# grammars are not part of the package.
+include = ["tools", "tests/python"]

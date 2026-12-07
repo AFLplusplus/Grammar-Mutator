@@ -22,19 +22,23 @@
 # We have made lots of changes to this file to satisfy our requirements.
 #
 
-import sys
-import itertools
-import random
-import os
-import string
 import json
+import os
+import random
+import sys
 
 from grammar_mutator.grammar.f1_common import LimitFuzzer
 from grammar_mutator.grammar.tree_file import FT_NONE, TERM_ID, Node, flat_records
 
 
 def bytes_to_c_str(data: bytes):
-    return ''.join(["\\x%02X" % x for x in data])
+    return "".join([f"\\x{x:02X}" for x in data])
+
+
+def fnode_init(rec) -> str:
+    """Return the C initializer of one flat record (fnode_t)."""
+    parent = "FT_NONE" if rec[3] == FT_NONE else f"{rec[3]}u"
+    return f"{{{rec[0]}u, {rec[1]}u, {rec[2]}u, {parent}, {rec[4]}u, {rec[5]}u, 0}}"
 
 
 class PooledFuzzer(LimitFuzzer):
@@ -64,11 +68,11 @@ class PooledFuzzer(LimitFuzzer):
     def k_to_id(self, k):
         return self.grammar_keys.index(k) + 1
 
-    def get_trees_for_key(self, grammar, key='<start>'):
-        '''
+    def get_trees_for_key(self, grammar, key="<start>"):
+        """
         For one key, generate a list of possible trees (one for each rule,
         downsampled to self.MAX_SAMPLE).
-        '''
+        """
         # If this is a terminal node, just put in the one node:
         if key not in grammar:
             return [Node(TERM_ID, 0, key)]
@@ -80,13 +84,14 @@ class PooledFuzzer(LimitFuzzer):
         # Generate trees for up to MAX_SAMPLE of them.
         # Each selected rule generates a list of trees (the subnodes of the rule), so this returns a list of lists.
         downsampled_rules = random.sample(all_rules, min(self.MAX_SAMPLE, len(all_rules)))
-        return sum([self.get_trees_for_rule(grammar, key, rule_id, rule) for rule_id, rule in downsampled_rules],
-                   [])
+        return [
+            tree for rule_id, rule in downsampled_rules for tree in self.get_trees_for_rule(grammar, key, rule_id, rule)
+        ]
 
     def get_trees_for_rule(self, grammar, key, rule_id, rule):
-        '''
+        """
         For each subnode of a rule, generate a list of all possible trees.
-        '''
+        """
         assert grammar[key][rule_id] == rule
         # Make a list of possible child trees for each subnode of this rule (each will be maximum of MAX_SAMPLE long)
         # This is a list of lists, one list for each subnode.
@@ -102,51 +107,50 @@ class PooledFuzzer(LimitFuzzer):
         chosen_trees = min(max_possible_trees, self.MAX_SAMPLE)
 
         def random_product(*args, repeat=1):
-            '''Pick ONE option from the equivalent of itertools.product()'''
+            """Pick ONE option from the equivalent of itertools.product()"""
             pools = [tuple(pool) for pool in args] * repeat
             return tuple(map(random.choice, pools))
 
         # Select chosen_trees number of random valid sets of subnodes, and return a tree for each
-        return [Node(self.k_to_id(key), rule_id, '', list(subnodes))
-                for subnodes in (random_product(*subnode_possibilities) for _ in range(chosen_trees))]
+        return [
+            Node(self.k_to_id(key), rule_id, "", list(subnodes))
+            for subnodes in (random_product(*subnode_possibilities) for _ in range(chosen_trees))
+        ]
 
     def completion_trees(self):
-        return {k: self.get_trees_for_key(self.c_grammar, k)
-                for k in self.c_grammar_keys}
+        return {k: self.get_trees_for_key(self.c_grammar, k) for k in self.c_grammar_keys}
 
 
 # not clear what is the fastest: + or ''.join
 # https://stackoverflow.com/questions/1316887/what-is-the-most-efficient-string-concatenation-method-in-python
 class PyCompiledFuzzer(PooledFuzzer):
     def add_indent(self, string, indent):
-        return '\n'.join([indent + i for i in string.split('\n')])
+        return "\n".join([indent + i for i in string.split("\n")])
 
     # used for escaping inside strings
     def esc(self, t):
-        t = t.replace('\\', '\\\\')
-        t = t.replace('\n', '\\n')
-        t = t.replace('\r', '\\r')
-        t = t.replace('\t', '\\t')
-        t = t.replace('\b', '\\b')
-        t = t.replace('\v', '\\v')
-        t = t.replace('"', '\\"')
-        return t
+        t = t.replace("\\", "\\\\")
+        t = t.replace("\n", "\\n")
+        t = t.replace("\r", "\\r")
+        t = t.replace("\t", "\\t")
+        t = t.replace("\b", "\\b")
+        t = t.replace("\v", "\\v")
+        return t.replace('"', '\\"')
 
     def esc_char(self, t):
         assert len(t) == 1
-        t = t.replace('\\', '\\\\')
-        t = t.replace('\n', '\\n')
-        t = t.replace('\r', '\\r')
-        t = t.replace('\t', '\\t')
-        t = t.replace('\b', '\\b')
-        t = t.replace('\v', '\\v')
+        t = t.replace("\\", "\\\\")
+        t = t.replace("\n", "\\n")
+        t = t.replace("\r", "\\r")
+        t = t.replace("\t", "\\t")
+        t = t.replace("\b", "\\b")
+        t = t.replace("\v", "\\v")
         t = t.replace("'", "\\'")
         t = t.replace('"', '\\"')
-        t = t.replace('\x00', '\\x00')  # null character
-        return t
+        return t.replace("\x00", "\\x00")  # null character
 
     def k_to_s(self, k):
-        return k[1:-1].replace('-', '_')
+        return k[1:-1].replace("-", "_")
 
 
 class CFuzzer(PyCompiledFuzzer):
@@ -154,27 +158,25 @@ class CFuzzer(PyCompiledFuzzer):
         super().__init__(grammar)
         assert self.ordered_grammar
 
-    def gen_rule_src(self, rule, key, min_rule_cost):
+    def gen_rule_src(self, rule, min_rule_cost):
         res = []
         nkeys = len([token for token in rule if token in self.grammar])
-        res.append('remaining_len = max_len - %d;' % min_rule_cost)
-        for i, token in enumerate(rule):
+        res.append(f"remaining_len = max_len - {min_rule_cost};")
+        for token in rule:
             if token in self.grammar:
-                res.append('subnode_max_len = get_random_len(%d, remaining_len);' % nkeys)
+                res.append(f"subnode_max_len = get_random_len({nkeys}, remaining_len);")
                 nkeys -= 1
-                res.append('subnode_max_len += %d;' % self.key_cost[token])
-                res.append('remaining_len += %d;' % self.key_cost[token])
-                res.append('gen_node_%s(t, node, subnode_max_len, &subnode_consumed, -1);' % self.k_to_s(token))
-                res.append('remaining_len -= subnode_consumed;')
-                res.append('*consumed += subnode_consumed;')
+                res.append(f"subnode_max_len += {self.key_cost[token]};")
+                res.append(f"remaining_len += {self.key_cost[token]};")
+                res.append(f"gen_node_{self.k_to_s(token)}(t, node, subnode_max_len, &subnode_consumed, -1);")
+                res.append("remaining_len -= subnode_consumed;")
+                res.append("*consumed += subnode_consumed;")
             else:
                 esc_token_chars = [self.esc_char(c) for c in token]
-                esc_token = ''.join(esc_token_chars)
-                res.append(
-                    'ftree_leaf(t, node, NODE_TERM__, 0, "%s", %d);' % (
-                        esc_token, len(esc_token_chars)))
-                res.append('*consumed += %d;' % (len(token)))
-        return '\n    '.join(res)
+                esc_token = "".join(esc_token_chars)
+                res.append(f'ftree_leaf(t, node, NODE_TERM__, 0, "{esc_token}", {len(esc_token_chars)});')
+                res.append(f"*consumed += {len(token)};")
+        return "\n    ".join(res)
 
     def gen_num_candidate_rules(self, k):
         min_rule_sizes = []
@@ -191,50 +193,52 @@ class CFuzzer(PyCompiledFuzzer):
         for i, min_rule_size in enumerate(min_rule_sizes):
             num_candidate_rules += num_min_rules[i]
             if i == 0:
-                res.append('if (max_len < %d) {' % min_rule_size)
+                res.append(f"if (max_len < {min_rule_size}) {{")
             else:
-                res.append('} else if (max_len < %d) {' % min_rule_size)
-            res.append('  rules_that_fit = %d;' % num_candidate_rules)
+                res.append(f"}} else if (max_len < {min_rule_size}) {{")
+            res.append(f"  rules_that_fit = {num_candidate_rules};")
 
         num_candidate_rules += num_min_rules[-1]
         if len(num_min_rules) == 1:
-            res.append('rules_that_fit = %d;' % num_candidate_rules)
+            res.append(f"rules_that_fit = {num_candidate_rules};")
         else:
-            res.append('} else {')
-            res.append('  rules_that_fit = %d;' % num_candidate_rules)
-            res.append('}')
-        return '\n    '.join(res)
+            res.append("} else {")
+            res.append(f"  rules_that_fit = {num_candidate_rules};")
+            res.append("}")
+        return "\n    ".join(res)
 
     def gen_alt_src_ser_tree(self, k):
         rules = self.grammar[k]
         cheap_trees = self.pool_of_trees[k]
         min_cost = self.cost[k][0][0]
-        num_min_rules = len(self.c_grammar[k])
-        result = list()
-        result.append('''
-uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
-                           int *consumed, int rule_index) {
+        name = self.k_to_s(k)
+        kid = self.k_to_id(k)
+        result = []
+        result.append(
+            f"""
+uint32_t gen_node_{name}(ftree_t *t, uint32_t parent, int max_len,
+                           int *consumed, int rule_index) {{
   uint32_t node = FT_NONE;
   int val;
 
-  if (max_len < %(min_cost)d) {
-    val = map_rand(%(num_cheap_trees)d);
-    return ftree_append_records(t, parent, pool_nodes_k%(kid)d[val],
-                                pool_n_k%(kid)d[val],
-                                (const uint8_t *)pool_vals_k%(kid)d[val],
-                                pool_vals_len_k%(kid)d[val]);
-  }
+  if (max_len < {min_cost}) {{
+    val = map_rand({len(cheap_trees)});
+    return ftree_append_records(t, parent, pool_nodes_k{kid}[val],
+                                pool_n_k{kid}[val],
+                                (const uint8_t *)pool_vals_k{kid}[val],
+                                pool_vals_len_k{kid}[val]);
+  }}
 
-  if (rule_index < 0 || rule_index >= %(nrules)d) {
+  if (rule_index < 0 || rule_index >= {len(rules)}) {{
     int rules_that_fit = 0;
-    %(gen_num_candidate_rules)s
+    {self.gen_num_candidate_rules(k)}
 
     val = map_rand(rules_that_fit);
-  } else {
+  }} else {{
     val = rule_index;
-  }
+  }}
 
-  node = ftree_open(t, parent, NODE_%(node_type)s, val);
+  node = ftree_open(t, parent, NODE_{name.upper()}, val);
   if (node == FT_NONE) return FT_NONE;
 
   *consumed = 0;
@@ -242,29 +246,24 @@ uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
   int __attribute__((unused)) subnode_max_len = 0;
   int __attribute__((unused)) subnode_consumed = 0;
 
-  switch(val) {''' % {
-            'node_type': self.k_to_s(k).upper(),
-            'name': self.k_to_s(k),
-            'kid': self.k_to_id(k),
-            'nrules': len(rules),
-            'num_cheap_trees': len(cheap_trees),
-            'min_cost': min_cost,
-            'gen_num_candidate_rules': self.gen_num_candidate_rules(k)
-        })
+  switch(val) {{"""
+        )
 
         for i, rule in enumerate(rules):
-            result.append('''
-  case %d:
-    %s
-    break;''' % (i, self.gen_rule_src(rule, k, self.cost[k][i][0])))
+            result.append(
+                f"""
+  case {i}:
+    {self.gen_rule_src(rule, self.cost[k][i][0])}
+    break;"""
+            )
 
-        result.append('''
+        result.append("""
   }
 
   ftree_close(t, node);
   return node;
-}''')
-        return '\n'.join(result)
+}""")
+        return "\n".join(result)
 
     def ser_tree_pool_defs(self):
         # Each minimal tree as static flat records and value bytes. The
@@ -278,111 +277,85 @@ uint32_t gen_node_%(name)s(ftree_t *t, uint32_t parent, int max_len,
             kid = self.k_to_id(k)
             cheap_trees = self.pool_of_trees[k]
             counts, vals_c, vals_len, names = [], [], [], []
-            for i, tree in enumerate(cheap_trees):
+            for tree in cheap_trees:
                 records, vals = flat_records(tree)
-                inits = ', '.join(
-                    '{%du, %du, %du, %s, %du, %du, 0}' % (
-                        rec[0], rec[1], rec[2],
-                        'FT_NONE' if rec[3] == FT_NONE else '%du' % rec[3],
-                        rec[4], rec[5])
-                    for rec in records)
+                inits = ", ".join(fnode_init(rec) for rec in records)
                 if inits not in shared:
-                    shared[inits] = 'pool_r%d' % len(shared)
-                    result.append('static const fnode_t %s[] = {%s};' % (shared[inits], inits))
+                    shared[inits] = f"pool_r{len(shared)}"
+                    result.append(f"static const fnode_t {shared[inits]}[] = {{{inits}}};")
                 names.append(shared[inits])
-                counts.append('%du' % len(records))
-                vals_c.append('"%s"' % bytes_to_c_str(vals))
-                vals_len.append('%du' % len(vals))
-            result.append(
-                'static const fnode_t *const pool_nodes_k%d[] = {%s};' % (
-                    kid, ', '.join(names)))
-            result.append('static const uint32_t pool_n_k%d[] = {%s};' % (kid, ', '.join(counts)))
-            result.append('static const char *const pool_vals_k%d[] = {%s};' % (kid, ', '.join(vals_c)))
-            result.append('static const uint32_t pool_vals_len_k%d[] = {%s};' % (kid, ', '.join(vals_len)))
-        return '\n'.join(result)
+                counts.append(f"{len(records)}u")
+                vals_c.append(f'"{bytes_to_c_str(vals)}"')
+                vals_len.append(f"{len(vals)}u")
+            result.append(f"static const fnode_t *const pool_nodes_k{kid}[] = {{{', '.join(names)}}};")
+            result.append(f"static const uint32_t pool_n_k{kid}[] = {{{', '.join(counts)}}};")
+            result.append(f"static const char *const pool_vals_k{kid}[] = {{{', '.join(vals_c)}}};")
+            result.append(f"static const uint32_t pool_vals_len_k{kid}[] = {{{', '.join(vals_len)}}};")
+        return "\n".join(result)
 
     def fuzz_fn_decs(self):
-        result = []
-        for k in self.grammar_keys:
-            result.append('''uint32_t gen_node_%s(ftree_t *t, uint32_t parent, int max_len,
-                           int *consumed, int rule_index);''' % self.k_to_s(k))
-        return '\n'.join(result)
+        result = [
+            f"""uint32_t gen_node_{self.k_to_s(k)}(ftree_t *t, uint32_t parent, int max_len,
+                           int *consumed, int rule_index);"""
+            for k in self.grammar_keys
+        ]
+        return "\n".join(result)
 
     def fuzz_fn_defs(self):
-        result = []
-        for key in self.grammar:
-            # result.append(self.gen_alt_src(key))
-            # NOTE: use trees instead
-            result.append(self.gen_alt_src_ser_tree(key))
-        return '\n'.join(result)
+        # The functions build each tree with the minimal trees (pool_*)
+        result = [self.gen_alt_src_ser_tree(key) for key in self.grammar]
+        return "\n".join(result)
 
     def node_type_decs(self):
-        result = '''
+        result = """
 enum node_type {
   NODE_TERM__ = 0,
   %s
-};'''
-        node_types = []
-        for k in self.grammar_keys:
-            node_types.append('NODE_%s,' % self.k_to_s(k).upper())
-        return result % ('\n  '.join(node_types))
+};"""
+        node_types = [f"NODE_{self.k_to_s(k).upper()}," for k in self.grammar_keys]
+        return result % ("\n  ".join(node_types))
 
     def fuzz_fn_array_defs(self):
-        result = '''
+        result = """
 gen_func_t gen_funcs[%d] = {
   NULL,
   %s
-};'''
-        fuzz_fn_names = []
-        for k in self.grammar_keys:
-            fuzz_fn_names.append('gen_node_%s,' % self.k_to_s(k))
-        return result % (
-            len(self.grammar_keys) + 1,
-            '\n  '.join(fuzz_fn_names))
+};"""
+        fuzz_fn_names = [f"gen_node_{self.k_to_s(k)}," for k in self.grammar_keys]
+        return result % (len(self.grammar_keys) + 1, "\n  ".join(fuzz_fn_names))
 
     def node_type_str_defs(self):
-        result = '''
+        result = """
 const char *node_type_str(int node_type) {
   switch (node_type) {
   case 0: return "NODE_TERM__";
   %s
   default: return "";
   }
-}'''
-        node_type_strs = []
-        for k in self.grammar_keys:
-            node_type_strs.append('case %d: return "NODE_%s";' % (
-                self.k_to_id(k), self.k_to_s(k).upper()))
-        return result % ('\n  '.join(node_type_strs))
+}"""
+        node_type_strs = [f'case {self.k_to_id(k)}: return "NODE_{self.k_to_s(k).upper()}";' for k in self.grammar_keys]
+        return result % ("\n  ".join(node_type_strs))
 
     def node_cost_array_defs(self):
-        result = '''
+        result = """
 size_t node_min_lens[%d] = {
   0,
   %s
-};'''
-        node_min_lens = []
-        for k in self.grammar_keys:
-            node_min_lens.append('%d,' % self.cost[k][0][0])
-        return result % (
-            len(self.grammar_keys) + 1,
-            '\n  '.join(node_min_lens))
+};"""
+        node_min_lens = [f"{self.cost[k][0][0]}," for k in self.grammar_keys]
+        return result % (len(self.grammar_keys) + 1, "\n  ".join(node_min_lens))
 
     def node_num_rules_array_defs(self):
-        result = '''
+        result = """
 size_t node_num_rules[%d] = {
   0,
   %s
-};'''
-        node_num_rules = []
-        for k in self.grammar_keys:
-            node_num_rules.append('%d,' % len(self.grammar[k]))
-        return result % (
-            len(self.grammar_keys) + 1,
-            '\n  '.join(node_num_rules))
+};"""
+        node_num_rules = [f"{len(self.grammar[k])}," for k in self.grammar_keys]
+        return result % (len(self.grammar_keys) + 1, "\n  ".join(node_num_rules))
 
     def gen_fuzz_hdr(self):
-        hdr_content = '''
+        hdr_content = """
 #ifndef __F1_C_FUZZ_H__
 #define __F1_C_FUZZ_H__
 
@@ -414,18 +387,18 @@ extern size_t node_num_rules[%(num_nodes)d];
 }
 #endif
 
-#endif'''
+#endif"""
 
         params = {
             "fuzz_fn_decs": self.fuzz_fn_decs(),
             "node_type_decs": self.node_type_decs(),
-            "num_nodes": len(self.grammar_keys) + 1
+            "num_nodes": len(self.grammar_keys) + 1,
         }
 
         return hdr_content % params
 
     def gen_fuzz_src(self):
-        src_content = '''
+        src_content = """
 #include <stdlib.h>
 #include <string.h>
 
@@ -464,7 +437,7 @@ tree_t *gen_init__(int max_len) {
     return NULL;
   }
   return tree;
-}'''
+}"""
 
         params = {
             "ser_tree_pool_defs": self.ser_tree_pool_defs(),
@@ -472,7 +445,7 @@ tree_t *gen_init__(int max_len) {
             "fuzz_fn_array_defs": self.fuzz_fn_array_defs(),
             "node_type_str_defs": self.node_type_str_defs(),
             "node_cost_array_defs": self.node_cost_array_defs(),
-            "node_num_rules_array_defs": self.node_num_rules_array_defs()
+            "node_num_rules_array_defs": self.node_num_rules_array_defs(),
         }
 
         return src_content % params
@@ -486,20 +459,20 @@ def main(grammar, root_dir):
 
     c_grammar = grammar
 
-    hdr_path = os.path.join(root_dir, 'include/f1_c_fuzz.h')
-    src_path = os.path.join(root_dir, 'src/f1_c_fuzz.c')
+    hdr_path = os.path.join(root_dir, "include/f1_c_fuzz.h")
+    src_path = os.path.join(root_dir, "src/f1_c_fuzz.c")
     fuzz_hdr, fuzz_src = CFuzzer(c_grammar).fuzz_src()
-    with open(hdr_path, 'w') as f:
+    with open(hdr_path, "w") as f:
         print(fuzz_hdr, file=f)
-    with open(src_path, 'w') as f:
+    with open(src_path, "w") as f:
         print(fuzz_src, file=f)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     if len(sys.argv) < 3:
-        print(sys.argv[0] + ' </path/to/grammar/file> </path/to/output/dir>')
+        print(sys.argv[0] + " </path/to/grammar/file> </path/to/output/dir>")
         sys.exit(1)
 
     grammar_file_path = sys.argv[1]
-    with open(grammar_file_path, 'r') as fp:
+    with open(grammar_file_path) as fp:
         main(json.load(fp), sys.argv[2])

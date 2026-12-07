@@ -72,10 +72,7 @@ def find_clang_format() -> str:
     override = os.getenv("CLANG_FORMAT_BIN")
     if override:
         if not has_major_version(clang_format_version(override)):
-            print(
-                f"[!] CLANG_FORMAT_BIN={override} is not clang-format "
-                f"{CLANG_FORMAT_MAJOR}. Aborted."
-            )
+            print(f"[!] CLANG_FORMAT_BIN={override} is not clang-format {CLANG_FORMAT_MAJOR}. Aborted.")
             sys.exit(1)
         return override
 
@@ -114,9 +111,7 @@ def make_formatter() -> Formatter:
 
 
 def custom_format(formatter: Formatter, filename: str) -> str:
-    result = subprocess.run(
-        [formatter.binary, filename], stdout=subprocess.PIPE, check=False
-    )
+    result = subprocess.run([formatter.binary, filename], stdout=subprocess.PIPE, check=False)
     if result.returncode != 0:
         print(f"[!] clang-format failed on {filename}. Aborted.")
         sys.exit(1)
@@ -133,9 +128,7 @@ def custom_format(formatter: Formatter, filename: str) -> str:
 
     for line in lines:
         stripped = line.lstrip()
-        define_start = stripped.startswith("#") and stripped[1:].lstrip().startswith(
-            "define"
-        )
+        define_start = stripped.startswith("#") and stripped[1:].lstrip().startswith("define")
 
         new_line = line
         if (
@@ -145,11 +138,7 @@ def custom_format(formatter: Formatter, filename: str) -> str:
             and len(new_line) < (formatter.column_limit - 2)
         ):
             cmt_start = new_line.rfind("/*")
-            new_line = (
-                new_line[:cmt_start]
-                + " " * (formatter.column_limit - 2 - len(new_line))
-                + new_line[cmt_start:]
-            )
+            new_line = new_line[:cmt_start] + " " * (formatter.column_limit - 2 - len(new_line)) + new_line[cmt_start:]
 
         define_padding = 0
         if last_line is not None and in_define and last_line.endswith("\\"):

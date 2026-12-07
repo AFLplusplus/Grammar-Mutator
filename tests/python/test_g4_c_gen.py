@@ -28,7 +28,7 @@ import textwrap
 import unittest
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, NoReturn
 
 from g4_helpers import DEFAULT_ANTLR_JAR, ROOT
 
@@ -296,10 +296,13 @@ class CheckTest(unittest.TestCase):
 
     def test_break_symbol_gives_a_break_entry(self) -> None:
         grammar = {"<START>": [["", "<s>"]], "<s>": [["a", " ", "<e>"]], "<e>": [[";", " "], ["\n"]]}
-        kinds = {"<START>": [["lead", "rule"]], "<s>": [["literal", "sep", "rule"]],
-                 "<e>": [["literal", "sep"], ["break"]]}
+        kinds = {
+            "<START>": [["lead", "rule"]],
+            "<s>": [["literal", "sep", "rule"]],
+            "<e>": [["literal", "sep"], ["break"]],
+        }
         keys = read_tables(generate(grammar, small_map(kinds), "t"))
-        e = [alts for name, alts, _t in keys if name == "<e>"][0]
+        e = next(alts for name, alts, _t in keys if name == "<e>")
         self.assertIn([("Break", 0, b"\n")], e)
 
     def test_bad_tables_are_rejected(self) -> None:
@@ -363,7 +366,7 @@ class CommandLineTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1, namespace)
             self.assertIn("namespace", result.stderr)
 
-    def skip_or_fail(self, reason: str) -> None:
+    def skip_or_fail(self, reason: str) -> NoReturn:
         """Skip the test. With REQUIRE_CPP_COMPILE_TEST=1 (the CI), fail it."""
         if os.environ.get("REQUIRE_CPP_COMPILE_TEST") == "1":
             self.fail(f"{reason}, and REQUIRE_CPP_COMPILE_TEST=1")

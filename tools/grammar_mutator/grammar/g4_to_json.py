@@ -32,7 +32,6 @@ The conversion does these steps:
 
 # The generated ANTLR parser has no type information, so the parse tree
 # contexts have the type Any.
-# ruff: noqa: ANN401
 
 from __future__ import annotations
 
@@ -882,7 +881,7 @@ class JsonWriter:
             return result
         return [self.sequence(node, owner, in_parser=in_parser)]
 
-    def sequence(self, node: Node, owner: str, *, in_parser: bool) -> list[Symbol]:  # noqa: PLR0911
+    def sequence(self, node: Node, owner: str, *, in_parser: bool) -> list[Symbol]:
         if isinstance(node, Seq):
             symbols: list[Symbol] = []
             for item in node.items:
@@ -1041,9 +1040,7 @@ def clean(rules: dict[str, list[list[Symbol]]]) -> dict[str, list[list[Symbol]]]
             kept[k].append(alternative)
     reachable = reachable_keys(kept, START_KEY)
     result = {START_KEY: kept[START_KEY]}
-    for k, alternatives in kept.items():
-        if k in reachable and k != START_KEY:
-            result[k] = alternatives
+    result.update((k, alternatives) for k, alternatives in kept.items() if k in reachable and k != START_KEY)
     return result
 
 

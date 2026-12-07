@@ -15,30 +15,29 @@
 # A grammar-based custom mutator written for GSoC '20.
 #
 
+import json
 import re
 import sys
-import json
 
-OLD_KEY_RE = r'\{(?P<key>[a-zA-Z0-9_]+?)\}'
-NEW_KEY_RE = r'(?P<key><[a-zA-Z0-9_]+?>)'
+OLD_KEY_RE = r"\{(?P<key>[a-zA-Z0-9_]+?)\}"
+NEW_KEY_RE = r"(?P<key><[a-zA-Z0-9_]+?>)"
 
 
-class Context(object):
-    data = {}
-
+class Context:
     def __init__(self):
-        super(Context, self).__init__()
+        super().__init__()
+        self.data = {}
 
     def rule(self, key, rule):
-        key = '<%s>' % (key)
+        key = f"<{key}>"
         if self.data.get(key) is None:
             self.data[key] = []
 
-        rule = re.sub(OLD_KEY_RE, r'<\g<key>>', rule)  # key
+        rule = re.sub(OLD_KEY_RE, r"<\g<key>>", rule)  # key
 
-        rule = re.sub(r'\\{', '{', rule)
-        rule = re.sub(r'\\}', '}', rule)
-        rule = re.sub(r'\\\\', '\\\\', rule)
+        rule = re.sub(r"\\{", "{", rule)
+        rule = re.sub(r"\\}", "}", rule)
+        rule = re.sub(r"\\\\", "\\\\", rule)
 
         rule = re.split(NEW_KEY_RE, rule)
         rule = list(filter(None, rule))  # remove empty strings
@@ -51,12 +50,12 @@ def main():
         output_file = sys.argv[2]
 
     ctx = Context()
-    with open(input_file, 'r') as fp:
+    with open(input_file) as fp:
         exec(fp.read())
 
-    with open(output_file, 'w') as fp:
+    with open(output_file, "w") as fp:
         json.dump(ctx.data, fp, indent=4)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

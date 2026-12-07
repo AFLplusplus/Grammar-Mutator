@@ -17,12 +17,11 @@ from __future__ import annotations
 
 import contextlib
 import io
-import sys
 import tempfile
 import time
 import unittest
-from unittest import mock
 from pathlib import Path
+from unittest import mock
 
 from grammar_mutator.campaign import validity as v
 
@@ -89,29 +88,25 @@ class ClassifyTest(unittest.TestCase):
                     v.classify(target, 10, False, "\nout of memory\n"),
                     ("exit10", "out of memory"),
                 )
-                self.assertEqual(
-                    v.classify(target, 1, False, "junk\n"), ("error-other", "junk")
-                )
+                self.assertEqual(v.classify(target, 1, False, "junk\n"), ("error-other", "junk"))
 
     def test_classify_js(self) -> None:
-        text = (
-            "Unhandled exception: TypeError: Expected a function "
-            "[out/rules/s0001-00002:3:5]\n"
-        )
+        text = "Unhandled exception: TypeError: Expected a function [out/rules/s0001-00002:3:5]\n"
         self.assertEqual(v.classify("js", 1, False, text), ("TypeError", text.strip()))
         self.assertEqual(v.normalize("js", text.strip()), "TypeError: Expected a function")
         # JerryScript cuts a message at 63 characters, also inside the position
         cut = "Unhandled exception: SyntaxError: Invalid left-hand side in assignment [recursive/s0"
-        self.assertEqual(
-            v.normalize("js", cut), "SyntaxError: Invalid left-hand side in assignment"
-        )
+        self.assertEqual(v.normalize("js", cut), "SyntaxError: Invalid left-hand side in assignment")
         self.assertEqual(v.normalize("js", "Unhandled exception: Error: a [b"), "Error: a")
         self.assertEqual(v.normalize("js", "Unhandled exception: Error: a [1, 2"), "Error: a [1, 2")
 
     def test_classify_js_thrown_values(self) -> None:
         # A thrown value that is not an error object has no error name
-        for text in ("Unhandled exception: 42\n", "Unhandled exception: bad thing\n",
-                     "Unhandled exception: [object Object]\n"):
+        for text in (
+            "Unhandled exception: 42\n",
+            "Unhandled exception: bad thing\n",
+            "Unhandled exception: [object Object]\n",
+        ):
             self.assertEqual(v.classify("js", 1, False, text)[0], "error-other", text)
         self.assertEqual(v.classify("js", 1, False, "Unhandled exception: Error\n")[0], "Error")
         self.assertEqual(
@@ -122,10 +117,7 @@ class ClassifyTest(unittest.TestCase):
     def test_classify_ruby(self) -> None:
         syn = "a:2:0: syntax error, unexpected end of file, expecting ')'\n"
         self.assertEqual(v.classify("ruby", 1, False, syn), ("SyntaxError", syn.strip()))
-        run = (
-            "trace (most recent call last):\n"
-            "b:1: undefined method 'foo' for Object (NoMethodError)\n"
-        )
+        run = "trace (most recent call last):\nb:1: undefined method 'foo' for Object (NoMethodError)\n"
         self.assertEqual(
             v.classify("ruby", 1, False, run),
             ("NoMethodError", "b:1: undefined method 'foo' for Object (NoMethodError)"),
@@ -219,9 +211,7 @@ class ClassifyDirTest(TempDirTest):
         write(out / "outputs.tsv", "".join(lines))
         results = self.dir / "results-js.tsv"
         begin = time.monotonic()
-        v.classify_dir(
-            "js", out, results, 300, 4, {"jerry": str(fake), "shims": "/dev/null"}
-        )
+        v.classify_dir("js", out, results, 300, 4, {"jerry": str(fake), "shims": "/dev/null"})
         self.assertLess(time.monotonic() - begin, 5)
         rows = [line.split("\t") for line in results.read_text().splitlines()]
         self.assertEqual(len(rows), len(cases))
@@ -247,8 +237,9 @@ class ClassifyDirTest(TempDirTest):
         write(flood, "#!/bin/sh\nyes 'a long line of output'\n")
         flood.chmod(0o755)
         no_file = AssertionError("run_output must not write the output to a file")
-        with mock.patch("tempfile.TemporaryFile", side_effect=no_file), \
-                mock.patch("tempfile.NamedTemporaryFile", side_effect=no_file):
+        with mock.patch("tempfile.TemporaryFile", side_effect=no_file), mock.patch(
+            "tempfile.NamedTemporaryFile", side_effect=no_file
+        ):
             returncode, timed_out, text = v.run_output([str(flood)], 300)
         self.assertTrue(timed_out)
         self.assertIsNone(returncode)
@@ -264,8 +255,20 @@ class ClassifyDirTest(TempDirTest):
         write(out / "outputs.tsv", "seed\tseed/s0000-00000\tseed.js\t3\n")
         results = self.dir / "r.tsv"
         status, _, err = run_cli(
-            ["classify", "js", str(out), str(results), "--timeout-ms", "500",
-             "--jobs", "2", "--jerry", str(fake), "--shims", "/dev/null"]
+            [
+                "classify",
+                "js",
+                str(out),
+                str(results),
+                "--timeout-ms",
+                "500",
+                "--jobs",
+                "2",
+                "--jerry",
+                str(fake),
+                "--shims",
+                "/dev/null",
+            ]
         )
         self.assertEqual(status, 0, err)
         self.assertEqual(results.read_text(), "seed\tseed/s0000-00000\tok\t\n")
@@ -284,9 +287,7 @@ outputs_js: outputs seeds=50 trees=49 rules=100 random=0 recursive=0 splice=0 tr
 def results_lines() -> str:
     """10 seed lines, 100 rules lines, and 100 trim lines."""
     lines = [f"seed\tseed/s{i:04d}-00000\tok\t" for i in range(10)]
-    classes = (
-        ["ok"] * 50 + ["SyntaxError"] * 40 + ["ReferenceError"] * 9 + ["URIError"]
-    )
+    classes = ["ok"] * 50 + ["SyntaxError"] * 40 + ["ReferenceError"] * 9 + ["URIError"]
     for k, cls in enumerate(classes):
         if cls == "SyntaxError":
             msg = (
@@ -321,8 +322,7 @@ class ReportTest(TempDirTest):
         rows = [[c.strip() for c in line.strip("|").split("|")] for line in self.js_table()]
         self.assertEqual(
             rows[0],
-            ["Stage", "Outputs", "OK", "SyntaxError", "ReferenceError", "Other error",
-             "Timeout", "Signal"],
+            ["Stage", "Outputs", "OK", "SyntaxError", "ReferenceError", "Other error", "Timeout", "Signal"],
         )
         self.assertEqual(
             [r[0] for r in rows[1:]],
@@ -408,8 +408,8 @@ class TargetTableTest(TempDirTest):
 
     def test_a_new_target_needs_only_a_table_entry(self) -> None:
         extra = v.Target(
-            command=lambda file, paths: ["lua", file],
-            error=lambda lines: None,
+            command=lambda file, _paths: ["lua", file],
+            error=lambda _lines: None,
             normalize=lambda message: message,
             title="Lua (Lua 5.4)",
             grammar="lua",
@@ -419,7 +419,7 @@ class TargetTableTest(TempDirTest):
         write(result / "results-lua.tsv", "rules\trules/s0000-00000\tok\t\n")
         with mock.patch.dict(v.TARGETS, {"lua": extra}):
             text = v.render(result)
-            status, out, _ = run_cli(["targets"])
+            _status, out, _ = run_cli(["targets"])
         self.assertIn("## Lua (Lua 5.4)", text)
         self.assertIn("Seeds: 2, with a tree: 2.", text)
         self.assertEqual(out.splitlines()[-1], "lua lua")

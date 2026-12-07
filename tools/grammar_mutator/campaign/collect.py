@@ -85,7 +85,7 @@ def seed_sha(folder: Path) -> str:
     digest = hashlib.sha256()
     for path in paths:
         name = path.relative_to(folder).as_posix()
-        digest.update(f"{name}\0{file_sha(path)}\n".encode("utf-8"))
+        digest.update(f"{name}\0{file_sha(path)}\n".encode())
     return digest.hexdigest()
 
 
@@ -98,9 +98,7 @@ def seed_hashes(js_dir: Path, ruby_dir: Path, shims: Path) -> dict:
     }
 
 
-def check_seed_hashes(
-    expected_file: Path, js_dir: Path, ruby_dir: Path, shims: Path
-) -> list:
+def check_seed_hashes(expected_file: Path, js_dir: Path, ruby_dir: Path, shims: Path) -> list:
     """Return the names of the hashes that differ from EXPECTED_FILE.
 
     A hash that EXPECTED_FILE does not hold also differs.
@@ -141,9 +139,7 @@ def select_seeds(names_file: Path, fetched: Path, dest: Path) -> int:
         found[path.name] = path
     wanted_duplicates = sorted(duplicates.intersection(names))
     if wanted_duplicates:
-        raise CollectError(
-            f"{fetched}: more than one file has the name {some(wanted_duplicates)}"
-        )
+        raise CollectError(f"{fetched}: more than one file has the name {some(wanted_duplicates)}")
     missing = [name for name in names if name not in found]
     if missing:
         raise CollectError(f"{fetched}: no seed with the name {some(missing)}")
@@ -180,11 +176,7 @@ def entries(folder: Path) -> list:
     """Return the names of the files in FOLDER, without dot files and README.txt."""
     if not folder.is_dir():
         return []
-    return [
-        p.name
-        for p in folder.iterdir()
-        if p.is_file() and not p.name.startswith(".") and p.name != "README.txt"
-    ]
+    return [p.name for p in folder.iterdir() if p.is_file() and not p.name.startswith(".") and p.name != "README.txt"]
 
 
 def seed_timeouts(log: Path) -> int | None:
@@ -240,23 +232,16 @@ def main(argv: list) -> int:
             paths = [Path(a) for a in argv[1:]]
             different = check_seed_hashes(*paths)
             if different:
-                raise CollectError(
-                    f"the seeds differ from {argv[1]}: {', '.join(different)}"
-                )
+                raise CollectError(f"the seeds differ from {argv[1]}: {', '.join(different)}")
             return 0
         if len(argv) == 4 and argv[0] == "select":
             print(select_seeds(Path(argv[1]), Path(argv[2]), Path(argv[3])))
             return 0
-        if (
-            len(argv) == 7
-            and argv[0] == "run"
-            and argv[3] == "--exit-code"
-            and argv[5] == "--log"
-        ):
+        if len(argv) == 7 and argv[0] == "run" and argv[3] == "--exit-code" and argv[5] == "--log":
             try:
                 code = int(argv[4])
             except ValueError:
-                raise CollectError(f"exit code {argv[4]!r} is not a number")
+                raise CollectError(f"exit code {argv[4]!r} is not a number") from None
             collect_run(Path(argv[1]), Path(argv[2]), code, Path(argv[6]))
             return 0
     except CollectError as exc:

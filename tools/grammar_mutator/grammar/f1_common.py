@@ -22,6 +22,7 @@
 # We have made lots of changes to this file to satisfy our requirements.
 #
 
+
 class Fuzzer:
     def __init__(self, grammar):
         self.grammar = grammar
@@ -50,9 +51,9 @@ class LimitFuzzer(Fuzzer):
         return ret
 
     def compute_cost(self, grammar):
-        '''
+        """
         Compute the minimum cost (number of characters) for each key in the grammar.
-        '''
+        """
         cost = {}
         changed = True
         while changed:
@@ -66,8 +67,7 @@ class LimitFuzzer(Fuzzer):
                         continue
                     if k not in self.key_cost:
                         self.key_cost[k] = rule_cost
-                    if self.key_cost[k] > rule_cost:
-                        self.key_cost[k] = rule_cost
+                    self.key_cost[k] = min(self.key_cost[k], rule_cost)
 
                     _cost[k].append((rule_cost, rule))
             if _cost != cost:

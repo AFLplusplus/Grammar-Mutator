@@ -141,7 +141,7 @@ def cpp_string(text: str) -> str:
         char = chr(byte)
         if char in '"\\?':
             body.append("\\" + char)
-        elif 0x20 <= byte <= 0x7E:  # noqa: PLR2004
+        elif 0x20 <= byte <= 0x7E:
             body.append(char)
         else:
             body.append(f"\\{byte:03o}")
@@ -225,8 +225,9 @@ def build_tables(grammar: dict[str, list[list[str]]], parse_map: dict[str, Any])
         for k in grammar:
             alternatives = []
             if k in kinds:
-                for index in order[k]:
-                    alternatives.append(table_symbols(k, grammar[k][index], kinds[k][index], ids, token_keys))
+                alternatives = [
+                    table_symbols(k, grammar[k][index], kinds[k][index], ids, token_keys) for index in order[k]
+                ]
             tables.append(KeyTable(k, alternatives, token_keys.get(k)))
     except (KeyError, TypeError) as e:
         msg = f"the grammar and the parse map do not agree: {e!r}"
