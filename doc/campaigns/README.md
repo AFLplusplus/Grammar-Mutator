@@ -312,6 +312,18 @@ git, so a committed result has no queue. Keep the result folders with the
 archives on a local disk, for example outside the repository with `--out`.
 A replay folder is about 4 MB.
 
+## The Ruby grammar
+
+The image builds the Ruby mutator from two grammars: `grammars/ruby.json`
+(in `/opt/gm-ruby`) and the Ruby `.g4` grammar of `grammars/g4/ruby/` (in
+`/opt/gm-ruby-g4`). `--ruby-grammar` selects the build of the Ruby runs and
+of the validity check. `versions.txt` names it (`ruby_grammar: json` or
+`ruby_grammar: g4`).
+
+A mutator commit without `grammars/g4/ruby/` gets no `.g4` build. Its Ruby
+runs use `ruby.json`, also with `--ruby-grammar g4`. The generated Ruby seed
+set always comes from the `ruby.json` build.
+
 ## Requirements
 
 - Docker. On macOS, Docker Desktop with 16 GB of memory. On a Linux host,
@@ -353,6 +365,7 @@ Options:
 | `--new-seed-sets` | off | Make new seed sets (see above). |
 | `--allow-network` | off | Give the container of the runs the default Docker network. By default, it has no network (see [How it works](#how-it-works)). |
 | `--ruby-seeds SET` | `mruby` | The Ruby seed set of the Ruby runs and of the validity check: `mruby` (`campaign/seeds/ruby.txt`) or `generated` (`campaign/seeds/ruby-generated/`). See [Seeds](#seeds). |
+| `--ruby-grammar G` | `json` | The grammar of the Ruby mutator of the Ruby runs and of the validity check: `json` (`grammars/ruby.json`) or `g4` (the Ruby `.g4` grammar in `grammars/g4/ruby/`). See [The Ruby grammar](#the-ruby-grammar). |
 | `--build-only` | off | Build the image and stop. |
 | `--jobs N` | the number of CPUs | The number of parallel make jobs of the coverage builds and the mutator builds in the image. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |

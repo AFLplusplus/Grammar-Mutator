@@ -7,8 +7,9 @@
 # Usage: in-container.sh [--seconds N] [--runs LIST] [--new-seed-sets]
 #                        [--result DIR] [--env NAME=VALUE]...
 #                        [--repeat N] [--parallel MAP] [--dry-run]
-#                        [--ruby-seeds SET]
+#                        [--ruby-seeds SET] [--ruby-grammar GRAMMAR]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
+#                        [--ruby-grammar GRAMMAR]
 #        in-container.sh --replay CAMPAIGN [--result DIR] [--ruby-seeds SET]
 #        in-container.sh --fetch-only
 #
@@ -39,6 +40,11 @@
 #
 # SET is the Ruby seed set of the Ruby runs and of the validity check:
 # mruby (the default) or generated.
+#
+# GRAMMAR is the grammar of the Ruby mutator of the Ruby runs and of the
+# validity check: json (the default, grammars/ruby.json in /opt/gm-ruby) or g4
+# (the Ruby .g4 grammar in /opt/gm-ruby-g4). The image has no g4 build for a
+# mutator commit without the .g4 grammar. Then the script uses json.
 set -eu
 
 seconds=14400
@@ -54,6 +60,7 @@ dry_run=no
 ruby_seeds=mruby
 fetch_only=no
 replay=
+ruby_grammar=json
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -74,6 +81,7 @@ while [ $# -gt 0 ]; do
     --ruby-seeds) ruby_seeds=$2; shift ;;
     --fetch-only) fetch_only=yes ;;
     --replay) replay=$2; shift ;;
+    --ruby-grammar) ruby_grammar=$2; shift ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -81,6 +89,10 @@ done
 case "$ruby_seeds" in
   mruby|generated) ;;
   *) die "unknown Ruby seed set $ruby_seeds" ;;
+esac
+case "$ruby_grammar" in
+  g4|json) ;;
+  *) die "unknown Ruby grammar $ruby_grammar" ;;
 esac
 
 TOOLS=/opt/campaign
@@ -129,6 +141,19 @@ KILL_AFTER=60
 log() {
   echo "[*] $(date -u +%H:%M:%S) $*"
 }
+
+# The mutator build of the Ruby runs and of the validity check. Both builds
+# make libgrammarmutator-ruby.so. The generated Ruby seed set always comes
+# from the ruby.json build.
+RUBY_GM=/opt/gm-ruby
+if [ "$ruby_grammar" = g4 ]; then
+  if [ -f /opt/gm-ruby-g4/libgrammarmutator-ruby.so ]; then
+    RUBY_GM=/opt/gm-ruby-g4
+  else
+    log "the mutator commit has no Ruby .g4 grammar; the Ruby mutator uses grammars/ruby.json"
+    ruby_grammar=json
+  fi
+fi
 
 collect() {
   "${PY[@]}" -m grammar_mutator.campaign.collect "$@"
@@ -287,7 +312,7 @@ plan_run() {
       ;;
     ruby-*)
       RUN_SEEDS=$SEEDS/ruby
-      RUN_LIBRARY=/opt/gm-ruby/libgrammarmutator-ruby.so
+      RUN_LIBRARY=$RUBY_GM/libgrammarmutator-ruby.so
       RUN_TARGET=("$MRUBY" @@)
       if [ "$RUN_BASE" = ruby-status ]; then
         RUN_TARGET=("$MRUBY_STATUS" @@)
@@ -558,6 +583,7 @@ fi
   cat "$WORK/hashes.txt"
   echo "seed_sets: $seed_sets"
   echo "ruby_seeds: $ruby_seeds"
+  echo "ruby_grammar: $ruby_grammar"
 } >> "$RESULT/versions.txt"
 
 # The settings of the validity check: the seeds for each target, the random
@@ -576,7 +602,7 @@ VALIDITY_TIMEOUT_MS=1000
 # result folder gets the files only at the end, so a check that stops early
 # leaves no part of a result there.
 validity_check() {
-  local stamp target grammar build seeds bench dir line entry
+  local stamp target grammar build seeds gm bench dir line entry
   local -a targets=()
   local -A outputs_line=()
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -584,9 +610,14 @@ validity_check() {
   [ "${#targets[@]}" -gt 0 ] || die "the validity module names no target"
   for entry in "${targets[@]}"; do
     read -r target grammar build <<< "$entry"
-    # The seed set of a target has its name
+    # The seed set of a target has its name. The Ruby build comes from
+    # --ruby-grammar.
     seeds=$SEEDS/$target
-    bench=/opt/gm-$build/src/benchmark/benchmark-$grammar
+    gm=/opt/gm-$build
+    if [ "$target" = ruby ]; then
+      gm=$RUBY_GM
+    fi
+    bench=$gm/src/benchmark/benchmark-$grammar
     [ -d "$seeds" ] || die "$target: no seed set in $seeds"
     [ -x "$bench" ] || die "$target: no benchmark program $bench"
     dir=$WORK/validity/$stamp/$target

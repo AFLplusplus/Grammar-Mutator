@@ -1333,6 +1333,26 @@ class RunCampaignOptionsTest(TempDirTest):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
 
+    def test_ruby_grammar_option_errors(self) -> None:
+        cases = [
+            (["--ruby-grammar"], "--ruby-grammar needs a value"),
+            (["--ruby-grammar", "ruby"], "--ruby-grammar: unknown Ruby grammar ruby (g4 or json)"),
+            (["--validity", "--ruby-grammar", ""], "--ruby-grammar: unknown Ruby grammar  (g4 or json)"),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_ruby_grammar_option_accepted(self) -> None:
+        # The validity check can use either Ruby grammar
+        for args in (["--ruby-grammar", "json", "--validity"], ["--ruby-grammar", "g4"]):
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+
     def test_js_status_run_accepted(self) -> None:
         # The run is known, so the script stops at the repository check
         result = self.run_script("--runs", "js-status,js-custom", "--parallel", "1,2")
@@ -1353,6 +1373,23 @@ class RunCampaignOptionsTest(TempDirTest):
         result = self.run_script("--runs", "ruby-custom,js-custom", "--parallel", "0,7")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+
+
+class InContainerOptionsTest(TempDirTest):
+    """The option checks of in-container.sh, which run before any other step."""
+
+    def test_unknown_ruby_grammar(self) -> None:
+        result = subprocess.run(
+            ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--result", str(self.dir), "--ruby-grammar", "xml"],
+            cwd=self.dir,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("in-container.sh: unknown Ruby grammar xml", result.stderr)
+        self.assertEqual(list(self.dir.iterdir()), [])
 
 
 # A fake docker: it logs each call and gives the output that run-campaign.sh
@@ -1554,6 +1591,17 @@ class RunCampaignEnvTest(TempDirTest):
         self.assertIn(" --ruby-seeds mruby", call)
         self.assertNotIn("--ruby-seeds", versions)
 
+    def test_ruby_grammar_reaches_the_container(self) -> None:
+        call, versions = self.run_campaign("--ruby-grammar", "g4")
+        self.assertIn(" --ruby-grammar g4", call)
+        self.assertIn("--runs ruby-custom --ref HEAD --ruby-grammar g4\n", versions)
+
+    def test_default_ruby_grammar(self) -> None:
+        # The container gets the default grammar; the command stays as before
+        call, versions = self.run_campaign()
+        self.assertIn(" --ruby-grammar json", call)
+        self.assertNotIn("--ruby-grammar", versions)
+
     def run_campaign(self, *args: str) -> tuple:
         """Run a ruby-custom campaign with a fake docker. Return the call of
         in-container.sh and versions.txt."""
@@ -1746,7 +1794,11 @@ class RunCampaignValidityTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [c for c in log.read_text().splitlines() if "in-container.sh --result" in c]
         self.assertEqual(len(calls), 1, calls)
-        self.assertTrue(calls[0].endswith("in-container.sh --result /results/check --validity --ruby-seeds generated"))
+        self.assertTrue(
+            calls[0].endswith(
+                "in-container.sh --result /results/check --validity --ruby-seeds generated --ruby-grammar json"
+            )
+        )
         self.assertIn(" --network none ", calls[0])
         versions = (out / "versions.txt").read_text()
         self.assertIn("command: campaign/run-campaign.sh --validity --ref HEAD --ruby-seeds generated\n", versions)
@@ -2091,10 +2143,9 @@ class RunCampaignReplayTest(TempDirTest):
         self.assertIn(f" -v {campaign}:/campaign:ro ", runs[0])
         self.assertIn(f" -v {campaign}/coverage:/results/coverage ", runs[0])
         self.assertIn(" --network none ", runs[0])
-        self.assertTrue(
-            runs[0].endswith("in-container.sh --result /results/coverage --replay /campaign --ruby-seeds mruby"),
-            runs[0],
-        )
+        # The replay arguments replace the arguments of the runs
+        self.assertIn("in-container.sh --result /results/coverage --replay /campaign --ruby-seeds mruby", runs[0])
+        self.assertNotIn(" --runs ", runs[0])
         versions = (campaign / "coverage" / "versions.txt").read_text()
         self.assertIn("run_mode: replay\n", versions)
         command = [line for line in versions.splitlines() if line.startswith("command: ")]
@@ -2130,7 +2181,7 @@ class RunCampaignReplayTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         runs = [c for c in calls if "in-container.sh --result" in c]
         self.assertEqual(len(runs), 1, calls)
-        self.assertTrue(runs[0].endswith(" --replay /campaign --ruby-seeds generated"), runs[0])
+        self.assertIn(" --replay /campaign --ruby-seeds generated", runs[0])
 
     def test_replay_without_result_leaves_no_folder(self) -> None:
         result, _calls, campaign = self.replay()

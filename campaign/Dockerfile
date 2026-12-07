@@ -177,9 +177,10 @@ RUN mkdir -p /opt/coverage/quickjs \
  && rm -rf .obj qjsc /tmp/quickjs-cov-build.log \
  && /opt/coverage/bin/cov-check /opt/coverage/quickjs/qjs -e 'print(1)'
 
-# Layer 9: the mutator of one commit, built for ruby.json and for the
-# JavaScript .g4 grammar. The JavaScript build reuses the ANTLR C++ runtime of
-# the ruby.json build. A commit with the Python package (pyproject.toml and
+# Layer 9: the mutator of one commit, built for ruby.json, for the JavaScript
+# .g4 grammar, and for the Ruby .g4 grammar. The .g4 builds reuse the ANTLR
+# C++ runtime of the ruby.json build. A commit without the Ruby .g4 grammar
+# gets no /opt/gm-ruby-g4; its Ruby runs use ruby.json. A commit with the Python package (pyproject.toml and
 # tools/grammar_mutator) runs its Python tools with uv. An older commit (1.6.0
 # and before) has the old scripts: "make deps" installs their packages into
 # .venv with pip.
@@ -201,6 +202,17 @@ RUN cp -a /opt/gm-src /opt/gm-js \
       G4_SUPPORT_DIR=grammars/g4/javascript/Cpp \
       ANTLR_JAR_LOCATION=/opt/antlr-4.13.2-complete.jar \
  && test -f libgrammarmutator-javascript.so && test -x grammar_parser-javascript
+RUN if [ ! -f /opt/gm-src/grammars/g4/ruby/RubyParser.g4 ]; then \
+      echo "The mutator commit has no Ruby .g4 grammar"; exit 0; \
+    fi \
+ && cp -a /opt/gm-src /opt/gm-ruby-g4 \
+ && cp -a /opt/gm-ruby/third_party/antlr4-cpp-runtime/. \
+      /opt/gm-ruby-g4/third_party/antlr4-cpp-runtime/ \
+ && cd /opt/gm-ruby-g4 \
+ && make -j"${MAKE_JOBS:-$(nproc)}" \
+      GRAMMAR_FILE="grammars/g4/ruby/RubyLexer.g4 grammars/g4/ruby/RubyParser.g4" \
+      ANTLR_JAR_LOCATION=/opt/antlr-4.13.2-complete.jar \
+ && test -f libgrammarmutator-ruby.so && test -x grammar_parser-ruby
 
 # The campaign tools of the working tree, and the environment of their
 # Python package

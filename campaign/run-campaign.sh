@@ -47,6 +47,10 @@ Options:
                    check: mruby (default; the tests and benchmarks of mruby
                    4.0.0, campaign/seeds/ruby.txt) or generated (the seeds
                    of the grammar generator, campaign/seeds/ruby-generated)
+  --ruby-grammar G the grammar of the Ruby mutator of the Ruby runs and of
+                   the validity check: json (default; grammars/ruby.json)
+                   or g4 (grammars/g4/ruby/, the Ruby .g4 grammar). A
+                   mutator commit without the .g4 grammar uses json
   --build-only     build the image and stop
   --jobs N         the number of parallel make jobs of the coverage builds
                    and the mutator builds in the image (default: the number
@@ -136,6 +140,7 @@ parallel=
 new_seed_sets=no
 ruby_seeds=mruby
 allow_network=no
+ruby_grammar=json
 build_only=no
 volume=grammar-mutator-campaign
 out=
@@ -161,6 +166,7 @@ while [ $# -gt 0 ]; do
     --new-seed-sets) new_seed_sets=yes; run_options="$run_options --new-seed-sets" ;;
     --ruby-seeds) [ $# -ge 2 ] || die "--ruby-seeds needs a value"; ruby_seeds=$2; shift ;;
     --allow-network) allow_network=yes ;;
+    --ruby-grammar) [ $# -ge 2 ] || die "--ruby-grammar needs a value"; ruby_grammar=$2; shift ;;
     --validity) validity=yes ;;
     --replay) [ $# -ge 2 ] || die "--replay needs a value"; replay=$2; shift ;;
     --build-only) build_only=yes ;;
@@ -199,6 +205,10 @@ esac
 case "$ruby_seeds" in
   mruby|generated) ;;
   *) die "--ruby-seeds: unknown Ruby seed set $ruby_seeds (mruby or generated)" ;;
+esac
+case "$ruby_grammar" in
+  g4|json) ;;
+  *) die "--ruby-grammar: unknown Ruby grammar $ruby_grammar (g4 or json)" ;;
 esac
 if [ "$jobs_set" = yes ]; then
   case "$jobs" in
@@ -424,6 +434,9 @@ fi
 if [ "$ruby_seeds" != mruby ]; then
   command_line="$command_line --ruby-seeds $ruby_seeds"
 fi
+if [ "$ruby_grammar" != json ]; then
+  command_line="$command_line --ruby-grammar $ruby_grammar"
+fi
 if [ "$allow_network" = yes ]; then
   command_line="$command_line --allow-network"
 fi
@@ -479,7 +492,7 @@ fi
 if [ -n "$replay" ]; then
   set -- --replay /campaign
 fi
-set -- "$@" --ruby-seeds "$ruby_seeds"
+set -- "$@" --ruby-seeds "$ruby_seeds" --ruby-grammar "$ruby_grammar"
 
 # The container cannot see the CPU model of the host on all machines
 if [ "$(uname -s)" = Darwin ]; then
