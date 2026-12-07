@@ -799,9 +799,9 @@ TEST_F(MutatorStatsMutator, StageWeightsReachTheFile) {
     // The next output ends the period. All finds come from the splicing
     // mutation.
     stage_weights_t &w = data->stage_weights;
-    w.outputs = STAGE_WEIGHTS_PERIOD - 1;
+    w.period_outputs = STAGE_WEIGHTS_PERIOD - 1;
     for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s)
-      w.runs[s] = 100 * STAGE_WEIGHTS_ONE;
+      w.outputs[s] = 100 * STAGE_WEIGHTS_ONE;
     w.finds[2] = 10 * STAGE_WEIGHTS_ONE;
     uint8_t *buf = nullptr;
     afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1 << 20);

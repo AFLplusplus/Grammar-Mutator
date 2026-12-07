@@ -66,13 +66,13 @@ static void add_one(uint64_t *count) {
 
 }
 
-bool stage_weights_count_output(stage_weights_t *w, uint8_t stage, bool ran) {
+bool stage_weights_count_output(stage_weights_t *w, uint8_t stage) {
 
   int i = stage_index(stage);
-  if (i >= 0 && ran) add_one(&w->runs[i]);
-  if (++w->outputs < STAGE_WEIGHTS_PERIOD) return false;
+  if (i >= 0) add_one(&w->outputs[i]);
+  if (++w->period_outputs < STAGE_WEIGHTS_PERIOD) return false;
 
-  w->outputs = 0;
+  w->period_outputs = 0;
   stage_weights_update(w);
   return true;
 
@@ -85,41 +85,44 @@ void stage_weights_count_find(stage_weights_t *w, uint8_t stage) {
 
 }
 
-void stage_weights_count_ok(stage_weights_t *w, uint8_t stage) {
+void stage_weights_count_run(stage_weights_t *w, uint8_t stage, bool ok) {
 
   int i = stage_index(stage);
-  if (i >= 0) add_one(&w->ok[i]);
+  if (i < 0) return;
+  add_one(&w->runs[i]);
+  if (ok) add_one(&w->ok[i]);
 
 }
 
-/* The rate part / runs, from 0 to 1 << RATE_SHIFT. A part above the runs
-  counts as the runs. Both values lose their low bits first, so that the
-  shift cannot overflow. */
-static uint64_t rate(uint64_t part, uint64_t runs) {
+/* The rate part / all, from 0 to 1 << RATE_SHIFT. A part above "all" counts
+  as "all". Both values lose their low bits first, so that the shift cannot
+  overflow. */
+static uint64_t rate(uint64_t part, uint64_t all) {
 
-  if (!runs) return 0;
-  if (part > runs) part = runs;
-  while (runs >> (63 - RATE_SHIFT)) {
+  if (!all) return 0;
+  if (part > all) part = all;
+  while (all >> (63 - RATE_SHIFT)) {
 
     part >>= 1;
-    runs >>= 1;
+    all >>= 1;
 
   }
 
-  return (part << RATE_SHIFT) / runs;
+  return (part << RATE_SHIFT) / all;
 
 }
 
-/* Put into "shares" the share of each active stage in the sum of the rates,
-  from 0 to 1 << SHARE_SHIFT. Return false if the sum is 0. */
+/* Put into "shares" the share of each active stage in the sum of the rates
+  parts / alls, from 0 to 1 << SHARE_SHIFT. Return false if the sum is 0. */
 static bool rate_shares(const stage_weights_t *w, const uint64_t *parts,
-                        uint64_t shares[STAGE_WEIGHTS_COUNT]) {
+                        const uint64_t *alls,
+                        uint64_t        shares[STAGE_WEIGHTS_COUNT]) {
 
   uint64_t rates[STAGE_WEIGHTS_COUNT] = {0};
   uint64_t sum = 0;
   for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
 
-    if (w->configured[i]) rates[i] = rate(parts[i], w->runs[i]);
+    if (w->configured[i]) rates[i] = rate(parts[i], alls[i]);
     sum += rates[i];
 
   }
@@ -143,16 +146,18 @@ static void decay(uint64_t *count) {
 /* The weight of an active stage is c * n * s, at least c / 10 and at least 1:
   c is the configured weight, n the number of active stages (configured
   weight above 0), and s the score. The score is the mean of the share of the
-  stage in the find rates and its share in the OK rates. A rate is a count
-  over the runs of the stage. Without finds, or without OK reports (no
-  harness), the score is the other share. Without both, the weights stay. The
-  scores of the active stages add up to 1, so equal scores keep the
-  configured weights. */
+  stage in the find rates and its share in the OK rates. The find rate is the
+  finds over the outputs of the stage, because each output uses a step, also
+  a dropped output. The OK rate is the OK runs over the runs, because only a
+  run can be valid. Without finds, or without OK reports (no harness), the
+  score is the other share. Without both, the weights stay. The scores of
+  the active stages add up to 1, so equal scores keep the configured
+  weights. */
 void stage_weights_update(stage_weights_t *w) {
 
   uint64_t finds[STAGE_WEIGHTS_COUNT], ok[STAGE_WEIGHTS_COUNT];
-  bool     has_finds = rate_shares(w, w->finds, finds);
-  bool     has_ok = rate_shares(w, w->ok, ok);
+  bool     has_finds = rate_shares(w, w->finds, w->outputs, finds);
+  bool     has_ok = rate_shares(w, w->ok, w->runs, ok);
   uint64_t active = 0;
   for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i)
     if (w->configured[i]) ++active;
@@ -183,8 +188,9 @@ void stage_weights_update(stage_weights_t *w) {
 
   for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
 
-    decay(&w->runs[i]);
+    decay(&w->outputs[i]);
     decay(&w->finds[i]);
+    decay(&w->runs[i]);
     decay(&w->ok[i]);
 
   }

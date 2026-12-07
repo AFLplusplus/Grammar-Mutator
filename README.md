@@ -271,7 +271,7 @@ All of them are optional.
 | `RANDOM_MUTATION_STEPS` | 1000 | The weight of the random mutation. `0` turns it off. | [Fuzz Steps](doc/mutations.md#fuzz-steps) |
 | `RANDOM_RECURSIVE_MUTATION_STEPS` | 1000 | The weight of the random recursive mutation. `0` turns it off. | [Fuzz Steps](doc/mutations.md#fuzz-steps) |
 | `SPLICING_MUTATION_STEPS` | 1000 | The weight of the splicing mutation. `0` turns it off. | [Fuzz Steps](doc/mutations.md#fuzz-steps) |
-| `STAGE_WEIGHTS` | `fixed` | `adaptive` changes the three weights above during the run, by the finds and the valid outputs of each mutation for each run. | [Adaptive Weights](doc/mutations.md#adaptive-weights) |
+| `STAGE_WEIGHTS` | `fixed` | `adaptive` changes the three weights above during the run, by the finds for each output and the valid outputs for each run of each mutation. | [Adaptive Weights](doc/mutations.md#adaptive-weights) |
 | `RULES_MUTATION_STEPS` | 1000 | The largest number of rules mutations in one pick of an entry. `0` turns the rules mutation off. | [Rules Mutation](doc/mutations.md#rules-mutation) |
 | `RULES_MUTATION_ONCE` | 1 | `1`: the rules mutation of an entry goes on in its next pick. `0`: it starts again at each pick. | [Rules Mutation](doc/mutations.md#rules-mutation) |
 | `ALTERNATIVE_WEIGHTS` | no file | The path of a JSON file that gives weights to alternatives of the grammar. The generator picks rules by weight, and the rules mutation skips rules of weight 0. | [alternative-weights.md](doc/alternative-weights.md) |

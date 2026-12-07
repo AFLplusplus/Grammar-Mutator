@@ -53,13 +53,15 @@ typedef struct {
   uint64_t configured[STAGE_WEIGHTS_COUNT];
   uint64_t current[STAGE_WEIGHTS_COUNT];
   // The counts of each stage since the start, with a decay at each update,
-  // in units of STAGE_WEIGHTS_ONE: the outputs that AFL++ ran, the new queue
-  // entries from these outputs, and the runs that the harness reported as OK
-  uint64_t runs[STAGE_WEIGHTS_COUNT];
+  // in units of STAGE_WEIGHTS_ONE: the outputs (also the dropped outputs),
+  // the new queue entries from these outputs, the runs of the outputs, and
+  // the runs that the harness reported as OK
+  uint64_t outputs[STAGE_WEIGHTS_COUNT];
   uint64_t finds[STAGE_WEIGHTS_COUNT];
+  uint64_t runs[STAGE_WEIGHTS_COUNT];
   uint64_t ok[STAGE_WEIGHTS_COUNT];
   // The fuzz outputs since the last update, of all stages
-  uint32_t outputs;
+  uint32_t period_outputs;
 
 } stage_weights_t;
 
@@ -73,16 +75,17 @@ void stage_weights_init(stage_weights_t *w,
 // 2 random recursive, 3 splicing. They ignore the rules stage and any other
 // value.
 
-// Count one fuzz output of "stage", and a run if AFL++ runs it ("ran"). After
-// each STAGE_WEIGHTS_PERIOD outputs of all stages, update the weights and
-// return true.
-bool stage_weights_count_output(stage_weights_t *w, uint8_t stage, bool ran);
+// Count one fuzz output of "stage", also a dropped output. After each
+// STAGE_WEIGHTS_PERIOD outputs of all stages, update the weights and return
+// true.
+bool stage_weights_count_output(stage_weights_t *w, uint8_t stage);
 
 // Count a new queue entry from the last output, of "stage"
 void stage_weights_count_find(stage_weights_t *w, uint8_t stage);
 
-// Count a run of an output of "stage" that the harness reported as OK
-void stage_weights_count_ok(stage_weights_t *w, uint8_t stage);
+// Count a run of an output of "stage", and if "ok", a run that the harness
+// reported as OK
+void stage_weights_count_run(stage_weights_t *w, uint8_t stage, bool ok);
 
 // Compute the current weights from the counts, then decay the counts
 void stage_weights_update(stage_weights_t *w);

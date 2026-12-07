@@ -372,9 +372,9 @@ void afl_custom_post_run(my_mutator_t *data) {
   // The last output is the output of this run
   if (data->described_stage < MUTATOR_STAGE_COUNT)
     ++data->stage_status_counts[data->described_stage][result];
-  if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE &&
-      result == GM_RESULT_OK)
-    stage_weights_count_ok(&data->stage_weights, data->described_stage);
+  if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE)
+    stage_weights_count_run(&data->stage_weights, data->described_stage,
+                            result == GM_RESULT_OK);
   if (unlikely(data->stats))
     mutator_stats_set_status(data->stats, data->status_counts,
                              data->stage_status_counts);
@@ -1402,8 +1402,7 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
   if (unlikely(data->stats))
     mutator_stats_count_output(data->stats, data->described_stage, result);
   if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE &&
-      stage_weights_count_output(&data->stage_weights, data->described_stage,
-                                 result == MUTATOR_OUTPUT_RUN))
+      stage_weights_count_output(&data->stage_weights, data->described_stage))
     mutator_stats_set_weights(data->stats, data->stage_weights.current);
   if (result != MUTATOR_OUTPUT_RUN) {
 

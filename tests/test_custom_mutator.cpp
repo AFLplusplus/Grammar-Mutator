@@ -2816,37 +2816,36 @@ class StageWeightsMutatorTest : public RulesStageTest {
 
 };
 
-// The adaptive mode counts each run of an output for the stage of the
-// output. A dropped output counts only for the period.
-TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsTheRunsOfEachStage) {
+// The adaptive mode counts each output for its stage, also a dropped output
+// (each output uses a step). The runs come from afl_custom_post_run.
+TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsTheOutputsOfEachStage) {
 
   ASSERT_NO_FATAL_FAILURE(restart("adaptive", false));
   random_set_seed(1234);
-  ASSERT_NO_FATAL_FAILURE(pick("sw_runs"));
-  uint64_t runs[STAGE_WEIGHTS_COUNT] = {};
-  size_t   outputs = 0, dropped = 0;
+  ASSERT_NO_FATAL_FAILURE(pick("sw_outputs"));
+  uint64_t outputs[STAGE_WEIGHTS_COUNT] = {};
+  size_t   total = 0, dropped = 0;
   for (int i = 0; i < 300; ++i) {
 
     int    stage = -1;
     string out = fuzz(&stage);
     if (stage < 0) continue;
     ASSERT_GE(stage, 1);
-    ++outputs;
-    if (out.empty())
-      ++dropped;
-    else
-      ++runs[stage - 1];
+    ++total;
+    ++outputs[stage - 1];
+    if (out.empty()) ++dropped;
 
   }
 
-  ASSERT_LT(outputs, (size_t)STAGE_WEIGHTS_PERIOD);
-  EXPECT_EQ(weights().outputs, outputs);
-  // Dropped outputs, so a count of all outputs as runs fails
+  ASSERT_LT(total, (size_t)STAGE_WEIGHTS_PERIOD);
+  EXPECT_EQ(weights().period_outputs, total);
+  // Dropped outputs, so a count of only the outputs that AFL++ runs fails
   EXPECT_GT(dropped, 0u);
   for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s) {
 
-    EXPECT_GT(runs[s], 0u) << s;
-    EXPECT_EQ(weights().runs[s], runs[s] * STAGE_WEIGHTS_ONE) << s;
+    EXPECT_GT(outputs[s], 0u) << s;
+    EXPECT_EQ(weights().outputs[s], outputs[s] * STAGE_WEIGHTS_ONE) << s;
+    EXPECT_EQ(weights().runs[s], 0u) << s;
 
   }
 
@@ -2905,9 +2904,10 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsNoFindOfATrimOutput) {
 
 }
 
-// The adaptive mode counts a run of a fuzz output that the harness reported
-// as OK for the stage of the output. The fixed mode counts nothing.
-TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsOkRuns) {
+// The adaptive mode counts each run of a fuzz output for the stage of the
+// output, and the runs that the harness reported as OK. The fixed mode
+// counts nothing.
+TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsTheRunsOfEachStage) {
 
   for (const char *mode : {"adaptive", "fixed"}) {
 
@@ -2936,10 +2936,15 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsOkRuns) {
 
     }
 
-    bool adaptive = string(mode) == "adaptive";
+    // Runs of a fuzz output: 3 of the random mutation, 1 of the random
+    // recursive mutation, and 2 of the splicing mutation (both OK)
+    uint64_t one = string(mode) == "adaptive" ? STAGE_WEIGHTS_ONE : 0;
+    EXPECT_EQ(weights().runs[0], 3 * one) << mode;
+    EXPECT_EQ(weights().runs[1], one) << mode;
+    EXPECT_EQ(weights().runs[2], 2 * one) << mode;
     EXPECT_EQ(weights().ok[0], 0u) << mode;
     EXPECT_EQ(weights().ok[1], 0u) << mode;
-    EXPECT_EQ(weights().ok[2], adaptive ? 2 * STAGE_WEIGHTS_ONE : 0u) << mode;
+    EXPECT_EQ(weights().ok[2], 2 * one) << mode;
 
   }
 
@@ -2967,7 +2972,7 @@ TEST_F(StageWeightsMutatorTest, FixedModeIgnoresTheAdaptiveWeights) {
   std::set<int>    seen(want.begin(), want.end());
   EXPECT_EQ(seen, std::set<int>({1, 2, 3}));
   for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s)
-    EXPECT_EQ(weights().runs[s], 0u) << s;
+    EXPECT_EQ(weights().outputs[s], 0u) << s;
 
   ASSERT_NO_FATAL_FAILURE(restart("fixed", true));
   mutator->data->stage_weights.current[0] = 1;
@@ -2991,7 +2996,7 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeUsesTheCurrentWeights) {
 
     for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s)
       w.current[s] = s == big ? 100000 : 1;
-    w.outputs = 0;  // no update in this test
+    w.period_outputs = 0;  // no update in this test
     size_t count = 0;
     for (int stage : stages_of_pick(mutator->data, fn, 200))
       if (stage == big + 1) ++count;
@@ -3004,7 +3009,7 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeUsesTheCurrentWeights) {
   w.current[0] = 1;
   w.current[1] = 1;
   w.current[2] = 100000;
-  w.outputs = 0;
+  w.period_outputs = 0;
   std::vector<int> stages = stages_of_pick(mutator->data, fn, 200);
   std::set<int>    seen(stages.begin(), stages.end());
   EXPECT_EQ(seen, std::set<int>({1, 2}));

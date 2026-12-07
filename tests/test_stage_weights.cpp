@@ -61,7 +61,8 @@ TEST(StageWeightsEnv, Mode) {
 
 }
 
-// Weights of 1000 for each stage, and the counts of "n" events for each stage
+// Weights of 1000 for each stage, and a helper that counts the events of a
+// stage
 class StageWeightsTest : public ::testing::Test {
 
  protected:
@@ -74,22 +75,23 @@ class StageWeightsTest : public ::testing::Test {
 
   }
 
-  // Count "n" runs of "stage", with "finds" finds and "ok" OK reports. The
-  // period does not end.
-  void count(uint8_t stage, int n, int finds, int ok) {
+  // Count "n" outputs of "stage", with "finds" finds. AFL++ runs all outputs
+  // but "dropped", and the harness reports "ok" of the runs as OK. The period
+  // does not end.
+  void count(uint8_t stage, int n, int finds, int ok, int dropped = 0) {
 
     for (int i = 0; i < n; ++i) {
 
-      w.outputs = 0;
-      stage_weights_count_output(&w, stage, true);
+      w.period_outputs = 0;
+      stage_weights_count_output(&w, stage);
 
     }
 
+    for (int i = 0; i < n - dropped; ++i)
+      stage_weights_count_run(&w, stage, i < ok);
     for (int i = 0; i < finds; ++i)
       stage_weights_count_find(&w, stage);
-    for (int i = 0; i < ok; ++i)
-      stage_weights_count_ok(&w, stage);
-    w.outputs = 0;
+    w.period_outputs = 0;
 
   }
 
@@ -101,6 +103,7 @@ TEST_F(StageWeightsTest, InitKeepsTheConfiguredWeights) {
 
     EXPECT_EQ(w.configured[i], 1000u) << i;
     EXPECT_EQ(w.current[i], 1000u) << i;
+    EXPECT_EQ(w.outputs[i], 0u) << i;
     EXPECT_EQ(w.runs[i], 0u) << i;
 
   }
@@ -119,29 +122,34 @@ TEST_F(StageWeightsTest, InitKeepsTheConfiguredWeights) {
 // count nothing.
 TEST_F(StageWeightsTest, CountsGoToTheirStage) {
 
-  stage_weights_count_output(&w, kRecursive, true);
-  stage_weights_count_output(&w, kRecursive, false);  // a dropped output
+  stage_weights_count_output(&w, kRecursive);
+  stage_weights_count_output(&w, kRecursive);
   stage_weights_count_find(&w, kSplice);
-  stage_weights_count_ok(&w, kRandom);
-  stage_weights_count_output(&w, 0, true);
+  stage_weights_count_run(&w, kRandom, true);
+  stage_weights_count_run(&w, kRandom, false);
+  stage_weights_count_run(&w, kSplice, false);
+  stage_weights_count_output(&w, 0);
   stage_weights_count_find(&w, 0);
-  stage_weights_count_ok(&w, UINT8_MAX);
-  stage_weights_count_output(&w, 4, true);
+  stage_weights_count_run(&w, UINT8_MAX, true);
+  stage_weights_count_output(&w, 4);
 
-  EXPECT_EQ(w.runs[0], 0u);
-  EXPECT_EQ(w.runs[1], STAGE_WEIGHTS_ONE);
-  EXPECT_EQ(w.runs[2], 0u);
+  EXPECT_EQ(w.outputs[0], 0u);
+  EXPECT_EQ(w.outputs[1], 2 * STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.outputs[2], 0u);
+  EXPECT_EQ(w.runs[0], 2 * STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.runs[1], 0u);
+  EXPECT_EQ(w.runs[2], STAGE_WEIGHTS_ONE);
   EXPECT_EQ(w.finds[0] + w.finds[1], 0u);
   EXPECT_EQ(w.finds[2], STAGE_WEIGHTS_ONE);
   EXPECT_EQ(w.ok[0], STAGE_WEIGHTS_ONE);
   EXPECT_EQ(w.ok[1] + w.ok[2], 0u);
   // Each output of each stage counts for the period
-  EXPECT_EQ(w.outputs, 4u);
+  EXPECT_EQ(w.period_outputs, 4u);
 
 }
 
-// The finds per run move the weights. Shares 1/6, 1/6, 4/6 of the find rates
-// give 3 * 1000 * share.
+// The finds per output move the weights. Shares 1/6, 1/6, 4/6 of the find
+// rates give 3 * 1000 * share.
 TEST_F(StageWeightsTest, MoreFindsRaiseAWeight) {
 
   count(kRandom, 1000, 10, 0);
@@ -152,7 +160,7 @@ TEST_F(StageWeightsTest, MoreFindsRaiseAWeight) {
   EXPECT_NEAR((double)w.current[1], 500, 2);
   EXPECT_NEAR((double)w.current[2], 2000, 2);
 
-  // The rate counts, not the number of finds: half the runs of the random
+  // The rate counts, not the number of finds: half the outputs of the random
   // mutation with the same finds double its rate
   SetUp();
   count(kRandom, 500, 10, 0);
@@ -188,6 +196,37 @@ TEST_F(StageWeightsTest, ValidOutputsRaiseAWeight) {
   EXPECT_NEAR((double)w.current[0], 1125, 2);
   EXPECT_NEAR((double)w.current[1], 750, 2);
   EXPECT_NEAR((double)w.current[2], 1125, 2);
+
+}
+
+// Each output uses a step, also a dropped output, so the find rate is per
+// output. The recursive mutation drops 3/4 of its outputs: per output, its
+// find rates give the shares 1/4, 2/4, 1/4. Per run, they would give 1/10,
+// 8/10, 1/10 (300, 2400, 300).
+TEST_F(StageWeightsTest, DroppedOutputsLowerTheFindRate) {
+
+  count(kRandom, 1000, 10, 0);
+  count(kRecursive, 1000, 20, 0, 750);
+  count(kSplice, 1000, 10, 0);
+  stage_weights_update(&w);
+  EXPECT_NEAR((double)w.current[0], 750, 2);
+  EXPECT_NEAR((double)w.current[1], 1500, 2);
+  EXPECT_NEAR((double)w.current[2], 750, 2);
+
+}
+
+// Only a run can be valid, so the OK rate is per run. The recursive mutation
+// drops 3/4 of its outputs: per run, its OK rates give the shares 1/4, 2/4,
+// 1/4. Per output, they would give 2/5, 1/5, 2/5 (1200, 600, 1200).
+TEST_F(StageWeightsTest, OkRateIsPerRun) {
+
+  count(kRandom, 1000, 0, 250);
+  count(kRecursive, 1000, 0, 125, 750);
+  count(kSplice, 1000, 0, 250);
+  stage_weights_update(&w);
+  EXPECT_NEAR((double)w.current[0], 750, 2);
+  EXPECT_NEAR((double)w.current[1], 1500, 2);
+  EXPECT_NEAR((double)w.current[2], 750, 2);
 
 }
 
@@ -250,13 +289,13 @@ TEST_F(StageWeightsTest, UpdateAtTheEndOfEachPeriod) {
   for (int i = 0; i < 10; ++i)
     stage_weights_count_find(&w, kSplice);
   for (int i = 1; i < STAGE_WEIGHTS_PERIOD; ++i)
-    ASSERT_FALSE(stage_weights_count_output(&w, (uint8_t)(i % 4), true)) << i;
+    ASSERT_FALSE(stage_weights_count_output(&w, (uint8_t)(i % 4))) << i;
   EXPECT_EQ(w.current[2], 1000u);
-  EXPECT_TRUE(stage_weights_count_output(&w, kRandom, true));
-  EXPECT_EQ(w.outputs, 0u);
+  EXPECT_TRUE(stage_weights_count_output(&w, kRandom));
+  EXPECT_EQ(w.period_outputs, 0u);
   EXPECT_GT(w.current[2], 1000u);
   EXPECT_LT(w.current[0], 1000u);
-  EXPECT_FALSE(stage_weights_count_output(&w, kRandom, true));
+  EXPECT_FALSE(stage_weights_count_output(&w, kRandom));
 
 }
 
@@ -264,10 +303,11 @@ TEST_F(StageWeightsTest, UpdateAtTheEndOfEachPeriod) {
 // reach 0)
 TEST_F(StageWeightsTest, UpdateDecaysTheCounts) {
 
-  count(kRandom, 64, 32, 1);
+  count(kRandom, 64, 32, 1, 32);
   w.ok[1] = 1;
   stage_weights_update(&w);
-  EXPECT_EQ(w.runs[0], 62 * STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.outputs[0], 62 * STAGE_WEIGHTS_ONE);
+  EXPECT_EQ(w.runs[0], 31 * STAGE_WEIGHTS_ONE);
   EXPECT_EQ(w.finds[0], 31 * STAGE_WEIGHTS_ONE);
   EXPECT_EQ(w.ok[0], STAGE_WEIGHTS_ONE - STAGE_WEIGHTS_ONE / 32);
   EXPECT_EQ(w.ok[1], 0u);
@@ -280,23 +320,26 @@ TEST_F(StageWeightsTest, HugeCountsDoNotOverflow) {
 
   const size_t configured[STAGE_WEIGHTS_COUNT] = {SIZE_MAX, SIZE_MAX, SIZE_MAX};
   stage_weights_init(&w, configured);
-  w.runs[0] = UINT64_MAX;
+  for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
+
+    w.outputs[i] = UINT64_MAX;
+    w.runs[i] = UINT64_MAX;
+    w.ok[i] = UINT64_MAX;
+
+  }
+
   w.finds[0] = UINT64_MAX / 2;
-  w.ok[0] = UINT64_MAX;
-  w.runs[1] = UINT64_MAX;
   w.finds[1] = UINT64_MAX / 4;
-  w.ok[1] = UINT64_MAX;
-  w.runs[2] = UINT64_MAX;
   w.finds[2] = UINT64_MAX / 4;
-  w.ok[2] = UINT64_MAX;
-  stage_weights_count_output(&w, kRandom, true);
-  stage_weights_count_ok(&w, kRandom);
+  stage_weights_count_output(&w, kRandom);
+  stage_weights_count_run(&w, kRandom, true);
+  stage_weights_count_find(&w, kRandom);
+  EXPECT_EQ(w.outputs[0], UINT64_MAX);
   EXPECT_EQ(w.runs[0], UINT64_MAX);
   EXPECT_EQ(w.ok[0], UINT64_MAX);
 
-  w.outputs = 0;
-  w.runs[0] = UINT64_MAX;
-  w.ok[0] = UINT64_MAX;
+  w.period_outputs = 0;
+  w.finds[0] = UINT64_MAX / 2;
   stage_weights_update(&w);
   // Finds: shares 2/4, 1/4, 1/4. OK: shares 1/3 each.
   const double c = STAGE_WEIGHT_CONFIGURED_MAX;
@@ -316,8 +359,7 @@ TEST_F(StageWeightsTest, HugeCountsDoNotOverflow) {
 
 }
 
-// A count above the runs of its stage counts as the runs: the rate is at
-// most 1
+// More finds than outputs count as the outputs: the rate is at most 1
 TEST_F(StageWeightsTest, RateIsAtMostOne) {
 
   count(kRandom, 10, 1000, 0);

@@ -45,25 +45,29 @@ Run `make clean` before you change this option on a make build.
 ### Adaptive Weights
 
 With `STAGE_WEIGHTS=adaptive`, the weights of the random, random recursive, and splicing mutations change during the run.
-A mutation that finds more new queue entries or gives more valid outputs for each run gets a larger weight.
+A mutation that finds more new queue entries for each output or gives more valid outputs for each run gets a larger weight.
 The default is `fixed`: the three step variables are the weights, and the mutator draws the same random numbers as without the setting.
 In both modes, the rules mutation stays at every second step, and the step variables set the step count of a `FIXED_FUZZ_COUNT` build.
 
 The mutator counts these values for each of the three mutations:
 
-- The runs: the outputs that AFL++ ran. A [dropped output](#dropped-outputs) gives no run.
+- The outputs: all outputs of the mutation, also the [dropped outputs](#dropped-outputs).
 - The finds: the new queue entries that have the bytes of an output of the mutation.
+- The runs: the outputs that AFL++ ran. A dropped output gives no run.
 - The OK runs: the runs that the [harness](harness-status.md) reported as OK.
 
 A find of another AFL++ stage, of a trim step, or of the rules mutation does not count.
 After each 1,000 outputs of the fuzz stage, the mutator calculates the new weights:
 
-1. The find rate of a mutation is its finds divided by its runs. The OK rate is its OK runs divided by its runs.
+1. The find rate of a mutation is its finds divided by its outputs. The OK rate is its OK runs divided by its runs.
 2. The find share of a mutation is its find rate divided by the sum of the find rates. The OK share is the same for the OK rates.
 3. The score of a mutation is the mean of its two shares. With no finds, the score is the OK share. With no OK runs (for example, with no harness), the score is the find share. With neither, the weights do not change.
 4. The new weight is the configured weight × n × the score. n is the number of mutations with a configured weight above 0. So equal scores keep the configured weights.
-5. The new weight is at least a tenth of the configured weight, and at least 1. So each mutation still gets runs, and its rates stay current.
+5. The new weight is at least a tenth of the configured weight, and at least 1. So each mutation still gets steps, and its rates stay current.
 
+The find rate is for each output, because each output uses a step of the pick, also a dropped output (see `FUZZ_STEPS_MAX`).
+So a mutation that gives many dropped outputs does not get a larger weight for its few runs.
+The OK rate is for each run, because only a run can be valid.
 A mutation with the configured weight 0 keeps the weight 0, and the scores of the other mutations add up to 1.
 After each calculation, each count loses 1/32 of its value.
 So the counts show approximately the last 32,000 outputs, and the weights follow the rates as they change during the run.
