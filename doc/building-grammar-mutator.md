@@ -13,6 +13,14 @@ wget https://www.antlr.org/download/antlr-4.13.2-complete.jar
 sudo mv antlr-4.13.2-complete.jar /usr/local/lib
 ```
 
+The Python tools are one package in `tools/grammar_mutator` (see `pyproject.toml`).
+[uv](https://docs.astral.sh/uv/) installs their dependencies with the versions in `uv.lock`.
+A build with a `.g4` grammar needs uv. A build with a JSON grammar does not need it.
+
+- With make, uv puts the dependencies in `.venv`. `make deps` installs all of them, also the development tools (clang-format, ruff, and ty).
+- With CMake, uv puts the dependencies in the `venv` folder of the build folder.
+- Without uv, a JSON grammar build runs the package with `python3` and `PYTHONPATH=tools`. The package needs only the standard library for a JSON grammar.
+
 Note that the grammar mutator is based on the latest custom mutator APIs in AFL++, so please use the latest `dev` or `stable` branch of [AFL++](https://github.com/AFLplusplus/AFLplusplus/tree/dev).
 
 ```bash
@@ -46,6 +54,8 @@ GRAMMAR_FILE - the path to the input grammar file
 GRAMMAR_FILENAME - name that will be used in the naming of the generated grammar
                    files, e.g. "ruby" => ./grammar_generator-ruby
 ANTLR_JAR_LOCATION - the path to ANTLR4 jar file
+UV - (make only) the uv program (default: uv from PATH). With UV= a JSON
+     grammar build runs the Python tools with python3.
 ```
 
 Note that the shared library and grammar generator are named after the grammar file that is specified so you can have multiple grammars generated.

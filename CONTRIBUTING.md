@@ -18,11 +18,16 @@ Thank you for your help. This file tells you how to send a change.
    make test_memcheck
    ```
 
-3. If you change the Python tools in `grammars/` (for example the `.g4`
-   tools), run their unit tests. They need java and the ANTLR jar.
+3. If you change the Python tools (the package in `tools/grammar_mutator`),
+   run their unit tests and the checks of the `python-lint` CI job. The tests
+   need uv, java, and the ANTLR jar. Add or remove a Python dependency only
+   with `uv add` or `uv remove`, and commit `uv.lock`.
 
    ```bash
    make test-python
+   uv run ruff format --check
+   uv run ruff check
+   uv run ty check
    ```
 
    If you change the C++ matcher (`lib/antlr4_shim/g4_*`), build a `.g4`
@@ -41,8 +46,8 @@ Thank you for your help. This file tells you how to send a change.
    ```
 
 4. Format the C and C++ code with clang-format 23. Other major versions give
-   different output, so the format script refuses them. `make deps` installs
-   clang-format 23 and the other Python tools into `.venv` with pip. The
+   different output, so the format tool refuses them. `make deps` installs
+   clang-format 23 and the other Python tools into `.venv` with uv. The
    `format-check` CI job fails if `make code-format` changes a file.
 
    ```bash

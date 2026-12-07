@@ -16,7 +16,8 @@ of them, and JerryScript v3.0.0 runs 74.8% of them without an error.
 
 You need:
 
-- `python3` (the standard library only).
+- uv (see the [Prerequisites](../README.md#prerequisites)). The recipe needs
+  only the standard library, so `PYTHONPATH=tools python3` also works.
 - `git` 2.27 or later, and a network connection.
 - About 3.3 GiB of disk space.
 - A `.g4` build of the JavaScript grammar. A parse of one suite can use up
@@ -27,13 +28,13 @@ You need:
 see [Engines](#engines) for other engines.
 
 ```bash
-TOOL=grammars/g4/javascript/seeds/get_seeds.py
+TOOL="uv run python -m grammar_mutator.seeds.javascript"
 
 # 1. Download the suites and write the seeds to DEST/seeds/<suite>/.
-python3 $TOOL fetch DEST
+$TOOL fetch DEST
 
 # 2. Keep the seeds that the engine runs without an error.
-python3 $TOOL filter --cmd 'jerry {shims} {seed}' DEST/seeds DEST/jerry
+$TOOL filter --cmd 'jerry {shims} {seed}' DEST/seeds DEST/jerry
 
 # 3. Build the grammar, and parse the kept seeds into trees.
 make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascript/JavaScriptParser.g4" \
@@ -41,7 +42,7 @@ make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascr
 for suite in test262 mjsunit jstests; do
   ./grammar_parser-javascript DEST/jerry/$suite DEST/trees
 done
-python3 $TOOL count DEST/jerry DEST/trees
+$TOOL count DEST/jerry DEST/trees
 
 # 4. Fuzz.
 mkdir -p out/default
@@ -74,8 +75,8 @@ Notes:
 | `mjsunit` | V8 | `test/mjsunit` |
 | `jstests` | WebKit | `JSTests/stress`, `es6`, `ChakraCore`, `mozilla`, `regexp` |
 
-`get_seeds.py` pins each suite to one commit (see
-[Recorded Result](#recorded-result)).
+The recipe (`tools/grammar_mutator/seeds/javascript.py`) pins each suite to
+one commit (see [Recorded Result](#recorded-result)).
 
 ### fetch
 
@@ -127,6 +128,8 @@ assert also throws when a mutation changes a value. An exception stops the
 seed, often before the engine compiles the code with the JIT.
 
 The engine runs `shims.js` first and then the seed, in one global context.
+The file is next to the recipe, in `tools/grammar_mutator/seeds/`. `fetch`
+copies it to `DEST/shims.js`.
 `shims.js` defines the shell and harness functions of the three suites:
 
 | Rule | Example |

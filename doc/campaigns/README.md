@@ -27,13 +27,15 @@ The campaign runs four runs. By default, the runs go one after another. With
 The harness runs the same files as `jerry` and reports the result of each run
 to the mutator (see [../harness-status.md](../harness-status.md)). The report
 then shows the harness results of the run. Select it with
-`--runs js-status`, for example next to `js-custom`. An image of an older
-commit has no harness, so the run stops with an error there.
+`--runs js-status`, for example next to `js-custom`. The harness comes from
+the working tree, also for an older mutator commit. A mutator commit without
+the status channel (before release 1.6.0) gives no harness results.
 
 A check ran 1,000 outputs of the `outputs` mode (40 JavaScript seeds). For 997
-outputs, the harness gave the same result class as `campaign/validity.py`
-gave from the output of `jerry`. Two outputs stopped the engine with a fatal
-error, so the harness gave no report. One thrown value had no error type.
+outputs, the harness gave the same result class as the validity module
+(`grammar_mutator.campaign.validity`) gave from the output of `jerry`. Two
+outputs stopped the engine with a fatal error, so the harness gave no report.
+One thrown value had no error type.
 [chunk-store-performance.md](../chunk-store-performance.md#fuzzing-campaigns)
 gives the result shares of a 1-hour `js-status` run.
 
@@ -64,11 +66,16 @@ The targets are `jerry shims.js @@` (see
 `campaign/run-campaign.sh` does these steps:
 
 1. It builds the Docker image of `campaign/Dockerfile`. The image holds
-   AFL++ at a fixed commit, the two targets with AFL++ instrumentation, and
-   two builds of the mutator. The mutator comes from one git commit
+   AFL++ at a fixed commit, the two targets with AFL++ instrumentation, uv,
+   and two builds of the mutator. The mutator comes from one git commit
    (`--ref`, default `HEAD`), not from the working tree. The script warns if
-   the working tree has changes. The campaign scripts come from the working
-   tree.
+   the working tree has changes. The campaign tools come from the working
+   tree: the scripts, the Python package (`tools/grammar_mutator`, which the
+   image runs with uv), and the sources of the sample harnesses with the
+   status header (`include/grammar_mutator_status.h`). The image builds the
+   harnesses and checks them with `grammar_mutator.campaign.harness_check`.
+   The image builds a mutator commit with the Python package, and an older
+   commit (release 1.6.0 and before) with the old Python scripts.
 2. It writes `versions.txt` to the result folder.
 3. It starts the container. The container makes the seeds, runs the runs,
    and writes the report.
@@ -84,8 +91,8 @@ The seed sets are in `campaign/seeds/`. Two campaigns with the same seed sets
 can be compared.
 
 - `javascript.txt`: the names of the JavaScript seeds. The campaign downloads
-  the test suites at fixed commits with
-  `grammars/g4/javascript/seeds/get_seeds.py fetch`, and keeps the named
+  the test suites at fixed commits with the JavaScript seed recipe
+  (`python -m grammar_mutator.seeds.javascript fetch`), and keeps the named
   seeds. The JavaScript runs also get the tree files of the seeds from the
   `grammar_parser-javascript` of the build under test.
 - `ruby/`: the Ruby seed files. The Ruby runs get no tree files. The mutator
@@ -94,7 +101,7 @@ can be compared.
 - `hashes.txt`: the SHA-256 of the JavaScript seed set, the Ruby seed set,
   and `shims.js`.
 
-A change of `get_seeds.py` or `shims.js` can change the seed content behind
+A change of the seed recipe or `shims.js` can change the seed content behind
 the same names. So the campaign compares the hashes with `hashes.txt`. If a
 hash is different, the campaign stops before the first run and tells you to
 make new seed sets. `versions.txt` of each result also holds the hashes.
@@ -108,7 +115,7 @@ campaign/run-campaign.sh --new-seed-sets
 The option makes new sets, uses them for the campaign, and writes them to
 `seed-sets/` in the result folder:
 
-- JavaScript: the `filter` step of `get_seeds.py` keeps the seeds that
+- JavaScript: the `filter` step of the seed recipe keeps the seeds that
   JerryScript runs, and `afl-cmin` makes the smallest set with the same
   coverage.
 - Ruby: `grammar_generator-ruby 100 1000` with the random seed 1.
@@ -157,6 +164,7 @@ Options:
 | `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, separated by commas. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
 | `--new-seed-sets` | off | Make new seed sets (see above). |
 | `--build-only` | off | Build the image and stop. |
+| `--jobs N` | the number of CPUs | The number of parallel make jobs of the mutator builds in the image. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. |
 | `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, or `--new-seed-sets`. |
@@ -280,13 +288,13 @@ already, and the script does not change them.
   - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed.
 - `seed-sets/`: only with `--new-seed-sets`.
 
-`campaign/report.py` writes the generated part. The container runs it at the
-end of a campaign. If `README.md` does not exist, the script writes one with
-the headings and the markers. To write it again, for example after you edit
-the hand-written part:
+The module `grammar_mutator.campaign.report` writes the generated part. The
+container runs it at the end of a campaign. If `README.md` does not exist, the
+module writes one with the headings and the markers. To write it again, for
+example after you edit the hand-written part:
 
 ```bash
-campaign/report.py doc/campaigns/<date>
+uv run python -m grammar_mutator.campaign.report doc/campaigns/<date>
 ```
 
 Add `--check` to see if the file is up to date. `make test-python` checks

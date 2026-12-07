@@ -18,8 +18,8 @@ need a comparison point.
     them;
   - the exact benchmark commands;
   - a generated part between two marker lines: the platform, the wall time of
-    each command, and the tables of the main numbers. `src/benchmark/report.py`
-    writes it from the `.txt` files.
+    each command, and the tables of the main numbers. The module
+    `grammar_mutator.benchmark.report` writes it from the `.txt` files.
 - The raw output of each command, in one `.txt` file for each command.
 - `platform.txt`: the output of `src/benchmark/platform.sh`.
 
@@ -97,11 +97,11 @@ in `<build>/src/benchmark/` after a CMake build.
 6. Write the generated part between the markers:
 
    ```bash
-   src/benchmark/report.py doc/benchmarks/<date>
+   uv run python -m grammar_mutator.benchmark.report doc/benchmarks/<date>
    ```
 
-   The script replaces only the text between the markers. If `README.md` does
-   not exist, the script writes one with the headings and the markers. Add `--check` to
+   The module replaces only the text between the markers. If `README.md` does
+   not exist, the module writes one with the headings and the markers. Add `--check` to
    see if the file is up to date. `make test-python` checks every committed
    result with the markers. Do not edit the generated part by hand.
 7. Add a line for the folder to the list below.

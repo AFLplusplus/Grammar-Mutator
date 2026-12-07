@@ -60,7 +60,7 @@ The sections below explain each step.
 Install these packages:
 
 ```bash
-sudo apt install valgrind uuid-dev default-jre python3 python3-venv
+sudo apt install valgrind uuid-dev default-jre python3
 ```
 
 The build needs the ANTLR 4.13.2 jar (Java 11 or later).
@@ -75,8 +75,16 @@ sudo cp -f antlr-4.13.2-complete.jar /usr/local/lib
 The build looks for the jar in the Grammar-Mutator folder and in `/usr/local/lib`.
 If the jar is in another place, add `ANTLR_JAR_LOCATION=...` to the make command.
 
-A `.g4` grammar also needs the Python tools in `.venv`.
-Run `make deps` once to install them (this needs `python3-venv` and access to PyPI).
+The Python tools are one package in `tools/grammar_mutator`.
+[uv](https://docs.astral.sh/uv/) installs their dependencies into `.venv`, with the versions in `uv.lock`.
+A `.g4` grammar needs uv. Install it as its documentation tells you, for example:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+A JSON grammar does not need uv.
+Without uv, the build runs the Python tools with `python3`.
 
 The grammar mutator uses the latest custom mutator APIs of AFL++.
 Use the latest `stable` or `dev` branch of [AFL++](https://github.com/AFLplusplus/AFLplusplus):
@@ -100,8 +108,7 @@ The grammar can be one of two kinds:
 # A JSON grammar
 make GRAMMAR_FILE=grammars/ruby.json
 
-# An ANTLR 4 grammar: one combined grammar ...
-make deps
+# An ANTLR 4 grammar (needs uv): one combined grammar ...
 make GRAMMAR_FILE=grammars/g4/JSON.g4
 
 # ... or a lexer grammar and a parser grammar. This grammar has action code,

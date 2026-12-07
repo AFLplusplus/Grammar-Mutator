@@ -57,7 +57,7 @@ The tree keeps both lists (`nt_list` and `re_list`).
 A tree file holds the tree of one test case.
 The mutator writes one for each queue entry, so that it does not parse the test case again (see [parsing.md](parsing.md)).
 `grammar_generator-<name>` and `grammar_parser-<name>` write the same format.
-[grammars/tree_file.py](../grammars/tree_file.py) holds the format in Python, for the tests.
+[tools/grammar_mutator/grammar/tree_file.py](../tools/grammar_mutator/grammar/tree_file.py) holds the format in Python, for the tests.
 
 ### Format 2
 
