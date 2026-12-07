@@ -2347,6 +2347,36 @@ TEST_F(RulesStageTest, RulesDoneAboveThePairsGivesNoRules) {
 
 }
 
+// A rule of weight 0 gets no rules pair. The other pairs keep their order, and
+// the pair count of the stage is their number.
+TEST_F(RulesStageTest, RulesStageSkipsTheRulesOfWeightZero) {
+
+  random_set_seed(1234);
+  size_t  pairs = 0;
+  string  a = write_entry("weight_zero", &pairs);
+  pairs_t all = all_pairs(a);
+  ASSERT_EQ(all.size(), pairs);
+
+  // The rule of the first pair gets the weight 0 in its node type
+  std::vector<uint32_t> types;
+  for (const auto &pair : all)
+    types.push_back(mutator->data->tree_cur->ft.nodes[pair.first].type);
+  const char *path = "afl_test_fuzz_out/weights.json";
+  ASSERT_TRUE(
+      write_text_file(path, one_weight_file(types[0], all[0].second, "0")));
+  ASSERT_TRUE(alt_weights_load(path, nullptr));
+
+  pairs_t expected;
+  for (size_t i = 0; i < all.size(); ++i)
+    if (alt_weights_get(types[i], all[i].second) > 0)
+      expected.push_back(all[i]);
+  ASSERT_LT(expected.size(), all.size());
+  EXPECT_EQ(all_pairs(a), expected);
+  EXPECT_EQ(rules_mutation_count(mutator->data->tree_cur), expected.size());
+  alt_weights_clear();
+
+}
+
 // AFL++ uses its own step count (the energy of the entry) only if the library
 // has no afl_custom_fuzz_count
 TEST(CustomMutatorExports, NoFuzzCount) {

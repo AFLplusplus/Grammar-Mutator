@@ -1057,8 +1057,11 @@ static bool next_rules_mutation_pair(my_mutator_t *data) {
 
     }
 
-    // The first pairs were done in earlier picks of the entry
-    if (data->cur_rules_mutation_rule_id != nodes[node].rule) {
+    // A rule of weight 0 has no pair. The first pairs were done in earlier
+    // picks of the entry.
+    uint32_t rule = data->cur_rules_mutation_rule_id;
+    if (rule != nodes[node].rule &&
+        alt_weights_get(nodes[node].type, rule) > 0) {
 
       if (!data->rules_skip) return true;
       --data->rules_skip;

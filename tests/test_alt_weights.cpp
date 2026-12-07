@@ -331,3 +331,49 @@ TEST_F(AltWeightsTest, GeneratorDoesNotPickARuleOfWeightZero) {
   EXPECT_EQ(counts[0], 0u);
 
 }
+
+TEST_F(AltWeightsTest, RulesCountSkipsTheRulesOfWeightZero) {
+
+  random_set_seed(5);
+  tree_t *tree = nullptr;
+  // A tree with several rules pairs and a node of a type with two or more rules
+  uint32_t node = FT_NONE;
+  for (int i = 0; i < 100 && node == FT_NONE; ++i) {
+
+    tree_free(tree);
+    tree = gen_init__(1000);
+    ASSERT_NE(tree, nullptr);
+    if (rules_mutation_count(tree) < 5) continue;
+    for (uint32_t k = 0; k < tree->ft.n; ++k) {
+
+      uint32_t t = tree->ft.nodes[k].type;
+      if (t && node_num_rules[t] >= 2 && texts_are_unique(t) &&
+          tree->ft.nodes[k].rule < node_num_rules[t]) {
+
+        node = k;
+        break;
+
+      }
+
+    }
+
+  }
+
+  ASSERT_NE(node, FT_NONE);
+  type = tree->ft.nodes[node].type;
+  size_t before = rules_mutation_count(tree);
+
+  // Give the weight 0 to a rule other than the rule of the node
+  uint32_t off = tree->ft.nodes[node].rule == 0 ? 1 : 0;
+  ASSERT_TRUE(load(one_weight_file(type, off, "0")));
+  ASSERT_EQ(alt_weights_get(type, off), 0.0);
+
+  // Each node of the type with another rule loses one pair
+  size_t lost = 0;
+  for (uint32_t k = 0; k < tree->ft.n; ++k)
+    if (tree->ft.nodes[k].type == type && tree->ft.nodes[k].rule != off) ++lost;
+  EXPECT_GT(lost, 0u);
+  EXPECT_EQ(rules_mutation_count(tree), before - lost);
+  tree_free(tree);
+
+}
