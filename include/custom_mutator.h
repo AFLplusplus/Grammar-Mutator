@@ -190,6 +190,10 @@ size_t fuzz_steps_max_from_env(void);
 // Unset or empty gives 0. Any other value gives a warning and 0.
 size_t regen_size_factor_from_env(void);
 
+// Read POOL_FIRST_PERCENT: a whole number from 0 to 100 (0 for off). Unset or
+// empty gives 0. Any other value gives a warning and 0.
+uint32_t pool_first_percent_from_env(void);
+
 my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed);
 void          afl_custom_deinit(my_mutator_t *data);
 void          afl_custom_post_run(my_mutator_t *data);

@@ -19,6 +19,7 @@
 #include "tree_mutation.h"
 #include "f1_c_fuzz.h"
 #include "chunk_store.h"
+#include "utils.h"
 
 static size_t max_tree_len = 1000;
 static size_t regen_factor = 0;
@@ -69,10 +70,49 @@ size_t regen_limit_for(const ftree_t *tree, uint32_t node) {
 
 }
 
+// The share of the child calls, in percent, that try a chunk of the store
+// (POOL_FIRST_PERCENT). 0 turns the hook off.
+static uint32_t pool_first_percent = 0;
+
+// The picks of the hook for one child call. A pick fails if the text of the
+// chunk is longer than the limit of the child.
+#define POOL_TRIES 8
+
+void tree_set_pool_first_percent(uint32_t percent) {
+
+  pool_first_percent = percent < 100 ? percent : 100;
+
+}
+
+bool tree_pool_child(ftree_t *t, uint32_t parent, uint32_t type, int max_len,
+                     int *consumed) {
+
+  if (pool_first_percent < 100 && random_below(100) >= pool_first_percent)
+    return false;
+
+  for (int i = 0; i < POOL_TRIES; ++i) {
+
+    uint32_t chunk = chunk_store_pick(type);
+    if (chunk == CHUNK_NONE) return false;
+    uint32_t len = chunk_store_text_len(chunk);
+    if (max_len < 0 || len > (uint32_t)max_len) continue;
+
+    // If memory runs out, the append sets `oom`, and generate() fails
+    chunk_store_append(chunk, t, parent);
+    *consumed = (int)len;
+    return true;
+
+  }
+
+  return false;
+
+}
+
 // Generate a subtree to replace the node `node` of `tree` into the tree `out`,
 // which this function clears first. The subtree has the type of the node. Its
-// limit follows the size of the node (see regen_limit_for). Return false if
-// memory runs out.
+// limit follows the size of the node (see regen_limit_for). With
+// POOL_FIRST_PERCENT, parts below the root can come from the chunk store.
+// Return false if memory runs out.
 static bool generate(ftree_t *out, const ftree_t *tree, uint32_t node,
                      int rule_id) {
 
@@ -80,8 +120,10 @@ static bool generate(ftree_t *out, const ftree_t *tree, uint32_t node,
   size_t   limit = regen_limit_for(tree, node);
 
   ftree_clear(out);
-  int      consumed = 0;
+  int consumed = 0;
+  gen_child_hook = pool_first_percent ? tree_pool_child : NULL;
   uint32_t root = gen_funcs[type](out, FT_NONE, (int)limit, &consumed, rule_id);
+  gen_child_hook = NULL;
   return root != FT_NONE && !out->oom;
 
 }

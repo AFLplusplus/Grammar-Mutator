@@ -49,6 +49,31 @@ size_t regen_limit(size_t global, size_t min_cost, size_t factor, size_t bytes);
 size_t regen_limit_for(const ftree_t *tree, uint32_t node);
 
 /**
+ * Set POOL_FIRST_PERCENT. In the random and rules mutations, the generator
+ * then calls tree_pool_child for each non-terminal child below the root of the
+ * new subtree. The hook tries a chunk of the chunk store in this share of the
+ * calls. A value above 100 gives 100. The default 0 turns it off.
+ * @param percent The share of the child calls in percent
+ */
+void tree_set_pool_first_percent(uint32_t percent);
+
+/**
+ * The hook of the generator (gen_child_hook in f1_c_fuzz.h) for
+ * POOL_FIRST_PERCENT. In that share of the calls, it picks a chunk of the type
+ * `type` from the chunk store. It picks at most 8 times, until the text of a
+ * chunk fits in `max_len`. It adds the first chunk that fits under `parent`.
+ * @param  t        The tree that the generator builds
+ * @param  parent   The parent of the child in `t`
+ * @param  type     The node type of the child
+ * @param  max_len  The largest text length of the child
+ * @param  consumed Receives the text length of the chunk
+ * @return          True if the hook added a chunk. False if the generator
+ *                  must build the child.
+ */
+bool tree_pool_child(ftree_t *t, uint32_t parent, uint32_t type, int max_len,
+                     int *consumed);
+
+/**
  * Reference: "NAUTILUS: Fishing for Deep Bugs with Grammars", NDSS 2019
  * Link:
  * https://www.syssec.ruhr-uni-bochum.de/media/emma/veroeffentlichungen/2018/12/17/NDSS19-Nautilus.pdf

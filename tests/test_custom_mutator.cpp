@@ -2036,6 +2036,49 @@ TEST(CustomMutatorEnv, RegenSizeFactor) {
 
 }
 
+// Return pool_first_percent_from_env() for POOL_FIRST_PERCENT=value, and the
+// text on stderr
+static uint32_t pool_first_from(const char *value, string *err) {
+
+  setenv("POOL_FIRST_PERCENT", value, 1);
+  testing::internal::CaptureStderr();
+  uint32_t percent = pool_first_percent_from_env();
+  *err = testing::internal::GetCapturedStderr();
+  unsetenv("POOL_FIRST_PERCENT");
+  return percent;
+
+}
+
+TEST(CustomMutatorEnv, PoolFirstPercent) {
+
+  string err;
+  unsetenv("POOL_FIRST_PERCENT");
+  EXPECT_EQ(pool_first_percent_from_env(), 0u);
+  EXPECT_EQ(pool_first_from("", &err), 0u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(pool_first_from("0", &err), 0u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(pool_first_from("50", &err), 50u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(pool_first_from("100", &err), 100u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(pool_first_from("007", &err), 7u);
+  EXPECT_EQ(err, "");
+
+  const string warning =
+      "[grammar mutator] warning: POOL_FIRST_PERCENT must be a whole number "
+      "from 0 to 100. The mutator uses 0.\n";
+  const char *too_long = "1000000000000000000000000";
+  for (const char *value : {"101", "4294967296", too_long, "-1", "+7", " 7",
+                            "7 ", "1.5", "50%", "abc"}) {
+
+    EXPECT_EQ(pool_first_from(value, &err), 0u) << value;
+    EXPECT_EQ(err, warning) << value;
+
+  }
+
+}
+
 TEST(CustomMutatorEnv, RulesMutationStepsDefault) {
 
   unsetenv("RULES_MUTATION_STEPS");
