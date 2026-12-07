@@ -65,6 +65,13 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def has_pinned_files(name: str, folder: Path) -> bool:
+    """Return True if `folder` has each file of the grammar `name` with its
+    pinned SHA-256."""
+    grammar = GRAMMARS[name]
+    return all((folder / file).is_file() and _sha256(folder / file) == digest for file, digest in grammar.files.items())
+
+
 def fetch(name: str, dest: Path) -> list[Path]:
     """Write the files of the grammar `name` to `dest`. Return their paths.
 
@@ -73,7 +80,7 @@ def fetch(name: str, dest: Path) -> list[Path]:
     """
     grammar = GRAMMARS[name]
     paths = [dest / file for file in grammar.files]
-    if all(path.is_file() and _sha256(path) == grammar.files[path.name] for path in paths):
+    if has_pinned_files(name, dest):
         return paths
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "grammars-v4"

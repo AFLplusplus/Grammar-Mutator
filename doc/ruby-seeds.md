@@ -131,6 +131,11 @@ The definitions are different from mruby in these points:
 - `assert_match` and `assert_raise_with_message_pattern` know the patterns
   `*` and `?`. They do not know `[...]`, `{a,b}`, and `\`.
 - `assert_float` uses the tolerance of a build with double floats (1e-10).
+- `assert_raise` rescues `Exception` and then compares the error with the
+  classes (`c === e`, the check of a `rescue` clause). mruby writes
+  `rescue *exc => e`. The result is the same, but the Ruby `.g4` grammar
+  cannot parse a splat in `rescue`. Each helper must parse with this
+  grammar, because a seed with a parse error gets no tree.
 
 ### Names
 
