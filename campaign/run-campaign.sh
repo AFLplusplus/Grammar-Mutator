@@ -363,6 +363,7 @@ image_id=$(docker image inspect -f '{{.Id}}' "$image")
     echo "afl_commit: $(git -C /opt/aflplusplus rev-parse HEAD)"
     echo "jerryscript: $(/opt/jerryscript-3.0.0/build/bin/jerry --version 2>&1 | head -n 1)"
     echo "mruby: $(/opt/mruby-4.0.0/bin/mruby --version 2>&1 | head -n 1)"
+    echo "quickjs: $(cat /opt/quickjs-2788d71e/VERSION) (commit 2788d71e)"
     echo "clang: $(clang-18 --version | head -n 1)"
     dpkg-query -W -f="package_\${Package}: \${Version}\n" clang-18 llvm-18 libc6 gcc-13'
   echo "image_id: $image_id"
