@@ -85,12 +85,29 @@ To try all pairs at each pick, as older versions did, build with `FIXED_FUZZ_COU
 Also set `RULES_MUTATION_ONCE=0`, `FUZZ_STEPS_MAX=0`, and a very large `RULES_MUTATION_STEPS`.
 The rules steps still take only every second step of the pick.
 So a pick tries all pairs only if the tree has no more pairs than the sum of the step variables of the other mutations.
+The new subtree has the generation limit of the node (see [Sized Regeneration](#sized-regeneration)).
+A forced rule can need more bytes than that limit, because the generator always builds the rule that it gets.
 
 ### Random Mutation
 
 The random mutation picks a random nonterminal node.
 It gives the node a new random subtree of the same node type.
 The generator code of the grammar makes this subtree, as for `grammar_generator-<name>`.
+The new subtree has the generation limit of the node (see [Sized Regeneration](#sized-regeneration)).
+
+### Sized Regeneration
+
+The generator of the grammar stops at a limit in bytes of terminal text.
+By default, the random and rules mutations give it the global limit, 1000 bytes.
+So a small node can get a subtree much larger than itself.
+Set `REGEN_SIZE_FACTOR` to a whole number F above 0 to change this.
+The limit for a replaced node is then min(1000, max(`minimal cost`, F x `bytes`)).
+`bytes` is the length of the text of the replaced subtree.
+`minimal cost` is the shortest text that the grammar allows for the node type.
+The minimal cost is the floor, so the generator can always build a subtree.
+The default 0 turns the setting off, and the global limit stays.
+With the setting off, the outputs do not change.
+A bad value gives a warning and 0.
 
 ### Random Recursive Mutation
 

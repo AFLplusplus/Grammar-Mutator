@@ -724,3 +724,164 @@ TEST(TreeMutationTest, RulesMutationReplacesTheNode) {
   tree_free(tree);
 
 }
+
+// The bytes of the leaves in the subtree of node `i`
+static size_t subtree_bytes(const ftree_t *t, uint32_t i) {
+
+  size_t sum = 0;
+  for (uint32_t k = i; k < i + t->nodes[i].size; ++k)
+    sum += t->nodes[k].val_len;
+  return sum;
+
+}
+
+TEST(RegenLimitTest, Formula) {
+
+  // Off: the global limit
+  EXPECT_EQ(regen_limit(1000, 20, 0, 5), 1000u);
+  EXPECT_EQ(regen_limit(1000, 20, 0, 0), 1000u);
+  // The factor times the bytes of the replaced subtree
+  EXPECT_EQ(regen_limit(1000, 20, 2, 100), 200u);
+  // The cap: the global limit
+  EXPECT_EQ(regen_limit(1000, 20, 50, 100), 1000u);
+  EXPECT_EQ(regen_limit(1000, 20, 1, 5000), 1000u);
+  // The floor: the minimal cost of the type
+  EXPECT_EQ(regen_limit(1000, 20, 2, 3), 20u);
+  EXPECT_EQ(regen_limit(1000, 20, 1, 0), 20u);
+  // The cap wins if the global limit is below the minimal cost
+  EXPECT_EQ(regen_limit(10, 20, 2, 3), 10u);
+  // No overflow
+  EXPECT_EQ(regen_limit(1000, 20, SIZE_MAX, SIZE_MAX), 1000u);
+
+}
+
+class RegenSizeTest : public testing::Test {
+
+ protected:
+  void TearDown() override {
+
+    tree_set_regen_factor(0);
+    tree_set_max_len(1000);
+
+  }
+
+};
+
+// With the factor 1, the new subtree of each random mutation has at most
+// max(minimal cost, bytes of the replaced subtree) bytes
+TEST_F(RegenSizeTest, RandomMutationUsesTheSizedLimit) {
+
+  tree_set_regen_factor(1);
+  tree_edit_t e;
+  tree_edit_init(&e);
+  int checked = 0;
+  for (int k = 0; k < 40; ++k) {
+
+    random_set_seed(500 + k);
+    tree_t *tree = gen_init__(400);
+    ASSERT_NE(tree, nullptr);
+    tree_get_size(tree);
+    for (int j = 0; j < 40; ++j) {
+
+      ASSERT_TRUE(random_mutation(tree, &e));
+      if (e.count != 1 || e.repl[0].donor != TREE_DONOR_SCRATCH) continue;
+      uint32_t node = e.repl[0].node;
+      size_t   limit = node_min_lens[tree->ft.nodes[node].type];
+      size_t   old = subtree_bytes(&tree->ft, node);
+      if (old > limit) limit = old;
+      EXPECT_LE(subtree_bytes(&e.scratch[0], 0), limit);
+      ++checked;
+
+    }
+
+    tree_free(tree);
+
+  }
+
+  tree_edit_free(&e);
+  EXPECT_GT(checked, 200);
+
+}
+
+// The same trees give a larger output with the factor off
+TEST_F(RegenSizeTest, OffKeepsTheGlobalLimit) {
+
+  tree_edit_t e;
+  tree_edit_init(&e);
+  bool larger = false;
+  for (int k = 0; k < 40 && !larger; ++k) {
+
+    random_set_seed(500 + k);
+    tree_t *tree = gen_init__(400);
+    ASSERT_NE(tree, nullptr);
+    tree_get_size(tree);
+    for (int j = 0; j < 40; ++j) {
+
+      ASSERT_TRUE(random_mutation(tree, &e));
+      if (e.count != 1 || e.repl[0].donor != TREE_DONOR_SCRATCH) continue;
+      uint32_t node = e.repl[0].node;
+      if (subtree_bytes(&e.scratch[0], 0) >
+          std::max(node_min_lens[tree->ft.nodes[node].type],
+                   subtree_bytes(&tree->ft, node)))
+        larger = true;
+
+    }
+
+    tree_free(tree);
+
+  }
+
+  tree_edit_free(&e);
+  EXPECT_TRUE(larger);
+
+}
+
+// The rules mutation gives the subtree that the generator gives with the sized
+// limit and the same random draws. A forced rule can need more than the limit,
+// so the check compares the trees, not the sizes.
+TEST_F(RegenSizeTest, RulesMutationUsesTheSizedLimit) {
+
+  tree_set_regen_factor(2);
+  tree_edit_t e;
+  tree_edit_init(&e);
+  int checked = 0, below_global = 0;
+  for (int k = 0; k < 20; ++k) {
+
+    random_set_seed(900 + k);
+    tree_t *tree = gen_init__(400);
+    ASSERT_NE(tree, nullptr);
+    for (uint32_t node = 0; node < tree->ft.n; ++node) {
+
+      uint32_t type = tree->ft.nodes[node].type;
+      if (!type || tree->ft.nodes[node].size == 1) continue;
+      size_t limit = regen_limit(1000, node_min_lens[type], 2,
+                                 subtree_bytes(&tree->ft, node));
+      for (uint32_t rule = 0; rule < node_num_rules[type]; ++rule) {
+
+        random_set_seed(7);
+        if (!rules_mutation(tree, node, rule, &e)) continue;
+        ftree_t want;
+        ftree_init(&want);
+        random_set_seed(7);
+        int consumed = 0;
+        ASSERT_NE(
+            gen_funcs[type](&want, FT_NONE, (int)limit, &consumed, (int)rule),
+            FT_NONE);
+        EXPECT_TRUE(ftree_equal(&e.scratch[0], 0, &want, 0));
+        ftree_free(&want);
+        ++checked;
+        if (limit < 1000) ++below_global;
+
+      }
+
+    }
+
+    tree_free(tree);
+
+  }
+
+  tree_edit_free(&e);
+  EXPECT_GT(checked, 200);
+  EXPECT_GT(below_global, 100);
+
+}

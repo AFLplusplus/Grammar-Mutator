@@ -15,6 +15,26 @@ extern "C" {
 void tree_set_max_len(size_t max_len);
 
 /**
+ * Set the size factor of the regeneration. With a factor above 0, the random
+ * and rules mutations limit a new subtree to the factor times the bytes of
+ * the replaced subtree (see regen_limit). The default is 0: the max tree
+ * length is the limit.
+ * @param factor The size factor
+ */
+void tree_set_regen_factor(size_t factor);
+
+/**
+ * Calculate the generation limit for a replaced node.
+ * @param  global   The max tree length
+ * @param  min_cost The minimal cost of the node type (node_min_lens)
+ * @param  factor   The size factor. 0 gives `global`.
+ * @param  bytes    The bytes of the replaced subtree
+ * @return          min(global, max(min_cost, factor * bytes)), or `global` if
+ *                  `factor` is 0
+ */
+size_t regen_limit(size_t global, size_t min_cost, size_t factor, size_t bytes);
+
+/**
  * Reference: "NAUTILUS: Fishing for Deep Bugs with Grammars", NDSS 2019
  * Link:
  * https://www.syssec.ruhr-uni-bochum.de/media/emma/veroeffentlichungen/2018/12/17/NDSS19-Nautilus.pdf

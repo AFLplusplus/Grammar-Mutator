@@ -96,10 +96,12 @@ bool rules_mutation_once_from_env(void) {
 
 }
 
-size_t fuzz_steps_max_from_env(void) {
+// Read the environment variable `name`: a whole number from 0 to UINT32_MAX.
+// Unset or empty gives `def`. Any other value gives a warning and `def`.
+static size_t whole_number_from_env(const char *name, size_t def) {
 
-  const char *ptr = getenv("FUZZ_STEPS_MAX");
-  if (!ptr || !*ptr) return FUZZ_STEPS_MAX_DEFAULT;
+  const char *ptr = getenv(name);
+  if (!ptr || !*ptr) return def;
 
   uint64_t max = 0;
   for (const char *p = ptr; *p; ++p) {
@@ -107,12 +109,11 @@ size_t fuzz_steps_max_from_env(void) {
     if (*p < '0' || *p > '9' ||
         max > (UINT32_MAX - (uint64_t)(*p - '0')) / 10) {
 
-      fprintf(
-          stderr,
-          "[grammar mutator] warning: FUZZ_STEPS_MAX must be a whole number "
-          "from 0 to %u. The mutator uses %u.\n",
-          (unsigned)UINT32_MAX, (unsigned)FUZZ_STEPS_MAX_DEFAULT);
-      return FUZZ_STEPS_MAX_DEFAULT;
+      fprintf(stderr,
+              "[grammar mutator] warning: %s must be a whole number "
+              "from 0 to %u. The mutator uses %u.\n",
+              name, (unsigned)UINT32_MAX, (unsigned)def);
+      return def;
 
     }
 
@@ -121,6 +122,18 @@ size_t fuzz_steps_max_from_env(void) {
   }
 
   return (size_t)max;
+
+}
+
+size_t fuzz_steps_max_from_env(void) {
+
+  return whole_number_from_env("FUZZ_STEPS_MAX", FUZZ_STEPS_MAX_DEFAULT);
+
+}
+
+size_t regen_size_factor_from_env(void) {
+
+  return whole_number_from_env("REGEN_SIZE_FACTOR", 0);
 
 }
 
@@ -232,6 +245,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   chunk_store_set_max_bytes((size_t)chunk_store_max_mb_from_env() << 20);
   chunk_store_set_rare_donors(splice_rare_donors_from_env());
   chunk_store_set_max_nodes(splice_max_nodes_from_env());
+  tree_set_regen_factor(regen_size_factor_from_env());
 
   my_mutator_t *data = (my_mutator_t *)calloc(1, sizeof(my_mutator_t));
   if (!data) {
