@@ -399,6 +399,12 @@ Fuzzilli writes each corpus program as JavaScript, lifted from FuzzIL. So
 all corpus files run in the targets of the campaign with the target
 commands above.
 
+The collect step also writes the corpus files to `queue.tar.gz` in the
+result folder of the run (members `queue/<name>`), as an AFL++ run keeps its
+queue. So `run-campaign.sh --replay` replays the Nautilus and Fuzzilli runs
+on the coverage builds, with the command of the campaign target (see
+[campaigns/README.md](campaigns/README.md#replay-the-queues)).
+
 ## Limits
 
 - The JavaScript compiler of Fuzzilli does not read all JavaScript. A seed

@@ -277,8 +277,9 @@ profile.
 ### Replay the queues
 
 Each run keeps the test cases of its AFL++ queue in `queue.tar.gz` in its
-run folder. The archive holds no tree files. `--replay` replays the queues
-of a finished campaign on the coverage builds:
+run folder. A Nautilus or Fuzzilli run keeps its corpus files there. The
+archive holds no tree files. `--replay` replays the queues of a finished
+campaign on the coverage builds:
 
 ```bash
 campaign/run-campaign.sh --replay /path/to/campaign-result --ref <mutator commit> \
@@ -567,7 +568,8 @@ already, and the script does not change them.
   - `fuzzer_stats` and `plot_data` of AFL++;
   - `queue.tar.gz`: the test cases of the AFL++ queue (`queue/<name>`),
     without the tree files, for the coverage replay (see
-    [Replay the queues](#replay-the-queues));
+    [Replay the queues](#replay-the-queues)). A Nautilus or Fuzzilli run
+    keeps its corpus files there;
   - `grammar_mutator_stats` of the mutator;
   - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed;
   - `grammar.dict`: the dictionary of an AFL++ run with a dictionary;

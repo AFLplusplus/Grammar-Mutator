@@ -24,6 +24,7 @@ import os
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -505,6 +506,12 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(values["Run Time"], "0 days, 0 hours, 0 minutes, 2 seconds")
 
 
+def archive_names(dest: Path) -> list:
+    """The member names of the queue archive in DEST."""
+    with tarfile.open(dest / "queue.tar.gz") as tar:
+        return sorted(tar.getnames())
+
+
 class CollectTest(TempDirTest):
     def test_fuzzilli(self) -> None:
         run_dir = self.dir / "run"
@@ -544,6 +551,8 @@ class CollectTest(TempDirTest):
         self.assertEqual(info["tool_corpus"], "55")
         self.assertEqual(info["tool_import_seconds"], "179")
         self.assertEqual(sorted(p.name for p in (run_dir / "corpus").iterdir()), ["program_1_a.js", "program_2_b.js"])
+        # The coverage replay reads the corpus from the queue archive
+        self.assertEqual(archive_names(dest), ["queue/program_1_a.js", "queue/program_2_b.js"])
         self.assertIn("Total Execs: 90000", (dest / "stats.txt").read_text())
 
     def test_nautilus(self) -> None:
@@ -568,6 +577,10 @@ class CollectTest(TempDirTest):
         self.assertEqual(info["timeouts"], "1")
         self.assertEqual(info["tool_queue"], "2")
         self.assertNotIn("import_seconds", info)
+        self.assertEqual(
+            archive_names(dest),
+            ["queue/id:000000000,er:Normal", "queue/id:000000001,er:Normal", "queue/id:000000002,er:Signaled(11)"],
+        )
         self.assertIn("Run Time: 0 days, 0 hours, 0 minutes, 59 seconds", (dest / "stats.txt").read_text())
 
     def test_missing_log_gives_counts_only(self) -> None:

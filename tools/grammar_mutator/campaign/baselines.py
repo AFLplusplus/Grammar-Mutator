@@ -52,7 +52,9 @@ collect   Add the result of a run of TOOL (fuzzilli or nautilus) to
           (Nautilus). A seeded Fuzzilli run also has compile.txt, the
           counts and times of the seed compile and of the seed import.
           For Fuzzilli, link the JavaScript files of the corpus into
-          RUN_DIR/corpus, the folder that a replay reads.
+          RUN_DIR/corpus. Write the corpus files to DEST/queue.tar.gz
+          (members queue/<name>), as an AFL++ run keeps its queue, so that
+          the coverage replay (--replay) runs them.
 """
 
 from __future__ import annotations
@@ -70,6 +72,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from grammar_mutator.campaign.collect import QUEUE_ARCHIVE, archive_queue
 from grammar_mutator.campaign.report import parse_key_values
 from grammar_mutator.campaign.validity import sample_names
 
@@ -613,6 +616,9 @@ def collect_nautilus(run_dir: Path, text: str) -> tuple:
 
 COLLECTORS = {"fuzzilli": collect_fuzzilli, "nautilus": collect_nautilus}
 
+# The corpus folder of a run of each tool, in its run folder
+CORPUS_FOLDERS = {"fuzzilli": Path("corpus"), "nautilus": Path("workdir/outputs/queue")}
+
 
 def collect_run(tool: str, run_dir: Path, dest: Path, exit_code: int) -> None:
     """Add the result of one run of TOOL to DEST/run.txt."""
@@ -649,6 +655,9 @@ def collect_run(tool: str, run_dir: Path, dest: Path, exit_code: int) -> None:
         text = log.read_text(encoding="utf-8", errors="replace")
     values, stats = COLLECTORS[tool](run_dir, text)
     lines.update(values)
+    corpus = run_dir / CORPUS_FOLDERS[tool]
+    if corpus.is_dir():
+        archive_queue(corpus, dest / QUEUE_ARCHIVE)
     write_key_values(dest / "run.txt", lines, mode="a")
     (dest / "stats.txt").write_text(stats + "\n" if stats else "", encoding="utf-8")
 
