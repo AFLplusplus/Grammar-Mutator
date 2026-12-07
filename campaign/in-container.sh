@@ -395,7 +395,7 @@ RUNS_DIR=$WORK/runs/$stamp
 # sets RUN_MODE (the AFL++ settings of the mode), RUN_DIR (the output
 # folder), and RUN_WORK (the working folder of the target). RUN_CORPUS is
 # the corpus that a replay runs, in the volume. For the other fuzzers, it
-# sets RUN_GM (the mutator build of the dictionary), RUN_PROFILE and
+# sets RUN_DICT (the grammars of the dictionary), RUN_PROFILE and
 # RUN_FUZZILLI_TARGET (Fuzzilli), and RUN_GRAMMAR (Nautilus). The target of a
 # Nautilus run is the build of the same engine with the classic AFL
 # instrumentation. Some seeds and outputs write files to the current folder
@@ -418,7 +418,7 @@ plan_run() {
       elif [ "$RUN_KIND" = nautilus ]; then
         RUN_TARGET=("$NAUTILUS_JERRY" "$SEEDS/shims.js" @@)
       fi
-      RUN_GM=/opt/gm-js
+      RUN_DICT=("$OPT/gm-js/grammars/g4_grammar.json")
       RUN_PROFILE=jerryscript
       RUN_FUZZILLI_TARGET=$FUZZILLI_JERRY
       RUN_GRAMMAR=$NAUTILUS_GRAMMARS/javascript_new.py
@@ -432,7 +432,14 @@ plan_run() {
       elif [ "$RUN_KIND" = nautilus ]; then
         RUN_TARGET=("$NAUTILUS_MRUBY" @@)
       fi
-      RUN_GM=$RUBY_GM
+      # The dictionary of a target is fixed: it does not follow
+      # --ruby-grammar. For Ruby, it is the union of ruby.json and of the
+      # Ruby .g4 grammar. A mutator commit without the .g4 grammar has no
+      # .g4 build, so ruby.json alone gives the dictionary.
+      RUN_DICT=("$OPT/gm-ruby/grammars/ruby.json")
+      if [ -f "$OPT/gm-ruby-g4/grammars/g4_grammar.json" ]; then
+        RUN_DICT+=("$OPT/gm-ruby-g4/grammars/g4_grammar.json")
+      fi
       RUN_GRAMMAR=$NAUTILUS_GRAMMARS/ruby_custom.py
       ;;
     qjs-*)
@@ -444,7 +451,7 @@ plan_run() {
       elif [ "$RUN_KIND" = nautilus ]; then
         RUN_TARGET=("$NAUTILUS_QJS" --script -I "$SEEDS/shims.js" @@)
       fi
-      RUN_GM=/opt/gm-js
+      RUN_DICT=("$OPT/gm-js/grammars/g4_grammar.json")
       RUN_PROFILE=qjs
       RUN_FUZZILLI_TARGET=$FUZZILLI_QJS
       RUN_GRAMMAR=$NAUTILUS_GRAMMARS/javascript_new.py
@@ -556,6 +563,9 @@ if [ "$dry_run" = yes ]; then
     echo "seeds_dir: $RUN_SEEDS"
     echo "work_dir: $RUN_WORK"
     echo "kind: $RUN_KIND"
+    if [ "$RUN_KIND" = afl-dict ]; then
+      echo "dictionary: ${RUN_DICT[*]}"
+    fi
     if [ "${#RUN_MODE[@]}" -gt 0 ]; then
       echo "mode: ${RUN_MODE[*]}"
     else
@@ -995,16 +1005,6 @@ for prefix in js qjs; do
   esac
 done
 
-# The JSON grammar of the mutator build in the folder $1: the grammar that a
-# .g4 build writes, or the JSON grammar of the build
-grammar_json() {
-  if [ -f "$1/grammars/g4_grammar.json" ]; then
-    echo "$1/grammars/g4_grammar.json"
-  else
-    echo "$1/grammars/${1##*/gm-}.json"
-  fi
-}
-
 # Start one run in the background. RUN is the name of a repeat (see
 # instances). CPU is a CPU number, or "any" to let AFL++ pick the CPU.
 start_run() {
@@ -1091,13 +1091,14 @@ start_run() {
       if [ "$RUN_KIND" = afl-dict ]; then
         # Plain AFL++ (no custom mutator) with the dictionary of the grammar
         # of the mutator
-        "${PY[@]}" -m grammar_mutator.grammar.afl_dict "$(grammar_json "$RUN_GM")" \
+        "${PY[@]}" -m grammar_mutator.grammar.afl_dict "${RUN_DICT[@]}" \
           "$out/grammar.dict" > "$out/dict.txt" 2>&1 \
           || { cat "$out/dict.txt"; die "$run: the dictionary failed"; }
         cp "$out/grammar.dict" "$dest/grammar.dict"
         {
           echo "tool: afl++"
           echo "dictionary_tokens: $(cut -d' ' -f1 "$out/dict.txt")"
+          echo "dictionary_grammars: ${RUN_DICT[*]#"$OPT"/}"
         } >> "$dest/run.txt"
         dict=(-x "$out/grammar.dict")
       else

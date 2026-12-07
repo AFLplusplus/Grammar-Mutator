@@ -2425,6 +2425,27 @@ class InContainerPlanTest(TempDirTest):
         self.assertTrue(runs["ruby-nautilus-2"]["corpus_path"].endswith("/ruby-nautilus-2/workdir/outputs/queue"))
         self.assertTrue(runs["js-fuzzilli-2"]["corpus_path"].endswith("/js-fuzzilli-2/corpus"))
 
+    def test_dictionary_of_a_target_is_fixed(self) -> None:
+        # The Ruby dictionary is the union of ruby.json and the Ruby .g4
+        # grammar, also with --ruby-grammar json. An image with no .g4 build
+        # (an old commit) gives ruby.json alone.
+        opt = self.dir / "opt"
+        write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
+        write(opt / "gm-ruby-g4" / "grammars" / "g4_grammar.json", "{}")
+        union = f"{opt}/gm-ruby/grammars/ruby.json {opt}/gm-ruby-g4/grammars/g4_grammar.json"
+        for args in ([], ["--ruby-grammar", "json"]):
+            with self.subTest(args=args):
+                result = self.plan("--runs", "ruby-afl-dict,js-afl-dict,qjs-afl-dict", *args, opt=opt)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = self.runs(result.stdout)
+                self.assertEqual(runs["ruby-afl-dict"]["dictionary"], union)
+                self.assertEqual(runs["js-afl-dict"]["dictionary"], f"{opt}/gm-js/grammars/g4_grammar.json")
+                self.assertEqual(runs["qjs-afl-dict"]["dictionary"], f"{opt}/gm-js/grammars/g4_grammar.json")
+        shutil.rmtree(opt / "gm-ruby-g4")
+        result = self.plan("--runs", "ruby-afl-dict", opt=opt)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.runs(result.stdout)["ruby-afl-dict"]["dictionary"], f"{opt}/gm-ruby/grammars/ruby.json")
+
     def test_qjs_runs(self) -> None:
         result = self.plan("--runs", "qjs-status,qjs-mixed,qjs-custom")
         self.assertEqual(result.returncode, 0, result.stderr)

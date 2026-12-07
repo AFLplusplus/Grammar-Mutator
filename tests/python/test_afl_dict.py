@@ -158,18 +158,42 @@ class CliTest(unittest.TestCase):
         self.assertEqual(afl_read(text), [b"(", b"if"])
         self.assertEqual(stdout.strip(), "2 tokens, 1 too long")
 
+    def test_union_of_several_grammars(self) -> None:
+        # The Ruby dictionary is the union of ruby.json and the Ruby .g4
+        # grammar: each literal once, in byte order
+        first = self.dir / "ruby.json"
+        first.write_text(json.dumps({"<start>": [["def", "<a>"]], "<a>": [["end"], ["("]]}))
+        second = self.dir / "g4_grammar.json"
+        second.write_text(json.dumps({"<program>": [["def", "<b>"]], "<b>": [["yield"], [""]]}))
+        out = self.dir / "ruby.dict"
+        status, stdout, _ = self.run_cli([str(first), str(second), str(out)])
+        self.assertEqual(status, 0)
+        text = out.read_text(encoding="ascii")
+        self.assertEqual(afl_read(text), [b"(", b"def", b"end", b"yield"])
+        self.assertIn("ruby.json", text.splitlines()[0])
+        self.assertIn("g4_grammar.json", text.splitlines()[0])
+        self.assertEqual(stdout.strip(), "4 tokens, 0 too long")
+        # A nonterminal of one grammar is not a literal of the other
+        self.assertNotIn(b"<a>", afl_read(text))
+
     def test_errors(self) -> None:
         bad = self.dir / "bad.json"
         bad.write_text("[1, 2]")
+        (self.dir / "ok.json").write_text(json.dumps({"<s>": [["a"]]}))
+        (self.dir / "broken.json").write_text("{")
         for argv, message in [
             ([str(self.dir / "none.json"), str(self.dir / "o.dict")], "none.json"),
             ([str(bad), str(self.dir / "o.dict")], "not a JSON grammar"),
+            # The message names the grammar that has the error
+            ([str(bad.with_name("ok.json")), str(self.dir / "broken.json"), str(self.dir / "o.dict")], "broken.json"),
         ]:
             with self.subTest(argv=argv):
                 status, _, stderr = self.run_cli(argv)
                 self.assertEqual(status, 1)
                 self.assertIn(message, stderr)
         status, _, _ = self.run_cli([])
+        self.assertEqual(status, 2)
+        status, _, _ = self.run_cli([str(bad)])
         self.assertEqual(status, 2)
 
 

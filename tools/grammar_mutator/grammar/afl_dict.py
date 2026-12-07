@@ -8,15 +8,16 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Write an AFL++ dictionary from the string literals of a JSON grammar.
+"""Write an AFL++ dictionary from the string literals of JSON grammars.
 
-Usage: python -m grammar_mutator.grammar.afl_dict GRAMMAR_JSON OUT_DICT
+Usage: python -m grammar_mutator.grammar.afl_dict GRAMMAR_JSON... OUT_DICT
        python -m grammar_mutator.grammar.afl_dict -h | --help
 
 GRAMMAR_JSON is a JSON grammar, or the JSON grammar that a .g4 build writes
-(grammars/g4_grammar.json). A literal is a symbol of a rule that is not a
-nonterminal. Each different literal that is not empty becomes one token,
-in its UTF-8 bytes. The script writes one "value" line for each token, in
+(grammars/g4_grammar.json). With more grammars, the dictionary holds the
+literals of all of them. A literal is a symbol of a rule that is not a
+nonterminal of its grammar. Each different literal that is not empty
+becomes one token, in its UTF-8 bytes. The script writes one "value" line for each token, in
 byte order, with the escapes that AFL++ reads (\\\\, \\", and \\xNN). A token
 above the length limit of AFL++ (128 bytes) is left out, because AFL++
 would drop it. The script prints the number of tokens and of the literals
@@ -30,7 +31,7 @@ import sys
 from pathlib import Path
 
 USAGE = (
-    "usage: python -m grammar_mutator.grammar.afl_dict GRAMMAR_JSON OUT_DICT\n"
+    "usage: python -m grammar_mutator.grammar.afl_dict GRAMMAR_JSON... OUT_DICT\n"
     "       python -m grammar_mutator.grammar.afl_dict -h | --help"
 )
 
@@ -92,7 +93,10 @@ def dictionary_lines(tokens: list) -> tuple:
 
 def load_grammar(path: Path) -> dict:
     with open(path, encoding="utf-8") as handle:
-        grammar = json.load(handle)
+        try:
+            grammar = json.load(handle)
+        except json.JSONDecodeError as exc:
+            raise DictError(f"{path}: {exc}") from exc
     if not isinstance(grammar, dict) or not all(
         isinstance(rules, list) and all(isinstance(rule, list) for rule in rules) for rules in grammar.values()
     ):
@@ -100,11 +104,15 @@ def load_grammar(path: Path) -> dict:
     return grammar
 
 
-def write_dictionary(grammar_path: Path, out: Path) -> tuple:
-    """Write the dictionary of a grammar. Return the tokens and the left-out literals."""
-    lines, too_long = dictionary_lines(grammar_literals(load_grammar(grammar_path)))
+def write_dictionary(grammar_paths: list, out: Path) -> tuple:
+    """Write the dictionary of the grammars GRAMMAR_PATHS: the union of their
+    literals. Return the tokens and the left-out literals."""
+    literals = set()
+    for path in grammar_paths:
+        literals.update(grammar_literals(load_grammar(path)))
+    lines, too_long = dictionary_lines(sorted(literals))
     # The file is ASCII, so a name with other characters gets escapes
-    name = grammar_path.name.encode("ascii", "backslashreplace").decode("ascii")
+    name = " ".join(path.name for path in grammar_paths).encode("ascii", "backslashreplace").decode("ascii")
     header = (
         f"# AFL++ dictionary from the literals of {name}: "
         f"{len(lines)} tokens, {too_long} longer than {MAX_TOKEN_BYTES} bytes left out"
@@ -118,16 +126,13 @@ def main(argv: list) -> int:
     if any(a in ("-h", "--help") for a in argv):
         print(USAGE)
         return 0
-    if len(argv) != 2:
+    if len(argv) < 2:
         print(USAGE, file=sys.stderr)
         return 2
     try:
-        tokens, too_long = write_dictionary(Path(argv[0]), Path(argv[1]))
+        tokens, too_long = write_dictionary([Path(a) for a in argv[:-1]], Path(argv[-1]))
     except DictError as exc:
         print(f"afl_dict: {exc}", file=sys.stderr)
-        return 1
-    except json.JSONDecodeError as exc:
-        print(f"afl_dict: {argv[0]}: {exc}", file=sys.stderr)
         return 1
     except OSError as exc:
         print(f"afl_dict: {exc.filename}: {exc.strerror or exc}", file=sys.stderr)

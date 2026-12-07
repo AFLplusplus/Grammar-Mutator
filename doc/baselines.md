@@ -29,7 +29,7 @@ campaign/run-campaign.sh --seconds 21600 --jobs 4 \
 | Run | Tool | Target build | Grammar | Seeds |
 |---|---|---|---|---|
 | `js-afl-dict` | AFL++ | JerryScript v3.0.0 of the campaign image | dictionary of the JavaScript `.g4` grammar | the JavaScript seed set |
-| `ruby-afl-dict` | AFL++ | mruby 4.0.0 of the campaign image | dictionary of `ruby.json` | the Ruby seed set |
+| `ruby-afl-dict` | AFL++ | mruby 4.0.0 of the campaign image | dictionary of `ruby.json` and the Ruby `.g4` grammar | the Ruby seed set |
 | `qjs-afl-dict` | AFL++ | QuickJS `2788d71e` of the campaign image | dictionary of the JavaScript `.g4` grammar | the QuickJS seed set |
 | `js-nautilus` | Nautilus | JerryScript v3.0.0, classic AFL instrumentation | `javascript_new.py` of Nautilus | none |
 | `ruby-nautilus` | Nautilus | mruby 4.0.0, classic AFL instrumentation | `ruby_custom.py` of Nautilus | none |
@@ -156,14 +156,20 @@ its language. The commands are `jerry shims.js @@`,
 ### AFL++ with a dictionary
 
 The module `grammar_mutator.grammar.afl_dict` writes the dictionary from the
-literals of the JSON grammar of the mutator build. For JavaScript, this is
-the grammar that the `.g4` build writes (`grammars/g4_grammar.json`). For
-Ruby, it is `grammars/ruby.json`. A literal is a rule symbol that is not a
-nonterminal. Each different literal that is not empty becomes one token, in
-its UTF-8 bytes:
+literals of JSON grammars of the mutator builds. The dictionary of a target
+is fixed: it does not follow the settings of the mutator runs, for example
+`--ruby-grammar`. For JavaScript, it is the grammar that the `.g4` build
+writes (`grammars/g4_grammar.json`). For Ruby, it is the union of
+`grammars/ruby.json` and of the JSON grammar of the Ruby `.g4` build. A
+mutator commit without the Ruby `.g4` grammar has no `.g4` build, so its
+Ruby dictionary comes from `ruby.json` alone. The line
+`dictionary_grammars` of `run.txt` names the grammars. A literal is a rule
+symbol that is not a nonterminal of its grammar. Each different literal
+that is not empty becomes one token, in its UTF-8 bytes:
 
 ```bash
-uv run python -m grammar_mutator.grammar.afl_dict grammars/ruby.json ruby.dict
+uv run python -m grammar_mutator.grammar.afl_dict grammars/ruby.json \
+  grammars/g4_grammar.json ruby.dict
 ```
 
 The module follows the dictionary reader of AFL++. It writes one
@@ -183,8 +189,10 @@ these runs keep it. AFL++ uses the tokens in three stages
   3516).
 
 The JavaScript dictionary has 182 tokens, so the first stage uses all of
-them. The Ruby dictionary has 1,173 tokens, so the first stage uses about
-22% of them at each position.
+them. The Ruby dictionary has 1,295 tokens (1,173 from `ruby.json`, 168 from
+the `.g4` grammar, and 46 in both), so the first stage uses about 20% of
+them at each position. The 10-minute check of 2026-12-07 used the
+dictionary of `ruby.json` alone.
 
 The run is plain AFL++, with no custom mutator, on the target build of the
 campaign:
@@ -195,7 +203,7 @@ afl-fuzz -i SEEDS -o OUT -V SECONDS -t 1000 -x grammar.dict -- TARGET
 
 The options are those of the campaign runs, plus `-x`. The result folder of
 the run holds `grammar.dict`, and `run.txt` holds the token count
-(`dictionary_tokens`).
+(`dictionary_tokens`) and the grammars (`dictionary_grammars`).
 
 ### Nautilus
 
