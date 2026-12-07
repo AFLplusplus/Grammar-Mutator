@@ -20,7 +20,7 @@ extern "C" {
  * @param  tree A tree
  * @param  node The index of the non-terminal node that needs to be trimmed
  * @param  edit Receives the output: the node gets the minimal subtree, which
- *              is in the scratch tree of the edit
+ *              is in the first scratch tree of the edit (`scratch[0]`)
  * @return      True on success. False if `node` is not a non-terminal node of
  *              the tree, or if memory ran out.
  */

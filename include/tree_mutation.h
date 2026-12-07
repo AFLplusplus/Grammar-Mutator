@@ -21,9 +21,10 @@ void tree_set_max_len(size_t max_len);
  */
 /*
   Each mutation gives its output as an edit of the input tree (see tree_edit_t
-  in tree.h), not as a new tree. A generated or picked donor goes into the
-  scratch tree of the edit. An edit that changes nothing gives an output with
-  the bytes of the input.
+  in tree.h), not as a new tree. Each mutation makes one replacement. A
+  generated donor goes into the first scratch tree of the edit (`scratch[0]`);
+  a splice donor is a chunk of the chunk store. An edit that changes nothing
+  gives an output with the bytes of the input.
 */
 
 /**

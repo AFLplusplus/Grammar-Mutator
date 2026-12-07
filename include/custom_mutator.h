@@ -104,8 +104,8 @@ typedef struct my_mutator {
   bool cur_bytes_ok;
 
   // The last output of `afl_custom_fuzz` or of a trim step, as an edit of
-  // `tree_cur` (or of `out_base`). Each output reuses the scratch tree of the
-  // edit. The mutator builds the tree of an output only if AFL++ keeps it.
+  // `tree_cur` (or of `out_base`). Each output reuses the scratch trees of
+  // the edit. The mutator builds the tree of an output only if AFL++ keeps it.
   tree_edit_t out_edit;
   // The base tree of `out_edit` if the output can be a new entry: `tree_cur`,
   // or an old `tree_cur` that `afl_custom_queue_get` kept for the output (this

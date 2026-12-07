@@ -365,36 +365,77 @@ tree_t *tree_clone(tree_t *tree);
  */
 tree_t *tree_replace(tree_t *tree, uint32_t i, const ftree_t *d, uint32_t j);
 
+// The largest number of replacements in one edit
+#define TREE_EDIT_MAX 8
+
+// The donor of a replacement
+enum {
+
+  TREE_DONOR_SCRATCH = 0,  // the subtree `root` of the scratch tree `slot`
+  TREE_DONOR_BASE = 1,     // the subtree `root` of the base tree
+  TREE_DONOR_CHUNK = 2     // the chunk `root` of the chunk store
+
+};
+
+// One replacement: the subtree of the node `node` of the base tree gets the
+// place of the donor subtree
+typedef struct {
+
+  uint32_t node;   // the replaced node of the base tree
+  uint32_t root;   // the donor root: a node or a chunk id (see `donor`)
+  uint8_t  donor;  // TREE_DONOR_*
+  uint8_t  slot;   // the scratch tree of a scratch donor
+
+} tree_repl_t;
+
 /*
-  One output of a mutation or of a trim step, as a change of a base tree: the
-  subtree of the node `node` of the base tree gets the place of the subtree of
-  the node `root` of a donor tree. The donor is the base tree if `from_base` is
-  true, the chunk `root` of the chunk store if `from_chunk` is true, else
-  `scratch`. If `node` is FT_NONE, the edit changes nothing, and the
-  output is the base tree. The edit does not point to the base tree. Each call
-  gets the base tree, and it must be the tree that the edit was made from.
+  One output of a mutation or of a trim step, as a change of a base tree: a
+  list of replacements, sorted by the replaced node. No replaced node is in
+  the subtree of another one. Every donor reads the original base tree, not
+  the tree of the other replacements. With no replacement, the edit changes
+  nothing, and the output is the base tree. The edit does not point to the
+  base tree. Each call gets the base tree, and it must be the tree that the
+  edit was made from.
 */
 typedef struct {
 
-  uint32_t node;        // the replaced node of the base tree, or FT_NONE
-  uint32_t root;        // the root of the donor subtree
-  bool     from_base;   // true if the donor is the base tree
-  bool     from_chunk;  // true if the donor is the chunk `root` of the store
-  ftree_t  scratch;     // the donor if `from_base` and `from_chunk` are
-                        // false. The next edit keeps its arrays.
+  uint32_t    count;                   // the number of replacements
+  tree_repl_t repl[TREE_EDIT_MAX];     // sorted by `node`
+  ftree_t     scratch[TREE_EDIT_MAX];  // the donor trees of scratch donors. The
+                                       // next edit keeps their arrays.
 
 } tree_edit_t;
 
-// Set an edit with no change and an empty scratch tree
+// Set an edit with no change and empty scratch trees
 void tree_edit_init(tree_edit_t *e);
 
-// Free the scratch tree of the edit. Then call tree_edit_init.
+// Free the scratch trees of the edit. Then call tree_edit_init.
 void tree_edit_free(tree_edit_t *e);
 
+// Remove all replacements. Keep the scratch trees for the next edit.
+void tree_edit_clear(tree_edit_t *e);
+
 /**
- * Write the output bytes of an edit without a new tree: the bytes of `base`
- * before the replaced node, the bytes of the donor subtree, and the bytes of
- * `base` after the replaced node. `data_buf`, `data_len`, and the byte offsets
+ * Add a replacement to an edit, at its place in the sorted list
+ * @param  e     The edit
+ * @param  base  The base tree of the edit
+ * @param  node  The replaced node of `base`
+ * @param  donor TREE_DONOR_*
+ * @param  root  The donor root
+ * @param  slot  The scratch tree of a scratch donor
+ * @return       False, with no change, if the list is full, if `node` is not
+ *               a node of `base`, or if the replacement overlaps one in the
+ *               list (one replaced node in the subtree of the other). The
+ *               donor is not checked here; tree_edit_bytes and
+ *               tree_edit_apply check it.
+ */
+bool tree_edit_add(tree_edit_t *e, const tree_t *base, uint32_t node,
+                   uint8_t donor, uint32_t root, uint8_t slot);
+
+/**
+ * Write the output bytes of an edit without a new tree: the bytes of `base`,
+ * with the bytes of each donor subtree in place of the bytes of its replaced
+ * node. `data_buf`, `data_len`, and the byte offsets
  * of `base` must be the values that tree_to_buf gives for its nodes now.
  * @param  base     The base tree of the edit
  * @param  e        The edit
@@ -408,9 +449,9 @@ bool tree_edit_bytes(const tree_t *base, const tree_edit_t *e, uint8_t **buf,
                      size_t *buf_size, size_t *len);
 
 /**
- * Make the output tree of an edit: tree_replace with the node and the donor of
- * the edit, or a copy of `base` if the edit changes nothing. The new tree
- * gives the bytes of tree_edit_bytes.
+ * Make the output tree of an edit: the replacements applied to `base` (one
+ * replacement is tree_replace), or a copy of `base` if the edit changes
+ * nothing. The new tree gives the bytes of tree_edit_bytes.
  * @param  base The base tree of the edit
  * @param  e    The edit
  * @return      A newly created tree, or NULL if memory ran out or if the edit

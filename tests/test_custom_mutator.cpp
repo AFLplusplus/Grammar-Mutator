@@ -588,7 +588,9 @@ TEST_F(CustomMutatorTest, TrimStepWithNoTreeResetsTheRulesState) {
   afl_custom_trim(mutator->data, &buf);
   ASSERT_TRUE(mutator->data->trim_step_ready);
   // An edit node past the last node makes tree_edit_apply give no tree.
-  mutator->data->out_edit.node = mutator->data->tree_cur->ft.n;
+  mutator->data->out_edit.count = 1;
+  mutator->data->out_edit.repl[0] = {mutator->data->tree_cur->ft.n, 0,
+                                     TREE_DONOR_SCRATCH, 0};
   afl_custom_post_trim(mutator->data, 1);
 
   EXPECT_EQ(mutator->data->tree_cur, nullptr);
@@ -1674,7 +1676,7 @@ static string output_below_the_root(my_mutator_t *data, const string &queue_dir,
 
     uint8_t *buf = nullptr;
     size_t   len = afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 4096);
-    if (buf && data->out_edit.node != FT_NONE && data->out_edit.node != 0)
+    if (buf && data->out_edit.count && data->out_edit.repl[0].node != 0)
       return string((const char *)buf, len);
 
   }
@@ -1732,7 +1734,8 @@ TEST_F(CustomMutatorTest, QueueNewEntryOfAFailedTrimStepWritesItsEditTree) {
     size_t len = afl_custom_trim(data, &buf);
     ASSERT_NE(buf, nullptr);
     afl_custom_post_trim(data, 0);
-    if (data->out_edit.node != 0) out.assign((const char *)buf, len);
+    if (!data->out_edit.count || data->out_edit.repl[0].node != 0)
+      out.assign((const char *)buf, len);
 
   }
 

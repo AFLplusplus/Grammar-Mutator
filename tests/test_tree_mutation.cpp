@@ -305,9 +305,9 @@ TEST(TreeMutationTest, SplicingMutation) {
   tree_edit_t e;
   tree_edit_init(&e);
   ASSERT_TRUE(splicing_mutation(tree2, &e));
-  EXPECT_NE(e.node, FT_NONE);
-  EXPECT_TRUE(e.from_chunk);
-  EXPECT_EQ(e.scratch.n, 0u);
+  ASSERT_EQ(e.count, 1u);
+  EXPECT_EQ(e.repl[0].donor, TREE_DONOR_CHUNK);
+  EXPECT_EQ(e.scratch[0].n, 0u);
 
   // The edit stays valid when the store grows and its arrays move
   {
@@ -330,7 +330,7 @@ TEST(TreeMutationTest, SplicingMutation) {
 
   // The next mutation with the same edit does not keep the chunk donor
   ASSERT_TRUE(random_mutation(tree2, &e));
-  EXPECT_FALSE(e.from_chunk);
+  EXPECT_TRUE(e.count == 0 || e.repl[0].donor != TREE_DONOR_CHUNK);
   tree_t *after = tree_edit_apply(tree2, &e);
   ASSERT_NE(after, nullptr);
   EXPECT_TRUE(tree_to_buf(after));

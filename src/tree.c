@@ -920,18 +920,50 @@ tree_t *tree_replace(tree_t *tree, uint32_t i, const ftree_t *d, uint32_t j) {
 
 void tree_edit_init(tree_edit_t *e) {
 
-  e->node = FT_NONE;
-  e->root = 0;
-  e->from_base = false;
-  e->from_chunk = false;
-  ftree_init(&e->scratch);
+  e->count = 0;
+  for (int k = 0; k < TREE_EDIT_MAX; ++k)
+    ftree_init(&e->scratch[k]);
 
 }
 
 void tree_edit_free(tree_edit_t *e) {
 
-  ftree_free(&e->scratch);
+  for (int k = 0; k < TREE_EDIT_MAX; ++k)
+    ftree_free(&e->scratch[k]);
   tree_edit_init(e);
+
+}
+
+void tree_edit_clear(tree_edit_t *e) {
+
+  e->count = 0;
+
+}
+
+bool tree_edit_add(tree_edit_t *e, const tree_t *base, uint32_t node,
+                   uint8_t donor, uint32_t root, uint8_t slot) {
+
+  if (e->count >= TREE_EDIT_MAX || !base || node >= base->ft.n) return false;
+  const fnode_t *nodes = base->ft.nodes;
+  uint64_t       end = (uint64_t)node + nodes[node].size;
+
+  // Subtree ranges in pre-order are nested or apart. So two of them overlap
+  // only if one is in the other.
+  uint32_t at = 0;
+  for (uint32_t k = 0; k < e->count; ++k) {
+
+    uint32_t other = e->repl[k].node;
+    uint64_t other_end = (uint64_t)other + nodes[other].size;
+    if (node < other_end && other < end) return false;
+    if (other < node) at = k + 1;
+
+  }
+
+  memmove(&e->repl[at + 1], &e->repl[at],
+          (e->count - at) * sizeof(tree_repl_t));
+  e->repl[at] = (tree_repl_t){node, root, donor, slot};
+  ++e->count;
+  return true;
 
 }
 
@@ -954,49 +986,73 @@ static bool subtree_bytes(const tree_t *tree, uint32_t i, size_t *from,
 
 }
 
+// The donor bytes of one replacement: a byte range of the base (`*d_from`),
+// the text of a store chunk, or the leaves of a scratch tree. Set `*mid` to
+// their number. Return false if the donor is not in range.
+static bool donor_size(const tree_t *base, const tree_edit_t *e,
+                       const tree_repl_t *r, size_t *d_from, size_t *mid) {
+
+  *d_from = 0;
+  *mid = 0;
+  if (r->donor == TREE_DONOR_CHUNK) {
+
+    if (r->root >= chunk_store_count()) return false;
+    *mid = chunk_store_text_len(r->root);
+    return true;
+
+  }
+
+  if (r->donor == TREE_DONOR_BASE) {
+
+    size_t d_to = 0;
+    if (!subtree_bytes(base, r->root, d_from, &d_to)) return false;
+    *mid = d_to - *d_from;
+    return true;
+
+  }
+
+  if (r->donor != TREE_DONOR_SCRATCH || r->slot >= TREE_EDIT_MAX) return false;
+
+  // Check the donor ranges here. The copy trusts them.
+  const ftree_t *d = &e->scratch[r->slot];
+  if (r->root >= d->n) return false;
+  uint64_t end = (uint64_t)r->root + d->nodes[r->root].size;
+  if (end > d->n) return false;
+  for (uint32_t k = r->root; k < end; ++k) {
+
+    if (d->nodes[k].size != 1) continue;
+    if ((uint64_t)d->nodes[k].val_off + d->nodes[k].val_len > d->vals_len)
+      return false;
+    *mid += d->nodes[k].val_len;
+
+  }
+
+  return true;
+
+}
+
 bool tree_edit_bytes(const tree_t *base, const tree_edit_t *e, uint8_t **buf,
                      size_t *buf_size, size_t *len) {
 
   *len = 0;
+  if (e->count > TREE_EDIT_MAX) return false;
 
-  // The base bytes before and after the replaced subtree. With no change, all
-  // bytes are in the part before.
-  size_t pre = base->data_len, post = base->data_len;
-  if (e->node != FT_NONE && !subtree_bytes(base, e->node, &pre, &post))
-    return false;
+  // The base range and the donor bytes of each replacement, in order
+  size_t from[TREE_EDIT_MAX], to[TREE_EDIT_MAX], d_from[TREE_EDIT_MAX],
+      mid[TREE_EDIT_MAX];
+  size_t total = 0, done = 0;
+  for (uint32_t k = 0; k < e->count; ++k) {
 
-  // The donor bytes: a byte range of the base, the text of a store chunk, or
-  // the leaves of the scratch tree
-  const ftree_t *d = &e->scratch;
-  size_t         d_from = 0, d_to = 0, mid = 0;
-  if (e->node != FT_NONE && e->from_chunk) {
-
-    if (e->root >= chunk_store_count()) return false;
-    mid = chunk_store_text_len(e->root);
-
-  } else if (e->node != FT_NONE && e->from_base) {
-
-    if (!subtree_bytes(base, e->root, &d_from, &d_to)) return false;
-    mid = d_to - d_from;
-
-  } else if (e->node != FT_NONE) {
-
-    // Check the donor ranges here. The copy below trusts them.
-    if (e->root >= d->n) return false;
-    uint64_t end = (uint64_t)e->root + d->nodes[e->root].size;
-    if (end > d->n) return false;
-    for (uint32_t k = e->root; k < end; ++k) {
-
-      if (d->nodes[k].size != 1) continue;
-      if ((uint64_t)d->nodes[k].val_off + d->nodes[k].val_len > d->vals_len)
-        return false;
-      mid += d->nodes[k].val_len;
-
-    }
+    const tree_repl_t *r = &e->repl[k];
+    if (!subtree_bytes(base, r->node, &from[k], &to[k]) || from[k] < done ||
+        !donor_size(base, e, r, &d_from[k], &mid[k]))
+      return false;
+    total += (from[k] - done) + mid[k];
+    done = to[k];
 
   }
 
-  size_t total = pre + mid + (base->data_len - post);
+  total += base->data_len - done;
   if (!maybe_grow((void **)buf, buf_size, total ? total : 1)) {
 
     perror("tree edit output buffer (maybe_grow)");
@@ -1005,64 +1061,157 @@ bool tree_edit_bytes(const tree_t *base, const tree_edit_t *e, uint8_t **buf,
   }
 
   uint8_t *out = *buf;
-  if (pre) memcpy(out, base->data_buf, pre);
-  out += pre;
-  if (e->node != FT_NONE && e->from_chunk) {
+  done = 0;
+  for (uint32_t k = 0; k < e->count; ++k) {
 
-    if (!chunk_store_write_text(e->root, out)) {
+    const tree_repl_t *r = &e->repl[k];
+    if (from[k] > done) memcpy(out, base->data_buf + done, from[k] - done);
+    out += from[k] - done;
+    if (r->donor == TREE_DONOR_CHUNK) {
 
-      *len = 0;
-      return false;
+      if (!chunk_store_write_text(r->root, out)) {
+
+        *len = 0;
+        return false;
+
+      }
+
+    } else if (r->donor == TREE_DONOR_BASE) {
+
+      if (mid[k]) memcpy(out, base->data_buf + d_from[k], mid[k]);
+
+    } else {
+
+      const ftree_t *d = &e->scratch[r->slot];
+      uint8_t       *p = out;
+      for (uint32_t i = r->root; i < r->root + d->nodes[r->root].size; ++i) {
+
+        const fnode_t *f = &d->nodes[i];
+        if (f->size != 1 || !f->val_len) continue;
+        memcpy(p, d->vals + f->val_off, f->val_len);
+        p += f->val_len;
+
+      }
 
     }
 
-    out += mid;
-
-  } else if (e->node != FT_NONE && e->from_base) {
-
-    if (mid) memcpy(out, base->data_buf + d_from, mid);
-    out += mid;
-
-  } else if (e->node != FT_NONE) {
-
-    for (uint32_t k = e->root; k < e->root + d->nodes[e->root].size; ++k) {
-
-      const fnode_t *f = &d->nodes[k];
-      if (f->size != 1 || !f->val_len) continue;
-      memcpy(out, d->vals + f->val_off, f->val_len);
-      out += f->val_len;
-
-    }
+    out += mid[k];
+    done = to[k];
 
   }
 
-  if (base->data_len > post)
-    memcpy(out, base->data_buf + post, base->data_len - post);
+  if (base->data_len > done)
+    memcpy(out, base->data_buf + done, base->data_len - done);
   *len = total;
   return true;
 
 }
 
+// Set `*d` and `*j` to the donor tree and root of a replacement. A chunk
+// donor is built into `chunk`. Return false if the donor is not in range or
+// if memory runs out.
+static bool donor_tree(tree_t *base, const tree_edit_t *e, const tree_repl_t *r,
+                       ftree_t *chunk, const ftree_t **d, uint32_t *j) {
+
+  switch (r->donor) {
+
+    case TREE_DONOR_SCRATCH:
+      if (r->slot >= TREE_EDIT_MAX || r->root >= e->scratch[r->slot].n)
+        return false;
+      *d = &e->scratch[r->slot];
+      *j = r->root;
+      return true;
+    case TREE_DONOR_BASE:
+      if (r->root >= base->ft.n) return false;
+      *d = &base->ft;
+      *j = r->root;
+      return true;
+    case TREE_DONOR_CHUNK:
+      // Build the records of the chunk only now, for an output that AFL++
+      // keeps
+      if (r->root >= chunk_store_count()) return false;
+      ftree_clear(chunk);
+      if (!chunk_store_to_ftree(r->root, chunk)) return false;
+      *d = chunk;
+      *j = 0;
+      return true;
+    default:
+      return false;
+
+  }
+
+}
+
 tree_t *tree_edit_apply(tree_t *base, const tree_edit_t *e) {
 
-  if (e->node == FT_NONE) return tree_clone(base);
-  if (e->from_chunk) {
+  if (!e->count) return tree_clone(base);
+  if (e->count > TREE_EDIT_MAX) return NULL;
 
-    // Build the records of the chunk only now, for an output that AFL++ keeps
-    if (e->node >= base->ft.n || e->root >= chunk_store_count()) return NULL;
-    ftree_t chunk;
-    ftree_init(&chunk);
-    tree_t *out = chunk_store_to_ftree(e->root, &chunk)
-                      ? tree_replace(base, e->node, &chunk, 0)
-                      : NULL;
+  // The list must be sorted with no overlap, as tree_edit_add builds it: the
+  // last-to-first pass needs the nodes of the earlier replacements to stay in
+  // place
+  for (uint32_t k = 0; k < e->count; ++k) {
+
+    uint32_t node = e->repl[k].node;
+    if (node >= base->ft.n) return NULL;
+    if (k) {
+
+      uint32_t prev = e->repl[k - 1].node;
+      if ((uint64_t)prev + base->ft.nodes[prev].size > node) return NULL;
+
+    }
+
+  }
+
+  ftree_t chunk;
+  ftree_init(&chunk);
+  const ftree_t *d;
+  uint32_t       j;
+  tree_t        *out = NULL;
+
+  if (e->count == 1) {
+
+    if (donor_tree(base, e, &e->repl[0], &chunk, &d, &j))
+      out = tree_replace(base, e->repl[0].node, d, j);
     ftree_free(&chunk);
     return out;
 
   }
 
-  const ftree_t *d = e->from_base ? &base->ft : &e->scratch;
-  if (e->node >= base->ft.n || e->root >= d->n) return NULL;
-  return tree_replace(base, e->node, d, e->root);
+  // From the last replacement to the first, so that the nodes of the earlier
+  // replacements keep their indexes. A list of two or more has no root.
+  ftree_t buf[2];
+  ftree_init(&buf[0]);
+  ftree_init(&buf[1]);
+  const ftree_t *cur = &base->ft;
+  int            next = 0;
+  for (uint32_t k = e->count; k-- > 0;) {
+
+    const tree_repl_t *r = &e->repl[k];
+    if (!donor_tree(base, e, r, &chunk, &d, &j)) goto fail;
+    ftree_clear(&buf[next]);
+    if (!ftree_replace(&buf[next], cur, r->node, d, j)) goto fail;
+    cur = &buf[next];
+    next ^= 1;
+
+  }
+
+  // Drop the value bytes of the replaced subtrees, which each ftree_replace
+  // keeps
+  if (!ftree_compact(&buf[next ^ 1])) goto fail;
+  out = tree_create();
+  if (!out) goto fail;
+  ftree_free(&out->ft);
+  out->ft = *cur;
+  ftree_free(&buf[next]);
+  ftree_free(&chunk);
+  return out;
+
+fail:
+  ftree_free(&buf[0]);
+  ftree_free(&buf[1]);
+  ftree_free(&chunk);
+  return NULL;
 
 }
 
