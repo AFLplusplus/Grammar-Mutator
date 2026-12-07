@@ -2950,6 +2950,28 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsTheRunsOfEachStage) {
 
 }
 
+// A fuzz call after FUZZ_STEPS_MAX steps of a pick gives no output, so it
+// does not count for the period
+TEST_F(StageWeightsMutatorTest, CallsAfterFuzzStepsMaxDoNotCount) {
+
+  ASSERT_NO_FATAL_FAILURE(restart("adaptive", true));
+  mutator->data->fuzz_steps_max = 5;
+  random_set_seed(1234);
+  ASSERT_NO_FATAL_FAILURE(pick("sw_steps_max"));
+  size_t outputs = 0;
+  for (int i = 0; i < 20; ++i) {
+
+    int stage = -1;
+    fuzz(&stage);
+    if (stage >= 0) ++outputs;
+
+  }
+
+  EXPECT_EQ(outputs, 5u);
+  EXPECT_EQ(weights().period_outputs, 5u);
+
+}
+
 // The stages of "n" fuzz calls of a new pick of the entry "fn"
 static std::vector<int> stages_of_pick(my_mutator_t *data, const string &fn,
                                        size_t n) {
