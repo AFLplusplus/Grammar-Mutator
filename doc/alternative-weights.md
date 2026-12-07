@@ -28,15 +28,19 @@ Each value is an object that gives weights to alternatives of that nonterminal:
 ```json
 {
   "<singleExpression>": {
-    "<Super>  ": 0.1,
+    "<Super> \" \"": 0.1,
     "<yieldStatement>": 0.1
   }
 }
 ```
 
 The key of an alternative is its text: the symbols of the alternative, joined by one space.
-For example, the alternative `["<Super>", " "]` has the text `"<Super>  "`.
-This text is the symbol `<Super>`, one space that joins the symbols, and the space symbol.
+A nonterminal is its name, for example `<singleExpression>`.
+A terminal is a JSON string with its quotes, for example `" "` or `"("`.
+In a terminal, a letter outside ASCII stays a letter (`"é"`), and a control character gets an escape (`"\n"`).
+For example, the alternative `["<Super>", " "]` has the text `<Super> " "`.
+In the weight file, which is JSON, the quotes of this text get a backslash: `"<Super> \" \""`.
+The file can also write a letter as a JSON escape: the keys `"\"é\""` and `"\"\u00e9\""` are the same.
 The key does not use the position of the alternative, so a new order of the alternatives does not move the weights.
 If two alternatives of a nonterminal have the same text, the weight applies to both.
 

@@ -12,7 +12,9 @@
 
 The mutator reads the weight file of ALTERNATIVE_WEIGHTS (see
 doc/alternative-weights.md). The file gives a weight to an alternative by its
-nonterminal and its text: the symbols of the alternative, joined by one space.
+nonterminal and its text. The text is the symbols of the alternative, joined by
+one space. A nonterminal is its name, for example <expr>. A terminal is a JSON
+string with its quotes, for example " " or "\\n".
 The command prints a weight file with weight 1 for each alternative of each
 nonterminal that has two or more alternatives. With --check, it checks a
 weight file against the grammar.
@@ -35,16 +37,21 @@ from typing import TYPE_CHECKING, Any
 from grammar_mutator.grammar.f1_common import LimitFuzzer
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Container, Sequence
 
 # The largest weight. The mutator uses the same limit (ALT_WEIGHT_MAX in
 # include/alt_weights.h).
 WEIGHT_MAX = 1e9
 
 
-def alternative_text(symbols: Sequence[str]) -> str:
-    """Return the text of an alternative: its symbols, joined by one space."""
-    return " ".join(symbols)
+def alternative_text(symbols: Sequence[str], nonterminals: Container[str]) -> str:
+    """Return the text of an alternative: its symbols, joined by one space.
+
+    A symbol in `nonterminals` stays as it is. A terminal becomes a JSON
+    string with its quotes. A letter outside ASCII stays a letter, and a
+    control character gets an escape (for example "\\n").
+    """
+    return " ".join(s if s in nonterminals else json.dumps(s, ensure_ascii=False) for s in symbols)
 
 
 def generated_alternatives(grammar: dict[str, list[list[str]]]) -> dict[str, list[list[str]]]:
@@ -67,7 +74,7 @@ def weights_template(grammar: dict[str, list[list[str]]], contains: str | None =
     for k, rules in generated_alternatives(grammar).items():
         if len(rules) < 2:
             continue
-        texts = [alternative_text(rule) for rule in rules]
+        texts = [alternative_text(rule, grammar) for rule in rules]
         texts = [text for text in texts if contains is None or contains in text]
         if texts:
             template[k] = dict.fromkeys(texts, 1)
@@ -87,7 +94,9 @@ def check_weights(grammar: dict[str, list[list[str]]], weights: Any) -> list[str
     """Return the problems of a weight file: bad values and keys that match nothing."""
     if not isinstance(weights, dict):
         return ["the weight file is not a JSON object"]
-    texts = {k: {alternative_text(rule) for rule in rules} for k, rules in generated_alternatives(grammar).items()}
+    texts = {
+        k: {alternative_text(rule, grammar) for rule in rules} for k, rules in generated_alternatives(grammar).items()
+    }
     problems = []
     for k, listed in weights.items():
         if not isinstance(listed, dict):

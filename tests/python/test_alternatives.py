@@ -40,46 +40,55 @@ GRAMMAR = {
     "<x>": [["a"], ["b", " ", "<x>"]],
     "<one>": [["z"]],
 }
+# The keys of the alternatives of GRAMMAR
+Y, XQ, A, BX, Z = '"y"', '<x> "q"', '"a"', '"b" " " <x>', '"z"'
 
 
 class AlternativeTextTest(unittest.TestCase):
-    def test_symbols_are_joined_by_one_space(self) -> None:
-        self.assertEqual(alternative_text(["<Super>", " "]), "<Super>  ")
-        self.assertEqual(alternative_text(["b", " ", "<x>"]), "b   <x>")
-        self.assertEqual(alternative_text([]), "")
+    def test_terminals_are_json_strings_and_symbols_are_joined_by_one_space(self) -> None:
+        self.assertEqual(alternative_text(["<Super>", " "], {"<Super>"}), '<Super> " "')
+        self.assertEqual(alternative_text(["b", " ", "<x>"], GRAMMAR), BX)
+        self.assertEqual(alternative_text([], GRAMMAR), "")
+
+    def test_a_terminal_that_looks_like_a_nonterminal_gets_quotes(self) -> None:
+        self.assertEqual(alternative_text(["<y>", "<x>"], GRAMMAR), '"<y>" <x>')
+
+    def test_letters_stay_and_control_characters_are_escaped(self) -> None:
+        self.assertEqual(alternative_text(["é", "\n", '"', "\\"], GRAMMAR), '"é" "\\n" "\\"" "\\\\"')
 
 
 class WeightsTemplateTest(unittest.TestCase):
     def test_template_has_each_choice_with_weight_1(self) -> None:
         self.assertEqual(
             weights_template(GRAMMAR),
-            {"<start>": {"y": 1, "<x> q": 1}, "<x>": {"a": 1, "b   <x>": 1}},
+            {"<start>": {Y: 1, XQ: 1}, "<x>": {A: 1, BX: 1}},
         )
 
     def test_template_keeps_the_alternatives_with_the_text(self) -> None:
-        self.assertEqual(weights_template(GRAMMAR, contains="<x>"), {"<start>": {"<x> q": 1}, "<x>": {"b   <x>": 1}})
+        self.assertEqual(weights_template(GRAMMAR, contains="<x>"), {"<start>": {XQ: 1}, "<x>": {BX: 1}})
 
 
 class CheckWeightsTest(unittest.TestCase):
     def test_good_weights_have_no_problem(self) -> None:
-        self.assertEqual(check_weights(GRAMMAR, {"<start>": {"y": 0, "<x> q": 2.5}, "<one>": {"z": 1}}), [])
+        self.assertEqual(check_weights(GRAMMAR, {"<start>": {Y: 0, XQ: 2.5}, "<one>": {Z: 1}}), [])
 
     def test_keys_that_match_nothing_are_problems(self) -> None:
-        problems = check_weights(GRAMMAR, {"<nope>": {"y": 1}, "<start>": {"<x>  q": 1, "y": 1}})
+        # The old key format (raw terminals) matches nothing
+        problems = check_weights(GRAMMAR, {"<nope>": {Y: 1}, "<start>": {"<x> q": 1, Y: 1}})
         self.assertEqual(len(problems), 2)
         self.assertIn('"<nope>"', problems[0])
-        self.assertIn('"<x>  q"', problems[1])
+        self.assertIn('"<x> q"', problems[1])
 
     def test_bad_values_are_problems(self) -> None:
         for weights in (
             [],
             {"<start>": 1},
-            {"<start>": {"y": -1}},
-            {"<start>": {"y": "1"}},
-            {"<start>": {"y": True}},
-            {"<start>": {"y": float("nan")}},
-            {"<start>": {"y": float("inf")}},
-            {"<start>": {"y": 1e10}},
+            {"<start>": {Y: -1}},
+            {"<start>": {Y: "1"}},
+            {"<start>": {Y: True}},
+            {"<start>": {Y: float("nan")}},
+            {"<start>": {Y: float("inf")}},
+            {"<start>": {Y: 1e10}},
         ):
             with self.subTest(weights=weights):
                 self.assertEqual(len(check_weights(GRAMMAR, weights)), 1)
@@ -101,11 +110,11 @@ class CommandTest(unittest.TestCase):
     def test_command_prints_the_template(self) -> None:
         status, out, _err = self.run_main("--contains", "y")
         self.assertEqual(status, 0)
-        self.assertEqual(json.loads(out), {"<start>": {"y": 1}})
+        self.assertEqual(json.loads(out), {"<start>": {Y: 1}})
 
     def test_check_fails_for_a_key_that_matches_nothing(self) -> None:
         weights = Path(self.tmp.name) / "weights.json"
-        weights.write_text(json.dumps({"<start>": {"y": 0.5}}))
+        weights.write_text(json.dumps({"<start>": {Y: 0.5}}))
         self.assertEqual(self.run_main("--check", str(weights))[0], 0)
         weights.write_text(json.dumps({"<start>": {"x": 0.5}}))
         status, _out, err = self.run_main("--check", str(weights))
@@ -124,9 +133,16 @@ class KeyTableTest(unittest.TestCase):
         texts = re.search(r"node_rule_texts_k1\[\] = \{(.*)\};", src)
         assert texts is not None
         # The rule ids follow the F1 cost order, not the JSON order
-        self.assertEqual(texts.group(1), '{"y", 1}, {"<x> q", 5}')
+        self.assertEqual(texts.group(1), '{"\\"y\\"", 3}, {"<x> \\"q\\"", 7}')
         self.assertIn('{"<start>", 7}', src)
         self.assertIn("val = alt_weights_pick(1, rules_that_fit);", src)
+
+    def test_table_has_the_utf8_bytes_of_the_text(self) -> None:
+        # The C loader compares these bytes with the decoded key of the file
+        _hdr, src = CFuzzer({"<s>": [["é"], ["a", "<s>"]]}).fuzz_src()
+        texts = re.search(r"node_rule_texts_k1\[\] = \{(.*)\};", src)
+        assert texts is not None
+        self.assertEqual(texts.group(1), '{"\\"\\303\\251\\"", 4}, {"\\"a\\" <s>", 7}')
 
 
 class JavaScriptWeightsTest(unittest.TestCase):

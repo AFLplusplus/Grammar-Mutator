@@ -13,8 +13,10 @@ extern "C" {
 /*
   Alternative weights (ALTERNATIVE_WEIGHTS). A JSON file gives a weight to an
   alternative of a nonterminal: {"<nonterminal>": {"<text>": weight, ...}}.
-  The text of an alternative is its symbols, joined by one space. An
-  alternative that the file does not list has the weight 1. The generator
+  The text of an alternative is its symbols, joined by one space. A
+  nonterminal is its name (<expr>), and a terminal is a JSON string with its
+  quotes (" " or "\n"). An alternative that the file does not list has the
+  weight 1. The generator
   picks a rule by weight, and the rules stage skips the rules of weight 0.
   See doc/alternative-weights.md.
 */
@@ -23,9 +25,10 @@ extern "C" {
 // limit.
 #define ALT_WEIGHT_MAX 1e9
 
-// The text of a key, as UTF-8 bytes. A text can hold a NUL byte, so it has a
-// length. The generated code has the key of each node type (node_type_keys)
-// and of each rule (node_rule_texts).
+// The text of a key, as UTF-8 bytes, and its length. The generated code has
+// the key of each node type (node_type_keys) and of each rule
+// (node_rule_texts). The loader compares them with the decoded keys of the
+// file.
 typedef struct {
 
   const char *text;

@@ -361,11 +361,12 @@ size_t node_num_rules[%d] = {
 
     def alt_key_defs(self):
         # The keys of the alternative weights (alt_weights.h): the JSON key of
-        # each node type, and the text of each rule in rule id order. cpp_string
-        # gives a {text, length} initializer, which is also good C.
+        # each node type, and the text of each rule (alternative_text) in rule
+        # id order. cpp_string gives a {text, length} initializer, which is
+        # also good C.
         result = [
             f"static const alt_text_t node_rule_texts_k{self.k_to_id(k)}[] = {{"
-            f"{', '.join(cpp_string(alternative_text(rule)) for rule in self.grammar[k])}}};"
+            f"{', '.join(cpp_string(alternative_text(rule, self.grammar)) for rule in self.grammar[k])}}};"
             for k in self.grammar_keys
         ]
         keys = ", ".join(cpp_string(k) for k in self.grammar_keys)

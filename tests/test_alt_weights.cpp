@@ -15,6 +15,7 @@
 
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "alt_weights.h"
@@ -141,6 +142,38 @@ TEST_F(AltWeightsTest, EscapesInKeysAreDecoded) {
   ASSERT_TRUE(load(text, &unknown));
   EXPECT_EQ(unknown, 0u);
   EXPECT_EQ(alt_weights_get(type, 1), 0.25);
+
+}
+
+// A key with a \u escape and a key with the UTF-8 bytes of the same letter
+// are the same key. The warning of an unknown key shows the decoded bytes.
+TEST_F(AltWeightsTest, EscapedAndRawLettersGiveTheSameKey) {
+
+  std::vector<std::pair<string, string>> pairs = {
+
+      {"\"\\\"\\u00e9\\\"\"", "\"\\\"\xc3\xa9\\\"\""},
+      {"\"\\ud83d\\ude00\"", "\"\xf0\x9f\x98\x80\""}};
+  for (const auto &pair : pairs) {
+
+    string err[2];
+    for (int i = 0; i < 2; ++i) {
+
+      const string &key = i ? pair.second : pair.first;
+      testing::internal::CaptureStderr();
+      size_t unknown = 0;
+      EXPECT_TRUE(load("{" + json_str(name_of(type)) + ": {" + key + ": 1}}",
+                       &unknown));
+      err[i] = testing::internal::GetCapturedStderr();
+      EXPECT_EQ(unknown, 1u) << key;
+
+    }
+
+    EXPECT_EQ(err[0], err[1]);
+    EXPECT_NE(err[0].find(pair.second.substr(1, pair.second.size() - 2)),
+              string::npos)
+        << err[0];
+
+  }
 
 }
 
