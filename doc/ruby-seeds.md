@@ -207,7 +207,7 @@ jobs on 4 CPUs. A second filter run kept the same seeds.
 | benchmark | 7 | | 7 | 1 |
 | total | 113 | 39 | 1,513 | 1,191 (78.7%) |
 
-The kept seeds have 113 to 5,569 bytes, and half of them have less than
+The kept seeds have 113 to 5,587 bytes, and half of them have less than
 350 bytes. 3 of the 11 `process` drops are backticks in a string or a
 comment; none of these 3 seeds passes the filter.
 
@@ -234,6 +234,10 @@ and `--ruby-seeds generated`), with the mutator of `grammars/ruby.json`:
 | mruby tests (`ruby.txt`) | 1,191 | 13,426 (40.0%) | 1.6% of 3,926 |
 | generated (`ruby-generated/`) | 100 | 2,684 (8.0%) | 9.4% of 4,026 |
 
+The mruby row comes from the seed set with the older `assert_raise` helper
+(`rescue *exc => e`). The same seeds pass the filter with the current
+helper.
+
 The mruby seeds reach five times the edges, but their outputs have fewer
 runs with no error. `grammars/ruby.json` is a small grammar: four variable
 names (`a` to `d`), ten statement forms, and a fixed list of method names.
@@ -247,9 +251,9 @@ text.
 The mruby seeds give the AFL++ stages (the `ruby-mixed` run) real code, and
 the runs start with more coverage. To use the seeds in the grammar stages,
 the mutator needs a grammar of more of the language. The Ruby `.g4` grammar
-(`grammars/g4/ruby/`) parses 702 of the 1,191 seeds, and its trees hold all
-of their text. With this grammar, the validity check gave 21.5% of 3,252
-outputs with no error (27 of the 50 sample seeds have a tree). The smoke
+(`grammars/g4/ruby/`) parses 853 of the 1,191 seeds, and its trees hold all
+of their text. With this grammar, the validity check gave 21.8% of 4,471
+outputs with no error (37 of the 50 sample seeds have a tree). The smoke
 campaign uses it for its Ruby runs. See
 [customizing-grammars.md](customizing-grammars.md#the-ruby-g4-grammar).
 

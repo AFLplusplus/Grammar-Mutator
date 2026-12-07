@@ -186,25 +186,30 @@ results:
 
 | Grammar | Seeds that parse with no error | Seed text in the trees | Rule nodes per tree |
 |---|---|---|---:|
-| `grammars/ruby.json` | 0 (0%) | 3.4% in tokens, 37.8% in error leaves, 58.9% lost | 13 |
-| Ruby `.g4` | 702 (58.9%) | 48.0%, all in exact trees; the other seeds get no tree | 1,130 |
+| `grammars/ruby.json` | 0 (0%) | 3.3% in tokens, 37.8% in error leaves, 58.8% lost | 13 |
+| Ruby `.g4` | 853 (71.6%) | 69.3%, all in exact trees; the other seeds get no tree | 1,335 |
 
 `ruby.json` has a fixed preamble at the start of `<START>`, so no real seed
 can match it. Its lexer has only the literal tokens of the grammar, with
 their spaces, so it drops most of the text. The parser keeps the rest as
 error leaves, which the mutations cannot change one by one.
 
-Most of the `.g4` failures come from a few forms. For 227 seeds, the first
-error is in the `assert_raise` helper of the seed prelude, which uses
-`rescue *list => e`. For 101 seeds, the first error is a method with a
-keyword name, such as `x.class`.
+Most of the `.g4` failures come from a few forms. For 115 of the 338
+failures, the first error is a method with a keyword name, such as
+`x.class`. Other frequent forms are an argument list that continues on the
+next line, `yield 1` without parentheses, and `class A::B`.
 
-The trees explain the campaign results. In the validity check, 21.5% of
+The trees explain the campaign results. In the validity check, 21.8% of
 the `.g4` outputs ran with no error, and 1.6% of the `ruby.json` outputs.
 In three 1-hour `ruby-custom` runs for each grammar, the `.g4` grammar
 reached 18,640 edges (mean) and `ruby.json` 14,474. So the smoke campaign
 uses the `.g4` grammar for its Ruby runs (see
 [campaigns/README.md](campaigns/README.md#the-ruby-grammar)).
+
+The 1-hour runs used an older seed prelude. Its `assert_raise` helper had
+`rescue *exc => e`, which the grammar cannot parse, so only 702 seeds
+(58.9%) had a tree. The prelude now has a form that the grammar parses
+(see [ruby-seeds.md](ruby-seeds.md#the-prelude)).
 
 The `.g4` outputs also show limits of the grammar and of the generator:
 
