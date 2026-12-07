@@ -1784,6 +1784,15 @@ class CampaignFilesTest(unittest.TestCase):
         self.assertEqual(len(main), 1)
         self.assertEqual(baselines, main)
 
+    def test_cpu_check_comes_before_the_first_work(self) -> None:
+        # A campaign with too few CPUs for the seeded Fuzzilli runs stops
+        # before it downloads, compiles, or imports anything
+        text = (CAMPAIGN_DIR / "in-container.sh").read_text(encoding="utf-8")
+        check = text.index("baselines check-cpus")
+        for step in ("platform.sh", "make the JavaScript seeds", "baselines compile", 'fuzzilli_import "'):
+            with self.subTest(step=step):
+                self.assertLess(check, text.index(step))
+
     def test_run_orders_agree(self) -> None:
         text = (CAMPAIGN_DIR / "in-container.sh").read_text(encoding="utf-8")
         in_container = re.search(r'^RUN_ORDER="([^"]*)"', text, re.M)

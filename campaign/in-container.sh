@@ -588,6 +588,14 @@ case "$kinds" in
       die "the Nautilus and Fuzzilli runs need the image of campaign/baselines/Dockerfile"
     ;;
 esac
+# The seed compile and the seed import of the seeded Fuzzilli runs need a
+# number of CPUs to end in their time limits. Stop before any work.
+case " ${selected[*]} " in
+  *"-fuzzilli-seeded "*)
+    "${PY[@]}" -m grammar_mutator.campaign.baselines check-cpus \
+      --import-mode "$fuzzilli_import_mode" --sample "$fuzzilli_seed_sample" || exit 1
+    ;;
+esac
 
 if [ -n "$parallel" ]; then
   # Stop before the long steps if the container cannot use a CPU

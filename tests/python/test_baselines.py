@@ -31,6 +31,7 @@ from pathlib import Path
 from unittest import mock
 
 from grammar_mutator.campaign import baselines, validity
+from grammar_mutator.campaign.report import parse_key_values
 
 # A fake FuzzILTool: "--compile FILE" writes FILE without its suffix plus
 # .fzil, with the content of FILE, unless FILE has the word "bad" or "slow"
@@ -96,10 +97,11 @@ while True:
 
 MARKER = "Existing corpus import took"
 
-# The end of a Fuzzilli log: a statistics block of TerminalUI, a log line in
-# color, and the last block after the shutdown
+# The end of a Fuzzilli log: the log line of the import at the start of a
+# seeded run (as a run of 2026-12-07 printed it, in color), a statistics
+# block of TerminalUI, and the last block after the shutdown
 FUZZILLI_LOG = """\
-\x1b[0;32m[Fuzzer] Existing corpus import took 42s (00:00:42).\x1b[0;0m
+\x1b[0;37m[Cli] Corpus import after resume took 179s (0:02:59).\x1b[0;0m
 Fuzzer Statistics
 -----------------
 Fuzzer state:                 Fuzzing (with MutationEngine)
@@ -201,7 +203,7 @@ class CompileTest(TempDirTest):
         self.assertEqual(
             lines[3], 'e.js\tfailed\tFailed to compile: unsupportedFeatureError("Labels are not supported")'
         )
-        info = baselines.read_key_values(dest / "compile.txt")
+        info = parse_key_values(dest / "compile.txt")
         self.assertEqual(info["seeds_compiled"], "2")
         self.assertIn("compile_seconds", info)
 
@@ -324,6 +326,36 @@ class SelectTest(TempDirTest):
         self.assertIn("seeds_too_large: 14\n", out)
 
 
+class CpuMinimumTest(unittest.TestCase):
+    def test_minimum(self) -> None:
+        self.assertEqual(baselines.cpu_minimum("default", 0), 4)
+        self.assertEqual(baselines.cpu_minimum("default", 300), 2)
+        self.assertEqual(baselines.cpu_minimum("unminimized", 0), 2)
+        self.assertEqual(baselines.cpu_minimum("full", 0), 2)
+
+    def check(self, cpus: int, *args: str) -> tuple:
+        with mock.patch.object(baselines, "usable_cpus", return_value=cpus):
+            return run_cli(["check-cpus", *args])
+
+    def test_check_refuses_too_few_cpus(self) -> None:
+        status, _, err = self.check(3, "--import-mode", "default", "--sample", "0")
+        self.assertEqual(status, 1)
+        self.assertIn("at least 4 CPUs", err)
+        self.assertIn("has 3", err)
+        status, _, err = self.check(1, "--import-mode", "unminimized", "--sample", "0")
+        self.assertEqual(status, 1)
+        self.assertIn("at least 2 CPUs", err)
+
+    def test_check_accepts_enough_cpus(self) -> None:
+        self.assertEqual(self.check(4, "--import-mode", "default", "--sample", "0")[0], 0)
+        self.assertEqual(self.check(2, "--import-mode", "default", "--sample", "300")[0], 0)
+
+    def test_usable_cpus_follow_the_affinity(self) -> None:
+        if not hasattr(os, "sched_getaffinity"):
+            self.skipTest("no CPU affinity on this system")
+        self.assertEqual(baselines.usable_cpus(), len(os.sched_getaffinity(0)))
+
+
 class RunTest(TempDirTest):
     def setUp(self) -> None:
         super().setUp()
@@ -342,7 +374,7 @@ class RunTest(TempDirTest):
     def run_tool(self, seconds: int, **kwargs) -> tuple:
         start = time.monotonic()
         code = baselines.run_tool(self.tool, seconds, self.log, self.times, **kwargs)
-        return code, time.monotonic() - start, baselines.read_key_values(self.times)
+        return code, time.monotonic() - start, parse_key_values(self.times)
 
     def test_deadline_stops_the_tool_with_sigint(self) -> None:
         code, took, times = self.run_tool(1)
@@ -386,6 +418,23 @@ class RunTest(TempDirTest):
         self.assertEqual(code, 3)
         self.assertEqual(times["stop"], "exit")
 
+    def test_marker_and_exit_in_one_poll(self) -> None:
+        # An import with --shutdownAfterImport prints the marker and exits at
+        # once. A slow reader must not turn this into "no-start".
+        os.environ["MARKER_DELAY"] = "0"
+        os.environ["EXIT_AFTER"] = "0"
+        original = baselines.Run.read
+
+        def slow_read(run: baselines.Run) -> None:
+            time.sleep(1)
+            original(run)
+
+        with mock.patch.object(baselines.Run, "read", slow_read):
+            code, _, times = self.run_tool(30, start_after=MARKER)
+        self.assertEqual(code, 0)
+        self.assertEqual(times["stop"], "exit")
+        self.assertNotEqual(times["fuzz_start_unix"], "none")
+
     def test_exit_before_the_marker_fails(self) -> None:
         os.environ["EXIT_AFTER"] = "0.2"
         code, _, times = self.run_tool(30, start_after=MARKER)
@@ -417,7 +466,7 @@ class RunTest(TempDirTest):
             time.sleep(0.1)
         proc.send_signal(signal.SIGINT)
         self.assertEqual(proc.wait(timeout=20), 0)
-        times = baselines.read_key_values(self.times)
+        times = parse_key_values(self.times)
         self.assertEqual(times["stop"], "signal")
         self.assertEqual(self.stopped.read_text(), "int")
 
@@ -473,7 +522,7 @@ class CollectTest(TempDirTest):
         dest = self.dir / "dest"
         write(dest / "run.txt", "run: js-fuzzilli-seeded\nseeds: 9\n")
         baselines.collect_run("fuzzilli", run_dir, dest, 0)
-        info = baselines.read_key_values(dest / "run.txt")
+        info = parse_key_values(dest / "run.txt")
         self.assertEqual(info["tool"], "fuzzilli")
         self.assertEqual(info["exit_code"], "0")
         self.assertEqual(info["stop"], "deadline")
@@ -493,7 +542,7 @@ class CollectTest(TempDirTest):
         self.assertEqual(info["tool_coverage"], "12.34%")
         self.assertEqual(info["correctness_rate"], "62.50%")
         self.assertEqual(info["tool_corpus"], "55")
-        self.assertEqual(info["tool_import_seconds"], "42")
+        self.assertEqual(info["tool_import_seconds"], "179")
         self.assertEqual(sorted(p.name for p in (run_dir / "corpus").iterdir()), ["program_1_a.js", "program_2_b.js"])
         self.assertIn("Total Execs: 90000", (dest / "stats.txt").read_text())
 
@@ -510,7 +559,7 @@ class CollectTest(TempDirTest):
         write(outputs / "timeout" / "t_1", "x")
         dest = self.dir / "dest"
         baselines.collect_run("nautilus", run_dir, dest, 0)
-        info = baselines.read_key_values(dest / "run.txt")
+        info = parse_key_values(dest / "run.txt")
         self.assertEqual(info["tool"], "nautilus")
         self.assertEqual(info["execs"], "1234")
         self.assertEqual(info["corpus"], "3")
@@ -526,7 +575,7 @@ class CollectTest(TempDirTest):
         write(run_dir / "workdir" / "outputs" / "queue" / "id:0", "x")
         dest = self.dir / "dest"
         baselines.collect_run("nautilus", run_dir, dest, 137)
-        info = baselines.read_key_values(dest / "run.txt")
+        info = parse_key_values(dest / "run.txt")
         self.assertEqual(info["exit_code"], "137")
         self.assertEqual(info["corpus"], "1")
         self.assertNotIn("execs", info)

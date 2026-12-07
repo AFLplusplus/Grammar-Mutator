@@ -12,6 +12,7 @@
 
 Usage: python -m grammar_mutator.campaign.baselines compile SEED_DIR SHIMS DEST --tool PATH
            [--jobs N] [--timeout-s N]
+       python -m grammar_mutator.campaign.baselines check-cpus --import-mode MODE [--sample N]
        python -m grammar_mutator.campaign.baselines select FZIL_DIR SEED_DIR DEST [--sample N]
            [--rng-seed N] [--max-instructions N]
        python -m grammar_mutator.campaign.baselines run --seconds N --log LOG --times TIMES
@@ -25,6 +26,11 @@ compile   Compile each seed of SEED_DIR to a FuzzIL program with the tool
           programs to DEST/fzil/<seed name without .js>.fzil, one line for
           each seed to DEST/compile.tsv, and the counts and the time to
           DEST/compile.txt.
+check-cpus
+          Exit with 1 and a message if this process can use fewer CPUs
+          than the seed compile and the seed import of the seeded
+          Fuzzilli runs need in their time limits: 4 for the default
+          import mode with all seeds, else 2.
 select    Copy the FuzzIL programs (FZIL_DIR, from compile) of the seeds
           of SEED_DIR to DEST: with --sample, only those of a fixed sample
           of N seeds (the sample of the validity check, with the random
@@ -65,11 +71,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from grammar_mutator.campaign.report import parse_key_values
 from grammar_mutator.campaign.validity import sample_names
 
 USAGE = (
     "usage: python -m grammar_mutator.campaign.baselines compile SEED_DIR SHIMS DEST --tool PATH\n"
     "           [--jobs N] [--timeout-s N]\n"
+    "       python -m grammar_mutator.campaign.baselines check-cpus --import-mode MODE [--sample N]\n"
     "       python -m grammar_mutator.campaign.baselines select FZIL_DIR SEED_DIR DEST [--sample N]\n"
     "           [--rng-seed N] [--max-instructions N]\n"
     "       python -m grammar_mutator.campaign.baselines run --seconds N --log LOG --times TIMES\n"
@@ -95,17 +103,6 @@ COMPILE_REASON = re.compile(r"(Failed to compile|\w*Error\b|Assertion failed)")
 
 class BaselineError(Exception):
     """A problem with the input. The message tells the person."""
-
-
-def read_key_values(path: Path) -> dict:
-    """Read "key: value" lines. A line without ':' is skipped."""
-    values = {}
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            key, sep, value = line.partition(":")
-            if sep and key.strip():
-                values[key.strip()] = value.strip()
-    return values
 
 
 def write_key_values(path: Path, values: dict, mode: str = "w") -> None:
@@ -195,6 +192,43 @@ def compile_seeds(seed_dir: Path, shims: Path, dest: Path, tool: str, jobs: int,
     }
     write_key_values(dest / "compile.txt", counts)
     return counts
+
+
+# check-cpus
+
+# The fewest CPUs for the steps of the seeded Fuzzilli runs in the time limits
+# of in-container.sh. The seed compile takes about 4,000 CPU seconds, and its
+# limit is 3,600 s. The default import of all seeds takes about 35 CPU hours
+# for QuickJS, and its limit is 12 hours. A seed sample or an import with no
+# minimization takes minutes.
+COMPILE_CPUS = 2
+DEFAULT_IMPORT_CPUS = 4
+
+
+def cpu_minimum(import_mode: str, sample: int) -> int:
+    """The fewest CPUs for the seed compile and the seed import."""
+    if import_mode == "default" and not sample:
+        return DEFAULT_IMPORT_CPUS
+    return COMPILE_CPUS
+
+
+def usable_cpus() -> int:
+    """The number of CPUs that this process can use."""
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
+def check_cpus(import_mode: str, sample: int) -> None:
+    """Stop with a message if the container has too few CPUs."""
+    minimum = cpu_minimum(import_mode, sample)
+    cpus = usable_cpus()
+    if cpus < minimum:
+        raise BaselineError(
+            f"the seeded Fuzzilli runs need at least {minimum} CPUs for the seed compile and the "
+            f"{import_mode} seed import in their time limits, but this container has {cpus}; "
+            "give the container more CPUs, or use --fuzzilli-seed-sample or another --fuzzilli-import-mode"
+        )
 
 
 # select
@@ -404,7 +438,6 @@ def run_tool(
         while True:
             now = time.time()
             if run.proc.poll() is not None:
-                stop = stop or ("exit" if start_after is None or run.marker_time else "no-start")
                 break
             if stopped_at is None:
                 if stop_signal:
@@ -425,6 +458,10 @@ def run_tool(
         code = run.finish()
         for sig, handler in previous.items():
             signal.signal(sig, handler)
+    # The tool stopped by itself. The reader has handled all output now, so
+    # a marker in the last output counts.
+    if not stop:
+        stop = "exit" if start_after is None or run.marker_time else "no-start"
     end = time.time()
     fuzz_start = start if start_after is None else run.marker_time
     values = {
@@ -519,7 +556,9 @@ NAUTILUS_KEYS = {
     "Total ASAN crashes": "asan_crashes",
 }
 
-IMPORT_TOOK = re.compile(r"Existing corpus import took (\d+)s")
+# The log line of Fuzzilli at the end of the import at the start of a seeded
+# run (--resume)
+IMPORT_TOOK = re.compile(r"Corpus import after resume took (\d+)s")
 
 
 def link_or_copy(source: Path, dest: Path) -> None:
@@ -586,13 +625,13 @@ def collect_run(tool: str, run_dir: Path, dest: Path, exit_code: int) -> None:
     lines = {"exit_code": exit_code, "tool": tool}
     times = run_dir / "times.txt"
     if times.is_file():
-        found = read_key_values(times)
+        found = parse_key_values(times)
         for key in ("stop", "import_seconds", "fuzz_seconds"):
             if key in found:
                 lines[key] = found[key]
     compiled = run_dir / "compile.txt"
     if compiled.is_file():
-        found = read_key_values(compiled)
+        found = parse_key_values(compiled)
         for key in (
             "seeds_sampled",
             "seeds_compiled",
@@ -628,6 +667,9 @@ def parse_args(argv: list) -> argparse.Namespace:
     comp.add_argument("--tool", required=True)
     comp.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     comp.add_argument("--timeout-s", type=int, default=60)
+    cpus = sub.add_parser("check-cpus", add_help=False)
+    cpus.add_argument("--import-mode", required=True)
+    cpus.add_argument("--sample", type=int, default=0)
     sel = sub.add_parser("select", add_help=False)
     sel.add_argument("fzil_dir", type=Path)
     sel.add_argument("seed_dir", type=Path)
@@ -668,6 +710,9 @@ def main(argv: list) -> int:
                 f"in {counts['compile_seconds']} s ({counts['seeds_failed']} failed, "
                 f"{counts['seeds_timeout']} timed out)"
             )
+            return 0
+        if args.step == "check-cpus":
+            check_cpus(args.import_mode, args.sample)
             return 0
         if args.step == "select":
             info = select_programs(
