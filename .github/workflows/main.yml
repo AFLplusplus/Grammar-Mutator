@@ -25,9 +25,10 @@ on:
 
 jobs:
   # Always run. The unit tests of the benchmark report module, of the
-  # JavaScript and Ruby seed recipes, of the smoke campaign modules, and of
-  # the validity check module run here. They also check that the committed
-  # benchmark, campaign, and validity results match the modules.
+  # JavaScript and Ruby seed recipes, of the smoke campaign modules, of the
+  # validity check module, and of the grammar check module run here. They
+  # also check that the committed benchmark, campaign, and validity results
+  # match the modules.
   # A pull request of only results skips the build jobs.
   benchmark-report:
     runs-on: ubuntu-24.04
@@ -47,6 +48,8 @@ jobs:
       run: uv run --frozen python -m unittest discover -s tests/python -p 'test_campaign.py' -v
     - name: Test the validity check module
       run: uv run --frozen python -m unittest discover -s tests/python -p 'test_validity.py' -v
+    - name: Test the grammar check module
+      run: uv run --frozen python -m unittest discover -s tests/python -p 'test_grammar_check.py' -v
 
   # Always run. Check the format, the lint rules, and the types of the Python
   # package (the settings are in pyproject.toml).

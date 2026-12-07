@@ -1,0 +1,218 @@
+#
+# american fuzzy lop++ - grammar mutator
+# --------------------------------------
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+"""Unit tests for grammar_mutator.grammar.check (the JSON grammar check).
+
+Run them with `make test-python`.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from grammar_mutator.grammar import check
+from grammar_mutator.grammar.check import Finding, GrammarError, check_grammar, load_grammar
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def kinds(findings: list[Finding]) -> list[tuple[str, str]]:
+    return [(f.kind, f.symbol) for f in findings]
+
+
+class CheckGrammarTest(unittest.TestCase):
+    def test_good_grammar_has_no_findings(self) -> None:
+        grammar = {
+            "<A>": [["I ", "<B>"]],
+            "<B>": [["like ", "<C>"], ["like ", "<C>", " and ", "<B>"]],
+            "<C>": [["C"], ["C++"], []],
+        }
+        self.assertEqual(check_grammar(grammar), [])
+
+    def test_undefined_nonterminal(self) -> None:
+        # "<=>" and "<" are terminals: they do not look like a rule name
+        grammar = {"<A>": [["<B>", "<=>", "<"], ["<C-1>"]], "<B>": [["b"]]}
+        findings = check_grammar(grammar)
+        self.assertEqual(kinds(findings), [("undefined", "<C-1>")])
+        self.assertEqual(findings[0].level, "warning")
+        self.assertIn("<A>", findings[0].message)
+
+    def test_unreachable_nonterminal(self) -> None:
+        # <C> is reachable only from <B>, and nothing reaches <B>
+        grammar = {"<A>": [["a"]], "<B>": [["<C>"]], "<C>": [["c"]]}
+        self.assertEqual(kinds(check_grammar(grammar)), [("unreachable", "<B>"), ("unreachable", "<C>")])
+
+    def test_start_option(self) -> None:
+        grammar = {"<A>": [["a"]], "<B>": [["<A>"]]}
+        self.assertEqual(check_grammar(grammar, start="<B>"), [])
+        with self.assertRaises(GrammarError):
+            check_grammar(grammar, start="<X>")
+
+    def test_rule_that_never_ends(self) -> None:
+        # <B> and <C> need each other; <A> has a way out
+        grammar = {
+            "<A>": [["<B>"], ["a"]],
+            "<B>": [["b", "<C>"]],
+            "<C>": [["<B>", "c"]],
+        }
+        findings = check_grammar(grammar)
+        self.assertEqual(kinds(findings), [("no-end", "<B>"), ("no-end", "<C>")])
+        self.assertTrue(all(f.level == "error" for f in findings))
+        self.assertIn("<C>", findings[0].message)
+
+    def test_empty_rule(self) -> None:
+        grammar = {"<A>": [["<B>"], ["a"]], "<B>": []}
+        findings = check_grammar(grammar)
+        # An empty rule is also a rule that never ends. The check names it once.
+        self.assertEqual(kinds(findings), [("empty", "<B>")])
+        self.assertEqual(findings[0].level, "error")
+
+    def test_direct_left_recursion(self) -> None:
+        grammar = {"<A>": [["a"], ["<A>", "x"]]}
+        findings = check_grammar(grammar)
+        self.assertEqual(kinds(findings), [("left-recursion", "<A>")])
+        self.assertIn("direct", findings[0].message)
+        self.assertIn("alternative 2", findings[0].message)
+
+    def test_left_recursion_after_an_empty_prefix(self) -> None:
+        # <B> can be empty, so <A> can start with <A>. ANTLR does not rewrite
+        # this form, and stops the build.
+        grammar = {"<A>": [["<B>", "<A>", "x"], ["y"]], "<B>": [[], ["b"]]}
+        findings = check_grammar(grammar)
+        self.assertEqual(kinds(findings), [("left-recursion", "<A>")])
+        self.assertNotIn("direct", findings[0].message)
+
+    def test_empty_terminal_is_an_empty_prefix(self) -> None:
+        grammar = {"<A>": [["", "<A>", "x"], ["y"]]}
+        self.assertEqual(kinds(check_grammar(grammar)), [("left-recursion", "<A>")])
+
+    def test_indirect_left_recursion(self) -> None:
+        grammar = {
+            "<S>": [["<A>"]],
+            "<A>": [["<B>", "x"], ["y"]],
+            "<B>": [["<C>", "z"]],
+            "<C>": [["<A>", "w"], ["v"]],
+        }
+        findings = check_grammar(grammar)
+        self.assertEqual(kinds(findings), [("left-recursion", "<A>")])
+        self.assertIn("<A> -> <B> -> <C> -> <A>", findings[0].message)
+
+    def test_right_recursion_is_not_left_recursion(self) -> None:
+        grammar = {"<A>": [["x", "<A>"], ["<B>", "<A>"], []], "<B>": [["b"]]}
+        self.assertEqual(check_grammar(grammar), [])
+
+    def test_duplicate_alternative(self) -> None:
+        grammar = {"<A>": [["a", "<B>"], ["b"], ["a", "<B>"], ["b"]], "<B>": [["c"]]}
+        findings = check_grammar(grammar)
+        self.assertEqual(kinds(findings), [("duplicate", "<A>"), ("duplicate", "<A>")])
+        self.assertIn("alternative 3 is the same as alternative 1", findings[0].message)
+        self.assertIn("alternative 4 is the same as alternative 2", findings[1].message)
+        self.assertEqual(findings[0].level, "warning")
+
+
+class LoadGrammarTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def write(self, data: object) -> Path:
+        path = Path(self.tmp.name) / "g.json"
+        path.write_text(json.dumps(data) if not isinstance(data, str) else data)
+        return path
+
+    def test_bad_format(self) -> None:
+        cases = [
+            ("[1]", "an object"),
+            ({}, "no rules"),
+            ({"<A>": "a"}, "<A>: the alternatives must be a list"),
+            ({"<A>": ["a"]}, "<A>: alternative 1 must be a list"),
+            ({"<A>": [["a", 1]]}, "<A>: alternative 1 must hold only strings"),
+            ("{", "not JSON"),
+        ]
+        for data, message in cases:
+            with self.subTest(data=data), self.assertRaises(GrammarError) as ctx:
+                load_grammar(self.write(data))
+            self.assertIn(message, str(ctx.exception))
+
+    def test_keeps_the_key_order(self) -> None:
+        grammar = load_grammar(self.write('{"<B>": [["<A>"]], "<A>": [["a"]]}'))
+        self.assertEqual(list(grammar), ["<B>", "<A>"])
+
+
+class MainTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def run_main(self, argv: list[str]) -> tuple[int, str, str]:
+        out = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = check.main(argv)
+        return status, out.getvalue(), err.getvalue()
+
+    def write(self, grammar: object) -> str:
+        path = Path(self.tmp.name) / "g.json"
+        path.write_text(json.dumps(grammar))
+        return str(path)
+
+    def test_errors_give_exit_code_1(self) -> None:
+        path = self.write({"<A>": [["<A>", "x"], ["y"]], "<B>": [["b"]]})
+        status, out, _ = self.run_main([path])
+        self.assertEqual(status, 1)
+        self.assertEqual(
+            out.splitlines(),
+            [
+                (
+                    "error: left-recursion: <A>: alternative 1 starts with <A> (direct left recursion: "
+                    "ANTLR rewrites it, so the parse of a JSON grammar build gives wrong rule ids)"
+                ),
+                "warning: unreachable: <B>: no path from the start rule <A>",
+                "1 error, 1 warning",
+            ],
+        )
+
+    def test_warnings_give_exit_code_0(self) -> None:
+        status, out, _ = self.run_main([self.write({"<A>": [["a"], ["a"]]})])
+        self.assertEqual(status, 0)
+        self.assertTrue(out.endswith("0 errors, 1 warning\n"), out)
+
+    def test_clean_grammar(self) -> None:
+        status, out, _ = self.run_main([self.write({"<A>": [["a"]]})])
+        self.assertEqual((status, out), (0, "0 errors, 0 warnings\n"))
+
+    def test_start_option(self) -> None:
+        path = self.write({"<A>": [["a"]], "<B>": [["<A>"]]})
+        self.assertEqual(self.run_main(["--start", "<B>", path])[:2], (0, "0 errors, 0 warnings\n"))
+        status, _, err = self.run_main(["--start", "<X>", path])
+        self.assertEqual(status, 2)
+        self.assertIn("the start rule <X> is not in the grammar", err)
+
+    def test_bad_file(self) -> None:
+        status, _, err = self.run_main([str(Path(self.tmp.name) / "missing.json")])
+        self.assertEqual(status, 2)
+        self.assertIn("missing.json", err)
+
+    def test_clean_sample_grammars(self) -> None:
+        # These sample grammars have no finding. (javascript.json and
+        # sql_grammar.json have direct left recursion.)
+        for name in ["json.json", "json_no_ws.json", "http.json", "ruby.json"]:
+            with self.subTest(name=name):
+                result = self.run_main([str(ROOT / "grammars" / name)])
+                self.assertEqual(result[:2], (0, "0 errors, 0 warnings\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
