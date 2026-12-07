@@ -12,6 +12,6 @@
 
 The code generators of a JSON or .g4 grammar, the check of a JSON grammar,
 the fetch of the sample .g4 grammars that the repository does not hold, the
-tree file format, the converter of Nautilus grammars, and the AFL++
-dictionary of a grammar.
+tree file format, the list of the alternatives for a weight file, the
+converter of Nautilus grammars, and the AFL++ dictionary of a grammar.
 """

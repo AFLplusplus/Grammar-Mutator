@@ -273,6 +273,7 @@ All of them are optional.
 | `SPLICING_MUTATION_STEPS` | 1000 | The weight of the splicing mutation. `0` turns it off. | [Fuzz Steps](doc/mutations.md#fuzz-steps) |
 | `RULES_MUTATION_STEPS` | 1000 | The largest number of rules mutations in one pick of an entry. `0` turns the rules mutation off. | [Rules Mutation](doc/mutations.md#rules-mutation) |
 | `RULES_MUTATION_ONCE` | 1 | `1`: the rules mutation of an entry goes on in its next pick. `0`: it starts again at each pick. | [Rules Mutation](doc/mutations.md#rules-mutation) |
+| `ALTERNATIVE_WEIGHTS` | no file | The path of a JSON file that gives weights to alternatives of the grammar. The generator picks rules by weight, and the rules mutation skips rules of weight 0. | [alternative-weights.md](doc/alternative-weights.md) |
 | `FUZZ_STEPS_MAX` | 700 | The largest number of fuzz steps in one pick of an entry. `0` removes the limit. | [Fuzz Steps](doc/mutations.md#fuzz-steps) |
 | `REGEN_SIZE_FACTOR` | 0 (off) | With a value F above 0, the limit of a new subtree is F × the bytes of the replaced node, from 32 to 1000. A forced rule can go above it. | [Sized Regeneration](doc/mutations.md#sized-regeneration) |
 | `TRIMMING_STEPS` | 30 | The largest number of trimming steps for each queue entry. `0` turns trimming off. | [Trimming](doc/mutations.md#trimming) |
@@ -305,6 +306,7 @@ afl-fuzz -i seeds -o out -- /path/to/target @@
 - [sample-fuzzing-targets.md](doc/sample-fuzzing-targets.md): build the sample targets `json-parser` and `mruby`
 - [javascript-seeds.md](doc/javascript-seeds.md): make JavaScript seeds from the test suites of JavaScript engines
 - [ruby-seeds.md](doc/ruby-seeds.md): make Ruby seeds from the tests and benchmarks of mruby
+- [alternative-weights.md](doc/alternative-weights.md): make some alternatives of a grammar rare with a weight file
 - [harness-status.md](doc/harness-status.md): report the result of each run of the target to the mutator
 - [coverage.md](doc/coverage.md): the source coverage builds of the campaign targets, the coverage replay of a corpus, and the coverage reports
 - [building-grammar-mutator.md](doc/building-grammar-mutator.md): the full build instructions, to fork the project, fix bugs, or contribute
