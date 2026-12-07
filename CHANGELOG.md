@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.6.0 (2026-12-07)
+
+<!-- Release notes generated using configuration in .github/release.yml at stable -->
+
+## What's Changed
+* feat: read the run status of the target from its harness by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/111
+* perf: keep the chunk store in flat arrays by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/112
+* refactor: make an edit a list of replacements that do not overlap by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/113
+* feat: add optional donor weights and a size limit for the splice by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/114
+* perf: keep only chunk ids in the hash table of the chunk store by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/115
+* docs: add the chunk store results and the design documents by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/116
+
+
+**Full Changelog**: https://github.com/AFLplusplus/Grammar-Mutator/compare/v1.5.0...v1.6.0
+
 ## 1.5.0 (2026-12-06)
 
 <!-- Release notes generated using configuration in .github/release.yml at stable -->
