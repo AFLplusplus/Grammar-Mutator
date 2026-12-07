@@ -183,12 +183,18 @@ class ClassifyTest(unittest.TestCase):
             self.assertEqual(v.classify("qjs", 1, False, text)[0], "error-other", text)
 
     def test_classify_qjs_error_without_a_stack(self) -> None:
-        # The parser of QuickJS throws some syntax errors with no stack
-        # trace. A line with the name of an error class of QuickJS still
-        # names the error.
+        # The parser of QuickJS throws some syntax errors with an empty stack
+        # trace: the error line, then an empty line. The error class of
+        # QuickJS on that line names the error.
         text = "SyntaxError: unparenthesized unary expression can't appear on the left-hand side of '**'\n\n"
         self.assertEqual(v.classify("qjs", 1, False, text), ("SyntaxError", text.strip()))
-        self.assertEqual(v.classify("qjs", 1, False, "Note: one\nInternalError: out of memory\n")[0], "InternalError")
+        # qjs writes the output of the program after the error, because
+        # stderr has no buffer. A name in the output of the program, or in a
+        # thrown string, does not count.
+        # print(new TypeError("x")); throw 5;
+        self.assertEqual(v.classify("qjs", 1, False, "5\nTypeError: x\n")[0], "error-other")
+        # throw "SyntaxError: fake"
+        self.assertEqual(v.classify("qjs", 1, False, "SyntaxError: fake\n")[0], "error-other")
 
     def test_qjs_command(self) -> None:
         # qjs runs the -I file first; --script turns off its module detection
