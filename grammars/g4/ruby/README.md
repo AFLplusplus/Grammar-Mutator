@@ -44,11 +44,11 @@ files.
 
 ## Scope
 
-The grammar has the core syntax of Ruby 3.3: literals, strings with `#{...}`
-interpolation (in lexer modes), the four kinds of variables, `def`, `class`,
-`module`, the control expressions and their modifiers, `begin`/`rescue`,
-blocks, lambdas, the operators with their precedence, and multiple
-assignment.
+The grammar has the core syntax of Ruby 3.3. It has literals, strings with
+`#{...}` interpolation (in lexer modes), and the four kinds of variables. It
+also has `def`, `class`, `module`, the control expressions and their
+modifiers, `begin`/`rescue`, blocks, and lambdas. It has the operators with
+their precedence, and multiple assignment.
 
 The grammar does not have these forms (from its upstream notes and from a
 parse of the mruby test seeds):
@@ -66,16 +66,19 @@ parse of the mruby test seeds):
 - an expression that continues on the next line after a comma, for example
   a long argument list or array;
 - two divisions on one line: the lexer reads `a / b / c` as a regular
-  expression literal `/ b /`.
+  expression literal `/ b /`. The generator can write such a line, for
+  example with two `/=`. So some generated test cases do not parse again.
+  The CI round trip of the generated test cases allows these skips.
 
 Deep nesting is slow to parse. Each nested array has about 27 rule levels,
-and the parse time grows faster than the depth: 4,000 nested `[` take 4 s
-and 0.3 GB in `grammar_parser-ruby`, and 9,000 take 14 s and 0.6 GB (they
-pass the limit of 200,000 rule levels). 110,000 did not finish in
+and the parse time grows faster than the depth. In `grammar_parser-ruby`,
+4,000 nested `[` (about 108,000 rule levels) take 4 s and 0.3 GB. 9,000
+nested `[` (about 243,000 rule levels) take 14 s and 0.6 GB, and pass the
+limit of 200,000 rule levels. 110,000 nested `[` did not finish in
 3 minutes, and used 7 GB of memory. So the deep-input test of
-`tests/g4/test_grammar_parser.sh` uses 9,000 levels for this grammar, not
-110,000. `grammar_parser-ruby` has no time limit. The mutator stops a slow
-parse at its time limit.
+`tests/g4/test_grammar_parser.sh` uses 9,000 levels for this grammar.
+`grammar_parser-ruby` has no time limit. The mutator stops a slow parse at
+its time limit.
 
 The real mruby seeds of the smoke campaign use some of these forms. Those
 seeds do not parse, so they get no tree. See
