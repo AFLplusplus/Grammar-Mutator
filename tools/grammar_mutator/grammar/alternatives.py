@@ -29,12 +29,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from grammar_mutator.grammar.f1_common import LimitFuzzer
+from grammar_mutator.grammar.g4_c_gen import GrammarError
 
 if TYPE_CHECKING:
     from collections.abc import Container, Sequence
@@ -81,11 +81,24 @@ def weights_template(grammar: dict[str, list[list[str]]], contains: str | None =
     return template
 
 
+def check_grammar(grammar: Any) -> None:
+    """Raise GrammarError if `grammar` is not an object of lists of lists of strings."""
+    if not isinstance(grammar, dict) or not all(
+        isinstance(rules, list)
+        and all(isinstance(rule, list) and all(isinstance(symbol, str) for symbol in rule) for rule in rules)
+        for rules in grammar.values()
+    ):
+        msg = "the grammar is not a JSON object of lists of lists of strings"
+        raise GrammarError(msg)
+
+
 def check_weight(value: Any) -> str | None:
     """Return the problem of one weight, or None for a good weight."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return "is not a number"
-    if not math.isfinite(value) or value < 0 or value > WEIGHT_MAX:
+    # NaN fails each comparison. Python compares a large int with a float
+    # without an overflow.
+    if not 0 <= value <= WEIGHT_MAX:
         return f"is not a number from 0 to {WEIGHT_MAX:g}"
     return None
 
@@ -132,6 +145,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         grammar = json.loads(args.grammar.read_text(encoding="utf-8"))
+        check_grammar(grammar)
         if args.check is None:
             print(json.dumps(weights_template(grammar, args.contains), indent=2))
             return 0

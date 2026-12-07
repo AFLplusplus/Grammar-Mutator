@@ -89,6 +89,7 @@ class CheckWeightsTest(unittest.TestCase):
             {"<start>": {Y: float("nan")}},
             {"<start>": {Y: float("inf")}},
             {"<start>": {Y: 1e10}},
+            {"<start>": {Y: 10**400}},
         ):
             with self.subTest(weights=weights):
                 self.assertEqual(len(check_weights(GRAMMAR, weights)), 1)
@@ -125,6 +126,24 @@ class CommandTest(unittest.TestCase):
         weights = Path(self.tmp.name) / "weights.json"
         weights.write_text("{")
         self.assertEqual(self.run_main("--check", str(weights))[0], 1)
+
+    def test_check_fails_for_a_very_large_weight(self) -> None:
+        weights = Path(self.tmp.name) / "weights.json"
+        weights.write_text('{"<start>": {"\\"y\\"": 1' + "0" * 400 + "}}")
+        status, _out, err = self.run_main("--check", str(weights))
+        self.assertEqual(status, 1)
+        self.assertIn("is not a number from 0 to", err)
+
+    def test_a_grammar_that_is_not_a_json_grammar_gives_an_error(self) -> None:
+        weights = Path(self.tmp.name) / "weights.json"
+        weights.write_text("{}")
+        for grammar in ("[]", '{"<a>": "x"}', '{"<a>": [["x", 1]]}', '{"<a>": [1]}'):
+            self.grammar.write_text(grammar)
+            for argv in ((), ("--check", str(weights))):
+                with self.subTest(grammar=grammar, argv=argv):
+                    status, _out, err = self.run_main(*argv)
+                    self.assertEqual(status, 1)
+                    self.assertIn("[-] the grammar is not", err)
 
 
 class KeyTableTest(unittest.TestCase):
