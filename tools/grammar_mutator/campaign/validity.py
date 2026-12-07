@@ -22,9 +22,10 @@ sample    Copy COUNT seeds of SEED_DIR to DEST. The choice depends only on
           the names and RNG_SEED, so it is the same on each run.
 classify  Run each file of OUT_DIR/outputs.tsv (the list of the outputs mode
           of the benchmark program) in the target TARGET (js, ruby, or
-          qjs). Write
-          one line for each file to RESULTS_TSV: the stage, the path, the
-          result class, and the message.
+          qjs). Write one line for each file to RESULTS_TSV: the stage, the
+          path, the result class, and the message. --jobs runs that many
+          files at the same time (default: the CPUs that the process may
+          use).
 report    Write the generated part of RESULT_DIR/README.md from the
           results-<target>.tsv files and settings.txt of the folder. With
           --check, write nothing, and exit with 1 if the README is missing
@@ -300,6 +301,19 @@ def sample_seeds(seed_dir: Path, count: int, rng_seed: int, dest: Path) -> list:
     return sorted(chosen)
 
 
+def default_jobs() -> int:
+    """The number of CPUs that this process may use.
+
+    In a container with fewer CPUs, os.cpu_count() counts all CPUs of the
+    host. More runs at the same time then give more timeouts.
+    """
+    try:
+        return len(os.sched_getaffinity(0)) or 1
+    except (AttributeError, OSError):
+        # macOS has no sched_getaffinity
+        return os.cpu_count() or 1
+
+
 def classify_dir(target: str, out_dir: Path, results: Path, timeout_ms: int, jobs: int, paths: dict) -> None:
     """Run each output of OUT_DIR/outputs.tsv and write the results file."""
     entries = [line.split("\t") for line in (out_dir / "outputs.tsv").read_text(encoding="utf-8").splitlines() if line]
@@ -561,7 +575,7 @@ def main(argv: list) -> int:
     run.add_argument("out_dir", type=Path)
     run.add_argument("results", type=Path)
     run.add_argument("--timeout-ms", type=int, default=1000)
-    run.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    run.add_argument("--jobs", type=int, default=default_jobs())
     for name, path in DEFAULT_PATHS.items():
         run.add_argument(f"--{name}", default=path)
 

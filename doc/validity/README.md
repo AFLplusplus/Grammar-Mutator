@@ -23,7 +23,8 @@ For each target, the check:
    so each trim output is the seed with one change. The seeds themselves are
    the `seed` row, as a reference;
 3. runs each output in the target with a time limit of 1 s (the `-t 1000`
-   of the campaign runs) and names its result class.
+   of the campaign runs) and names its result class. It runs one output for
+   each CPU of the container at the same time.
 
 The targets are the targets of the smoke campaign:
 

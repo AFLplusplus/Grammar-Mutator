@@ -517,6 +517,18 @@ class CommittedResultsTest(unittest.TestCase):
 
 
 class CliTest(unittest.TestCase):
+    def test_classify_jobs_default_to_the_usable_cpus(self) -> None:
+        # In a container with fewer CPUs, os.cpu_count() still counts all
+        # CPUs of the host. More runs at the same time give more timeouts.
+        with mock.patch.object(v.os, "sched_getaffinity", create=True, return_value={2, 5, 7}):
+            self.assertEqual(v.default_jobs(), 3)
+            with mock.patch.object(v, "classify_dir") as classify_dir:
+                status, _, err = run_cli(["classify", "qjs", "out", "r.tsv"])
+        self.assertEqual(status, 0, err)
+        self.assertEqual(classify_dir.call_args[0][4], 3)
+        with mock.patch.object(v.os, "sched_getaffinity", create=True, side_effect=AttributeError):
+            self.assertEqual(v.default_jobs(), v.os.cpu_count() or 1)
+
     def test_cli_usage(self) -> None:
         status, _, _ = run_cli([])
         self.assertEqual(status, 2)
