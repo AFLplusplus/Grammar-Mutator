@@ -1995,11 +1995,15 @@ class InContainerPlanTest(TempDirTest):
     """The plan of the runs of in-container.sh (--dry-run): the names of the
     repeats, the first lines of run.txt, the target, and the mode."""
 
-    def plan(self, *args: str) -> subprocess.CompletedProcess:
+    def plan(self, *args: str, opt: Path | None = None) -> subprocess.CompletedProcess:
+        """Run the dry run. OPT is the folder of the mutator builds (GM_OPT)."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
+        if opt is not None:
+            env["GM_OPT"] = str(opt)
         return subprocess.run(
             ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--dry-run", "--seconds", "60", *args],
             cwd=self.dir,
-            env={k: v for k, v in os.environ.items() if not k.startswith("GM_")},
+            env=env,
             capture_output=True,
             text=True,
             timeout=30,
@@ -2108,6 +2112,27 @@ class InContainerPlanTest(TempDirTest):
             with self.subTest(run=name):
                 list_name = Path(runs[name]["exclude"]).name
                 self.assertTrue((CAMPAIGN_DIR / "coverage" / "exclude" / list_name).is_file())
+
+    def test_ruby_runs_use_the_mutator_of_the_ruby_grammar(self) -> None:
+        opt = self.dir / "opt"
+        write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
+        cases = [
+            ([], f"{opt}/gm-ruby-g4/libgrammarmutator-ruby.so"),
+            (["--ruby-grammar", "json"], f"{opt}/gm-ruby/libgrammarmutator-ruby.so"),
+        ]
+        for args, library in cases:
+            with self.subTest(args=args):
+                result = self.plan("--runs", "ruby-custom,ruby-status", *args, opt=opt)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = self.runs(result.stdout)
+                self.assertEqual(runs["ruby-custom"]["library"], library)
+                self.assertEqual(runs["ruby-status"]["library"], library)
+        # An image with no g4 build: the Ruby runs use ruby.json
+        (opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so").unlink()
+        result = self.plan("--runs", "ruby-custom", opt=opt)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("the mutator commit has no Ruby .g4 grammar", result.stdout)
+        self.assertEqual(self.runs(result.stdout)["ruby-custom"]["library"], f"{opt}/gm-ruby/libgrammarmutator-ruby.so")
 
     def test_qjs_runs(self) -> None:
         result = self.plan("--runs", "qjs-status,qjs-mixed,qjs-custom")
