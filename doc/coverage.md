@@ -155,6 +155,11 @@ The process makes the slot folder at the start and removes it at the end.
 If a process stops before its end, the next process that locks the slot removes the old copies.
 The module `grammar_mutator.coverage.profile` makes the copies, so its profiles and the replay profiles can be compared.
 
+A target can still give other coverage in two replays of one corpus.
+For example, `jerry` seeds its random numbers (`Math.random`) with the time.
+A test case that prints a random number can then take another branch.
+Two replays of one JerryScript queue with other `TMPDIR` values differed by 1 region of 39,632, in `Number.prototype.toString`.
+
 ### The Stages of a Queue
 
 AFL++ puts the stage that found a queue entry in the `op:` part of the file name.
