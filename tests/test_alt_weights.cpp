@@ -233,6 +233,48 @@ TEST_F(AltWeightsTest, FileWithOnlyUnknownKeysGivesNoWeights) {
 
 }
 
+// After 10 warnings about keys, one line gives the number of the others
+TEST_F(AltWeightsTest, WarningsAboutKeysStopAfterTen) {
+
+  string text = "{";
+  for (int i = 0; i < 12; ++i)
+    text += (i ? ", " : "") + string("\"<none ") + std::to_string(i) +
+            ">\": {\"x\": 1}";
+  text += "}";
+  size_t unknown = 0;
+  testing::internal::CaptureStderr();
+  ASSERT_TRUE(load(text, &unknown));
+  string err = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(unknown, 12u);
+
+  size_t lines = 0;
+  for (size_t at = err.find("has no nonterminal"); at != string::npos;
+       at = err.find("has no nonterminal", at + 1))
+    ++lines;
+  EXPECT_EQ(lines, 10u) << err;
+  EXPECT_NE(err.find("<none 9>"), string::npos) << err;
+  EXPECT_EQ(err.find("<none 10>"), string::npos) << err;
+  EXPECT_NE(err.find("ALTERNATIVE_WEIGHTS: 2 more keys give a warning."),
+            string::npos)
+      << err;
+
+}
+
+// An empty ALTERNATIVE_WEIGHTS gives no weights and no warning
+TEST_F(AltWeightsTest, EmptySettingGivesNoWeights) {
+
+  ASSERT_TRUE(load(file_of({"1", "0.5"})));
+  ASSERT_TRUE(alt_weights_active());
+  setenv("ALTERNATIVE_WEIGHTS", "", 1);
+  testing::internal::CaptureStderr();
+  EXPECT_TRUE(alt_weights_load_from_env());
+  string err = testing::internal::GetCapturedStderr();
+  unsetenv("ALTERNATIVE_WEIGHTS");
+  EXPECT_FALSE(alt_weights_active());
+  EXPECT_EQ(err, "");
+
+}
+
 TEST_F(AltWeightsTest, BadFileGivesNoWeights) {
 
   string name = json_str(name_of(type)), text = json_str(text_of(type, 1));
