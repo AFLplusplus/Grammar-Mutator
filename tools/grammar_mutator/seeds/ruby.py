@@ -107,7 +107,8 @@ def _helper(name: str, source: str, needs: tuple[str, ...] = ()) -> Helper:
     return Helper(name, textwrap.dedent(source).lstrip("\n"), needs)
 
 
-# The assert helpers of mruby test/assert.rb, with the same checks. A failed
+# The assert helpers of mruby test/assert.rb, with the same checks. Where
+# mruby compares a result with true or false, the helper does too. A failed
 # check raises a RuntimeError, so the run stops with an error. (In mruby,
 # the test runner counts the failure and runs on.) _str_match? knows only
 # the `*` and `?` patterns of mruby, not `[...]`, `{...}`, and `\`.
@@ -153,7 +154,7 @@ HELPERS: tuple[Helper, ...] = (
         """
         def assert_equal(exp, act = nil, msg = nil, &block)
           act = block.call if block
-          raise "assert_equal failed" unless exp == act
+          raise "assert_equal failed" unless (exp == act) == true
           true
         end
         """,
@@ -172,7 +173,7 @@ HELPERS: tuple[Helper, ...] = (
         "assert_same",
         """
         def assert_same(exp, act, msg = nil)
-          raise "assert_same failed" unless exp.equal?(act)
+          raise "assert_same failed" unless exp.equal?(act) == true
           true
         end
         """,
@@ -181,7 +182,7 @@ HELPERS: tuple[Helper, ...] = (
         "assert_not_same",
         """
         def assert_not_same(exp, act, msg = nil)
-          raise "assert_not_same failed" if exp.equal?(act)
+          raise "assert_not_same failed" unless exp.equal?(act) == false
           true
         end
         """,
@@ -190,7 +191,7 @@ HELPERS: tuple[Helper, ...] = (
         "assert_nil",
         """
         def assert_nil(obj, msg = nil)
-          raise "assert_nil failed" unless obj.nil?
+          raise "assert_nil failed" unless obj.nil? == true
           true
         end
         """,
@@ -208,7 +209,7 @@ HELPERS: tuple[Helper, ...] = (
         "assert_include",
         """
         def assert_include(collection, obj, msg = nil)
-          raise "assert_include failed" unless collection.include?(obj)
+          raise "assert_include failed" unless collection.include?(obj) == true
           true
         end
         """,
@@ -217,7 +218,7 @@ HELPERS: tuple[Helper, ...] = (
         "assert_not_include",
         """
         def assert_not_include(collection, obj, msg = nil)
-          raise "assert_not_include failed" if collection.include?(obj)
+          raise "assert_not_include failed" unless collection.include?(obj) == false
           true
         end
         """,
@@ -284,7 +285,7 @@ HELPERS: tuple[Helper, ...] = (
         "assert_kind_of",
         """
         def assert_kind_of(cls, obj, msg = nil)
-          raise "assert_kind_of failed" unless obj.kind_of?(cls)
+          raise "assert_kind_of failed" unless obj.kind_of?(cls) == true
           true
         end
         """,
@@ -333,7 +334,7 @@ HELPERS: tuple[Helper, ...] = (
         """
         def assert_raise_with_message(exc, exp_msg, msg = nil, &block)
           e = assert_raise(exc, &block)
-          raise "assert_raise_with_message failed" unless e.message == exp_msg
+          raise "assert_raise_with_message failed" unless (exp_msg == e.message) == true
           true
         end
         """,

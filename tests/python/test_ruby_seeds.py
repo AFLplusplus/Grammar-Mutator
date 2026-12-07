@@ -200,6 +200,11 @@ class HelperBehaviorTest(unittest.TestCase):
                 "assert_not_same :a, :a",
                 "assert_nil false",
                 "assert_not_nil nil",
+                # As in mruby, a check wants true or false, not another value
+                "o = Object.new\ndef o.==(x); 1; end\nassert_equal o, 2",
+                "o = Object.new\ndef o.equal?(x); 1; end\nassert_same o, 2",
+                "o = Object.new\ndef o.equal?(x); nil; end\nassert_not_same o, 2",
+                "o = Object.new\ndef o.nil?; 1; end\nassert_nil o",
             ],
         )
 
@@ -224,6 +229,9 @@ class HelperBehaviorTest(unittest.TestCase):
                 "assert_not_predicate [], :empty?",
                 "assert_operator 2, :<, 1",
                 "assert_not_operator 1, :<, 2",
+                "o = Object.new\ndef o.include?(x); 1; end\nassert_include o, 2",
+                "o = Object.new\ndef o.include?(x); nil; end\nassert_not_include o, 2",
+                "o = Object.new\ndef o.kind_of?(c); 1; end\nassert_kind_of String, o",
             ],
         )
 
