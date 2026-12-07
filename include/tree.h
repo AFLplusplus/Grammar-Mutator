@@ -369,17 +369,19 @@ tree_t *tree_replace(tree_t *tree, uint32_t i, const ftree_t *d, uint32_t j);
   One output of a mutation or of a trim step, as a change of a base tree: the
   subtree of the node `node` of the base tree gets the place of the subtree of
   the node `root` of a donor tree. The donor is the base tree if `from_base` is
-  true, else `scratch`. If `node` is FT_NONE, the edit changes nothing, and the
+  true, the chunk `root` of the chunk store if `from_chunk` is true, else
+  `scratch`. If `node` is FT_NONE, the edit changes nothing, and the
   output is the base tree. The edit does not point to the base tree. Each call
   gets the base tree, and it must be the tree that the edit was made from.
 */
 typedef struct {
 
-  uint32_t node;       // the replaced node of the base tree, or FT_NONE
-  uint32_t root;       // the root of the donor subtree
-  bool     from_base;  // true if the donor is the base tree
-  ftree_t  scratch;    // the donor if `from_base` is false. The next edit
-                       // keeps its arrays.
+  uint32_t node;        // the replaced node of the base tree, or FT_NONE
+  uint32_t root;        // the root of the donor subtree
+  bool     from_base;   // true if the donor is the base tree
+  bool     from_chunk;  // true if the donor is the chunk `root` of the store
+  ftree_t  scratch;     // the donor if `from_base` and `from_chunk` are
+                        // false. The next edit keeps its arrays.
 
 } tree_edit_t;
 

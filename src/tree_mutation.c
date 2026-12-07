@@ -51,6 +51,7 @@ static bool generate(ftree_t *out, uint32_t type, int rule_id) {
 static void set_try_edit(tree_t *tree, uint32_t node, tree_edit_t *edit) {
 
   edit->from_base = false;
+  edit->from_chunk = false;
   edit->root = 0;
   bool other_type =
       node && edit->scratch.nodes[0].type != tree->ft.nodes[node].type;
@@ -117,6 +118,7 @@ bool rules_mutation(tree_t *tree, uint32_t node, uint32_t rule_id,
   edit->node = node;
   edit->root = 0;
   edit->from_base = false;
+  edit->from_chunk = false;
   return true;
 
 }
@@ -197,6 +199,7 @@ bool random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth,
   edit->node = parent;
   edit->root = 0;
   edit->from_base = false;
+  edit->from_chunk = false;
   return true;
 
 }
@@ -220,22 +223,17 @@ bool splicing_mutation(tree_t *tree, tree_edit_t *edit) {
 
     // pick a subtree, in which the root type is the same as the picked node,
     // from the chunk store. A try without a chunk also fails.
-    node_t *chunk =
-        chunk_store_peek_alternative_node(tree->ft.nodes[node].type);
-    if (!chunk) continue;
+    uint32_t chunk = chunk_store_pick(tree->ft.nodes[node].type);
+    if (chunk == CHUNK_NONE) continue;
 
-    ftree_clear(&edit->scratch);
-    if (unlikely(!ftree_from_node(&edit->scratch, chunk))) {
+    // The edit reads the chunk in the store. The records of the chunk are
+    // built only if AFL++ keeps the output (tree_edit_apply).
+    if (chunk_store_text_equal(chunk, &tree->ft, node)) continue;
 
-      // Out of memory: the output has the bytes of the input
-      edit->node = FT_NONE;
-      return true;
-
-    }
-
-    if (ftree_text_equal(&tree->ft, node, &edit->scratch, 0)) continue;
-
-    set_try_edit(tree, node, edit);
+    edit->node = node;
+    edit->root = chunk;
+    edit->from_base = false;
+    edit->from_chunk = true;
     return true;
 
   }

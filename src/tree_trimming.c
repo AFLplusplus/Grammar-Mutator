@@ -37,6 +37,7 @@ bool subtree_trimming(tree_t *tree, uint32_t node, tree_edit_t *edit) {
   edit->node = node;
   edit->root = 0;
   edit->from_base = false;
+  edit->from_chunk = false;
   return true;
 
 }
@@ -61,6 +62,7 @@ bool recursive_trimming(tree_t *tree, uint32_t child, tree_edit_t *edit) {
   edit->node = tree->ft.nodes[child].parent;
   edit->root = child;
   edit->from_base = true;
+  edit->from_chunk = false;
   return true;
 
 }

@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "custom_mutator.h"
 #include "f1_c_fuzz.h"
@@ -387,9 +388,23 @@ TEST(HarnessStatusStats, PostRunCountsReachStatsFile) {
   string        line, last;
   while (std::getline(in, line))
     last = line;
-  // ok, syntax, error, other, none
-  ASSERT_GE(last.size(), 13u);
-  EXPECT_EQ(last.substr(last.size() - 13), "1, 0, 0, 0, 1");
+  // The values 15 to 19 are ok, syntax, error, other, none
+  vector<string> fields;
+  size_t         pos = 0;
+  while (pos <= last.size()) {
+
+    size_t comma = last.find(',', pos);
+    if (comma == string::npos) comma = last.size();
+    string cell = last.substr(pos, comma - pos);
+    cell.erase(0, cell.find_first_not_of(' '));
+    fields.push_back(cell);
+    pos = comma + 1;
+
+  }
+
+  ASSERT_GE(fields.size(), 20u);
+  EXPECT_EQ(vector<string>(fields.begin() + 15, fields.begin() + 20),
+            vector<string>({"1", "0", "0", "0", "1"}));
 
   remove_directory(out_dir.c_str());
 

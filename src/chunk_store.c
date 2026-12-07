@@ -18,398 +18,711 @@
 
 #define XXH_INLINE_ALL
 #include "xxhash.h"
-#include "f1_c_fuzz.h"
 #include "chunk_store.h"
 #include "chunk_store_internal.h"
+#include "helpers.h"
 #include "utils.h"
-#include "node_stack.h"
 
-// The array of each node type, in `chunk_store`, holds a collection of
-// `node_t`.
-chunk_list_map_t chunk_store;
-node_map_t       seen_chunks;
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/*
+  The store keeps each unique subtree once. A chunk is one record: a leaf
+  holds its value in `vals`; a node with children holds the ids of the chunks
+  of its children in `kids`. Equal subtrees in the added trees share one
+  chunk, as the children of other chunks. The hash of a subtree covers the
+  type, the rule, the value, and the hashes of the children, so two subtrees
+  with the same hash are taken as equal.
+*/
+
+typedef struct {
+
+  uint32_t type, rule;
+  uint32_t first;     // a leaf: value offset in vals; else first slot in kids
+  uint32_t count;     // a leaf: value length; else the number of children
+  uint32_t size;      // the number of nodes of the subtree (1 for a leaf)
+  uint32_t text_len;  // the number of bytes of the subtree text
+
+} chunk_t;
+
+// The chunks of one node type, in the order that the store took them
+typedef struct {
+
+  uint32_t *ids;
+  uint32_t  n, cap;
+
+} pick_list_t;
+
+// One slot of the hash table. `id` is the chunk id plus 1; 0 is an empty slot.
+typedef struct {
+
+  uint64_t hash;
+  uint32_t id;
+
+} slot_t;
+
+// A frame of the walks over the children of a chunk
+typedef struct {
+
+  uint32_t id;    // the chunk
+  uint32_t next;  // the next child to visit
+  uint32_t node;  // the record of the chunk in the output tree (to_ftree)
+
+} frame_t;
+
+static chunk_t     *chunks;
+static uint32_t     n_chunks, cap_chunks;
+static uint32_t    *kids;
+static uint32_t     n_kids, cap_kids;
+static uint8_t     *vals;
+static uint32_t     n_vals, cap_vals;
+static pick_list_t *picks;
+static uint32_t     n_types;
+static size_t       pick_bytes;  // the bytes of all pick lists
+static slot_t      *table;
+static uint32_t     table_cap, table_used;
+static frame_t     *stack;
+static uint32_t     stack_cap;
+
+static size_t   max_bytes;
+static uint64_t full_adds;
+static uint32_t max_chunks = CHUNK_STORE_MAX_CHUNKS;
+
+// The size limits of the arrays: a capacity is a power of two that fits in
+// 32 bits, so an array holds at most 2^31 entries
+#define ARRAY_MAX (UINT32_C(1) << 31)
 
 // Instrumentation for tests: the number of nodes that the hash passes visit.
 size_t chunk_store_hashed_nodes = 0;
+size_t chunk_store_text_steps = 0;
 
-// Tiny implementation of fixed-length hash to text conversion
-static void uint64_to_hex(uint64_t num, char dest[16 + 1]) {
+void chunk_store_init(void) {
 
-  // Starting at the end and working backward:
-  int   i;
-  char *c = &dest[16];
-
-  *c = '\0';
-  for (i = 0; i < 16; ++i) {
-
-    --c;
-    *c = "0123456789ABCDEF"[num & 0xF];
-    num >>= 4;
-
-  }
-
-}
-
-// One entry for each node of a subtree, in pre-order
-typedef struct {
-
-  node_t  *node;
-  size_t   parent;  // the entry index of the parent
-  uint32_t idx;     // the child index in the parent
-  size_t   base;    // the first slot of the child hashes
-  size_t   size;    // the number of entries in the subtree, itself included
-  uint64_t hash;
-
-} hash_entry_t;
-
-// Hash every node of the subtree in one post-order pass. The hash of a node
-// covers the same fields that `node_equal()` uses and the hashes of its
-// children. The caller frees the result. Return NULL, and set `*count` to 0,
-// if memory runs out.
-static hash_entry_t *hash_subtree(node_t *root, size_t *count) {
-
-  hash_entry_t *entries = NULL;
-  size_t        n = 0, cap = 0, slots = 0;
-  node_stack_t  stack = {0};
-
-  *count = 0;
-  if (!node_stack_push(&stack, root, 0, (size_t)-1)) return NULL;
-  while (stack.len) {
-
-    node_frame_t f = node_stack_pop(&stack);
-    if (n == cap) {
-
-      size_t        new_cap = cap ? cap * 2 : 64;
-      hash_entry_t *new_entries =
-          realloc(entries, new_cap * sizeof(hash_entry_t));
-      if (!new_entries) {
-
-        perror("hash_subtree (realloc)");
-        goto fail;
-
-      }
-
-      entries = new_entries;
-      cap = new_cap;
-
-    }
-
-    entries[n] = (hash_entry_t){f.node, f.aux, f.idx, slots, 1, 0};
-    slots += f.node->subnode_count;
-    ++n;
-    if (!node_stack_push_children(&stack, f.node, n - 1)) goto fail;
-
-  }
-
-  node_stack_free(&stack);
-
-  // child hashes: a NULL subnode keeps the slot value 0
-  uint64_t *child_hash = calloc(slots ? slots : 1, sizeof(uint64_t));
-  if (!child_hash) {
-
-    perror("hash_subtree (calloc)");
-    free(entries);
-    return NULL;
-
-  }
-
-  chunk_store_hashed_nodes += n;
-
-  // One hash state serves every node; the reset below makes it fresh.
-  XXH3_state_t hash;
-
-  // The reverse pre-order has every child before its parent
-  for (size_t i = n; i-- > 0;) {
-
-    node_t *node = entries[i].node;
-
-    // Use the same fields that `node_equal()` uses, so
-    // that we can be reasonably certain that if the hashes
-    // are equal than `node_equal()` will return true.
-    // Do not consider the parent node while comparing two nodes.
-    XXH3_64bits_reset(&hash);
-    XXH3_64bits_update(&hash, &node->id, sizeof(node->id));
-    XXH3_64bits_update(&hash, &node->rule_id, sizeof(node->rule_id));
-    XXH3_64bits_update(&hash, &node->val_len, sizeof(node->val_len));
-    XXH3_64bits_update(&hash, node->val_buf, node->val_len);
-    XXH3_64bits_update(&hash, child_hash + entries[i].base,
-                       node->subnode_count * sizeof(uint64_t));
-    entries[i].hash = XXH3_64bits_digest(&hash);
-
-    if (i) {
-
-      size_t p = entries[i].parent;
-      child_hash[entries[p].base + entries[i].idx] = entries[i].hash;
-      entries[p].size += entries[i].size;
-
-    }
-
-  }
-
-  free(child_hash);
-  *count = n;
-  return entries;
-
-fail:
-  node_stack_free(&stack);
-  free(entries);
-  return NULL;
+  chunks = NULL;
+  kids = NULL;
+  vals = NULL;
+  picks = NULL;
+  table = NULL;
+  stack = NULL;
+  n_chunks = cap_chunks = n_kids = cap_kids = n_vals = cap_vals = 0;
+  n_types = 0;
+  pick_bytes = 0;
+  table_cap = table_used = 0;
+  stack_cap = 0;
+  max_bytes = 0;
+  full_adds = 0;
+  max_chunks = CHUNK_STORE_MAX_CHUNKS;
 
 }
 
-// Create a hash of the node and its subnodes
-// Use the same fields that `node_equal()` uses, so
-// that we can be reasonably certain that if the hashes
-// are equal than `node_equal()` will return true.
-void hash_node(node_t *node, char dest[16 + 1]) {
+void chunk_store_clear(void) {
 
-  size_t        count;
-  hash_entry_t *entries = hash_subtree(node, &count);
-  if (!entries) {
-
-    // Out of memory. Give an all-zero hash.
-    memset(dest, '0', 16);
-    dest[16] = '\0';
-    return;
-
-  }
-
-  // Need to convert the hash to text so that 0-values in the hash don't cause
-  // an inordinant amount of collisions. If we just put the 8-byte integer in as
-  // a "string" then the first byte being a zero would cause a collision
-  // approximately 1/256 of the time!
-  uint64_to_hex(entries[0].hash, dest);
-  free(entries);
+  for (uint32_t t = 0; t < n_types; ++t)
+    free(picks[t].ids);
+  free(picks);
+  free(chunks);
+  free(kids);
+  free(vals);
+  free(table);
+  free(stack);
+  chunk_store_init();
 
 }
 
-// Add a chunk at the end of a chunk list. Return false if memory runs out.
-static bool chunk_list_append(chunk_list_t *chunks, node_t *node) {
+size_t chunk_store_count(void) {
 
-  if (chunks->size == chunks->cap) {
+  return n_chunks;
 
-    size_t   cap = chunks->cap ? 2 * chunks->cap : 16;
-    node_t **nodes = realloc(chunks->nodes, cap * sizeof(node_t *));
-    if (unlikely(!nodes)) {
+}
 
-      perror("chunk_list_append (realloc)");
-      return false;
+size_t chunk_store_bytes(void) {
+
+  return (size_t)cap_chunks * sizeof(chunk_t) +
+         (size_t)cap_kids * sizeof(uint32_t) + (size_t)cap_vals +
+         (size_t)table_cap * sizeof(slot_t) +
+         (size_t)n_types * sizeof(pick_list_t) + pick_bytes +
+         (size_t)stack_cap * sizeof(frame_t);
+
+}
+
+uint64_t chunk_store_full_adds(void) {
+
+  return full_adds;
+
+}
+
+void chunk_store_set_max_bytes(size_t bytes) {
+
+  max_bytes = bytes;
+
+}
+
+void chunk_store_set_max_chunks(uint32_t n) {
+
+  max_chunks = n < CHUNK_STORE_MAX_CHUNKS ? n : CHUNK_STORE_MAX_CHUNKS;
+
+}
+
+uint32_t chunk_store_max_mb_from_env(void) {
+
+  const char *ptr = getenv("CHUNK_STORE_MAX_MB");
+  if (!ptr || !*ptr) return CHUNK_STORE_DEFAULT_MAX_MB;
+
+  uint32_t mb = 0;
+  for (const char *p = ptr; *p; ++p) {
+
+    if (*p < '0' || *p > '9' ||
+        mb > (CHUNK_STORE_MAX_MAX_MB - (uint32_t)(*p - '0')) / 10) {
+
+      fprintf(stderr,
+              "[grammar mutator] warning: CHUNK_STORE_MAX_MB must be a whole "
+              "number from 0 to %u. The mutator uses %u.\n",
+              CHUNK_STORE_MAX_MAX_MB, CHUNK_STORE_DEFAULT_MAX_MB);
+      return CHUNK_STORE_DEFAULT_MAX_MB;
 
     }
 
-    chunks->nodes = nodes;
-    chunks->cap = cap;
+    mb = mb * 10 + (uint32_t)(*p - '0');
 
   }
 
-  chunks->nodes[chunks->size++] = node;
+  return mb;
+
+}
+
+// The capacity after a growth to hold `need` entries: double from `cap`
+static size_t grown_cap(size_t cap, size_t need) {
+
+  size_t c = cap ? cap : 16;
+  while (c < need)
+    c *= 2;
+  return c;
+
+}
+
+// Make room for `need` entries of `elem` bytes in `*arr`. Return false if
+// memory runs out; `*arr` is then unchanged.
+static bool reserve(void **arr, uint32_t *cap, size_t need, size_t elem) {
+
+  if (need <= *cap) return true;
+  size_t c = grown_cap(*cap, need);
+  if (c > UINT32_MAX) return false;
+  void *p = realloc(*arr, c * elem);
+  if (!p) return false;
+  *arr = p;
+  *cap = (uint32_t)c;
   return true;
 
 }
 
-// Get the chunk list of a node type. Make an empty list if the type has none.
-// Return NULL if memory runs out.
-static chunk_list_t *chunk_list_of(const char *node_type) {
+// The slot of a hash: its slot if the table has it, else the empty slot where
+// it goes. The table must have an empty slot.
+static slot_t *find_slot(uint64_t hash) {
 
-  chunk_list_t **p_chunks = map_get(&chunk_store, node_type);
-  if (likely(p_chunks)) return *p_chunks;
-
-  chunk_list_t *chunks = calloc(1, sizeof(chunk_list_t));
-  if (unlikely(!chunks)) {
-
-    perror("chunk_list_of (calloc)");
-    return NULL;
-
-  }
-
-  if (unlikely(map_set(&chunk_store, node_type, chunks))) {
-
-    free(chunks);
-    return NULL;
-
-  }
-
-  return chunks;
+  uint32_t mask = table_cap - 1;
+  uint32_t i = (uint32_t)(hash ^ (hash >> 32)) & mask;
+  while (table[i].id && table[i].hash != hash)
+    i = (i + 1) & mask;
+  return &table[i];
 
 }
 
-/**
- * Take ownership of a node for the chunk store, storing it if unique or freeing
- * it if not.
- * @param  node The node, which must not be owned/kept by anybody else. It also
- * may have a parent, whose subnode pointer the function patches.
- */
-void chunk_store_take_node(node_t *node) {
+// The chunk id of a hash, or CHUNK_NONE
+static uint32_t lookup(uint64_t hash) {
 
-  if (!node) return;
-
-  size_t        count;
-  hash_entry_t *entries = hash_subtree(node, &count);
-  if (!entries) {
-
-    // Out of memory: the store cannot keep the node. Detach and free it.
-    if (node->parent) {
-
-      for (uint32_t i = 0; i < node->parent->subnode_count; ++i)
-        if (node->parent->subnodes[i] == node) node->parent->subnodes[i] = NULL;
-
-    }
-
-    node_free(node);
-    return;
-
-  }
-
-  // Walk the entries in pre-order. A duplicate subtree is freed, so skip its
-  // entries.
-  for (size_t i = 0; i < count;) {
-
-    node_t *cur = entries[i].node;
-    char    node_hash[16 + 1];
-    uint64_to_hex(entries[i].hash, node_hash);
-
-    node_t **seen_node = map_get(&seen_chunks, node_hash);
-    if (seen_node) {
-
-      // This node already exists in the tree. So patch up our parent to point
-      // at it and then free the duplicate.
-      if (cur->parent) node_replace_subnode(cur->parent, cur, *seen_node);
-
-      // We're a duplicate and not needed anymore, and neither are our subnodes!
-      size_t skip = entries[i].size;
-      node_free(cur);
-      i += skip;
-      continue;
-
-    }
-
-    // This is a brand new node, so keep it!
-    map_set(&seen_chunks, node_hash, cur);
-
-    // NOTE: If this is a terminal node (node->id == 0), we *could*
-    // skip creating a list for them here, because they aren't usable
-    // for the splicing mutation (because they are not all interchangable).
-    // But for simplicity we can just leave it as-is for now.
-    // If memory runs out, no pick can give the node. The seen-chunks set still
-    // points to the node, but the clear step frees only the nodes of the
-    // arrays. So the node leaks, as in the old code. A fix must also patch the
-    // parent and the children of the node, which costs more than this rare
-    // failure of a small realloc.
-    chunk_list_t *chunks = chunk_list_of(node_type_str(cur->id));
-    if (likely(chunks)) chunk_list_append(chunks, cur);
-    ++i;
-
-  }
-
-  free(entries);
+  if (!table_cap) return CHUNK_NONE;
+  slot_t *s = find_slot(hash);
+  return s->id ? s->id - 1 : CHUNK_NONE;
 
 }
 
-void chunk_store_init() {
+// The slots that hold `need` entries at most three quarters full
+static size_t table_slots_for(uint32_t need) {
 
-  map_init(&chunk_store);
-  map_init(&seen_chunks);
+  return ((size_t)need * 4 + 2) / 3;
 
 }
 
-// Hash every node of a flat tree as hash_subtree does, and set `*out` to the
-// hash of the root. A node with children has no value, as in the node_t copy
-// that ftree_to_node gives. Return false if memory runs out.
-static bool hash_flat_root(const ftree_t *t, uint64_t *out) {
+// Make the table hold `need` entries at most three quarters full. Return false
+// if memory runs out; the table is then unchanged.
+static bool table_reserve(uint32_t need) {
 
-  uint64_t *hashes = malloc((size_t)t->n * sizeof(uint64_t));
-  if (!hashes) {
+  if (table_slots_for(need) <= table_cap) return true;
+  size_t c = grown_cap(table_cap, table_slots_for(need));
+  if (c > ((size_t)1 << 31)) return false;
+  slot_t *t = calloc(c, sizeof(slot_t));
+  if (!t) return false;
+  slot_t  *old = table;
+  uint32_t old_cap = table_cap;
+  table = t;
+  table_cap = (uint32_t)c;
+  for (uint32_t i = 0; i < old_cap; ++i)
+    if (old[i].id) *find_slot(old[i].hash) = old[i];
+  free(old);
+  return true;
 
-    perror("hash_flat_root (malloc)");
-    return false;
+}
 
-  }
+// Hash the subtree `root` of `t` and its nodes. `hashes` gets one hash for
+// each record of the subtree (index k - root); `text` gets the text length of
+// each one if it is not NULL. The hash covers the type, the rule, the value
+// length and the value of a leaf, and the hashes of the children.
+static void hash_subtree(const ftree_t *t, uint32_t root, uint64_t *hashes,
+                         uint32_t *text) {
 
-  chunk_store_hashed_nodes += t->n;
-
-  // The streaming hash of the pieces is the hash of the bytes of all pieces.
-  // So the child hashes go in one by one.
+  uint32_t end = root + t->nodes[root].size;
+  chunk_store_hashed_nodes += end - root;
   XXH3_state_t hash;
 
   // A child has a larger index than its parent, so it gets its hash first
-  for (uint32_t i = t->n; i-- > 0;) {
+  for (uint32_t i = end; i-- > root;) {
 
     const fnode_t *f = &t->nodes[i];
     uint32_t       val_len = f->size == 1 ? f->val_len : 0;
+    uint32_t       len = val_len;
     XXH3_64bits_reset(&hash);
     XXH3_64bits_update(&hash, &f->type, sizeof(f->type));
     XXH3_64bits_update(&hash, &f->rule, sizeof(f->rule));
     XXH3_64bits_update(&hash, &val_len, sizeof(val_len));
     XXH3_64bits_update(&hash, val_len ? t->vals + f->val_off : NULL, val_len);
-    for (uint32_t c = i + 1; c < i + f->size; c += t->nodes[c].size)
-      XXH3_64bits_update(&hash, &hashes[c], sizeof(uint64_t));
-    hashes[i] = XXH3_64bits_digest(&hash);
+    for (uint32_t c = i + 1; c < i + f->size; c += t->nodes[c].size) {
+
+      XXH3_64bits_update(&hash, &hashes[c - root], sizeof(uint64_t));
+      if (text) len += text[c - root];
+
+    }
+
+    hashes[i - root] = XXH3_64bits_digest(&hash);
+    if (text) text[i - root] = len;
 
   }
 
-  *out = hashes[0];
+}
+
+uint32_t chunk_store_find(const ftree_t *t, uint32_t i) {
+
+  if (!t || i >= t->n) return CHUNK_NONE;
+  uint64_t *hashes = malloc((size_t)t->nodes[i].size * sizeof(uint64_t));
+  if (!hashes) return CHUNK_NONE;
+  hash_subtree(t, i, hashes, NULL);
+  uint32_t id = lookup(hashes[0]);
   free(hashes);
-  return true;
+  return id;
+
+}
+
+// The extra bytes of a growth of an array of `cap` entries to `need` entries
+static size_t growth(uint32_t cap, size_t need, size_t elem) {
+
+  return need <= cap ? 0 : (grown_cap(cap, need) - cap) * elem;
+
+}
+
+// Add a tree. `entry` is true for a new queue entry: then a stop at the bound
+// counts as a full add.
+static void add_tree(tree_t *tree, bool entry) {
+
+  if (!tree || !tree->ft.n) return;
+  const ftree_t *t = &tree->ft;
+  uint32_t       n = t->n;
+
+  uint64_t *hashes = malloc((size_t)n * sizeof(uint64_t));
+  uint32_t *text = malloc((size_t)n * sizeof(uint32_t));
+  uint32_t *ids = malloc((size_t)n * sizeof(uint32_t));
+  uint32_t *need = NULL;   // the nodes of each type, at most new
+  uint32_t *fresh = NULL;  // the records of the new chunks
+  if (!hashes || !text || !ids) goto oom;
+  hash_subtree(t, 0, hashes, text);
+
+  // A known tree adds nothing
+  if (lookup(hashes[0]) != CHUNK_NONE) goto done;
+
+  // The worst case: all nodes are new. Find the largest type and the nodes of
+  // each type.
+  uint32_t max_type = 0;
+  for (uint32_t i = 0; i < n; ++i)
+    if (t->nodes[i].type > max_type) max_type = t->nodes[i].type;
+  need = calloc((size_t)max_type + 1, sizeof(uint32_t));
+  fresh = malloc((size_t)n * sizeof(uint32_t));
+  if (!need || !fresh) goto oom;
+  for (uint32_t i = 0; i < n; ++i)
+    if (t->nodes[i].type) ++need[t->nodes[i].type];
+
+  // The size limits of the arrays. The value bytes of the leaves are text[0];
+  // a tree from ftree_replace can hold more bytes in `vals` that no leaf
+  // uses.
+  uint32_t leaf_bytes = text[0];
+  if ((uint64_t)n_chunks + n > max_chunks ||
+      (uint64_t)n_vals + leaf_bytes > ARRAY_MAX ||
+      (uint64_t)n_kids + n > ARRAY_MAX) {
+
+    if (entry) ++full_adds;
+    goto done;
+
+  }
+
+  // The bound: the exact growth of each array for the worst case
+  if (max_bytes) {
+
+    size_t more = growth(cap_chunks, (size_t)n_chunks + n, sizeof(chunk_t)) +
+                  growth(cap_kids, (size_t)n_kids + n, sizeof(uint32_t)) +
+                  growth(cap_vals, (size_t)n_vals + leaf_bytes, 1) +
+                  growth(stack_cap, n, sizeof(frame_t));
+    size_t want = table_slots_for(table_used + n);
+    if (want > table_cap)
+      more += (grown_cap(table_cap, want) - table_cap) * sizeof(slot_t);
+    if (max_type >= n_types)
+      more += ((size_t)max_type + 1 - n_types) * sizeof(pick_list_t);
+    for (uint32_t ty = 1; ty <= max_type; ++ty) {
+
+      if (!need[ty]) continue;
+      pick_list_t *p = ty < n_types ? &picks[ty] : NULL;
+      more += growth(p ? p->cap : 0, (size_t)(p ? p->n : 0) + need[ty],
+                     sizeof(uint32_t));
+
+    }
+
+    if (chunk_store_bytes() + more > max_bytes) {
+
+      if (entry) ++full_adds;
+      goto done;
+
+    }
+
+  }
+
+  // Make room for the worst case first, so that the add cannot stop halfway
+  if (!reserve((void **)&chunks, &cap_chunks, (size_t)n_chunks + n,
+               sizeof(chunk_t)) ||
+      !reserve((void **)&kids, &cap_kids, (size_t)n_kids + n,
+               sizeof(uint32_t)) ||
+      !reserve((void **)&vals, &cap_vals, (size_t)n_vals + leaf_bytes, 1) ||
+      !reserve((void **)&stack, &stack_cap, n, sizeof(frame_t)) ||
+      !table_reserve(table_used + n))
+    goto oom;
+  if (max_type >= n_types) {
+
+    pick_list_t *p = realloc(picks, ((size_t)max_type + 1) * sizeof(*p));
+    if (!p) goto oom;
+    memset(p + n_types, 0, ((size_t)max_type + 1 - n_types) * sizeof(*p));
+    picks = p;
+    n_types = max_type + 1;
+
+  }
+
+  for (uint32_t ty = 1; ty <= max_type; ++ty) {
+
+    if (!need[ty]) continue;
+    pick_list_t *p = &picks[ty];
+    uint32_t     old_cap = p->cap;
+    if (!reserve((void **)&p->ids, &p->cap, (size_t)p->n + need[ty],
+                 sizeof(uint32_t)))
+      goto oom;
+    pick_bytes += (size_t)(p->cap - old_cap) * sizeof(uint32_t);
+
+  }
+
+  // Pre-order: a known subtree gives its id, and the pass skips it. A new node
+  // gets the next id. The parent of a node is new, so it goes before its
+  // children, as in the old store.
+  uint32_t n_fresh = 0;
+  for (uint32_t i = 0; i < n;) {
+
+    const fnode_t *f = &t->nodes[i];
+    slot_t        *s = find_slot(hashes[i]);
+    if (s->id) {
+
+      ids[i] = s->id - 1;
+      i += f->size;
+      continue;
+
+    }
+
+    uint32_t id = n_chunks++;
+    s->hash = hashes[i];
+    s->id = id + 1;
+    ++table_used;
+    ids[i] = id;
+    fresh[n_fresh++] = i;
+
+    chunk_t *c = &chunks[id];
+    c->type = f->type;
+    c->rule = f->rule;
+    c->size = f->size;
+    c->text_len = text[i];
+    if (f->size == 1) {
+
+      c->first = n_vals;
+      c->count = f->val_len;
+      if (f->val_len) memcpy(vals + n_vals, t->vals + f->val_off, f->val_len);
+      n_vals += f->val_len;
+
+    } else {
+
+      c->first = 0;
+      c->count = 0;
+
+    }
+
+    if (f->type) {
+
+      pick_list_t *p = &picks[f->type];
+      p->ids[p->n++] = id;
+
+    }
+
+    ++i;
+
+  }
+
+  // The child ids of the new chunks. The children of a new node were all
+  // visited, so each has an id.
+  for (uint32_t k = 0; k < n_fresh; ++k) {
+
+    uint32_t i = fresh[k];
+    if (t->nodes[i].size == 1) continue;
+    chunk_t *c = &chunks[ids[i]];
+    c->first = n_kids;
+    for (uint32_t ch = i + 1; ch < i + t->nodes[i].size;
+         ch += t->nodes[ch].size) {
+
+      kids[n_kids++] = ids[ch];
+      ++c->count;
+
+    }
+
+  }
+
+  goto done;
+
+oom:
+  perror("chunk_store_add_tree (out of memory)");
+
+done:
+  free(hashes);
+  free(text);
+  free(ids);
+  free(need);
+  free(fresh);
 
 }
 
 void chunk_store_add_tree(tree_t *tree) {
 
-  if (!tree || !tree->ft.n) return;
+  add_tree(tree, true);
 
-  // A known tree adds nothing, so check its hash before the copy. A new tree
-  // is hashed again when the store takes the copy.
-  uint64_t root;
-  if (hash_flat_root(&tree->ft, &root)) {
+}
 
-    char root_hash[16 + 1];
-    uint64_to_hex(root, root_hash);
-    if (map_get(&seen_chunks, root_hash) != NULL) return;
+void chunk_store_keep_tree(tree_t *tree) {
+
+  add_tree(tree, false);
+
+}
+
+uint32_t chunk_store_pick(uint32_t type) {
+
+  if (!type || type >= n_types || !picks[type].n) return CHUNK_NONE;
+  pick_list_t *p = &picks[type];
+  return p->ids[random_below(p->n)];
+
+}
+
+uint32_t chunk_store_type(uint32_t id) {
+
+  return id < n_chunks ? chunks[id].type : 0;
+
+}
+
+uint32_t chunk_store_text_len(uint32_t id) {
+
+  return id < n_chunks ? chunks[id].text_len : 0;
+
+}
+
+// Make the walk stack hold `depth` frames. Return false if memory runs out.
+static bool stack_reserve(uint32_t depth) {
+
+  return reserve((void **)&stack, &stack_cap, depth, sizeof(frame_t));
+
+}
+
+// Call `leaf` for the value of each leaf of a chunk, in order. Stop and return
+// false if `leaf` returns false or if memory runs out.
+static bool walk_leaves(uint32_t id,
+                        bool (*leaf)(const uint8_t *, uint32_t, void *),
+                        void *user) {
+
+  if (id >= n_chunks) return false;
+  if (chunks[id].size == 1)
+    return leaf(vals + chunks[id].first, chunks[id].count, user);
+
+  // A chunk of `size` nodes is at most `size` deep
+  if (!stack_reserve(chunks[id].size)) return false;
+  uint32_t depth = 0;
+  stack[depth++] = (frame_t){id, 0, 0};
+  while (depth) {
+
+    frame_t       *fr = &stack[depth - 1];
+    const chunk_t *c = &chunks[fr->id];
+    if (fr->next == c->count) {
+
+      --depth;
+      continue;
+
+    }
+
+    uint32_t       child = kids[c->first + fr->next++];
+    const chunk_t *cc = &chunks[child];
+    if (cc->size == 1) {
+
+      if (!leaf(vals + cc->first, cc->count, user)) return false;
+
+    } else {
+
+      stack[depth++] = (frame_t){child, 0, 0};
+
+    }
 
   }
 
-  // Copy the tree to nodes and then hand it off to the chunk_store
-  chunk_store_take_node(ftree_to_node(&tree->ft, 0));
+  return true;
 
 }
 
-node_t *chunk_store_peek_alternative_node(uint32_t type) {
+static bool write_leaf(const uint8_t *val, uint32_t len, void *user) {
 
-  chunk_list_t **p_chunks = map_get(&chunk_store, node_type_str(type));
-  if (unlikely(!p_chunks || !(*p_chunks)->size)) return NULL;
-
-  chunk_list_t *chunks = *p_chunks;
-  return chunks->nodes[random_below(chunks->size)];
-
-}
-
-node_t *chunk_store_get_alternative_node(node_t *node) {
-
-  if (!node) return NULL;
-  node_t *chunk = chunk_store_peek_alternative_node(node->id);
-  // must clone the node
-  return chunk ? node_clone(chunk) : NULL;
+  uint8_t **out = user;
+  if (len) memcpy(*out, val, len);
+  *out += len;
+  return true;
 
 }
 
-void chunk_store_clear() {
+bool chunk_store_write_text(uint32_t id, uint8_t *out) {
 
-  map_deinit(&seen_chunks);
+  return walk_leaves(id, write_leaf, &out);
 
-  const char *key;
-  map_iter_t  iter = map_iter(&chunk_store);
-  while ((key = map_next(&chunk_store, &iter))) {
+}
 
-    // Free only the node itself and not its children, because the chunk store
-    // also holds all the children and frees them too
-    chunk_list_t *chunks = *map_get(&chunk_store, key);
-    for (size_t i = 0; i < chunks->size; ++i)
-      node_free_only_self(chunks->nodes[i]);
-    free(chunks->nodes);
-    free(chunks);
+// The leaves of a subtree of a flat tree, as a stream of bytes to compare
+typedef struct {
+
+  const ftree_t *t;
+  uint32_t       k, end;  // the next record, and the end of the subtree
+  uint32_t       off;     // the next byte of the value of record k
+
+} cursor_t;
+
+static bool compare_leaf(const uint8_t *val, uint32_t len, void *user) {
+
+  cursor_t *cur = user;
+  while (len) {
+
+    // The next leaf with bytes left
+    while (cur->k < cur->end && (cur->t->nodes[cur->k].size != 1 ||
+                                 cur->off == cur->t->nodes[cur->k].val_len)) {
+
+      ++cur->k;
+      cur->off = 0;
+
+    }
+
+    if (cur->k == cur->end) return false;
+    const fnode_t *f = &cur->t->nodes[cur->k];
+    uint32_t       part = f->val_len - cur->off;
+    if (part > len) part = len;
+    if (memcmp(cur->t->vals + f->val_off + cur->off, val, part)) return false;
+    cur->off += part;
+    val += part;
+    len -= part;
 
   }
 
-  map_deinit(&chunk_store);
+  return true;
+
+}
+
+bool chunk_store_text_equal(uint32_t id, const ftree_t *t, uint32_t i) {
+
+  if (id >= n_chunks || !t || i >= t->n) return false;
+
+  // The text lengths first. Stop as soon as the subtree has more bytes than
+  // the chunk, so that a small chunk against a large subtree costs little.
+  uint32_t end = i + t->nodes[i].size;
+  uint64_t len = 0, want = chunks[id].text_len;
+  for (uint32_t k = i; k < end; ++k) {
+
+    ++chunk_store_text_steps;
+    if (t->nodes[k].size == 1) len += t->nodes[k].val_len;
+    if (len > want) return false;
+
+  }
+
+  if (len != want) return false;
+  cursor_t cur = {t, i, end, 0};
+  return walk_leaves(id, compare_leaf, &cur);
+
+}
+
+bool chunk_store_to_ftree(uint32_t id, ftree_t *out) {
+
+  if (id >= n_chunks || !out || out->n) return false;
+  const chunk_t *root = &chunks[id];
+  if (!ftree_reserve(out, root->size, root->text_len)) goto fail;
+  if (root->size == 1) {
+
+    ftree_leaf(out, FT_NONE, root->type, root->rule, vals + root->first,
+               root->count);
+    if (out->oom) goto fail;
+    return true;
+
+  }
+
+  if (!stack_reserve(root->size)) goto fail;
+  uint32_t depth = 0;
+  stack[depth++] =
+      (frame_t){id, 0, ftree_open(out, FT_NONE, root->type, root->rule)};
+  while (depth && !out->oom) {
+
+    frame_t       *fr = &stack[depth - 1];
+    const chunk_t *c = &chunks[fr->id];
+    if (fr->next == c->count) {
+
+      ftree_close(out, fr->node);
+      --depth;
+      continue;
+
+    }
+
+    uint32_t       child = kids[c->first + fr->next++];
+    const chunk_t *cc = &chunks[child];
+    if (cc->size == 1) {
+
+      ftree_leaf(out, fr->node, cc->type, cc->rule, vals + cc->first,
+                 cc->count);
+
+    } else {
+
+      uint32_t node = ftree_open(out, fr->node, cc->type, cc->rule);
+      stack[depth++] = (frame_t){child, 0, node};
+
+    }
+
+  }
+
+  if (out->oom) goto fail;
+  return true;
+
+fail:
+  ftree_clear(out);
+  out->oom = false;
+  return false;
+
+}
+
+uint32_t chunk_store_table_slots(void) {
+
+  return table_cap;
 
 }

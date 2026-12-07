@@ -301,6 +301,42 @@ TEST(TreeMutationTest, SplicingMutation) {
   tree_to_buf(tree4);
   EXPECT_MEMEQ(tree4->data_buf, "123", 3);
 
+  // The edit reads the chunk in the store; it does not copy it
+  tree_edit_t e;
+  tree_edit_init(&e);
+  ASSERT_TRUE(splicing_mutation(tree2, &e));
+  EXPECT_NE(e.node, FT_NONE);
+  EXPECT_TRUE(e.from_chunk);
+  EXPECT_EQ(e.scratch.n, 0u);
+
+  // The edit stays valid when the store grows and its arrays move
+  {
+
+    std::string before = edit_bytes(tree2, &e);
+    for (int k = 0; k < 50; ++k) {
+
+      random_set_seed(100 + k);
+      tree_t *more = gen_init__(40);
+      ASSERT_NE(more, nullptr);
+      chunk_store_add_tree(more);
+      tree_free(more);
+
+    }
+
+    EXPECT_EQ(edit_bytes(tree2, &e), before);
+    EXPECT_EQ(applied_bytes(tree2, &e), before);
+
+  }
+
+  // The next mutation with the same edit does not keep the chunk donor
+  ASSERT_TRUE(random_mutation(tree2, &e));
+  EXPECT_FALSE(e.from_chunk);
+  tree_t *after = tree_edit_apply(tree2, &e);
+  ASSERT_NE(after, nullptr);
+  EXPECT_TRUE(tree_to_buf(after));
+  tree_free(after);
+  tree_edit_free(&e);
+
   chunk_store_clear();
   tree_free(tree1);
   tree_free(tree2);
@@ -378,7 +414,8 @@ TEST(TreeMutationTest, EditBytesOfGeneratedTrees) {
 class TreeMutationUniquenessTest : public ::testing::Test {
 
  protected:
-  std::set<std::array<char, 16 + 1>> tree_hash_set;
+  // The serialized trees: equal bytes mean equal types, rules, and values
+  std::set<std::string> tree_hash_set;
 
   TreeMutationUniquenessTest() = default;
 
@@ -402,22 +439,17 @@ class TreeMutationUniquenessTest : public ::testing::Test {
     auto tmp_tree = gen_init__(1000);
     tree_get_size(tmp_tree);
 
-    tree_t                  *tree;
-    std::array<char, 16 + 1> tree_root_hash = {};
+    tree_t *tree;
 
     for (size_t i = 0; i < mutation_num; ++i) {
 
       // mutate
       tree = func(tmp_tree);
 
-      // calculate hash
-      node_t *root = ftree_to_node(&tree->ft, 0);
-      ASSERT_NE(root, nullptr);
-      hash_node(root, tree_root_hash.data());
-      node_free(root);
-
-      // insert to the set
-      tree_hash_set.insert(tree_root_hash);
+      // insert the serialized tree into the set
+      ASSERT_TRUE(tree_serialize(tree));
+      tree_hash_set.insert(
+          std::string((const char *)tree->ser_buf, tree->ser_len));
 
       // free the tree
       tree_free(tree);

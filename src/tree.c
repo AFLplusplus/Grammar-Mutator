@@ -23,6 +23,7 @@
 #include <sys/mman.h>
 
 #include "tree.h"
+#include "chunk_store.h"
 #include "utils.h"
 #include "node_stack.h"
 #include "tree_file_format.h"
@@ -922,6 +923,7 @@ void tree_edit_init(tree_edit_t *e) {
   e->node = FT_NONE;
   e->root = 0;
   e->from_base = false;
+  e->from_chunk = false;
   ftree_init(&e->scratch);
 
 }
@@ -963,11 +965,16 @@ bool tree_edit_bytes(const tree_t *base, const tree_edit_t *e, uint8_t **buf,
   if (e->node != FT_NONE && !subtree_bytes(base, e->node, &pre, &post))
     return false;
 
-  // The donor bytes: a byte range of the base, or the leaves of the scratch
-  // tree
+  // The donor bytes: a byte range of the base, the text of a store chunk, or
+  // the leaves of the scratch tree
   const ftree_t *d = &e->scratch;
   size_t         d_from = 0, d_to = 0, mid = 0;
-  if (e->node != FT_NONE && e->from_base) {
+  if (e->node != FT_NONE && e->from_chunk) {
+
+    if (e->root >= chunk_store_count()) return false;
+    mid = chunk_store_text_len(e->root);
+
+  } else if (e->node != FT_NONE && e->from_base) {
 
     if (!subtree_bytes(base, e->root, &d_from, &d_to)) return false;
     mid = d_to - d_from;
@@ -1000,7 +1007,18 @@ bool tree_edit_bytes(const tree_t *base, const tree_edit_t *e, uint8_t **buf,
   uint8_t *out = *buf;
   if (pre) memcpy(out, base->data_buf, pre);
   out += pre;
-  if (e->node != FT_NONE && e->from_base) {
+  if (e->node != FT_NONE && e->from_chunk) {
+
+    if (!chunk_store_write_text(e->root, out)) {
+
+      *len = 0;
+      return false;
+
+    }
+
+    out += mid;
+
+  } else if (e->node != FT_NONE && e->from_base) {
 
     if (mid) memcpy(out, base->data_buf + d_from, mid);
     out += mid;
@@ -1028,6 +1046,20 @@ bool tree_edit_bytes(const tree_t *base, const tree_edit_t *e, uint8_t **buf,
 tree_t *tree_edit_apply(tree_t *base, const tree_edit_t *e) {
 
   if (e->node == FT_NONE) return tree_clone(base);
+  if (e->from_chunk) {
+
+    // Build the records of the chunk only now, for an output that AFL++ keeps
+    if (e->node >= base->ft.n || e->root >= chunk_store_count()) return NULL;
+    ftree_t chunk;
+    ftree_init(&chunk);
+    tree_t *out = chunk_store_to_ftree(e->root, &chunk)
+                      ? tree_replace(base, e->node, &chunk, 0)
+                      : NULL;
+    ftree_free(&chunk);
+    return out;
+
+  }
+
   const ftree_t *d = e->from_base ? &base->ft : &e->scratch;
   if (e->node >= base->ft.n || e->root >= d->n) return NULL;
   return tree_replace(base, e->node, d, e->root);
