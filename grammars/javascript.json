@@ -1628,6 +1628,12 @@
     ],
     "<EXPR>": [
         [
+            "<EXPR_BASE>",
+            "<EXPR_SUFFIX>"
+        ]
+    ],
+    "<EXPR_BASE>": [
+        [
             "(",
             "<EXPR>",
             ")"
@@ -1664,10 +1670,6 @@
             "<IDENTIFIER>"
         ],
         [
-            "<EXPR>",
-            "<ASSIGNMENTOPERATION>"
-        ],
-        [
             "<METHODCALL>"
         ],
         [
@@ -1698,12 +1700,18 @@
             " : ",
             "<EXPR>",
             ")"
-        ],
+        ]
+    ],
+    "<EXPR_SUFFIX>": [
+        [],
         [
-            "<EXPR>",
             "[",
             "<EXPR>",
-            "]"
+            "]",
+            "<EXPR_SUFFIX>"
+        ],
+        [
+            "<ASSIGNMENTOPERATION>"
         ]
     ],
     "<ARITHMETICOPERATION>": [
