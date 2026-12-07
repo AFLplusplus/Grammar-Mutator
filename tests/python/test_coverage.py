@@ -8,7 +8,7 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Unit tests for grammar_mutator.coverage.profile and campaign/coverage/cov-clang.
+"""Unit tests for grammar_mutator.coverage.profile and campaign/coverage/.
 
 Run them with `make test-python`. The profile tests need clang with the
 profile runtime, and llvm-profdata and llvm-cov in the folder of clang. They
@@ -31,6 +31,7 @@ from grammar_mutator.coverage import profile as p
 
 ROOT = Path(__file__).resolve().parents[2]
 COV_CLANG = ROOT / "campaign" / "coverage" / "cov-clang"
+COV_CHECK = ROOT / "campaign" / "coverage" / "cov-check"
 
 
 def run_cli(argv: list) -> tuple:
@@ -159,13 +160,16 @@ class ProfileTest(unittest.TestCase):
         self.tmp = Path(tmp.name)
         bindir = llvm_bindir()
         assert bindir is not None
+        self.bindir = bindir
         self.profdata_tool = str(bindir / "llvm-profdata")
         self.cov_tool = str(bindir / "llvm-cov")
         source = self.tmp / "target.c"
         source.write_text(TARGET, encoding="utf-8")
-        # Without the profile runtime, clang cannot link a coverage build
+        # Without the profile runtime, clang cannot link a coverage build. The
+        # probe has the profile counters, but no coverage mapping.
+        self.probe = self.tmp / "probe"
         probe = subprocess.run(
-            [str(bindir / "clang"), "-fprofile-instr-generate", "-o", str(self.tmp / "probe"), str(source)],
+            [str(bindir / "clang"), "-fprofile-instr-generate", "-o", str(self.probe), str(source)],
             capture_output=True,
             check=False,
         )
@@ -236,6 +240,20 @@ class ProfileTest(unittest.TestCase):
         # profiles. Each run leaves an empty file.
         with self.assertRaises(p.CoverageError):
             self.make_profile(self.corpus("k", "h"), batch=10, timeout_ms=300)
+
+    def cov_check(self, *args: str) -> subprocess.CompletedProcess:
+        """Run cov-check with llvm-profdata and llvm-cov of the folder of clang."""
+        env = {**os.environ, "PATH": f"{self.bindir}{os.pathsep}{os.environ.get('PATH', '')}"}
+        return subprocess.run([str(COV_CHECK), *args], env=env, capture_output=True, text=True, check=False)
+
+    def test_cov_check_prints_the_totals_line(self) -> None:
+        result = self.cov_check(str(self.target), str(self.corpus("a") / "id:000000"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"^TOTAL\s+\d+")
+
+    def test_cov_check_fails_without_coverage_mapping(self) -> None:
+        result = self.cov_check(str(self.probe), str(self.corpus("a") / "id:000000"))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
 
     def test_cli_prints_the_runs_and_the_totals(self) -> None:
         corpus = self.corpus("a", "b", "e")
