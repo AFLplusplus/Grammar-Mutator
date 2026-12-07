@@ -502,20 +502,25 @@ replay_plan() {
   esac
 }
 
-# The run folders of the campaign result $replay that have a queue archive,
-# in REPLAY_RUNS. A run folder without the archive gets a log line.
+# The run folders of the campaign result $replay that have a queue archive
+# with a queue, in REPLAY_RUNS. A run folder without the archive, or with an
+# archive that holds no queue (an empty corpus), gets a log line.
 replay_runs() {
   local folder run
   REPLAY_RUNS=()
   for folder in "$replay"/*/; do
     run=$(basename "$folder")
     if [ -f "$folder/queue.tar.gz" ]; then
-      REPLAY_RUNS+=("$run")
+      if tar -tzf "$folder/queue.tar.gz" 2>/dev/null | grep -q '^queue/.'; then
+        REPLAY_RUNS+=("$run")
+      else
+        log "$run: the queue archive holds no queue; skip it"
+      fi
     elif [ -f "$folder/run.txt" ]; then
       log "$run: no queue.tar.gz (the run failed, or it is older than the queue archive); skip it"
     fi
   done
-  [ "${#REPLAY_RUNS[@]}" -gt 0 ] || die "no run folder in $replay has queue.tar.gz"
+  [ "${#REPLAY_RUNS[@]}" -gt 0 ] || die "no run folder in $replay has a queue to replay"
 }
 
 # Print the first lines of the run.txt of one run: RUN is the name of a

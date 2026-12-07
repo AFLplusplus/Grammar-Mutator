@@ -54,7 +54,8 @@ collect   Add the result of a run of TOOL (fuzzilli or nautilus) to
           For Fuzzilli, link the JavaScript files of the corpus into
           RUN_DIR/corpus. Write the corpus files to DEST/queue.tar.gz
           (members queue/<name>), as an AFL++ run keeps its queue, so that
-          the coverage replay (--replay) runs them.
+          the coverage replay (--replay) runs them. An empty corpus gives no
+          archive.
 """
 
 from __future__ import annotations
@@ -72,7 +73,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from grammar_mutator.campaign.collect import QUEUE_ARCHIVE, archive_queue
+from grammar_mutator.campaign.collect import QUEUE_ARCHIVE, archive_queue, entries
 from grammar_mutator.campaign.report import parse_key_values
 from grammar_mutator.campaign.validity import sample_names
 
@@ -655,8 +656,10 @@ def collect_run(tool: str, run_dir: Path, dest: Path, exit_code: int) -> None:
         text = log.read_text(encoding="utf-8", errors="replace")
     values, stats = COLLECTORS[tool](run_dir, text)
     lines.update(values)
+    # An empty corpus (for example a run that stopped before its first
+    # program) gives no archive, so the replay does not get an empty queue
     corpus = run_dir / CORPUS_FOLDERS[tool]
-    if corpus.is_dir():
+    if corpus.is_dir() and entries(corpus):
         archive_queue(corpus, dest / QUEUE_ARCHIVE)
     write_key_values(dest / "run.txt", lines, mode="a")
     (dest / "stats.txt").write_text(stats + "\n" if stats else "", encoding="utf-8")

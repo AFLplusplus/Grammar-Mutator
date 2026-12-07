@@ -583,6 +583,17 @@ class CollectTest(TempDirTest):
         )
         self.assertIn("Run Time: 0 days, 0 hours, 0 minutes, 59 seconds", (dest / "stats.txt").read_text())
 
+    def test_empty_corpus_gives_no_queue_archive(self) -> None:
+        # A Fuzzilli run that stopped before its first program has an empty
+        # corpus. The replay must not get an archive with no queue.
+        run_dir = self.dir / "run"
+        (run_dir / "storage" / "corpus").mkdir(parents=True)
+        write(run_dir / "times.txt", "stop: no-start\n")
+        dest = self.dir / "dest"
+        baselines.collect_run("fuzzilli", run_dir, dest, 0)
+        self.assertEqual(parse_key_values(dest / "run.txt")["corpus"], "0")
+        self.assertFalse((dest / "queue.tar.gz").exists())
+
     def test_missing_log_gives_counts_only(self) -> None:
         run_dir = self.dir / "run"
         write(run_dir / "workdir" / "outputs" / "queue" / "id:0", "x")

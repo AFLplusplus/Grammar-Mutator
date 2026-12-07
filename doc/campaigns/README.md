@@ -295,7 +295,9 @@ working tree. The replay does these steps:
    not the hashes in `versions.txt` of the campaign.
 2. For each target of the campaign runs, it replays the seed set once.
 3. It replays the queue of each run folder with `queue.tar.gz`. A run folder
-   without the archive gets a log line.
+   without the archive, or with an archive that holds no queue, gets a log
+   line, and the replay goes on with the other runs. A Nautilus or Fuzzilli
+   run with an empty corpus has no archive.
 4. For a run, it uses the command of the campaign target with the coverage
    build. The command is `jerry shims.js @@` for the `js-` runs. It is
    `mruby @@` for the `ruby-` runs, and `qjs --script -I shims.js @@` for

@@ -48,6 +48,16 @@ def write(path: Path, data: str | bytes) -> None:
         path.write_text(data, encoding="utf-8")
 
 
+def write_queue_archive(path: Path) -> None:
+    """Write a queue archive with one test case, queue/id:000000."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = b"1;\n"
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("queue/id:000000")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
+
+
 def run_cli(module, argv: list) -> tuple:
     """Run main() and return the status, stdout, and stderr."""
     out = io.StringIO()
@@ -2349,7 +2359,7 @@ class InContainerPlanTest(TempDirTest):
         campaign = self.dir / "campaign"
         write(campaign / "versions.txt", "ruby_seeds: mruby\n")
         for run in ("js-status-2", "other-run", "qjs-custom", "ruby-mixed"):
-            write(campaign / run / "queue.tar.gz", b"")
+            write_queue_archive(campaign / run / "queue.tar.gz")
         # A folder with no queue archive and no run.txt is not a run
         write(campaign / "coverage" / "README.md", "x\n")
         result = self.plan("--replay", str(campaign))
@@ -2424,6 +2434,21 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(runs["js-fuzzilli-seeded-2"]["seeds_dir"], "/work/seeds/js")
         self.assertTrue(runs["ruby-nautilus-2"]["corpus_path"].endswith("/ruby-nautilus-2/workdir/outputs/queue"))
         self.assertTrue(runs["js-fuzzilli-2"]["corpus_path"].endswith("/js-fuzzilli-2/corpus"))
+
+    def test_replay_plan_skips_a_queue_archive_with_no_queue(self) -> None:
+        # An empty Fuzzilli corpus of an older campaign gives an archive with
+        # no member. The replay skips that run and goes on with the others.
+        campaign = self.dir / "campaign"
+        write(campaign / "versions.txt", "ruby_seeds: mruby\n")
+        write(campaign / "js-fuzzilli" / "run.txt", "run: js-fuzzilli\n")
+        with tarfile.open(campaign / "js-fuzzilli" / "queue.tar.gz", "w:gz"):
+            pass
+        write(campaign / "js-custom" / "run.txt", "run: js-custom\n")
+        write_queue_archive(campaign / "js-custom" / "queue.tar.gz")
+        result = self.plan("--replay", str(campaign))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(self.runs(result.stdout)), ["js-custom"])
+        self.assertIn("js-fuzzilli: the queue archive holds no queue; skip it", result.stdout)
 
     def test_dictionary_of_a_target_is_fixed(self) -> None:
         # The Ruby dictionary is the union of ruby.json and the Ruby .g4
