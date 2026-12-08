@@ -128,8 +128,9 @@ def cpp_method_name(rule: str) -> str:
     return rule + "_" if rule in CPP_RESERVED_WORDS else rule
 
 
-def cpp_string(text: str) -> str:
-    """Return a braced std::string_view initializer for the UTF-8 bytes of text.
+def c_string_body(text: str) -> tuple[str, int]:
+    """Return the body of a C string literal for the UTF-8 bytes of text, and
+    the number of bytes.
 
     Each byte that is not printable ASCII becomes a three-digit octal escape,
     so the text can hold any byte (also NUL). A lone surrogate keeps its
@@ -145,7 +146,14 @@ def cpp_string(text: str) -> str:
             body.append(char)
         else:
             body.append(f"\\{byte:03o}")
-    return f'{{"{"".join(body)}", {len(data)}}}'
+    return "".join(body), len(data)
+
+
+def cpp_string(text: str) -> str:
+    """Return a braced std::string_view initializer for the UTF-8 bytes of text
+    (see c_string_body)."""
+    body, length = c_string_body(text)
+    return f'{{"{body}", {length}}}'
 
 
 def f1_order(grammar: dict[str, list[list[str]]]) -> dict[str, list[int]]:

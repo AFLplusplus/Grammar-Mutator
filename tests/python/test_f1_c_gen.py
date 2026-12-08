@@ -37,5 +37,16 @@ class ChildHookTest(unittest.TestCase):
         self.assertNotRegex(src, r"\bgen_node_\w+\(t, node\b")
 
 
+class TerminalBytesTest(unittest.TestCase):
+    def test_a_terminal_gets_its_utf8_bytes_and_their_count(self) -> None:
+        # "\u00e9" has two UTF-8 bytes. The leaf must get both, and the length must
+        # count bytes, not letters. A NUL before a hex digit must stay one
+        # byte ("\x00a" in C is one escape with the value 10).
+        grammar = {"<start>": [['\u00e9\u0000a"\\']]}
+        src = CFuzzer(grammar).gen_fuzz_src()
+        leaves = re.findall(r'ftree_leaf\(t, node, NODE_TERM__, 0, "((?:[^"\\]|\\.)*)", (\d+)\);', src)
+        self.assertEqual(leaves, [('\\303\\251\\000a\\"\\\\', "6")])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,6 @@ An example, `test_hex.json`, is included in this directory:
 }
 ```
 
-Note that, this workaround only works for ASCII characters (i.e., `\u0000` \~ `\u00ff`). Otherwise, the grammar file cannot be processed.
+The generator writes each terminal as UTF-8 text. So this workaround gives one byte only for ASCII characters (`\u0000` to `\u007f`). A character from `\u0080` gives two or more bytes. For example, `wrong_hex_for_utf8.json` has `\u0080`, which gives the bytes `C2 80` and not the byte `80`. A grammar cannot give one byte from `80` to `FF`, and the parser of the mutator reads only UTF-8 text.
 
 References: [post1](https://www.utf8-chartable.de/), [post2](https://stackoverflow.com/a/59624562), [post3](https://stackoverflow.com/a/66601996), and [post4](https://stackoverflow.com/questions/66601743/python3-str-to-bytes-convertation-problem).
