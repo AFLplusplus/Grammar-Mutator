@@ -301,11 +301,18 @@ static bool one_terminal(uint32_t type, uint32_t rule, std::string *terminal) {
 // two rules or more. ANTLR makes such a rule one set of tokens.
 static bool is_set_type(uint32_t type) {
 
-  std::string terminal;
-  if (node_num_rules[type] < 2) return false;
-  for (uint32_t rule = 0; rule < node_num_rules[type]; ++rule)
-    if (!one_terminal(type, rule, &terminal)) return false;
-  return true;
+  // The answers, found once for each type: -1 for not known yet
+  static std::vector<int> known(kNodeTypes, -1);
+  if (known[type] < 0) {
+
+    std::string terminal;
+    known[type] = node_num_rules[type] >= 2;
+    for (uint32_t rule = 0; known[type] && rule < node_num_rules[type]; ++rule)
+      if (!one_terminal(type, rule, &terminal)) known[type] = 0;
+
+  }
+
+  return known[type] == 1;
 
 }
 

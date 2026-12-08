@@ -27,6 +27,7 @@
 #include "gtest/gtest.h"
 #include "gtest_ext.h"
 #include "tree_edit_helpers.h"
+#include "grammar_helpers.h"
 
 TEST(TreeTrimmingTest, SubtreeTrimming) {
 
@@ -188,15 +189,34 @@ TEST(TreeTrimmingTest, SubtreeTrimmingBelowTheRoot) {
 
 }
 
-// For 50 generated trees and each trim step, the edit bytes are the bytes of
-// the tree that the edit builds. The helpers check it at each step. The steps
-// include each node whose bytes start at 0 (no prefix) or whose subtree ends
-// at the last record (no suffix), the root too.
+// Return true if a rule of the start rule (node type 1) ends with a
+// nonterminal. Only then can a node other than the root end at the last
+// record of a tree.
+static bool start_rule_can_end_with_a_nonterminal() {
+
+  for (uint32_t rule = 0; rule < node_num_rules[1]; ++rule) {
+
+    bool                     ok;
+    std::vector<rule_symbol> symbols = rule_symbols(1, rule, &ok);
+    if (!symbols.empty() && symbols.back().type) return true;
+
+  }
+
+  return false;
+
+}
+
+// For at least 50 generated trees and each trim step, the edit bytes are the
+// bytes of the tree that the edit builds. The helpers check it at each step.
+// The steps include each node whose bytes start at 0 (no prefix) or whose
+// subtree ends at the last record (no suffix), the root too. A grammar with
+// few recursion edges needs more than 50 trees for more than 50 edges.
 TEST(TreeTrimmingTest, EditBytesOfGeneratedTrees) {
 
+  const bool recursive = grammar_is_recursive();
   random_set_seed(0);
-  size_t no_prefix = 0, no_suffix = 0, edges = 0;
-  for (int k = 0; k < 50; ++k) {
+  size_t no_prefix = 0, no_suffix = 0, edges = 0, trees = 0;
+  for (; trees < 50 || (recursive && edges <= 50 && trees < 500); ++trees) {
 
     tree_t *tree = gen_init__(1000);
     ASSERT_NE(tree, nullptr);
@@ -234,9 +254,16 @@ TEST(TreeTrimmingTest, EditBytesOfGeneratedTrees) {
 
   // Each root has no prefix and no suffix. In a Ruby tree, the first leaf
   // has bytes, so only the root has no prefix. The edit tests of test_tree
-  // cover an empty first leaf.
-  EXPECT_GE(no_prefix, 50u);
-  EXPECT_GT(no_suffix, 50u);
-  EXPECT_GT(edges, 50u);
+  // cover an empty first leaf. If the start rule always ends with a
+  // terminal (as in the HTTP grammar), only the root has no suffix.
+  EXPECT_GE(no_prefix, trees);
+  if (start_rule_can_end_with_a_nonterminal())
+    EXPECT_GT(no_suffix, trees);
+  else
+    EXPECT_EQ(no_suffix, trees);
+  if (recursive)
+    EXPECT_GT(edges, 50u);
+  else
+    EXPECT_EQ(edges, 0u);
 
 }
