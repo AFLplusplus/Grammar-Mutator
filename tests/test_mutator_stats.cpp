@@ -34,6 +34,7 @@
 #include "mutator_stats.h"
 #include "tree_mutation.h"
 #include "utils.h"
+#include "grammar_helpers.h"
 
 namespace fs = std::filesystem;
 using std::string;
@@ -525,6 +526,26 @@ class MutatorStatsMutator : public MutatorStatsFile {
 
  protected:
   my_mutator_t *data = nullptr;
+  // A valid entry: the bytes of a generated tree with 4 bytes or more, so
+  // that a limit of 3 bytes drops its outputs. The tests start the mutator
+  // after SetUp, so the generation does not change the random draws of a
+  // test.
+  string valid;
+
+  void SetUp() override {
+
+    MutatorStatsFile::SetUp();
+    tree_t *tree = generated_tree(1, 100, 100, [](tree_t *t) {
+
+      return tree_to_buf(t) && t->data_len >= 4;
+
+    });
+
+    ASSERT_NE(tree, nullptr);
+    valid.assign((const char *)tree->data_buf, tree->data_len);
+    tree_free(tree);
+
+  }
 
   // Set or unset the variable, make "<instance>/queue", and start the mutator
   void start(const char *seconds, const fs::path &instance) {
@@ -571,15 +592,14 @@ class MutatorStatsMutator : public MutatorStatsFile {
 
 };
 
-// A valid entry and an entry that is not UTF-8, so the parser rejects it
-static const string kValid = "puts 1\n";
+// An entry that is not UTF-8, so the parser rejects it
 static const string kNotUtf8 = "\xff\xfe\n";
 
 TEST_F(MutatorStatsMutator, OffByDefault) {
 
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start(nullptr, instance));
-  queue_get(write_entry(instance / "queue", "a", kValid));
+  queue_get(write_entry(instance / "queue", "a", valid));
   stop();
 
   EXPECT_FALSE(fs::exists(stats_file(instance)));
@@ -591,7 +611,7 @@ TEST_F(MutatorStatsMutator, NoFileOutsideQueue) {
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("3600", instance));
   fs::create_directories(dir / "seeds");
-  queue_get(write_entry(dir / "seeds", "a", kValid));
+  queue_get(write_entry(dir / "seeds", "a", valid));
   stop();
 
   for (const auto &entry : fs::recursive_directory_iterator(dir))
@@ -603,7 +623,7 @@ TEST_F(MutatorStatsMutator, CountsRealParses) {
 
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("3600", instance));
-  string a = write_entry(instance / "queue", "a", kValid);
+  string a = write_entry(instance / "queue", "a", valid);
   string b = write_entry(instance / "queue", "b", kNotUtf8);
   EXPECT_EQ(queue_get(a), 1);
   queue_get(b);
@@ -642,7 +662,7 @@ TEST_F(MutatorStatsMutator, FirstOpenFromQueueNewEntry) {
   // afl_custom_queue_get, so this call opens the file in a real run
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("3600", instance));
-  string x = write_entry(instance / "queue", "x", kValid);
+  string x = write_entry(instance / "queue", "x", valid);
   afl_custom_queue_new_entry(data, (const uint8_t *)x.c_str(), nullptr);
   stop();
 
@@ -663,7 +683,7 @@ TEST_F(MutatorStatsMutator, SeedParseCountsAsNewParse) {
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("3600", instance));
   string seed = write_entry(instance / "queue",
-                            "id:000000,time:0,execs:0,orig:s1", kValid);
+                            "id:000000,time:0,execs:0,orig:s1", valid);
   afl_custom_queue_new_entry(data, (const uint8_t *)seed.c_str(), nullptr);
   EXPECT_EQ(queue_get(seed), 1);
   stop();
@@ -683,7 +703,7 @@ TEST_F(MutatorStatsMutator, ParseCacheLimitClearsAfterParse) {
   setenv("PARSE_CACHE_STATES", "1", 1);
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("3600", instance));
-  string x = write_entry(instance / "queue", "x", kValid);
+  string x = write_entry(instance / "queue", "x", valid);
   afl_custom_queue_new_entry(data, (const uint8_t *)x.c_str(), nullptr);
   stop();
 
@@ -706,12 +726,12 @@ TEST_F(MutatorStatsMutator, FuzzCountsTheOutputs) {
 
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("3600", instance));
-  ASSERT_EQ(queue_get(write_entry(instance / "queue", "x", kValid)), 1);
+  ASSERT_EQ(queue_get(write_entry(instance / "queue", "x", valid)), 1);
   uint32_t count = grammar_mutator_fuzz_steps(data);
   ASSERT_GT(count, 0u);
   for (uint32_t i = 0; i < count; ++i) {
 
-    // A limit of 3 bytes drops most outputs of the 7-byte entry
+    // A limit of 3 bytes drops most outputs of the entry (4 bytes or more)
     uint8_t *buf = nullptr;
     afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 3);
 
@@ -735,7 +755,7 @@ TEST_F(MutatorStatsMutator, FuzzCountsTheOutputsByStage) {
 
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("3600", instance));
-  ASSERT_EQ(queue_get(write_entry(instance / "queue", "x", kValid)), 1);
+  ASSERT_EQ(queue_get(write_entry(instance / "queue", "x", valid)), 1);
   uint32_t count = grammar_mutator_fuzz_steps(data);
   ASSERT_GT(count, 0u);
   uint64_t seen[MUTATOR_STAGE_COUNT] = {};
@@ -797,7 +817,7 @@ TEST_F(MutatorStatsMutator, StageWeightsReachTheFile) {
     ASSERT_NO_FATAL_FAILURE(start("3600", instance));
     unsetenv("RANDOM_MUTATION_STEPS");
     unsetenv("STAGE_WEIGHTS");
-    ASSERT_EQ(queue_get(write_entry(instance / "queue", "x", kValid)), 1);
+    ASSERT_EQ(queue_get(write_entry(instance / "queue", "x", valid)), 1);
     // The next output ends the period. All finds come from the splicing
     // mutation.
     stage_weights_t &w = data->stage_weights;
@@ -846,7 +866,7 @@ TEST_F(MutatorStatsMutator, ParseCacheLimitZeroKeepsCache) {
   setenv("PARSE_CACHE_STATES", "0", 1);
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("3600", instance));
-  string x = write_entry(instance / "queue", "x", kValid);
+  string x = write_entry(instance / "queue", "x", valid);
   afl_custom_queue_new_entry(data, (const uint8_t *)x.c_str(), nullptr);
   stop();
 
@@ -865,15 +885,15 @@ TEST_F(MutatorStatsMutator, TicksFromFuzz) {
 
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("1", instance));
-  string a = write_entry(instance / "queue", "a", kValid);
+  string a = write_entry(instance / "queue", "a", valid);
   ASSERT_EQ(queue_get(a), 1);
   ASSERT_GT(grammar_mutator_fuzz_steps(data), 0u);
   EXPECT_EQ(read_lines(stats_file(instance)).size(), 2u);
 
   usleep(1100000);
   uint8_t *buf = nullptr;
-  afl_custom_fuzz(data, (uint8_t *)kValid.data(), kValid.size(), &buf, nullptr,
-                  0, 4096);
+  afl_custom_fuzz(data, (uint8_t *)valid.data(), valid.size(), &buf, nullptr, 0,
+                  4096);
   EXPECT_EQ(read_lines(stats_file(instance)).size(), 3u);
 
 }
@@ -885,15 +905,15 @@ TEST_F(MutatorStatsMutator, SameOutputsWithStats) {
 
     fs::path instance = dir / ("out" + std::to_string(run)) / "default";
     ASSERT_NO_FATAL_FAILURE(start(run ? "3600" : nullptr, instance));
-    string a = write_entry(instance / "queue", "a", kValid);
+    string a = write_entry(instance / "queue", "a", valid);
     ASSERT_EQ(queue_get(a), 1);
     uint32_t num = grammar_mutator_fuzz_steps(data);
     ASSERT_GT(num, 0u);
     for (uint32_t i = 0; i < num && i < 200; ++i) {
 
       uint8_t *buf = nullptr;
-      size_t   size = afl_custom_fuzz(data, (uint8_t *)kValid.data(),
-                                      kValid.size(), &buf, nullptr, 0, 4096);
+      size_t size = afl_custom_fuzz(data, (uint8_t *)valid.data(), valid.size(),
+                                    &buf, nullptr, 0, 4096);
       hashes[run].push_back(hash_bytes(buf, size));
 
     }
@@ -937,6 +957,7 @@ static string tree_file_bytes(const fs::path &path) {
 // parse
 TEST_F(MutatorStatsMutator, FuzzOutputGetsItsTree) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("3600", instance));
   random_set_seed(1234);
@@ -1001,6 +1022,15 @@ class MutatorStatsTrim : public MutatorStatsMutator {
  protected:
   fs::path instance;
   string   entry;
+
+  void SetUp() override {
+
+    MutatorStatsMutator::SetUp();
+    // big_tree needs 10 nonterminal nodes
+    if (grammar_max_nonterminals() < 10)
+      GTEST_SKIP() << "no tree of the grammar has 10 nonterminal nodes";
+
+  }
 
   // Start the mutator with the statistics file, pick a random entry, and
   // start its trim. The trim has more than 2 steps.
@@ -1095,8 +1125,19 @@ TEST_F(MutatorStatsTrim, StaleTrimTreeIsNotSaved) {
 
   ASSERT_NO_FATAL_FAILURE(start_trim());
   string trimmed = failed_step();
-  ASSERT_NE(trimmed, kValid);
-  new_entry("t_other", kValid);
+  // A generated test case with other bytes. The first trim step gives the
+  // minimal tree, which the generator also gives for a small size limit.
+  tree_t *t = generated_tree(1, 100, 1000, [&trimmed](tree_t *x) {
+
+    return tree_to_buf(x) &&
+           string((const char *)x->data_buf, x->data_len) != trimmed;
+
+  });
+
+  ASSERT_NE(t, nullptr);
+  string other((const char *)t->data_buf, t->data_len);
+  tree_free(t);
+  new_entry("t_other", other);
   stop();
 
   vector<string> last = last_line();
@@ -1104,6 +1145,6 @@ TEST_F(MutatorStatsTrim, StaleTrimTreeIsNotSaved) {
   EXPECT_EQ(last[8], "1");   // new_parses
   EXPECT_EQ(last[10], "0");  // trim_trees
   EXPECT_EQ(tree_file_bytes(instance / "trees" / "t_other"),
-            parsed_bytes(kValid));
+            parsed_bytes(other));
 
 }
