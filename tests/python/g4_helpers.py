@@ -25,15 +25,15 @@ import unittest
 from collections.abc import Mapping
 from pathlib import Path
 
+# The ANTLR 4 meta-grammar and the folder of its generated Python parser
+# (META_PARSER of GNUmakefile)
+from grammar_mutator.grammar.g4_to_json import DEFAULT_META_PARSER_DIR, META_DIR
+
 ROOT = Path(__file__).resolve().parents[2]
 # The jar version must be ANTLR_VERSION of GNUmakefile
 ANTLR_JAR_NAME = "antlr-4.13.2-complete.jar"
 DEFAULT_ANTLR_JAR = ROOT / ANTLR_JAR_NAME
 SYSTEM_JAR_DIR = Path("/usr/local/lib")
-# The ANTLR 4 meta-grammar and its generated Python parser (META_PARSER of
-# GNUmakefile)
-META_DIR = ROOT / "grammars" / "antlr4"
-META_PARSER_DIR = META_DIR / "generated"
 
 NO_JAR = (
     f"java or the ANTLR jar is missing: set ANTLR_JAR_LOCATION, or put {ANTLR_JAR_NAME} "
@@ -75,7 +75,7 @@ def require_antlr_jar() -> Path:
 def _make_meta_parser() -> str:
     """Make the meta-grammar parser if it is missing, as `make test-python`
     does. Return the reason of a skip, or "" if the parser exists."""
-    if (META_PARSER_DIR / "ANTLRv4Parser.py").is_file():
+    if (DEFAULT_META_PARSER_DIR / "ANTLRv4Parser.py").is_file():
         return ""
     try:
         jar = require_antlr_jar()
@@ -89,7 +89,7 @@ def _make_meta_parser() -> str:
             "-Dlanguage=Python3",
             "-Xexact-output-dir",
             "-o",
-            str(META_PARSER_DIR),
+            str(DEFAULT_META_PARSER_DIR),
             str(META_DIR / "ANTLRv4Lexer.g4"),
             str(META_DIR / "ANTLRv4Parser.g4"),
         ],
