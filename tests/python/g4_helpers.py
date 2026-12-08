@@ -32,7 +32,6 @@ from grammar_mutator.grammar.g4_to_json import DEFAULT_META_PARSER_DIR, META_DIR
 ROOT = Path(__file__).resolve().parents[2]
 # The jar version must be ANTLR_VERSION of GNUmakefile
 ANTLR_JAR_NAME = "antlr-4.13.2-complete.jar"
-DEFAULT_ANTLR_JAR = ROOT / ANTLR_JAR_NAME
 SYSTEM_JAR_DIR = Path("/usr/local/lib")
 
 NO_JAR = (
