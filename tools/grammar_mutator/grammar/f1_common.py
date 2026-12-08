@@ -54,7 +54,7 @@ class LimitFuzzer(Fuzzer):
 
     def compute_cost(self, grammar):
         """
-        Compute the minimum cost (number of characters) for each key in the grammar.
+        Compute the minimum cost (number of UTF-8 bytes) for each key in the grammar.
         """
         cost = {}
         changed = True
