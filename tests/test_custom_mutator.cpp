@@ -2163,11 +2163,11 @@ TEST(CustomMutatorEnv, AlternativeWeights) {
 
 }
 
-// Set the step counts for a test of the rules stage, and set them back after it
 // The reason of a skip for a test that needs an entry with 7 rules pairs
 static const char *const kNoSevenPairs =
     "no tree of the grammar has 7 rules pairs";
 
+// Set the step counts for a test of the rules stage, and set them back after it
 class RulesStageTest : public CustomMutatorTest {
 
  protected:
