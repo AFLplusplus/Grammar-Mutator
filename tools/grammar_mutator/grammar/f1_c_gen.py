@@ -166,11 +166,11 @@ class CFuzzer(PyCompiledFuzzer):
                 res.append("*consumed += subnode_consumed;")
             else:
                 # The UTF-8 bytes of the terminal, as in the minimal trees and
-                # the tree files. The length counts the bytes. The length
-                # budget (*consumed and the costs) counts the letters.
+                # the tree files. The length and the length budget (*consumed
+                # and the costs) count the bytes.
                 body, length = c_string_body(token)
                 res.append(f'ftree_leaf(t, node, NODE_TERM__, 0, "{body}", {length});')
-                res.append(f"*consumed += {len(token)};")
+                res.append(f"*consumed += {length};")
         return "\n    ".join(res)
 
     def gen_num_candidate_rules(self, k):

@@ -37,7 +37,9 @@ class LimitFuzzer(Fuzzer):
 
     def symbol_cost(self, grammar, symbol):
         if symbol not in grammar:
-            return len(symbol)  # terminal node
+            # A terminal node. The generator writes its UTF-8 bytes, and the
+            # size limits count bytes.
+            return len(symbol.encode("utf-8", "surrogatepass"))
         if symbol in self.key_cost:
             return self.key_cost[symbol]
         return float("inf")
