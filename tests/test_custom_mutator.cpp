@@ -2407,11 +2407,13 @@ TEST_F(RulesStageTest, RulesDoneAboveThePairsGivesNoRules) {
 // the pair count of the stage is their number.
 TEST_F(RulesStageTest, RulesStageSkipsTheRulesOfWeightZero) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   random_set_seed(1234);
   size_t  pairs = 0;
   string  a = write_entry("weight_zero", &pairs);
   pairs_t all = all_pairs(a);
   ASSERT_EQ(all.size(), pairs);
+  ASSERT_FALSE(all.empty());
 
   // The rule of the first pair gets the weight 0 in its node type
   std::vector<uint32_t> types;
@@ -2681,6 +2683,9 @@ TEST_F(RulesStageTest, FuzzStepsMaxStopsThePick) {
 // most FUZZ_STEPS_MAX
 TEST_F(RulesStageTest, FuzzStepsMaxLimitsTheOldCount) {
 
+  // With one tree, a pick has no rules step and no recursive step, so it has
+  // only the 2 steps of the random and splicing mutations
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   random_set_seed(1234);
   size_t pairs = 0;
   string a = write_entry("steps_max_count", &pairs);
