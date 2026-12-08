@@ -212,7 +212,7 @@ PARSE_LIMIT=3600
 # The import times do not count as run time. The step check-cpus stops a
 # campaign with too few CPUs for these limits (doc/baselines.md).
 COMPILE_LIMIT=3600
-IMPORT_LIMIT=43200
+IMPORT_LIMIT=86400
 RESUME_LIMIT=3600
 # The random seed of the sample of --fuzzilli-seed-sample
 FUZZILLI_SAMPLE_RNG_SEED=1

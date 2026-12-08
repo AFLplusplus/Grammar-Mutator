@@ -311,7 +311,7 @@ The campaign does two steps before the first run:
    The minimization needs many executions, so the import uses all CPUs of
    the container (`N`, the parallel import of Fuzzilli). It runs only once
    for each target. The import time is not run time. The step stops the
-   campaign if the import takes more than 12 hours. The parallel import
+   campaign if the import takes more than 24 hours. The parallel import
    keeps its programs in the import workers until the end, so a stopped
    import keeps no program.
 
@@ -368,30 +368,44 @@ its start, before any work, if the container has fewer CPUs:
 | Step | Cost (measured) | Time limit | Fewest CPUs |
 |---|---|---|---|
 | Seed compile (5,574 seeds) | about 4,000 CPU seconds | 1 hour | 2 |
-| Default seed import of all seeds | about 26 CPU hours (JerryScript), 35 CPU hours (QuickJS) | 12 hours for each target | 4 |
-| Default seed import of a sample, or an import with no minimization | minutes | 12 hours | 2 (for the compile) |
+| Default seed import of all seeds | about 15 CPU hours (JerryScript) and 30 CPU hours (QuickJS); at most 6.6 and 17.7 hours on 4 CPUs | 24 hours for each target | 4 |
+| Default seed import of a sample, or an import with no minimization | minutes (a sample of 300 seeds: up to 1 hour) | 24 hours | 2 (for the compile) |
 
 A stopped parallel import keeps no program, so an import must end in its
-limit.
+limit. The limit of 24 hours holds the upper estimate of the QuickJS import
+on 4 CPUs (17.7 hours) with a margin of more than 25%. A test checks this
+relation (`DEFAULT_IMPORT_UPPER_HOURS` in `baselines.py`).
 
 #### Cost of the default seed import
 
-A check on 2026-12-07 measured the default import on a fixed sample of 300
-seeds of each target (`--fuzzilli-seed-sample 300`). It used 4 import jobs
-on 4 CPUs of a Ryzen 5 3600X:
+Checks on 2026-12-07 measured the default import on a fixed sample of 300
+seeds of each target (`--fuzzilli-seed-sample 300`). They used 4 import
+jobs on 4 CPUs of a Ryzen 5 3600X. The worker time adds up the busy import
+workers of each minute (the "Connected nodes" of the statistics of
+Fuzzilli):
 
-| Target | Programs (300 seeds) | Kept | Import time | Time for each program |
-|---|---|---|---|---|
-| JerryScript | 277 | 255 | 1,259 s | 4.5 s |
-| QuickJS | 285 | 161 | 1,778 s | 6.2 s |
+| Target | Programs (300 seeds) | Kept | Import time | Worker time | Worker time for each program |
+|---|---|---|---|---|---|
+| JerryScript | 277 | 255 | 1,259 s | 47 minutes | 10.2 s |
+| QuickJS | 285 | 259 | 3,572 s | 101 minutes | 21.3 s |
 
-The last minutes of each import had only one busy worker, which minimized
-the slowest program. So the time for each program is an upper value. At
-the same rate, the full JerryScript set (5,212 programs) takes about 6.6
-hours on 4 CPUs. The full QuickJS set (5,088 programs) takes about 8.8
-hours. Both targets together take about 15 hours, or 60 CPU hours. With no
-size limit, one program of 60,000 instructions in the JerryScript sample
-was still in its minimization after 51 minutes.
+In both imports, a few slow programs kept one worker busy at the end. The
+QuickJS import had one busy worker for its last 38 minutes. The estimates
+for the full seed sets on 4 CPUs:
+
+| Target | Programs | From the worker time | From the import time (upper) |
+|---|---|---|---|
+| JerryScript | 5,212 | 15 CPU hours, about 3.7 hours | 6.6 hours |
+| QuickJS | 5,088 | 30 CPU hours, about 7.5 hours | 17.7 hours |
+
+The upper estimate puts the slow programs one after another, as in a
+sample; in the full set, the 4 workers share them. With no size limit, one
+program of 60,000 instructions in the JerryScript sample was still in its
+minimization after 51 minutes.
+
+An earlier QuickJS measurement (285 programs, 161 kept, 1,778 s) is not
+valid. It used the QuickJS Fuzzilli build before our patch, in which most
+runs failed.
 
 The default import of the full seed sets has not run yet. The first
 scoreboard round does it. Plan the round so that the imports run once,
@@ -446,9 +460,9 @@ commands above.
 
 The collect step also writes the corpus files to `queue.tar.gz` in the
 result folder of the run (members `queue/<name>`). An AFL++ run keeps its
-queue in the same way. So `run-campaign.sh --replay` replays the Nautilus and Fuzzilli runs
-on the coverage builds, with the command of the campaign target (see
-[campaigns/README.md](campaigns/README.md#replay-the-queues)).
+queue in the same way. So `run-campaign.sh --replay` replays the Nautilus
+and Fuzzilli runs on the coverage builds, with the command of the campaign
+target (see [campaigns/README.md](campaigns/README.md#replay-the-queues)).
 
 ## Limits
 

@@ -27,7 +27,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from grammar_mutator.campaign import collect, report
+from grammar_mutator.campaign import baselines, collect, report
 
 CAMPAIGN_DIR = Path(__file__).resolve().parents[2] / "campaign"
 
@@ -1830,6 +1830,16 @@ class CampaignFilesTest(unittest.TestCase):
         )
         self.assertEqual(len(main), 1)
         self.assertEqual(baselines, main)
+
+    def test_import_limit_covers_the_full_default_import(self) -> None:
+        # A stopped parallel import keeps no program. So at the fewest CPUs
+        # that check-cpus allows, the import limit must hold the upper
+        # estimate of the full default import, with a margin of 25%.
+        text = (CAMPAIGN_DIR / "in-container.sh").read_text(encoding="utf-8")
+        limit = re.search(r"^IMPORT_LIMIT=(\d+)$", text, re.M)
+        assert limit is not None
+        self.assertGreaterEqual(int(limit.group(1)), 1.25 * baselines.DEFAULT_IMPORT_UPPER_HOURS * 3600)
+        self.assertEqual(baselines.cpu_minimum("default", 0), baselines.DEFAULT_IMPORT_CPUS)
 
     def test_cpu_check_comes_before_the_first_work(self) -> None:
         # A campaign with too few CPUs for the seeded Fuzzilli runs stops

@@ -201,11 +201,14 @@ def compile_seeds(seed_dir: Path, shims: Path, dest: Path, tool: str, jobs: int,
 
 # The fewest CPUs for the steps of the seeded Fuzzilli runs in the time limits
 # of in-container.sh. The seed compile takes about 4,000 CPU seconds, and its
-# limit is 3,600 s. The default import of all seeds takes about 35 CPU hours
-# for QuickJS, and its limit is 12 hours. A seed sample or an import with no
-# minimization takes minutes.
+# limit is 3,600 s. A seed sample or an import with no minimization takes
+# minutes. The default import of all seeds is the longest step: about 30 CPU
+# hours for QuickJS (doc/baselines.md). On DEFAULT_IMPORT_CPUS CPUs, the
+# upper estimate of its time is DEFAULT_IMPORT_UPPER_HOURS, and the import
+# limit of in-container.sh must hold it.
 COMPILE_CPUS = 2
 DEFAULT_IMPORT_CPUS = 4
+DEFAULT_IMPORT_UPPER_HOURS = 18
 
 
 def cpu_minimum(import_mode: str, sample: int) -> int:
