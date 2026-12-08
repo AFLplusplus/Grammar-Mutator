@@ -339,3 +339,29 @@ jobs:
     - name: Valgrind memcheck on unit testing
       run: |
         make -f GNUmakefile test_memcheck
+
+  # The unit tests with each other sample JSON grammar of grammars/. The make
+  # and CMake jobs run them with the Ruby grammar. A test reads the rules of
+  # the grammar. If the grammar does not have a property that the test needs,
+  # the test skips (tests/grammar_helpers.h). A Python test checks that the
+  # list has each sample grammar.
+  grammar-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        grammar: [http, javascript, json, json_no_ws, sql_grammar, test, test_hex, wrong_hex_for_utf8]
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install dependencies
+      run: |
+        bash .github/workflows/setup-deps.sh
+    - name: Compile
+      run: |
+        make -f GNUmakefile UV= ENABLE_TESTING=1 GRAMMAR_FILE=grammars/${{ matrix.grammar }}.json ANTLR_JAR_LOCATION=./antlr-4.13.2-complete.jar -j$(nproc)
+    - name: Unit testing
+      run: |
+        make -f GNUmakefile test

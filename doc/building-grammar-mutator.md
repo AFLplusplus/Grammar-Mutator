@@ -89,3 +89,11 @@ cmake -DENABLE_TESTING=ON \
 make test
 make test_memcheck  # if with Valgrind installed
 ```
+
+### Unit Tests with Other Grammars
+
+The unit tests pass with each sample JSON grammar in `grammars/`.
+A test reads the rules of the grammar of the build (`tests/grammar_helpers.h`).
+If the grammar does not have a property that the test needs, the test skips and gives the reason.
+For example, `test.json` has no recursive rule, so a test of the recursive trimming skips.
+The CI job `grammar-tests` runs `make test` with each sample grammar, and the other jobs use `ruby.json`.

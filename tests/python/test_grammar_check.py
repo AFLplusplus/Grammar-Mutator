@@ -335,5 +335,21 @@ class WorkflowStepTest(unittest.TestCase):
         self.assertRegex(step, r'grammar\.check \$strict "\$grammar"')
 
 
-if __name__ == "__main__":
-    unittest.main()
+class UnitTestJobTest(unittest.TestCase):
+    """The CI job grammar-tests of .github/workflows/main.yml."""
+
+    def test_job_runs_the_unit_tests_with_each_sample_grammar(self) -> None:
+        # The make and CMake jobs run the unit tests with the Ruby grammar.
+        # The matrix of grammar-tests has each other sample grammar, so that
+        # the tests keep passing with each of them.
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("GRAMMAR_FILE=grammars/ruby.json", text.split("\n  make-build:\n", 1)[1])
+        job = text.split("\n  grammar-tests:\n", 1)[1]
+        match = re.search(r"^ +grammar: \[([^\]]*)\]$", job, re.M)
+        assert match, "the job has no grammar matrix"
+        listed = sorted(name.strip() for name in match.group(1).split(","))
+        generated = {"g4_grammar.json", "g4_parse_map.json"}
+        samples = [p.stem for p in sorted((ROOT / "grammars").glob("*.json")) if p.name not in generated]
+        self.assertEqual(listed, [name for name in samples if name != "ruby"])
+        self.assertIn("GRAMMAR_FILE=grammars/${{ matrix.grammar }}.json", job)
+        self.assertIn("make -f GNUmakefile test\n", job)

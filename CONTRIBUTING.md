@@ -18,6 +18,12 @@ Thank you for your help. This file tells you how to send a change.
    make test_memcheck
    ```
 
+   The CI also runs `make test` with each other sample JSON grammar of
+   `grammars/`. If you change a test, build with some of them too (for
+   example `GRAMMAR_FILE=grammars/json.json`). A test that needs a property
+   of the grammar skips if the grammar does not have it (see
+   [building-grammar-mutator.md](doc/building-grammar-mutator.md#unit-tests-with-other-grammars)).
+
 3. If you change the Python tools (the package in `tools/grammar_mutator`),
    run their unit tests and the checks of the `python-lint` CI job. The tests
    need uv, java, and the ANTLR jar. Add or remove a Python dependency only
