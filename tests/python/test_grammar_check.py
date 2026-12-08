@@ -269,22 +269,21 @@ class MainTest(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("missing.json", err)
 
-    def test_clean_sample_grammars(self) -> None:
-        # These sample grammars have no finding
-        for name in ["json.json", "json_no_ws.json", "http.json", "ruby.json", "sql_grammar.json"]:
-            with self.subTest(name=name):
-                result = self.run_main([str(ROOT / "grammars" / name)])
-                self.assertEqual(result[:2], (0, "0 errors, 0 warnings\n"))
-
-    def test_no_sample_grammar_has_an_error(self) -> None:
-        # The CI checks the same files. javascript.json still has warnings
-        # (unreachable rules and duplicate alternatives).
-        # A .g4 build writes g4_grammar.json and g4_parse_map.json, which git
-        # ignores
+    def test_sample_grammars_have_no_finding(self) -> None:
+        # The CI checks the same files with --strict. A .g4 build writes
+        # g4_grammar.json and g4_parse_map.json, which git ignores.
         generated = {"g4_grammar.json", "g4_parse_map.json"}
         paths = [p for p in sorted((ROOT / "grammars").glob("*.json")) if p.name not in generated]
-        paths += sorted((ROOT / "tests" / "json").glob("*.json"))
-        self.assertGreater(len(paths), 5)
+        self.assertGreaterEqual(len(paths), 9)
+        for path in paths:
+            with self.subTest(path=path.name):
+                result = self.run_main(["--strict", str(path)])
+                self.assertEqual(result[:2], (0, "0 errors, 0 warnings\n"))
+
+    def test_no_test_grammar_has_an_error(self) -> None:
+        # The CI checks the same files without --strict
+        paths = sorted((ROOT / "tests" / "json").glob("*.json"))
+        self.assertGreater(len(paths), 0)
         for path in paths:
             with self.subTest(path=path.name):
                 status, out, _ = self.run_main([str(path)])
@@ -328,6 +327,12 @@ class WorkflowStepTest(unittest.TestCase):
         for path in files:
             with self.subTest(path=path):
                 load_grammar(ROOT / path)
+
+    def test_step_fails_on_a_warning_only_for_the_sample_grammars(self) -> None:
+        # The grammars in tests/json are test inputs. They can have a warning.
+        step = WORKFLOW.read_text(encoding="utf-8").split("- name: Check the JSON grammars", 1)[1]
+        self.assertRegex(step, r'case "\$grammar" in grammars/\*\) strict=--strict ;; esac')
+        self.assertRegex(step, r'grammar\.check \$strict "\$grammar"')
 
 
 if __name__ == "__main__":

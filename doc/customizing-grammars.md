@@ -69,7 +69,8 @@ the build or gives wrong trees. A warning is a probable mistake.
   grammar, and 0 in all other cases. With `--strict`, a warning also gives
   the exit code 1.
 - The CI checks each JSON grammar in `grammars/` and `tests/json/`. An error
-  fails the CI. A warning does not.
+  fails the CI. A warning in a sample grammar of `grammars/` also fails the
+  CI (`--strict`). A test grammar of `tests/json/` can have warnings.
 - To check the JSON grammar of a `.g4` build (`grammars/g4_grammar.json`),
   add `--g4`. The parse of a `.g4` build uses the `.g4` files and not the
   JSON grammar. So the check then does not report direct left recursion,

@@ -51,15 +51,19 @@ jobs:
     - name: Test the grammar check module
       run: uv run --frozen python -m unittest discover -s tests/python -p 'test_grammar_check.py' -v
     # A grammar with an error (for example left recursion) fails the job.
-    # A warning does not. The glob pathspecs take only the files directly
-    # in the two folders: in a plain pathspec, "*" also matches "/", and
-    # grammars/g4/ holds a weight file, which is not a grammar.
+    # A sample grammar in grammars/ with a warning also fails it. A test
+    # grammar in tests/json/ can have a warning. The glob pathspecs take
+    # only the files directly in the two folders: in a plain pathspec, "*"
+    # also matches "/", and grammars/g4/ holds a weight file, which is not a
+    # grammar.
     - name: Check the JSON grammars
       run: |
         status=0
         for grammar in $(git ls-files ':(glob)grammars/*.json' ':(glob)tests/json/*.json'); do
           echo "== $grammar"
-          uv run --frozen python -m grammar_mutator.grammar.check "$grammar" || status=1
+          strict=
+          case "$grammar" in grammars/*) strict=--strict ;; esac
+          uv run --frozen python -m grammar_mutator.grammar.check $strict "$grammar" || status=1
         done
         exit "$status"
 
