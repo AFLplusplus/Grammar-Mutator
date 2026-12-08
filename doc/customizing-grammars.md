@@ -66,7 +66,8 @@ the build or gives wrong trees. A warning is a probable mistake.
   file. The build sorts the alternatives by cost, so a rule id can be
   different.
 - The exit code is 1 if the check finds an error, 2 if it cannot read the
-  grammar, and 0 in all other cases.
+  grammar, and 0 in all other cases. With `--strict`, a warning also gives
+  the exit code 1.
 - The CI checks each JSON grammar in `grammars/` and `tests/json/`. An error
   fails the CI. A warning does not.
 - To check the JSON grammar of a `.g4` build (`grammars/g4_grammar.json`),

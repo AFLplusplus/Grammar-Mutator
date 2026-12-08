@@ -242,6 +242,12 @@ class MainTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertTrue(out.endswith("0 errors, 1 warning\n"), out)
 
+    def test_strict_option_gives_exit_code_1_for_a_warning(self) -> None:
+        status, out, _ = self.run_main(["--strict", self.write({"<A>": [["a"], ["a"]]})])
+        self.assertEqual(status, 1)
+        self.assertTrue(out.endswith("0 errors, 1 warning\n"), out)
+        self.assertEqual(self.run_main(["--strict", self.write({"<A>": [["a"]]})])[:2], (0, "0 errors, 0 warnings\n"))
+
     def test_clean_grammar(self) -> None:
         status, out, _ = self.run_main([self.write({"<A>": [["a"]]})])
         self.assertEqual((status, out), (0, "0 errors, 0 warnings\n"))

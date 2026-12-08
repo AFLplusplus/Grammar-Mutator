@@ -10,7 +10,7 @@
 #
 """Check a JSON grammar for problems that break the build or the parse.
 
-Usage: python -m grammar_mutator.grammar.check [--start KEY] [--g4] GRAMMAR.json
+Usage: python -m grammar_mutator.grammar.check [--start KEY] [--g4] [--strict] GRAMMAR.json
 
 The check finds these problems. An error breaks the build or gives wrong
 trees. A warning is a probable mistake.
@@ -39,7 +39,8 @@ terminals, or extra start rules of the parser.
 The start rule is the first rule of the file, as for the generator. The
 alternative numbers in the messages count from 1, in the order of the file.
 The exit code is 1 if the check finds an error, 2 if it cannot read the
-grammar, and 0 in all other cases.
+grammar, and 0 in all other cases. With --strict, a warning also gives the
+exit code 1.
 """
 
 from __future__ import annotations
@@ -358,6 +359,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--start", help="the start rule (default: the first rule of the file)")
     parser.add_argument("--g4", action="store_true", help="the file is the JSON grammar of a .g4 build")
+    parser.add_argument("--strict", action="store_true", help="give the exit code 1 also for a warning")
     parser.add_argument("grammar", help="the JSON grammar file")
     args = parser.parse_args(argv)
     try:
@@ -370,7 +372,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     errors = sum(f.level == "error" for f in findings)
     warnings = len(findings) - errors
     print(f"{_plural(errors, 'error')}, {_plural(warnings, 'warning')}")
-    return 1 if errors else 0
+    return 1 if errors or (args.strict and warnings) else 0
 
 
 if __name__ == "__main__":
