@@ -57,7 +57,7 @@ the build or gives wrong trees. A warning is a probable mistake.
 | `no-end` | error | Each alternative needs a rule that never ends, so the rule has no finite expansion. The build fails. |
 | `left-recursion` | error | The rule can start with itself. ANTLR rewrites direct left recursion, so the parse gives wrong rule ids (issue #28). For indirect left recursion, or left recursion after symbols that can be empty, the ANTLR step of the build fails. |
 | `undefined` | warning | A symbol looks like a rule name (`<name>`), but the grammar has no such rule. The generator writes the symbol as text. |
-| `unreachable` | warning | The start rule cannot reach the rule. The generator never makes it. If no rule refers to it, the parser also accepts it as another start rule. With two or more start rules, a test case that no start rule matches gets no tree. |
+| `unreachable` | warning | The start rule cannot reach the rule. The generator never makes it. If no rule refers to it, the parser also accepts it as another start rule. With two or more start rules, a test case whose first tokens do not select a start rule gets no tree. |
 | `duplicate` | warning | An alternative is the same as an earlier alternative of its rule. The parser never selects the second one. |
 
 - The start rule is the first rule of the file, as for the generator. Use
