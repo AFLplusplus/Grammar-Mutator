@@ -91,9 +91,9 @@ static inline std::vector<rule_symbol> rule_symbols(uint32_t type,
 
     if (text[i] == '"') {
 
-      // A terminal: a JSON string. A surrogate pair (😀) gives two
-      // 3-byte sequences, which is not the UTF-8 of the letter. No sample
-      // grammar has one.
+      // A terminal: a JSON string. json.dumps (ensure_ascii=False) writes
+      // a letter outside ASCII as raw UTF-8. Only a quote, a backslash, and
+      // a control character get an escape.
       std::string bytes;
       for (++i; i < text.size() && text[i] != '"'; ++i) {
 
