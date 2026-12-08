@@ -15,6 +15,7 @@ Usage: python -m grammar_mutator.campaign.collect seed-sha DIR
        python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR GENERATED_DIR SHIMS [QJS_DIR]
        python -m grammar_mutator.campaign.collect select LIST FETCHED DEST
        python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG
+       python -m grammar_mutator.campaign.collect resume RUN_DIR DEST PLANNED [--dry-run]
        python -m grammar_mutator.campaign.collect -h | --help
 
 seed-sha  Print the SHA-256 of a seed set: the sorted relative paths of all
@@ -30,7 +31,19 @@ select    Copy the seeds named in LIST (one name per line) from anywhere
 run       Copy the stats files of the AFL++ instance folder INSTANCE into
           DEST, keep the queue files in DEST/queue.tar.gz, and add the exit
           code, the seeds that timed out (from the afl-fuzz output LOG), and
-          the queue, crash, and hang counts to DEST/run.txt.
+          the queue, crash, and hang counts to DEST/run.txt. The crash and
+          hang counts include the backup folders of a resumed run
+          (crashes.<time> and hangs.<time>).
+resume    Tell how to continue the run in RUN_DIR (the folder with the AFL++
+          instance folder default/, or the folder of a Nautilus or Fuzzilli
+          run) after a stop. PLANNED is the planned time in seconds. Print
+          "finished" if the run has its finished mark (in RUN_DIR, or the
+          line "finished: yes" in DEST/run.txt), "fresh" if the run wrote
+          no fuzz time (AFL++: no fuzzer_stats; Nautilus and Fuzzilli: no
+          times file), or "resume SECONDS COUNT": the time left (at least
+          1 s) and the number of this resume. For a resume, remove the counts of the stopped session
+          from DEST/run.txt and set its resumes and resumed_utc lines.
+          With --dry-run, change no file.
 """
 
 from __future__ import annotations
@@ -40,6 +53,7 @@ import os
 import shutil
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 USAGE = (
@@ -49,6 +63,7 @@ USAGE = (
     " [QJS_DIR]\n"
     "       python -m grammar_mutator.campaign.collect select LIST FETCHED DEST\n"
     "       python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG\n"
+    "       python -m grammar_mutator.campaign.collect resume RUN_DIR DEST PLANNED [--dry-run]\n"
     "       python -m grammar_mutator.campaign.collect -h | --help"
 )
 
@@ -61,6 +76,17 @@ QUEUE_ARCHIVE = "queue.tar.gz"
 
 # The largest number of names in an error message
 NAMES_IN_ERROR = 5
+
+# The file that in-container.sh writes into the work folder of a run when the
+# run ends by itself (not by a stop), and the key of the line "finished: yes"
+# that it adds to run.txt. A resume does not run such a run again.
+FINISHED_MARK = "finished"
+
+# The lines of run.txt that a resume sets again
+RESUME_KEYS = ("resumes", "resumed_utc")
+
+# The first line that collect_run adds to run.txt
+FIRST_COUNT_KEY = "exit_code"
 
 # The text of the afl-fuzz warning for a seed that times out in the dry run.
 # With -t, AFL++ skips such a seed and does not stop.
@@ -209,11 +235,31 @@ def archive_queue(queue: Path, archive: Path) -> None:
     files (for example .state) and no tree files, because the coverage replay
     needs only the test cases. The file appears only when it is complete.
     """
+    archive_queues([(queue, "")], archive)
+
+
+def archive_queues(sources: list, archive: Path) -> None:
+    """Write the test cases of several queue folders to ARCHIVE, as
+    archive_queue does. SOURCES holds (folder, prefix) pairs: the member of
+    a file is queue/<prefix><name>."""
     partial = archive.with_name(f".{archive.name}.partial")
     with tarfile.open(partial, "w:gz") as tar:
-        for name in sorted(entries(queue)):
-            tar.add(queue / name, arcname=f"queue/{name}", recursive=False)
+        for queue, prefix in sources:
+            for name in sorted(entries(queue)):
+                tar.add(queue / name, arcname=f"queue/{prefix}{name}", recursive=False)
     os.replace(partial, archive)
+
+
+def found_files(instance: Path, kind: str) -> list:
+    """Return the names of the crash or hang files of an AFL++ instance.
+
+    KIND is "crashes" or "hangs". A resumed run moves the old files of the
+    folder to a backup folder <KIND>.<time>, so the backups also count.
+    """
+    names = entries(instance / kind)
+    for folder in sorted(instance.glob(f"{kind}.*")):
+        names += entries(folder)
+    return names
 
 
 def seed_timeouts(log: Path) -> int | None:
@@ -246,12 +292,100 @@ def collect_run(instance: Path, dest: Path, exit_code: int, log: Path) -> None:
         if (instance / "queue").is_dir():
             archive_queue(instance / "queue", dest / QUEUE_ARCHIVE)
         lines.append(f"queue: {len(queue)}")
-        lines.append(f"crashes: {len(entries(instance / 'crashes'))}")
-        lines.append(f"hangs: {len(entries(instance / 'hangs'))}")
+        lines.append(f"crashes: {len(found_files(instance, 'crashes'))}")
+        lines.append(f"hangs: {len(found_files(instance, 'hangs'))}")
         for label, value in sorted(count_labels(queue).items()):
             lines.append(f"op.{label}: {value}")
     with open(dest / "run.txt", "a", encoding="utf-8") as handle:
         handle.write("".join(f"{line}\n" for line in lines))
+
+
+def run_time(stats: Path) -> int | None:
+    """Return the run_time of an AFL++ fuzzer_stats file, or None."""
+    try:
+        with open(stats, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                key, sep, value = line.partition(":")
+                if sep and key.strip() == "run_time":
+                    return int(value.strip())
+    except (FileNotFoundError, ValueError):
+        return None
+    return None
+
+
+def tool_seconds(run_dir: Path) -> int | None:
+    """Return the fuzz time of a Nautilus or Fuzzilli run in RUN_DIR, or None.
+
+    The run step of grammar_mutator.campaign.baselines writes times.txt, also
+    while the tool runs. A resume keeps the file of each earlier session as
+    times-<i>.txt. The fuzz time is the sum over these files.
+    """
+    files = [run_dir / "times.txt", *sorted(run_dir.glob("times-*.txt"))]
+    total = None
+    for path in files:
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except FileNotFoundError:
+            continue
+        for line in lines:
+            key, sep, value = line.partition(":")
+            if sep and key.strip() == "fuzz_seconds" and value.strip().isdigit():
+                total = (total or 0) + int(value.strip())
+    return total
+
+
+def result_finished(run_txt: Path) -> bool:
+    """True if run.txt has the line "finished: yes" (see in-container.sh)."""
+    try:
+        lines = run_txt.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return False
+    return any(
+        key.strip() == FINISHED_MARK and value.strip() == "yes"
+        for key, _, value in (line.partition(":") for line in lines)
+    )
+
+
+def resume_run(run_dir: Path, dest: Path, planned: int, write: bool = True) -> str:
+    """Tell how to continue the run in RUN_DIR after a stop.
+
+    Return "finished", "fresh", or "resume SECONDS COUNT" (see the usage
+    text). For a resume, write DEST/run.txt again (unless not WRITE): the
+    lines before the counts of the stopped session, and the resumes and
+    resumed_utc lines.
+    """
+    run_dir = Path(run_dir)
+    dest = Path(dest)
+    if (run_dir / FINISHED_MARK).exists() or result_finished(dest / "run.txt"):
+        return "finished"
+    seconds = run_time(run_dir / "default" / "fuzzer_stats")
+    if seconds is None:
+        # A Nautilus or Fuzzilli run has no fuzzer_stats
+        seconds = tool_seconds(run_dir)
+    if seconds is None:
+        return "fresh"
+    header = []
+    resumes = 0
+    run_txt = dest / "run.txt"
+    if run_txt.is_file():
+        for line in run_txt.read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition(":")
+            key = key.strip()
+            if key == FIRST_COUNT_KEY:
+                break
+            if key == "resumes" and value.strip().isdigit():
+                resumes = int(value.strip())
+            if key not in RESUME_KEYS:
+                header.append(line)
+    resumes += 1
+    answer = f"resume {max(planned - seconds, 1)} {resumes}"
+    if not write:
+        return answer
+    header.append(f"resumes: {resumes}")
+    header.append(f"resumed_utc: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}")
+    dest.mkdir(parents=True, exist_ok=True)
+    run_txt.write_text("".join(f"{line}\n" for line in header), encoding="utf-8")
+    return answer
 
 
 def main(argv: list) -> int:
@@ -282,6 +416,11 @@ def main(argv: list) -> int:
             except ValueError:
                 raise CollectError(f"exit code {argv[4]!r} is not a number") from None
             collect_run(Path(argv[1]), Path(argv[2]), code, Path(argv[6]))
+            return 0
+        if argv[:1] == ["resume"] and (len(argv) == 4 or (len(argv) == 5 and argv[4] == "--dry-run")):
+            if not argv[3].isdigit() or int(argv[3]) == 0:
+                raise CollectError(f"planned time {argv[3]!r} is not a whole number greater than 0")
+            print(resume_run(Path(argv[1]), Path(argv[2]), int(argv[3]), write=len(argv) == 4))
             return 0
     except CollectError as exc:
         print(f"collect.py: {exc}", file=sys.stderr)

@@ -483,6 +483,17 @@ class RunTest(TempDirTest):
         self.assertLess(len(text), 9000)
         self.assertTrue(text.endswith("line 001999 " + "x" * 50 + "\n"))
 
+    def test_times_while_the_tool_runs(self) -> None:
+        # A VM stop kills the step with no time to write. The times file of
+        # the running tool tells a resume how long the tool fuzzed.
+        tool = ["sh", "-c", f"sleep 0.8; cat {self.times}; sleep 0.2"]
+        code = baselines.run_tool(tool, 30, self.log, self.times, times_every=0.2)
+        self.assertEqual(code, 0)
+        text = self.log.read_text()
+        self.assertIn("stop: running", text)
+        self.assertRegex(text, r"fuzz_seconds: [01]\n")
+        self.assertEqual(parse_key_values(self.times)["stop"], "exit")
+
     def test_cli_needs_a_command(self) -> None:
         status, _, err = run_cli(["run", "--seconds", "1", "--log", str(self.log), "--times", str(self.times)])
         self.assertEqual(status, 1)
@@ -582,6 +593,59 @@ class CollectTest(TempDirTest):
             ["queue/id:000000000,er:Normal", "queue/id:000000001,er:Normal", "queue/id:000000002,er:Signaled(11)"],
         )
         self.assertIn("Run Time: 0 days, 0 hours, 0 minutes, 59 seconds", (dest / "stats.txt").read_text())
+
+    def test_nautilus_sessions_of_a_resume(self) -> None:
+        # A resume moves the files of the stopped session aside: workdir-1,
+        # tool-1.log, and times-1.txt. No crash and no corpus file is lost.
+        run_dir = self.dir / "run"
+        old = run_dir / "workdir-1" / "outputs"
+        write(old / "queue" / "id:000000000,er:Normal", "a")
+        write(old / "signaled" / "SIGSEGV_1", "x")
+        write(
+            run_dir / "tool-1.log", NAUTILUS_SCREEN.format(seconds=9, execs=100, rate=11, queue=1, chunks=2, crashes=1)
+        )
+        write(run_dir / "times-1.txt", "stop: running\nfuzz_seconds: 9\n")
+        new = run_dir / "workdir" / "outputs"
+        write(new / "queue" / "id:000000000,er:Normal", "b")
+        write(new / "queue" / "id:000000001,er:Normal", "c")
+        write(new / "signaled" / "SIGSEGV_1", "y")
+        write(
+            run_dir / "tool.log", NAUTILUS_SCREEN.format(seconds=51, execs=500, rate=10, queue=2, chunks=3, crashes=1)
+        )
+        write(run_dir / "times.txt", "stop: deadline\nfuzz_seconds: 51\n")
+        dest = self.dir / "dest"
+        baselines.collect_run("nautilus", run_dir, dest, 0)
+        info = parse_key_values(dest / "run.txt")
+        self.assertEqual(info["fuzz_seconds"], "60")
+        self.assertEqual(info["execs"], "600")
+        self.assertEqual(info["crashes"], "2")
+        self.assertEqual(info["crashes_total"], "2")
+        self.assertEqual(info["corpus"], "3")
+        self.assertEqual(
+            archive_names(dest),
+            ["queue/id:000000000,er:Normal", "queue/id:000000001,er:Normal", "queue/s1-id:000000000,er:Normal"],
+        )
+
+    def test_fuzzilli_sessions_of_a_resume(self) -> None:
+        # Fuzzilli goes on in its storage folder, so the corpus and the
+        # crashes stay there. The counts of each session add up.
+        run_dir = self.dir / "run"
+        write(run_dir / "tool-1.log", FUZZILLI_LOG)
+        write(run_dir / "times-1.txt", "stop: running\nimport_seconds: 5\nfuzz_seconds: 40\n")
+        write(run_dir / "tool.log", FUZZILLI_LOG)
+        write(run_dir / "times.txt", "stop: deadline\nimport_seconds: 2\nfuzz_seconds: 20\n")
+        for name in ("program_1_a.js", "program_2_b.js"):
+            write(run_dir / "storage" / "corpus" / name, "x")
+        write(run_dir / "storage" / "crashes" / "program_3_c.js", "x")
+        dest = self.dir / "dest"
+        baselines.collect_run("fuzzilli", run_dir, dest, 0)
+        info = parse_key_values(dest / "run.txt")
+        self.assertEqual(info["fuzz_seconds"], "60")
+        self.assertEqual(info["import_seconds"], "7")
+        self.assertEqual(info["execs"], "180000")
+        self.assertEqual(info["crashes_total"], "6")
+        self.assertEqual(info["corpus"], "2")
+        self.assertEqual(info["crashes"], "1")
 
     def test_empty_corpus_gives_no_queue_archive(self) -> None:
         # A Fuzzilli run that stopped before its first program has an empty

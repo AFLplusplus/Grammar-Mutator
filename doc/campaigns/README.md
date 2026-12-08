@@ -75,7 +75,8 @@ See [../baselines.md](../baselines.md).
 
 A Nautilus or Fuzzilli run needs a second image,
 `campaign/baselines/Dockerfile`. The script builds it from the campaign
-image when a selected run needs it. The table "Other fuzzers" of the report
+image when a run of this start needs it: a run of `--only`, or of the
+selection without `--only`. The table "Other fuzzers" of the report
 shows the Nautilus and Fuzzilli runs. The AFL++ runs with a dictionary are
 in the tables of the AFL++ runs.
 
@@ -406,6 +407,7 @@ Options:
 | `--seconds N` | 14400 | The time of each run in seconds. |
 | `--runs LIST` | the four runs of the table | The runs to do, separated by commas, for example `ruby-custom,ruby-mixed`. The extra runs are `js-status`, `ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`, and the runs of the other fuzzers (see [../baselines.md](../baselines.md)). |
 | `--repeat N` | 1 | Run each selected run N times. See [Repeat the runs](#repeat-the-runs). |
+| `--only LIST` | all | Run only these runs of the selection, separated by commas. Give the names of their result folders, for example `js-status-2,ruby-status-1` with `--repeat`. |
 | `--ref REF` | `HEAD` | The git commit of the mutator. |
 | `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, `ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`, `js-afl-dict`, `js-nautilus`, `js-fuzzilli`, `js-fuzzilli-seeded`, `ruby-afl-dict`, `ruby-nautilus`, `qjs-afl-dict`, `qjs-nautilus`, `qjs-fuzzilli`, `qjs-fuzzilli-seeded`, separated by commas. With `--repeat`, give one CPU for each repeat. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
 | `--cpuset-cpus LIST` | all CPUs | The CPUs that the container can use (`docker run --cpuset-cpus`), for example `0-3` or `2,3,8,9`. The CPUs of `--parallel` must be in this list. |
@@ -413,12 +415,13 @@ Options:
 | `--allow-network` | off | Give the container of the runs the default Docker network. By default, it has no network (see [How it works](#how-it-works)). |
 | `--ruby-seeds SET` | `mruby` | The Ruby seed set of the Ruby runs and of the validity check: `mruby` (`campaign/seeds/ruby.txt`) or `generated` (`campaign/seeds/ruby-generated/`). See [Seeds](#seeds). |
 | `--ruby-grammar G` | `g4` | The grammar of the Ruby mutator of the Ruby runs and of the validity check: `g4` (the Ruby `.g4` grammar in `grammars/g4/ruby/`) or `json` (`grammars/ruby.json`). See [The Ruby grammar](#the-ruby-grammar). |
-| `--build-only` | off | Build the image and stop. With a Nautilus or Fuzzilli run in `--runs`, also build the image of the other fuzzers. |
+| `--build-only` | off | Build the image and stop. With a Nautilus or Fuzzilli run in `--runs` (or in `--only`, if given), also build the image of the other fuzzers. |
 | `--jobs N` | the number of CPUs | The number of parallel make jobs of the builds in the images: the coverage builds, the mutator builds, and the other fuzzers. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. With `--replay DIR`, the default is `DIR/coverage`. |
-| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, or `--new-seed-sets`. |
-| `--replay DIR` | off | Replay the queues of the campaign result `DIR` on the coverage builds, in place of the fuzzing runs. The campaign must have used the seed sets of `campaign/seeds`. See [Replay the queues](#replay-the-queues). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, or `--validity`. |
+| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, or `--new-seed-sets`. |
+| `--replay DIR` | off | Replay the queues of the campaign result `DIR` on the coverage builds, in place of the fuzzing runs. The campaign must have used the seed sets of `campaign/seeds`. See [Replay the queues](#replay-the-queues). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, or `--validity`. |
+| `--resume` | off | Continue a stopped campaign in the result folder of `--out`. See [Resume a stopped campaign](#resume-a-stopped-campaign). It cannot go with `--new-seed-sets`. |
 | `--fuzzilli-seed-sample N` | all seeds | Import only the programs of a fixed sample of `N` seeds for the seeded Fuzzilli runs. See [../baselines.md](../baselines.md#seeded-runs). |
 | `--fuzzilli-max-instructions N` | 10000 | Leave out the seed programs with more than `N` FuzzIL instructions from the seed import (`0`: no limit). See [../baselines.md](../baselines.md#seeded-runs). |
 | `--fuzzilli-import-mode MODE` | `default` | The corpus import mode of Fuzzilli for the seed import of the seeded Fuzzilli runs: `default`, `unminimized`, or `full`. See [../baselines.md](../baselines.md#seeded-runs). |
@@ -514,6 +517,78 @@ of the run again (for example `--runs js-mixed --parallel 4`). The run then
 runs alone, so its run mode is different, and the report notes the other
 runs.
 
+### Resume a stopped campaign
+
+`--resume` continues a campaign after a stop, for example after the machine
+or the container stopped. Give the result folder and the options of the stopped campaign
+again. Give `--ref` with the `mutator_commit` of `versions.txt`, because
+the default `HEAD` can be a newer commit:
+
+```bash
+campaign/run-campaign.sh --runs ruby-custom --seconds 3600 \
+  --ref <mutator_commit> --out doc/campaigns/<date> --resume
+```
+
+The script compares the mutator commit, `--seconds`, `--runs`, `--repeat`,
+`--volume`, `--ruby-grammar`, `--ruby-seeds`, `--fuzzilli-import-mode`,
+`--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, and the `--env`
+settings with `versions.txt`. An option that is not in the command of
+`versions.txt` has its default there. The script stops if one of them is
+different. `--only`, `--parallel`, and `--cpuset-cpus` can be
+different. The container also stops if the volume does not have the work
+folder of `versions.txt`.
+
+The `work_folder` line of `versions.txt` names the folder of the AFL++
+output folders in the volume. For each run, the container then does one of
+these steps:
+
+- A run that ended by itself has the mark `finished` in its work folder,
+  and the line `finished: yes` in its `run.txt`. It stays as it is.
+- A stopped AFL++ run continues from its AFL++ output folder with
+  `afl-fuzz -i -`. AFL++ reads the old `run_time` from `fuzzer_stats`, so
+  `-V` gets only the time that is left. `run.txt` loses the counts of the
+  stopped session, and gets the lines `resumes` and `resumed_utc`. The
+  output of each resumed session goes to `afl-fuzz-resume-<N>.log`.
+- A stopped Fuzzilli run continues from its storage folder with Fuzzilli
+  `--resume`, for the time that is left. Fuzzilli first imports its corpus
+  again, as a seeded run does at its start.
+- A stopped Nautilus run starts again for the time that is left. Nautilus
+  cannot continue a session. The stopped session first moves aside to
+  `workdir-<i>`, with its corpus and its crash files.
+- An AFL++ run without `fuzzer_stats` starts again. A Fuzzilli or Nautilus
+  run without `times.txt` starts again.
+
+The time of a Fuzzilli or Nautilus run comes from `times.txt` of the run
+step, which it writes every 30 s while the tool runs. A resume keeps the
+files of the stopped session as `times-<i>.txt`, `tool-<i>.log`, and
+`run-<i>.log`. See
+[../baselines.md](../baselines.md#resumed-runs).
+
+`in-container.sh --resume --dry-run` prints the step of each run and
+changes no file. The unit tests use it for one VM with three runs (a
+finished run, a stopped run, and a run that did not start), and for a
+stopped Fuzzilli run and a stopped Nautilus run.
+
+AFL++ moves the old crash and hang files of a resumed run to
+`crashes.<time>` and `hangs.<time>`. The counts in `run.txt` include these
+folders. `versions.txt` and `platform.txt` stay, and `versions.txt` gets a
+`resume` line with the time and the image ID. The report notes each run
+that resumed.
+
+A run continues from the last state on the disk. AFL++ writes
+`fuzzer_stats` every 60 s, but each queue entry at once. So after a stop
+without warning, a resumed run keeps all queue entries. But it can fuzz up
+to 60 s more than planned for each stop. AFL++ writes no `plot_data` line
+in the first 60 s of each session, so the coverage over time has a gap
+after each resume. Each resumed session of the mutator starts its counts
+again from 0 in `grammar_mutator_stats`. The report sums the harness
+results and the stage values over these sessions. Its growth window of the
+parse cache starts no earlier than the last session.
+
+A check on a Ryzen 5 3600X stopped a 120 s `ruby-custom` run after 83 s and
+resumed it. AFL++ did a fast resume (no dry run). The run ended at a run
+time of 120 s with all queue entries of the first session.
+
 ### Disk space
 
 The volume keeps the AFL++ output folders of each campaign in
@@ -551,22 +626,30 @@ already, and the script does not change them.
   (`cpufreq_driver`, `cpufreq_governor`, `cpufreq_epp`, and
   `cpufreq_boost`). A value that the kernel does not give is `unknown`. On
   macOS, the values are those of the Docker VM.
-- `versions.txt`: the mutator commit, the state of the working tree, the
-  commit of the working tree (`tools_commit`: the campaign tools, the
-  harnesses, and the exclude lists come from it), the base image, the AFL++ commit, the target versions, the compiler and
-  package versions, the image ID, the command (without `--out`), the run
-  mode (`run_mode: sequential`, or `run_mode: parallel` and the CPU of each
-  run, for example `js-custom@1`), the mutator settings of `--env`
-  (`env_<NAME>` lines), and the SHA-256 of each seed set. With the image of
-  the other fuzzers, also the Fuzzilli and Nautilus commits, the Swift,
-  Rust, and Node.js versions, and the ID of the campaign image that it
-  starts from (`campaign_image_id`).
+- `versions.txt`: the versions and the settings of the campaign:
+  - the mutator commit, the state of the working tree, the commit of the
+    working tree (`tools_commit`: the campaign tools, the harnesses, and
+    the exclude lists come from it), the base image, the AFL++ commit, the
+    target versions, and the compiler and package versions;
+  - the image ID and the command (without `--out`);
+  - the run mode: `run_mode: sequential`, or `run_mode: parallel` and the
+    CPU of each run, for example `js-custom@1`;
+  - the mutator settings of `--env` (`env_<NAME>` lines);
+  - the SHA-256 of each seed set;
+  - the work folder of the output folders of the runs in the volume
+    (`work_folder`), and a `resume` line for each resume;
+  - with the image of the other fuzzers, the Fuzzilli and Nautilus commits,
+    the Swift, Rust, and Node.js versions, and the ID of the campaign image
+    that it starts from (`campaign_image_id`).
 - One folder for each run (for each repeat with `--repeat`):
   - `run.txt`: the start time, the planned time, the seed and tree counts,
-    the run mode, the CPU (`any` if AFL++ picks it), the mutator commit and
-    image ID, the folder of the corpus in the volume (`corpus_path`), the
-    repeat (only with `--repeat`), the exit code, the number of seeds that
-    timed out (`seed_timeouts`), and the queue entries by stage;
+    the run mode, and the CPU (`any` if AFL++ picks it). Then the mutator
+    commit, the image ID, the folder of the corpus in the volume
+    (`corpus_path`), the repeat (only with `--repeat`), and the resumes
+    (only after `--resume`). Then the exit code, the number of seeds that
+    timed out (`seed_timeouts`), the queue, crash, and hang counts, and the
+    queue entries by stage. A run that ended by itself (not by a stop) also
+    has the line `finished: yes`;
   - `fuzzer_stats` and `plot_data` of AFL++;
   - `queue.tar.gz`: the test cases of the AFL++ queue (`queue/<name>`),
     without the tree files, for the coverage replay (see
@@ -599,10 +682,11 @@ hand.
 
 ## How to compare two results
 
-Compare two results only if their `versions.txt` files have the same values
-for all lines except `mutator_ref`, `mutator_commit`, `working_tree`,
-`tools_commit`, `image_id`, `command`, and the `env_` lines, and if `platform.txt` shows the
-same machine (`host_system`, `host_cpu`, and the Docker CPUs and memory)
+Compare two results only if most lines of their `versions.txt` files have
+the same values. These lines can be different: `mutator_ref`,
+`mutator_commit`, `working_tree`, `tools_commit`, `image_id`, `command`,
+`work_folder`, `resume`, and the `env_` lines. Also, `platform.txt` must show
+the same machine (`host_system`, `host_cpu`, and the Docker CPUs and memory)
 with the same settings (`core_pattern` and the `cpufreq_` lines).
 The `env_` lines are the mutator settings. If they are different, the
 comparison shows the effect of the settings. The `run_mode` line must be the
@@ -616,8 +700,8 @@ The generated part has these tables:
 
 - Runs: the executions per second, the edges, the corpus size, the crashes,
   and the hangs of each run. The note column names a run of another
-  mutator commit or run mode than `versions.txt`, and the seeds that timed
-  out.
+  mutator commit or run mode than `versions.txt`. It also names the seeds
+  that timed out and the resumes of a run.
 - Repeats (only with `--repeat`): the median, the lowest, and the highest
   edges, the median executions per second, and the median share of OK
   results of the repeats of each run.

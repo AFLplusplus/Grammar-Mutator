@@ -103,3 +103,5 @@ A resumed run adds its lines to the same file.
 A new run in an old output folder also adds its lines to the file. AFL++ does not remove this file.
 A file from an older version of the mutator has a header with fewer columns. A resumed run then writes lines that do not match it. Use a new output folder, or remove the old file.
 Each run is a new process, so the counts and the states start again from 0 in its first line.
+The campaign report finds a new session at a count that drops. It sums the harness results and the stage values of the last line of each session.
+The window of its growth values starts no earlier than the first line of the last session.

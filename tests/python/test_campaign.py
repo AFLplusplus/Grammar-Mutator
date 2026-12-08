@@ -228,6 +228,21 @@ class CollectTest(TempDirTest):
                 )
                 self.assertEqual(result.returncode, 0, f"{path} is not ignored")
 
+    def test_collect_run_counts_the_backups_of_a_resume(self) -> None:
+        # A resumed AFL++ run moves the old crashes and hangs to
+        # crashes.<time> and hangs.<time>
+        instance = self.make_instance()
+        write(instance / "crashes.2026-12-07-01:02:03" / "id:000000,sig:06,src:000002", "c")
+        write(instance / "crashes.2026-12-07-01:02:03" / "id:000001,sig:11,src:000003", "c")
+        write(instance / "crashes.2026-12-07-01:02:03" / "README.txt", "readme")
+        write(instance / "hangs.2026-12-07-01:02:03" / "id:000000,src:000001", "h")
+        write(instance / "crashesx" / "id:000000", "not a backup")
+        dest = self.dir / "result" / "ruby-custom"
+        collect.collect_run(instance, dest, 0, self.make_log())
+        lines = (dest / "run.txt").read_text(encoding="utf-8").splitlines()
+        self.assertIn("crashes: 3", lines)
+        self.assertIn("hangs: 1", lines)
+
     def test_collect_run_missing_instance(self) -> None:
         dest = self.dir / "result" / "js-custom"
         write(dest / "run.txt", "run: js-custom\n")
@@ -237,6 +252,100 @@ class CollectTest(TempDirTest):
             ["run: js-custom", "exit_code: 1"],
         )
         self.assertEqual(sorted(p.name for p in dest.iterdir()), ["run.txt"])
+
+    def make_stopped_run(self, run_time: int | None) -> tuple:
+        """Return the work folder and the result folder of a stopped run."""
+        work = self.dir / "runs" / "ruby-custom"
+        dest = self.dir / "result" / "ruby-custom"
+        (work / "default" / "queue").mkdir(parents=True)
+        if run_time is not None:
+            write(work / "default" / "fuzzer_stats", f"start_time        : 1\nrun_time          : {run_time}\n")
+        write(
+            dest / "run.txt",
+            "run: ruby-custom\nplanned_seconds: 120\nexit_code: 130\nqueue: 5\nop.seed: 5\n",
+        )
+        return work, dest
+
+    def test_resume_gives_the_time_left(self) -> None:
+        work, dest = self.make_stopped_run(30)
+        self.assertEqual(collect.resume_run(work, dest, 120), "resume 90 1")
+        lines = (dest / "run.txt").read_text(encoding="utf-8").splitlines()
+        # The counts of the stopped session go, and collect adds new ones
+        self.assertEqual(lines[:3], ["run: ruby-custom", "planned_seconds: 120", "resumes: 1"])
+        self.assertEqual(len(lines), 4)
+        self.assertRegex(lines[3], r"^resumed_utc: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_resume_counts_the_resumes(self) -> None:
+        work, dest = self.make_stopped_run(100)
+        collect.resume_run(work, dest, 120)
+        with open(dest / "run.txt", "a", encoding="utf-8") as handle:
+            handle.write("exit_code: 0\nqueue: 9\n")
+        write(work / "default" / "fuzzer_stats", "run_time          : 110\n")
+        self.assertEqual(collect.resume_run(work, dest, 120), "resume 10 2")
+        lines = (dest / "run.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[:3], ["run: ruby-custom", "planned_seconds: 120", "resumes: 2"])
+        self.assertEqual([line for line in lines if line.startswith("resume")][:1], ["resumes: 2"])
+        self.assertEqual(len(lines), 4)
+
+    def test_resume_of_a_run_at_its_time_fuzzes_one_second(self) -> None:
+        # The stop came after the end of the time, but before the mark
+        work, dest = self.make_stopped_run(125)
+        self.assertEqual(collect.resume_run(work, dest, 120), "resume 1 1")
+
+    def test_resume_of_a_finished_run_changes_nothing(self) -> None:
+        work, dest = self.make_stopped_run(30)
+        write(work / collect.FINISHED_MARK, "")
+        before = (dest / "run.txt").read_text(encoding="utf-8")
+        self.assertEqual(collect.resume_run(work, dest, 120), "finished")
+        self.assertEqual((dest / "run.txt").read_text(encoding="utf-8"), before)
+
+    def test_resume_keeps_a_run_that_its_result_names_finished(self) -> None:
+        # The work folder has no state (for example another volume), but
+        # run.txt says that the run ended by itself: never start it again
+        work, dest = self.make_stopped_run(None)
+        with open(dest / "run.txt", "a", encoding="utf-8") as handle:
+            handle.write("finished: yes\n")
+        before = (dest / "run.txt").read_text(encoding="utf-8")
+        self.assertEqual(collect.resume_run(work, dest, 120), "finished")
+        self.assertEqual((dest / "run.txt").read_text(encoding="utf-8"), before)
+
+    def test_resume_without_fuzzer_stats_starts_again(self) -> None:
+        work, dest = self.make_stopped_run(None)
+        before = (dest / "run.txt").read_text(encoding="utf-8")
+        self.assertEqual(collect.resume_run(work, dest, 120), "fresh")
+        self.assertEqual((dest / "run.txt").read_text(encoding="utf-8"), before)
+        self.assertEqual(collect.resume_run(self.dir / "runs" / "other", self.dir / "result" / "other", 120), "fresh")
+
+    def test_resume_dry_run_changes_nothing(self) -> None:
+        work, dest = self.make_stopped_run(30)
+        before = (dest / "run.txt").read_text(encoding="utf-8")
+        self.assertEqual(collect.resume_run(work, dest, 120, write=False), "resume 90 1")
+        self.assertEqual((dest / "run.txt").read_text(encoding="utf-8"), before)
+        status, out, _ = run_cli(collect, ["resume", str(work), str(dest), "120", "--dry-run"])
+        self.assertEqual((status, out), (0, "resume 90 1\n"))
+        self.assertEqual((dest / "run.txt").read_text(encoding="utf-8"), before)
+
+    def test_resume_of_a_run_of_the_other_fuzzers(self) -> None:
+        # Nautilus and Fuzzilli have no fuzzer_stats. The times files of the
+        # run step give the fuzz time of each session: times.txt of the
+        # stopped session, and times-<i>.txt of the earlier sessions.
+        work = self.dir / "runs" / "js-fuzzilli"
+        dest = self.dir / "result" / "js-fuzzilli"
+        write(work / "times.txt", "stop: running\nfuzz_seconds: 20\n")
+        write(dest / "run.txt", "run: js-fuzzilli\nplanned_seconds: 120\n")
+        self.assertEqual(collect.resume_run(work, dest, 120, write=False), "resume 100 1")
+        write(work / "times-1.txt", "stop: signal\nfuzz_seconds: 30\n")
+        self.assertEqual(collect.resume_run(work, dest, 120), "resume 70 1")
+        self.assertIn("resumes: 1\n", (dest / "run.txt").read_text(encoding="utf-8"))
+        # A run that never wrote its times starts again
+        self.assertEqual(collect.resume_run(self.dir / "runs" / "none", self.dir / "result" / "none", 120), "fresh")
+
+    def test_resume_cli(self) -> None:
+        work, dest = self.make_stopped_run(20)
+        status, out, _ = run_cli(collect, ["resume", str(work), str(dest), "120"])
+        self.assertEqual((status, out), (0, "resume 100 1\n"))
+        self.assertEqual(run_cli(collect, ["resume", str(work), str(dest), "x"])[0], 1)
+        self.assertEqual(run_cli(collect, ["resume", str(work), str(dest), "0"])[0], 1)
 
     def make_sets(self) -> tuple:
         js = self.dir / "js"
@@ -795,10 +904,30 @@ class ReportTest(TempDirTest):
         self.assertIn(
             "Harness results: the runs of the fuzz outputs, by the result that"
             " the harness reported (see doc/harness-status.md of the"
-            " mutator), at the last line of the statistics file. A run whose"
-            " target never reported has no row.",
+            " mutator), at the last line of the statistics file. For a resumed"
+            " run, the counts are summed over the sessions of the file. A run"
+            " whose target never reported has no row.",
             self.section(out, "Parse cache"),
         )
+
+    def test_status_of_a_resumed_run_sums_the_sessions(self) -> None:
+        # A resumed run adds a session to the file. Its counts start again
+        # from 0, so the table sums the last line of each session.
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            STATUS_HEADER
+            + status_stats_line(0, 0, 0, 0, 0, 0)
+            + status_stats_line(100, 50, 30, 15, 0, 5)
+            + status_stats_line(200, 0, 0, 0, 0, 0)
+            + status_stats_line(300, 10, 10, 0, 0, 0),
+        )
+        out = self.render()
+        self.assertEqual(
+            self.row(out, "Parse cache", "js-status", 2),
+            ["js-status", "120", "50.0%", "33.3%", "12.5%", "0.0%", "4.2%"],
+        )
+        self.assertIn("summed over the sessions", self.section(out, "Parse cache"))
 
     def test_old_stats_file_has_no_status_table(self) -> None:
         self.assertNotIn("No report", self.render())
@@ -858,6 +987,39 @@ class ReportTest(TempDirTest):
         # The section comes after the finds and before the parse cache
         self.assertLess(out.index("## Finds by stage"), out.index("## Validity by stage"))
         self.assertLess(out.index("## Validity by stage"), out.index("## Parse cache"))
+
+    def test_stage_table_of_a_resumed_run_sums_the_sessions(self) -> None:
+        zero = stage_stats_line(0, [(0,) * 6] * 4)
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            STAGE_HEADER + zero + stage_stats_line(100, STAGES) + zero + stage_stats_line(300, STAGES),
+        )
+        out = self.render()
+        self.assertEqual(
+            self.row(out, "Validity by stage", "js-status", 0),
+            ["js-status", "rules", "20", "16", "50.0%", "25.0%", "12.5%", "0.0%", "12.5%"],
+        )
+        self.assertEqual(self.row(out, "Validity by stage", "js-status", 3)[:4], ["js-status", "splice", "12", "10"])
+        section = self.section(out, "Validity by stage")
+        self.assertIn("The sums over the stages are equal to the totals in each run.", section)
+        self.assertIn("summed over the sessions", section)
+
+    def test_repeats_ok_share_of_a_resumed_run(self) -> None:
+        # Session 1: 5 OK of 10; session 2: 0 OK of 10
+        session = [(10, 5, 5, 0, 0, 0), (0,) * 6, (0,) * 6, (0,) * 6]
+        zero = stage_stats_line(0, [(0,) * 6] * 4)
+        for name in ("js-status-1", "js-status-2"):
+            self.make_run(
+                name,
+                run_text(name),
+                STAGE_HEADER
+                + stage_stats_line(100, session)
+                + zero
+                + stage_stats_line(300, [(10, 0, 10, 0, 0, 0), (0,) * 6, (0,) * 6, (0,) * 6]),
+            )
+        out = self.render()
+        self.assertEqual(self.row(out, "Repeats", "js-status")[-1], "25.0%")
 
     def test_stage_sums_that_differ_are_named(self) -> None:
         self.make_run(
@@ -1189,6 +1351,25 @@ class ReportTest(TempDirTest):
             ["2,000", "150", "2,000 KB"],
         )
 
+    def test_cache_growth_of_a_resumed_run_uses_the_last_session(self) -> None:
+        # Session 2 starts after the middle of the run time. A window that
+        # starts in session 1 would subtract the values of two processes.
+        for first_end in (10000, 50000):
+            with self.subTest(first_end=first_end):
+                lines = (
+                    (0, 0, 100, 1000),
+                    (100, first_end // 2, 1100, 11000),
+                    (200, first_end, 2100, 21000),
+                    (250, 0, 100, 1000),
+                    (300, 15000, 1600, 26000),
+                    (400, 30000, 3100, 51000),
+                )
+                self.make_run("js-custom", run_text("js-custom"), STATS_HEADER + "".join(stats_line(*v) for v in lines))
+                self.assertEqual(
+                    self.row(self.render(), "Parse cache", "js-custom", 2)[1:4],
+                    ["30,000", "1,000", "16,667 KB"],
+                )
+
     def test_old_header_with_new_lines_is_bad(self) -> None:
         stats = STATS_HEADER + own_stats_line(0, 0, 0, 0, 0, 0)
         self.make_run("js-custom", run_text("js-custom"), stats)
@@ -1230,6 +1411,13 @@ class ReportTest(TempDirTest):
         out = self.render()
         self.assertEqual(self.row(out, "Runs", "js-custom")[-1], "1,234 seeds timed out")
         self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
+
+    def test_resumes_are_noted(self) -> None:
+        write(self.dir / "js-custom" / "run.txt", run_text("js-custom", resumes=1))
+        write(self.dir / "ruby-mixed" / "run.txt", run_text("ruby-mixed", resumes=3))
+        out = self.render()
+        self.assertEqual(self.row(out, "Runs", "js-custom")[-1], "resumed once")
+        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "resumed 3 times")
 
     def test_other_run_mode_is_noted(self) -> None:
         # "Run one run again" wrote versions.txt again for js-mixed alone
@@ -1395,6 +1583,58 @@ class RunCampaignOptionsTest(TempDirTest):
                     result = self.run_script(*argv)
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn(f"--validity cannot go with {name}", result.stderr)
+
+    def test_only_option_errors(self) -> None:
+        cases = [
+            (["--only"], "--only needs a value"),
+            (["--runs", "js-status", "--only", "ruby-status"], "--only: ruby-status is not a run of the selection"),
+            (
+                ["--runs", "js-status", "--repeat", "2", "--only", "js-status-3"],
+                "--only: js-status-3 is not a run of the selection",
+            ),
+            # With --repeat, a run has no folder without its repeat number
+            (["--runs", "js-status", "--repeat", "2", "--only", "js-status"], "--only: js-status is not a run"),
+            (
+                ["--runs", "js-status", "--only", "js-status,js-status"],
+                "--only: js-status is in the list more than once",
+            ),
+            (["--validity", "--only", "js-status"], "--validity cannot go with --only"),
+            # --parallel counts only the runs of --only
+            (
+                ["--runs", "js-status", "--repeat", "3", "--only", "js-status-1,js-status-3", "--parallel", "1"],
+                "--parallel needs one CPU for each run (runs: 2, CPUs: 1)",
+            ),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_resume_option_errors(self) -> None:
+        empty = self.dir / "empty"
+        empty.mkdir()
+        cases = [
+            (["--resume"], "--resume needs --out"),
+            (["--resume", "--out", str(empty)], f"--resume: no versions.txt in {empty}"),
+            (["--resume", "--validity"], "--validity cannot go with --resume"),
+            (["--resume", "--new-seed-sets"], "--resume cannot go with --new-seed-sets"),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_only_and_resume_accepted(self) -> None:
+        out = self.dir / "old"
+        write(out / "versions.txt", "mutator_commit: abc\n")
+        result = self.run_script(
+            "--runs", "js-status,ruby-status", "--repeat", "2", "--only", "ruby-status-2,js-status-1",
+            "--parallel", "3,4", "--resume", "--out", str(out),
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
 
     def test_parallel_option_errors(self) -> None:
         not_a_list = "--parallel needs CPU numbers separated by commas"
@@ -1664,6 +1904,78 @@ class InContainerOptionsTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.splitlines()
 
+    def test_fuzzilli_import_again_after_a_stop(self) -> None:
+        # A stop during the seed import leaves its storage folder, and
+        # Fuzzilli refuses a storage folder that is not empty. The import
+        # of a resume starts in an empty folder.
+        work = self.dir / "work"
+        write(work / "seeds" / "js" / "a.js", "1;\n")
+        write(work / "fuzzilli-seeds" / "fzil" / "a.fzil", "")
+        write(work / "fuzzilli-seeds" / "compile.txt", "compile_seconds: 3\n")
+        write(work / "fuzzilli-import" / "js" / "storage" / "corpus" / "old.fzil", "")
+        write(work / "fuzzilli-import" / "js" / "programs" / "old.fzil", "")
+        fake = self.dir / "FuzzilliCli"
+        write(
+            fake,
+            "#!/bin/sh\n"
+            'for arg in "$@"; do\n'
+            '  case "$arg" in --storagePath=*) storage=${arg#--storagePath=} ;; esac\n'
+            "done\n"
+            'if [ -d "$storage" ] && [ -n "$(ls -A "$storage")" ]; then\n'
+            '  echo "Storage path $storage exists and is not empty"; exit 255\n'
+            "fi\n"
+            'mkdir -p "$storage/corpus"\n'
+            ': > "$storage/corpus/new.fzil"\n'
+            'echo "Existing corpus import took 1s"\n',
+        )
+        fake.chmod(0o755)
+        script = (
+            'step() { "$@"; }; die() { echo "$*" >&2; exit 1; }; '
+            f'SEEDS="{work}/seeds"; fuzzilli_seeds="{work}/fuzzilli-seeds"; '
+            f'fuzzilli_imported="{work}/fuzzilli-import"; FUZZILLI="{fake}"; FUZZILLI_JERRY=/bin/true; '
+            f'PY=("{sys.executable}"); IMPORT_LIMIT=30; KILL_AFTER=5; '
+            'FUZZILLI_IMPORTED="Existing corpus import took"; FUZZILLI_SAMPLE_RNG_SEED=1; '
+            "fuzzilli_import_mode=default; fuzzilli_seed_sample=0; fuzzilli_max_instructions=0; "
+            "fuzzilli_import js"
+        )
+        self.run_functions(script)
+        imported = work / "fuzzilli-import" / "js"
+        self.assertEqual(sorted(p.name for p in (imported / "storage" / "corpus").iterdir()), ["new.fzil"])
+        self.assertEqual(sorted(p.name for p in (imported / "programs").iterdir()), ["a.fzil"])
+        self.assertIn("seeds_imported: 1\n", (imported / "import.txt").read_text(encoding="utf-8"))
+
+    def test_keep_session_keeps_each_crash_file(self) -> None:
+        # Nautilus: the stopped session moves aside, with its crash files and
+        # its corpus, under the first free session number
+        out = self.dir / "js-nautilus"
+        for name in ("tool.log", "times.txt", "run.log", "times-1.txt"):
+            write(out / name, name)
+        write(out / "workdir" / "outputs" / "signaled" / "SIGSEGV_1", "crash")
+        write(out / "workdir" / "outputs" / "queue" / "id:000000000,er:Normal", "q")
+        self.run_functions(f'keep_session "{out}" nautilus')
+        self.assertFalse((out / "workdir").exists())
+        self.assertEqual((out / "workdir-2" / "outputs" / "signaled" / "SIGSEGV_1").read_text(), "crash")
+        self.assertEqual((out / "workdir-2" / "outputs" / "queue" / "id:000000000,er:Normal").read_text(), "q")
+        self.assertEqual(
+            [(out / f"{n}-2.{e}").read_text() for n, e in (("tool", "log"), ("times", "txt"), ("run", "log"))],
+            ["tool.log", "times.txt", "run.log"],
+        )
+        self.assertEqual((out / "times-1.txt").read_text(), "times-1.txt")
+        # Fuzzilli: the storage stays. The programs of an import that a stop
+        # cut (old_corpus, which Fuzzilli refuses) go back to the corpus.
+        out = self.dir / "js-fuzzilli"
+        write(out / "tool.log", "log")
+        write(out / "storage" / "crashes" / "program_1.js", "crash")
+        write(out / "storage" / "corpus" / "program_2.fzil", "p2")
+        write(out / "storage" / "old_corpus" / "program_3.fzil", "p3")
+        self.run_functions(f'keep_session "{out}" fuzzilli')
+        self.assertEqual((out / "storage" / "crashes" / "program_1.js").read_text(), "crash")
+        self.assertEqual(
+            sorted(p.name for p in (out / "storage" / "corpus").iterdir()), ["program_2.fzil", "program_3.fzil"]
+        )
+        self.assertFalse((out / "storage" / "old_corpus").exists())
+        self.assertEqual((out / "tool-1.log").read_text(), "log")
+
     def test_ruby_g4_build(self) -> None:
         opt = self.dir / "opt"
         write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
@@ -1828,6 +2140,19 @@ class RunCampaignBuildTest(TempDirTest):
         # AFL++ with a dictionary needs only the campaign image
         calls, _ = self.builds("--runs", "js-afl-dict,ruby-afl-dict")
         self.assertEqual(len(calls), 1, calls)
+
+    def test_image_of_the_other_fuzzers_follows_only(self) -> None:
+        # A start (or a resume) with --only builds the image of the other
+        # fuzzers only if one of its runs is a Nautilus or Fuzzilli run
+        for args, builds in (
+            (["--runs", "js-status,js-nautilus", "--only", "js-status"], 1),
+            (["--runs", "js-status,js-nautilus", "--only", "js-nautilus"], 2),
+            (["--runs", "js-status,qjs-fuzzilli-seeded", "--repeat", "2", "--only", "js-status-1,js-status-2"], 1),
+            (["--runs", "js-status,qjs-fuzzilli-seeded", "--repeat", "2", "--only", "qjs-fuzzilli-seeded-2"], 2),
+        ):
+            with self.subTest(args=args):
+                calls, _ = self.builds(*args)
+                self.assertEqual(len(calls), builds, calls)
 
 
 class CampaignFilesTest(unittest.TestCase):
@@ -2372,6 +2697,133 @@ class RunCampaignRepeatTest(TempDirTest):
         self.assertIn(" --repeat 2", command[0])
         self.assertIn(" --allow-network", command[0])
 
+    def test_only_reaches_the_container(self) -> None:
+        calls, versions = self.run_campaign(
+            "--runs", "ruby-status,js-status", "--repeat", "2", "--only", "ruby-status-1,js-status-1",
+            "--parallel", "6,7",
+        )  # fmt: skip
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, runs)
+        self.assertIn(" --only ruby-status-1,js-status-1 ", runs[0])
+        # The CPUs go to the runs of --only in the run order
+        self.assertIn(" --parallel js-status-1@6,ruby-status-1@7", runs[0])
+        command = [line for line in versions.splitlines() if line.startswith("command: ")]
+        self.assertIn(" --only ruby-status-1,js-status-1", command[0])
+        # Only the folders of these runs change owner: the folder
+        # ruby-status-2 is not a run of --only
+        chowns = [c.split() for c in calls if " chown " in c]
+        self.assertEqual(
+            chowns[0][chowns[0].index("chown") + 3 :],
+            ["/result/README.md", "/result/versions.txt", "/result/js-status-1"],
+        )
+
+    def stopped_versions(self, **changes: str) -> str:
+        """The versions.txt of a stopped campaign of HEAD with js-status."""
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=CAMPAIGN_DIR.parent, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        values = {
+            "mutator_commit": head,
+            "command": "campaign/run-campaign.sh --seconds 60 --runs js-status --ref HEAD",
+            "work_folder": "runs/20261207T000000Z",
+        }
+        values.update(changes)
+        return "".join(f"{key}: {value}\n" for key, value in values.items())
+
+    def resume_result(self, versions: str, *args: str) -> subprocess.CompletedProcess:
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER)
+        (bin_dir / "docker").chmod(0o755)
+        out = self.dir / "stopped"
+        write(out / "versions.txt", versions)
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(self.dir / "docker.log"),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+        )
+        return subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--out", str(out), "--resume", *args],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+
+    def test_resume_refuses_other_options_than_the_stopped_campaign(self) -> None:
+        same = ["--seconds", "60", "--runs", "js-status"]
+        cases = [
+            (self.stopped_versions(mutator_commit="0" * 40), same, f"give --ref {'0' * 40}"),
+            (self.stopped_versions(), ["--seconds", "120", "--runs", "js-status"], "--seconds 120 is not the time"),
+            (self.stopped_versions(), ["--seconds", "60", "--runs", "ruby-status"], "--runs ruby-status is not"),
+            (self.stopped_versions(), [*same, "--repeat", "2"], "--repeat 2 is not"),
+            (self.stopped_versions(), [*same, "--env", "TRIMMING_STEPS=10"], "the mutator settings (--env)"),
+            (self.stopped_versions(env_TRIMMING_STEPS="10"), same, "the mutator settings (--env)"),
+            (self.stopped_versions(env_TRIMMING_STEPS="10"), [*same, "--env", "TRIMMING_STEPS=20"], "(--env)"),
+            # The work folder of the stopped campaign is in its volume
+            (
+                self.stopped_versions(command="campaign/run-campaign.sh --seconds 60 --runs js-status --volume gm-a"),
+                same,
+                "--resume: --volume grammar-mutator-campaign is not the volume of the stopped campaign (gm-a)",
+            ),
+            (self.stopped_versions(), [*same, "--volume", "gm-b"], "--volume gm-b is not the volume"),
+        ]
+        # The seeds, the Ruby grammar, and the seed import of the stopped
+        # campaign, from its command (the defaults when it has no option)
+        command = "campaign/run-campaign.sh --seconds 60 --runs js-status --ref HEAD"
+        for option, default, other in (
+            ("--ruby-grammar", "g4", "json"),
+            ("--ruby-seeds", "mruby", "generated"),
+            ("--fuzzilli-import-mode", "default", "full"),
+            ("--fuzzilli-seed-sample", "0", "50"),
+            ("--fuzzilli-max-instructions", "10000", "0"),
+        ):
+            message = f"--resume: {option} {other} is not the value of the stopped campaign ({default})"
+            cases.append((self.stopped_versions(), [*same, option, other], message))
+            message = f"--resume: {option} {default} is not the value of the stopped campaign ({other})"
+            cases.append((self.stopped_versions(command=f"{command} {option} {other}"), same, message))
+        for versions, args, message in cases:
+            with self.subTest(args=args, message=message):
+                result = self.resume_result(versions, *args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn(
+                    " in-container.sh ",
+                    (self.dir / "docker.log").read_text() if (self.dir / "docker.log").exists() else "",
+                )
+        # The same options go on
+        versions = self.stopped_versions(env_TRIMMING_STEPS="10", env_STAGE_WEIGHTS="adaptive")
+        args = [*same, "--env", "STAGE_WEIGHTS=adaptive", "--env", "TRIMMING_STEPS=10"]
+        result = self.resume_result(versions, *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        versions = self.stopped_versions(command="campaign/run-campaign.sh --seconds 60 --runs js-status --volume gm-a")
+        result = self.resume_result(versions, *same, "--volume", "gm-a")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        options = ["--ruby-grammar", "json", "--ruby-seeds", "generated", "--fuzzilli-import-mode", "full"]
+        options += ["--fuzzilli-seed-sample", "50", "--fuzzilli-max-instructions", "0"]
+        versions = self.stopped_versions(
+            command=" ".join(["campaign/run-campaign.sh", *same, "--ref", "HEAD", *options])
+        )
+        result = self.resume_result(versions, *same, *options)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_resume_keeps_versions_and_reaches_the_container(self) -> None:
+        out = self.dir / "result"
+        versions = self.stopped_versions()
+        write(out / "versions.txt", versions)
+        calls, versions_after = self.run_campaign("--runs", "js-status", "--resume")
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, runs)
+        self.assertIn(" --resume", runs[0])
+        versions = versions_after
+        lines = versions.splitlines()
+        self.assertEqual(lines[:3], self.stopped_versions().splitlines())
+        self.assertEqual(len(lines), 4, lines)
+        self.assertRegex(lines[3], r"^resume: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ image_id sha256:fake$")
+
     def test_one_repeat_keeps_the_run_names(self) -> None:
         calls, versions = self.run_campaign("--runs", "js-status", "--parallel", "5")
         runs = [c for c in calls if "in-container.sh --result" in c]
@@ -2395,15 +2847,17 @@ class InContainerPlanTest(TempDirTest):
     """The plan of the runs of in-container.sh (--dry-run): the names of the
     repeats, the first lines of run.txt, the target, and the mode."""
 
-    def plan(self, *args: str, opt: Path | None = None) -> subprocess.CompletedProcess:
-        """Run the dry run. OPT is the folder of the mutator builds (GM_OPT)."""
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
+    def plan(self, *args: str, opt: Path | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
+        """Run the dry run. OPT is the folder of the mutator builds (GM_OPT),
+        and ENV holds more variables."""
+        run_env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
         if opt is not None:
-            env["GM_OPT"] = str(opt)
+            run_env["GM_OPT"] = str(opt)
+        run_env.update(env or {})
         return subprocess.run(
             ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--dry-run", "--seconds", "60", *args],
             cwd=self.dir,
-            env=env,
+            env=run_env,
             capture_output=True,
             text=True,
             timeout=30,
@@ -2412,10 +2866,11 @@ class InContainerPlanTest(TempDirTest):
 
     def runs(self, out: str) -> dict:
         """The "key: value" lines of each run of the plan, by run name. A
-        log line ("[*] ...") is not a part of the plan."""
+        log line ("[*] ...") and a check line ("check: ...") are not a part
+        of a run."""
         runs = {}
         for line in out.splitlines():
-            if line.startswith("[*] "):
+            if line.startswith(("[*] ", "check: ")):
                 continue
             if line.startswith("== "):
                 current = runs.setdefault(line[3:], {})
@@ -2423,6 +2878,31 @@ class InContainerPlanTest(TempDirTest):
                 key, _, value = line.partition(": ")
                 current[key] = value
         return runs
+
+    def test_checks_follow_only(self) -> None:
+        # The checks before any work (the harness of a status run, the image
+        # of the other fuzzers, and the CPUs of the seed import) follow the
+        # runs of this start, not all runs of the selection
+        def checks(out: str) -> list:
+            return [line.removeprefix("check: ") for line in out.splitlines() if line.startswith("check: ")]
+
+        harness = "harness /opt/harness/jerry-status"
+        image = "the image of the other fuzzers"
+        cpus = "the CPUs of the seed import"
+        for args, expected in (
+            (["--runs", "js-status,js-nautilus,js-fuzzilli-seeded"], [harness, image, cpus]),
+            (["--runs", "js-status,js-nautilus,js-fuzzilli-seeded", "--only", "js-status"], [harness]),
+            (["--runs", "js-status,js-nautilus,js-fuzzilli-seeded", "--only", "js-nautilus"], [image]),
+            (
+                ["--runs", "js-status,js-fuzzilli-seeded", "--repeat", "2", "--only", "js-fuzzilli-seeded-2"],
+                [image, cpus],
+            ),
+            (["--runs", "js-custom,js-afl-dict"], []),
+        ):
+            with self.subTest(args=args):
+                result = self.plan(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(checks(result.stdout), expected)
 
     def test_repeats_targets_and_modes(self) -> None:
         cpus = "js-status-1@1,js-status-2@2,ruby-mixed-1@3,ruby-mixed-2@4,ruby-status-1@5,ruby-status-2@6"
@@ -2608,6 +3088,81 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(runs["qjs-mixed"]["mode"], "mixed")
         self.assertEqual(runs["qjs-status"]["target"], "/opt/harness/qjs-status /work/seeds/shims.js @@")
         self.assertEqual(runs["qjs-status"]["mode"], "AFL_CUSTOM_MUTATOR_ONLY=1")
+
+    def test_resume_plan_of_several_runs_on_one_vm(self) -> None:
+        # One VM with three runs of a stopped campaign: one finished, one
+        # stopped after 20 s, and one that did not start
+        work = self.dir / "work"
+        result = self.dir / "result"
+        write(result / "versions.txt", "mutator_commit: x\nwork_folder: runs/S\n")
+        write(work / "runs" / "S" / "js-status-1" / "finished", "")
+        write(work / "runs" / "S" / "js-status-1" / "default" / "fuzzer_stats", "run_time          : 60\n")
+        write(work / "runs" / "S" / "js-status-2" / "default" / "fuzzer_stats", "run_time          : 20\n")
+        stopped = "run: js-status-2\nplanned_seconds: 60\nexit_code: 0\nqueue: 9\n"
+        write(result / "js-status-2" / "run.txt", stopped)
+        cpus = "js-status-1@1,js-status-2@2,ruby-status-1@3"
+        args = ["--runs", "ruby-status,js-status", "--repeat", "2", "--only", "js-status-1,js-status-2,ruby-status-1"]
+        env = {"GM_WORK_DIR": str(work), "GM_PYTHON": sys.executable}
+        out = self.plan(*args, "--parallel", cpus, "--resume", "--result", str(result), env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        runs = self.runs(out.stdout)
+        self.assertEqual(list(runs), ["js-status-1", "js-status-2", "ruby-status-1"])
+        self.assertEqual(runs["js-status-1"]["resume"], "finished")
+        self.assertEqual(runs["js-status-2"]["resume"], "resume 40 1")
+        self.assertEqual(runs["js-status-2"]["afl_input"], "-")
+        self.assertEqual(runs["js-status-2"]["afl_seconds"], "40")
+        self.assertEqual(runs["ruby-status-1"]["resume"], "fresh")
+        self.assertEqual(runs["ruby-status-1"]["afl_input"], f"{work}/seeds/ruby")
+        self.assertEqual(runs["ruby-status-1"]["afl_seconds"], "60")
+        self.assertEqual(runs["ruby-status-1"]["cpu"], "3")
+        # A dry run changes no file
+        self.assertEqual((result / "js-status-2" / "run.txt").read_text(encoding="utf-8"), stopped)
+
+    def test_resume_plan_of_the_other_fuzzers(self) -> None:
+        # A stopped Fuzzilli run goes on with --resume from its storage. A
+        # stopped Nautilus run starts a new session for the time left and
+        # keeps the stopped session. The times files give the fuzz time.
+        work = self.dir / "work"
+        result = self.dir / "result"
+        runs_dir = work / "runs" / "S"
+        write(result / "versions.txt", "mutator_commit: x\nwork_folder: runs/S\n")
+        write(runs_dir / "js-fuzzilli" / "times.txt", "stop: running\nfuzz_seconds: 20\n")
+        write(runs_dir / "js-nautilus" / "times.txt", "stop: signal\nfuzz_seconds: 35\n")
+        write(runs_dir / "js-nautilus" / "times-1.txt", "stop: running\nfuzz_seconds: 5\n")
+        write(runs_dir / "js-nautilus" / "workdir-1" / "outputs" / "signaled" / "SIGSEGV_1", "x")
+        write(result / "js-fuzzilli" / "run.txt", "run: js-fuzzilli\nplanned_seconds: 60\nexit_code: 130\n")
+        write(result / "js-nautilus" / "run.txt", "run: js-nautilus\nresumes: 1\nexit_code: 130\n")
+        env = {"GM_WORK_DIR": str(work), "GM_PYTHON": sys.executable}
+        out = self.plan("--runs", "js-fuzzilli,js-nautilus,ruby-nautilus", "--resume", "--result", str(result), env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        runs = self.runs(out.stdout)
+        self.assertEqual(runs["js-fuzzilli"]["resume"], "resume 40 1")
+        self.assertEqual(runs["js-fuzzilli"]["tool_seconds"], "40")
+        self.assertEqual(runs["js-fuzzilli"]["tool_continue"], "fuzzilli --resume from its storage")
+        self.assertEqual(runs["js-nautilus"]["resume"], "resume 20 2")
+        self.assertEqual(runs["js-nautilus"]["tool_seconds"], "20")
+        self.assertEqual(runs["js-nautilus"]["tool_continue"], "a new session; the stopped session stays as session 2")
+        self.assertNotIn("afl_input", runs["js-nautilus"])
+        self.assertEqual(runs["ruby-nautilus"]["resume"], "fresh")
+        self.assertEqual(runs["ruby-nautilus"]["tool_seconds"], "60")
+        # A dry run moves no file
+        self.assertTrue((runs_dir / "js-nautilus" / "times.txt").is_file())
+        self.assertFalse((runs_dir / "js-nautilus" / "times-2.txt").exists())
+
+    def test_resume_plan_needs_the_work_folder(self) -> None:
+        result = self.dir / "result"
+        write(result / "versions.txt", "mutator_commit: x\n")
+        env = {"GM_WORK_DIR": str(self.dir), "GM_PYTHON": sys.executable}
+        out = self.plan("--runs", "ruby-status", "--resume", "--result", str(result), env=env)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("--resume: versions.txt has no work_folder line", out.stderr)
+        # A volume without the work folder (for example another volume)
+        # would start each run again and remove its result
+        write(result / "versions.txt", "mutator_commit: x\nwork_folder: runs/S\n")
+        write(result / "ruby-status" / "run.txt", "run: ruby-status\nexit_code: 0\nfinished: yes\n")
+        out = self.plan("--runs", "ruby-status", "--resume", "--result", str(result), env=env)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("--resume: the volume has no work folder runs/S", out.stderr)
 
     def test_errors(self) -> None:
         cases = [
