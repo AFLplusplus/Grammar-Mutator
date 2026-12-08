@@ -285,6 +285,110 @@ TEST_F(TreeTest, ParseTreeFromBuffer) {
 
 }
 
+// The terminal of a rule with one terminal, from the rule text (a JSON
+// string). Return false for another rule, or for an escape of a letter
+// outside ASCII.
+static bool one_terminal(uint32_t type, uint32_t rule, std::string *terminal) {
+
+  const alt_text_t *t = &node_rule_texts[type][rule];
+  if (t->len < 2 || t->text[0] != '"' || t->text[t->len - 1] != '"')
+    return false;
+  terminal->clear();
+  for (size_t i = 1; i + 1 < t->len; ++i) {
+
+    char c = t->text[i];
+    if (c == '"') return false;  // the end of a first terminal
+    if (c == '\\' && i + 2 < t->len) {
+
+      c = t->text[++i];
+      const char *from = "nrtbf", *to = "\n\r\t\b\f";
+      if (c == 'u' && i + 5 < t->len) {
+
+        unsigned long code =
+            strtoul(std::string(t->text + i + 1, 4).c_str(), nullptr, 16);
+        if (code >= 0x80) return false;
+        c = (char)code;
+        i += 4;
+
+      } else if (c && strchr(from, c)) {
+
+        c = to[strchr(from, c) - from];
+
+      }
+
+    }
+
+    *terminal += c;
+
+  }
+
+  return true;
+
+}
+
+// Return true if each rule of the node type is one terminal, and the type has
+// two rules or more. ANTLR makes such a rule one set of tokens.
+static bool is_set_type(uint32_t type) {
+
+  std::string terminal;
+  if (node_num_rules[type] < 2) return false;
+  for (uint32_t rule = 0; rule < node_num_rules[type]; ++rule)
+    if (!one_terminal(type, rule, &terminal)) return false;
+  return true;
+
+}
+
+// A rule of one terminal per alternative: the rule id of a parsed node must be
+// the alternative of its text. ANTLR matches such a rule as one set of
+// tokens. The generated parser then gives the first alternative for all.
+TEST_F(TreeTest, ParseGivesTheRuleIdOfAOneTerminalAlternative) {
+
+  const uint32_t types = sizeof(node_num_rules) / sizeof(node_num_rules[0]);
+  bool           any = false;
+  for (uint32_t type = 1; type < types; ++type)
+    any = any || is_set_type(type);
+  if (!any)
+    GTEST_SKIP() << "no rule of the grammar has one terminal in each "
+                    "of two or more alternatives";
+
+  size_t checked = 0, not_first = 0;
+  for (uint64_t seed = 1; seed <= 100; ++seed) {
+
+    random_set_seed(seed);
+    tree_t *gen = gen_init__(200);
+    ASSERT_NE(gen, nullptr);
+    ASSERT_TRUE(tree_to_buf(gen));
+    tree_t *parsed = tree_from_buf(gen->data_buf, gen->data_len);
+    tree_free(gen);
+    if (!parsed) continue;
+    const ftree_t *ft = &parsed->ft;
+    for (uint32_t i = 0; i + 1 < ft->n; ++i) {
+
+      const fnode_t *f = &ft->nodes[i];
+      const fnode_t *child = &ft->nodes[i + 1];
+      if (!f->type || !is_set_type(f->type) || f->size != 2 || child->type)
+        continue;
+      ASSERT_LT(f->rule, node_num_rules[f->type]);
+      std::string terminal;
+      ASSERT_TRUE(one_terminal(f->type, f->rule, &terminal));
+      std::string text((const char *)ft->vals + child->val_off, child->val_len);
+      EXPECT_EQ(terminal, text) << node_type_str(f->type) << " " << f->rule;
+      ++checked;
+      if (f->rule) ++not_first;
+
+    }
+
+    tree_free(parsed);
+
+  }
+
+  // The generator makes the rules of a set at random, so the parses must give
+  // other rules than the first one too
+  EXPECT_GT(checked, 0u);
+  EXPECT_GT(not_first, 0u);
+
+}
+
 TEST_F(TreeTest, ClonedTreeShouldEqual) {
 
   tree_t *new_tree = tree_clone(tree);
