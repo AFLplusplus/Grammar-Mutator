@@ -11,7 +11,8 @@
 """Unit tests for grammar_mutator.grammar.g4_to_json.
 
 Run them with `make test-python`. The tests need the generated meta-grammar
-parser and the antlr4 package (uv installs it in .venv).
+parser and the antlr4 package (uv installs it in .venv). Without the parser,
+the tests make it with the ANTLR jar, or skip if java or the jar is missing.
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ import unittest
 from pathlib import Path
 from typing import Dict, List
 
+from g4_helpers import require_meta_parser
+
 from grammar_mutator.grammar import g4_to_json
 from grammar_mutator.grammar.g4_to_json import START_KEY, G4Error, convert, convert_with_map
 
@@ -36,6 +39,10 @@ Rules = Dict[str, List[List[str]]]
 
 
 class ConverterTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        require_meta_parser()
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -502,6 +509,10 @@ class ConverterTest(unittest.TestCase):
 
 class MetaParserTest(unittest.TestCase):
     """The load of the generated meta-grammar parser."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        require_meta_parser()
 
     def test_load_does_not_change_sys_path(self) -> None:
         convert([Path(__file__).resolve().parents[2] / "grammars" / "g4" / "JSON.g4"])

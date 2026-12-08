@@ -30,6 +30,11 @@ Thank you for your help. This file tells you how to send a change.
    uv run ty check
    ```
 
+   A direct run (`uv run python -m unittest discover -s tests/python`) finds
+   the ANTLR jar as the build does: `ANTLR_JAR_LOCATION`, then the jar in the
+   repository root, then the jar in `/usr/local/lib`. A test that needs java
+   or the jar skips if one of them is missing.
+
    If you change the C++ matcher (`lib/antlr4_shim/g4_*`), build a `.g4`
    grammar and run the matcher tests. Run them with AddressSanitizer too. The
    ANTLR runtime has no ASan code, so the container check of ASan gives false

@@ -14,15 +14,13 @@ The repository does not hold the grammar files. The tests use the files in
 grammars/g4/ruby/ if they have the pinned SHA-256. Else they fetch them with
 grammar_mutator.grammar.fetch_g4, which needs git and the network. The tests
 skip with the reason if the files are not available, or if java or the ANTLR
-jar is missing (set ANTLR_JAR; `make test-python` sets it).
+jar is missing (see g4_helpers.find_antlr_jar).
 """
 
 from __future__ import annotations
 
 import contextlib
 import io
-import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,7 +28,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from g4_helpers import DEFAULT_ANTLR_JAR, ROOT
+from g4_helpers import ROOT, require_antlr_jar
 
 from grammar_mutator.grammar import fetch_g4
 from grammar_mutator.grammar.g4_to_json import load_module
@@ -77,9 +75,7 @@ class RubyGrammarTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        jar = Path(os.environ.get("ANTLR_JAR") or DEFAULT_ANTLR_JAR)
-        if shutil.which("java") is None or not jar.is_file():
-            raise unittest.SkipTest("the Ruby grammar tests need java and the ANTLR jar (ANTLR_JAR)")
+        jar = require_antlr_jar()
         cls.tmp = tempfile.TemporaryDirectory()
         work = Path(cls.tmp.name)
         grammar = fetch_g4.GRAMMARS["ruby"]
