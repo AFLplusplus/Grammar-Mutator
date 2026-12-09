@@ -205,8 +205,10 @@ For 115 of the 338 failures, the first error is a method with a keyword
 name, such as `x.class`. Other frequent forms are a call after `.` with
 arguments and no parentheses, and `yield 1`. The local changes add these
 three forms. The changed grammar parses 183 more seeds, and each seed that
-parsed before still parses. The parse time is almost the same. With 4
-parser threads, `grammar_parser-ruby` gives these times:
+parsed before still parses. For the 853 seeds that both grammars accept,
+the parse time is almost the same. All 1,191 seeds take about 1.2 times as
+long, and 183 more of them get a full parse. With 4 parser threads,
+`grammar_parser-ruby` gives these times:
 
 | Seeds | Without the changes | With the changes |
 |---|---:|---:|

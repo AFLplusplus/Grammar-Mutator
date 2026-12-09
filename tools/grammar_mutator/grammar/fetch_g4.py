@@ -150,9 +150,13 @@ def apply_changes(grammar: Grammar, data: dict[str, bytes]) -> None:
     check the SHA-256 of each changed file.
 
     The module finds each old text in the fetched file, not in a changed
-    file, so the order of the changes has no effect. Stop with a message in
-    these cases: an old text is not in one line, or it is not in the fetched
-    file exactly one time, or it overlaps another old text."""
+    file, so the order of the changes has no effect. Stop with a message if
+    an old text has one of these problems:
+
+    - it is not in one line;
+    - it is not in the fetched file exactly one time;
+    - it overlaps another old text.
+    """
     places: dict[str, list[tuple[int, int, Change]]] = {}
     for change in grammar.changes:
         where = f"{grammar.folder}/{change.file}"
