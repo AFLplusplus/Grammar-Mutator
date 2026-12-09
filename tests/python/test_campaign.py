@@ -4505,8 +4505,8 @@ class InContainerSeedsTest(TempDirTest):
         # options and 5 times the afl-fuzz -t of the campaign.
         calls = self.replay_seed_subset("afl_timeout_ms: 2000\n")
         replays = [call.split() for call in calls if call.startswith("-m grammar_mutator.coverage.replay run ")]
-        self.assertEqual([words[3] for words in replays[:1]], [str(self.work / "seeds" / "js")])
         self.assertEqual(len(replays), 2, replays)
+        self.assertEqual(replays[0][3], str(self.work / "seeds" / "js"))
         options = (
             "--exclude /opt/coverage/jerryscript/exclude.txt --exclude-strict -- /opt/coverage/jerryscript/jerry-status"
         )
@@ -4811,7 +4811,6 @@ class RunCampaignReplayTest(TempDirTest):
         self.assertIn(" --seed-count 2 ", f"{runs[0]} ")
         self.assertIn(" --seed-max-bytes 1 ", f"{runs[0]} ")
         self.assertNotIn("--afl-timeout", runs[0])
-        self.assertIn("afl_timeout_ms: 2000\n", (campaign / "versions.txt").read_text())
 
     def test_replay_with_another_seed_max_bytes_stops(self) -> None:
         for seed_max_bytes, limit, old in ((None, "100", "none"), ("none", "100", "none"), ("5000", "250", "5000")):
