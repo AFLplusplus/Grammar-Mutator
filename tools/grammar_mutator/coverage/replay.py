@@ -11,7 +11,8 @@
 """Replay a corpus through a source coverage build and write the coverage reports.
 
 Usage: python -m grammar_mutator.coverage.replay run CORPUS OUT
-           [--seeds DIR | --seeds-profile PROFDATA] [--exclude FILE]
+           [--seeds DIR | --seeds-profile PROFDATA]
+           [--exclude FILE [--exclude-strict]]
            [--timeout-ms N] [--jobs N] [--llvm-profdata PATH]
            [--llvm-cov PATH] -- COMMAND...
        python -m grammar_mutator.coverage.replay diff BINARY A B
@@ -26,7 +27,9 @@ run      Run each test case of CORPUS (a seed folder or an AFL++ queue)
          replays a seed folder (OUT/seeds.profdata). --seeds-profile reads
          the profile of an earlier seed replay. The reports then give the
          coverage above the seeds. --exclude names the exclude list of the
-         target.
+         target. --exclude-strict makes the run fail (exit code 3) after the
+         reports, if the corpus or the seeds cover excluded code, or if an
+         entry matches no file or function.
 diff     Compare the profiles A and B of BINARY: the covered regions and
          functions of both, only of A, and only of B.
 summary  Print a Markdown table of FOLDER/*/coverage.json.
@@ -59,6 +62,7 @@ from grammar_mutator.coverage.report import (
     Runs,
     Stage,
     build_report,
+    covered_excluded,
     diff_report,
     export,
     format_diff,
@@ -71,6 +75,10 @@ from grammar_mutator.coverage.report import (
 )
 
 
+class StrictError(CoverageError):
+    """A strict replay found a problem of the exclude list. The exit code is 3."""
+
+
 def replay(
     corpus: Path,
     out: Path,
@@ -80,6 +88,7 @@ def replay(
     seeds: Path | None = None,
     seeds_profile: Path | None = None,
     exclusion: Exclusion = ALL,
+    strict: bool = False,
     timeout_ms: int,
     jobs: int,
     llvm_profdata: str,
@@ -136,11 +145,24 @@ def replay(
     elif seeds_profile is not None:
         seed_coverage = export(binary, seeds_profile, llvm_cov, exclusion)
     coverage = export(binary, corpus_profile, llvm_cov, exclusion)
+    problems = []
     for entry in unused_entries(exclusion, coverage):
-        print(f"coverage.replay: warning: the exclude entry {entry} matches no file or function", file=sys.stderr)
+        message = f"the exclude entry {entry} matches no file or function"
+        if strict:
+            problems.append(message)
+        else:
+            print(f"coverage.replay: warning: {message}", file=sys.stderr)
     report = build_report(cmd, timeout_ms, coverage, stages, seed_coverage, seed_runs, exclusion)
     (out / "coverage.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     (out / "coverage.md").write_text(format_report(report), encoding="utf-8")
+    if strict:
+        for scope in (coverage, seed_coverage):
+            for file, name, regions in covered_excluded(exclusion, scope) if scope else []:
+                message = f"excluded code is covered: {file} {name} ({regions} regions)"
+                if message not in problems:
+                    problems.append(message)
+        if problems:
+            raise StrictError("\n".join(f"coverage.replay: {problem}" for problem in problems))
     return report
 
 
@@ -172,6 +194,9 @@ def parser_for() -> argparse.ArgumentParser:
     seeds.add_argument("--seeds", type=Path, help="also replay this seed folder")
     seeds.add_argument("--seeds-profile", type=Path, help="the profile of an earlier seed replay")
     run.add_argument("--exclude", type=Path, help="the exclude list of the target")
+    run.add_argument(
+        "--exclude-strict", action="store_true", help="fail if the list names covered code or matches nothing"
+    )
     run.add_argument("--timeout-ms", type=int, default=5000, help="the time limit of one run (default: 5000)")
     run.add_argument("--jobs", type=int, default=default_jobs(), help="the runs at the same time")
     run.add_argument("--llvm-profdata", default="llvm-profdata")
@@ -213,6 +238,8 @@ def main(argv: list) -> int:
             sys.stdout.write(format_diff(report))
             return 0
         cmd = argv[split + 1 :]
+        if args.exclude_strict and not args.exclude:
+            parser.error("--exclude-strict needs --exclude")
         if args.jobs < 1:
             parser.error("--jobs must be 1 or more")
         if args.timeout_ms < 1:
@@ -235,11 +262,15 @@ def main(argv: list) -> int:
             seeds=args.seeds,
             seeds_profile=args.seeds_profile,
             exclusion=exclusion,
+            strict=args.exclude_strict,
             timeout_ms=args.timeout_ms,
             jobs=args.jobs,
             llvm_profdata=args.llvm_profdata,
             llvm_cov=args.llvm_cov,
         )
+    except StrictError as error:
+        print(error, file=sys.stderr)
+        return 3
     except (CoverageError, OSError) as error:
         print(f"coverage.replay: {error}", file=sys.stderr)
         return 1

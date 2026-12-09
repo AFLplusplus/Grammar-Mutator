@@ -978,9 +978,11 @@ class ReplayTest(CompiledTargetTest):
         exclude = self.tmp / "exclude.txt"
         exclude.write_text(f"{self.tmp / 'target.c'} on_a\n", encoding="utf-8")
         status, _stdout, err = run_replay_cli(
-            ["run", str(queue), str(self.tmp / "out"), "--exclude", str(exclude), "--exclude-strict"]
-            + ["--seeds", str(self.seeds()), "--llvm-profdata", self.profdata_tool, "--llvm-cov", self.cov_tool]
-            + ["--", str(self.target), "@@"]
+            [
+                *["run", str(queue), str(self.tmp / "out"), "--exclude", str(exclude), "--exclude-strict"],
+                *["--seeds", str(self.seeds()), "--llvm-profdata", self.profdata_tool, "--llvm-cov", self.cov_tool],
+                *["--", str(self.target), "@@"],
+            ]
         )
         self.assertEqual(status, 3)
         self.assertIn("excluded code is covered:", err)

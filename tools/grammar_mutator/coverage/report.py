@@ -308,6 +308,17 @@ def unused_entries(exclusion: Exclusion, coverage: Coverage) -> list:
     return unused
 
 
+def covered_excluded(exclusion: Exclusion, coverage: Coverage) -> list:
+    """Return (file, function name, covered regions) of each excluded function that COVERAGE covers."""
+    kept = exclusion.kept_functions(coverage)
+    covered = Counter(region[:3] for region in coverage.regions)
+    return [
+        (key[0], plain_name(function.name), covered[key])
+        for key, function in sorted(coverage.functions.items())
+        if key not in kept and covered[key]
+    ]
+
+
 def regions_of(coverage: Coverage, exclusion: Exclusion) -> set:
     """Return the covered regions of the kept functions."""
     if exclusion is ALL:
