@@ -78,25 +78,12 @@ class TreeFileTest(unittest.TestCase):
             self.assertLessEqual(set(text(tree)), {"x", "y"})
             self.assertTrue(all(leaf.id == TERM_ID for child in tree.children for leaf in child.children[:1]))
 
-    def test_unknown_rule_id_round_trips(self) -> None:
-        tree = Node(2, RULE_ID_UNKNOWN, "", [Node(0, 0, "x")])
-        self.assertEqual(deserialize(serialize(tree)).rule_id, RULE_ID_UNKNOWN)
-
-    def test_deep_tree(self) -> None:
-        root = node = Node(1, 0)
-        for _ in range(100000):
-            child = Node(1, 0)
-            node.children.append(child)
-            node = child
-        node.children.append(Node(0, 0, "end"))
-        self.assertEqual(text(deserialize(serialize(root))), "end")
-
     def test_round_trip_keeps_the_tree_shape(self) -> None:
         tree = Node(1, 2, "", [Node(0, 0, "a"), Node(3, RULE_ID_UNKNOWN, "", [Node(0, 0, "b")]), Node(4, 1)])
         self.assertEqual(deserialize(serialize(tree)), tree)
         self.assertNotEqual(deserialize(serialize(tree)), Node(1, 2, "", [Node(0, 0, "a")]))
 
-    def test_deep_tree_compares_and_prints(self) -> None:
+    def test_deep_tree(self) -> None:
         def chain(leaf: str) -> Node:
             root = node = Node(1, 0)
             for _ in range(100000):
@@ -106,6 +93,7 @@ class TreeFileTest(unittest.TestCase):
             node.children.append(Node(0, 0, leaf))
             return root
 
+        self.assertEqual(text(deserialize(serialize(chain("end")))), "end")
         self.assertEqual(chain("x"), chain("x"))
         self.assertNotEqual(chain("x"), chain("y"))
         self.assertIn("children=1", repr(chain("x")))

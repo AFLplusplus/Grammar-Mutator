@@ -66,31 +66,39 @@ class MakePythonTest(unittest.TestCase):
                 check=False,
             )
 
-    def test_json_build_runs_the_package_with_uv(self) -> None:
-        result = self.make_n("/opt/uv/bin/uv", "grammars/json.json", "src/f1_c_fuzz.c")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(
-            result.stdout,
-            r'"/opt/uv/bin/uv" run --project "[^"]+" --frozen --no-default-groups python '
-            r"-m grammar_mutator\.grammar\.f1_c_gen ",
-        )
-        self.assertNotIn("python3", result.stdout)
-        self.assertNotIn("--group", result.stdout)
-
-    def test_json_build_without_uv_runs_the_package_with_python3(self) -> None:
-        result = self.make_n("", "grammars/json.json", "src/f1_c_fuzz.c")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(result.stdout, r'PYTHONPATH="[^"]+/tools[^"]*" python3 -m grammar_mutator\.grammar\.f1_c_gen ')
-        self.assertNotIn(" run --project", result.stdout)
-
-    def test_g4_build_runs_g4_to_json_with_the_g4_group(self) -> None:
-        result = self.make_n("/opt/uv/bin/uv", "grammars/g4/JSON.g4", "{tmp}/grammars/g4_grammar.json")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(
-            result.stdout,
-            r'"/opt/uv/bin/uv" run --project "[^"]+" --frozen --no-default-groups --group g4 python '
-            r"-m grammar_mutator\.grammar\.g4_to_json ",
-        )
+    def test_make_commands_of_each_build(self) -> None:
+        uv = "/opt/uv/bin/uv"
+        # The JSON grammar of a .g4 build has the full path in its rule
+        g4_target = "{tmp}/grammars/g4_grammar.json"
+        with self.subTest(case="json build runs the package with uv"):
+            result = self.make_n(uv, "grammars/json.json", "src/f1_c_fuzz.c")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertRegex(
+                result.stdout,
+                r'"/opt/uv/bin/uv" run --project "[^"]+" --frozen --no-default-groups python '
+                r"-m grammar_mutator\.grammar\.f1_c_gen ",
+            )
+            self.assertNotIn("python3", result.stdout)
+            self.assertNotIn("--group", result.stdout)
+        with self.subTest(case="json build without uv runs the package with python3"):
+            result = self.make_n("", "grammars/json.json", "src/f1_c_fuzz.c")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertRegex(
+                result.stdout, r'PYTHONPATH="[^"]+/tools[^"]*" python3 -m grammar_mutator\.grammar\.f1_c_gen '
+            )
+            self.assertNotIn(" run --project", result.stdout)
+        with self.subTest(case="g4 build runs g4_to_json with the g4 group"):
+            result = self.make_n(uv, "grammars/g4/JSON.g4", g4_target)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertRegex(
+                result.stdout,
+                r'"/opt/uv/bin/uv" run --project "[^"]+" --frozen --no-default-groups --group g4 python '
+                r"-m grammar_mutator\.grammar\.g4_to_json ",
+            )
+        with self.subTest(case="g4 build without uv stops"):
+            result = self.make_n("", "grammars/g4/JSON.g4", g4_target)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("This target needs uv", result.stderr)
 
     def test_generated_code_follows_each_module_of_the_grammar_subpackage(self) -> None:
         # f1_c_gen imports other modules of the subpackage, so a change in one
@@ -137,12 +145,6 @@ class MakePythonTest(unittest.TestCase):
             for module in ("f1_c_gen.py", "alternatives.py", "g4_c_gen.py", "tree_file.py"):
                 with self.subTest(module=module):
                     self.assertIn("f1_c_gen", make_n(f"tools/grammar_mutator/grammar/{module}"))
-
-    def test_g4_build_without_uv_stops(self) -> None:
-        # The rule of the JSON grammar of a .g4 build has the full path
-        result = self.make_n("", "grammars/g4/JSON.g4", "{tmp}/grammars/g4_grammar.json")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("This target needs uv", result.stderr)
 
 
 if __name__ == "__main__":

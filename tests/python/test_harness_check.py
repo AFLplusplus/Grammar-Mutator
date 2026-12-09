@@ -35,10 +35,9 @@ def run_cli(argv: list) -> tuple:
 
 
 class CommandTest(unittest.TestCase):
-    def test_jerry_runs_its_files_in_order(self) -> None:
+    def test_engine_commands(self) -> None:
+        # jerry runs its files in order
         self.assertEqual(hc.TARGETS["jerry"].command("jerry", ["a.js", "b.js"]), ["jerry", "a.js", "b.js"])
-
-    def test_qjs_includes_the_earlier_files_as_scripts(self) -> None:
         # qjs runs only its first file argument. The earlier files must come
         # with -I, and --script turns off the module detection of qjs.
         self.assertEqual(
@@ -46,8 +45,6 @@ class CommandTest(unittest.TestCase):
             ["qjs", "--script", "-I", "a.js", "-I", "b.js", "c.js"],
         )
         self.assertEqual(hc.TARGETS["qjs"].command("qjs", ["c.js"]), ["qjs", "--script", "c.js"])
-
-    def test_mruby_has_a_command_only_for_one_file(self) -> None:
         # mruby runs one program file, so the check cannot compare the exit
         # code of a case with more files
         self.assertEqual(hc.TARGETS["mruby"].command("mruby", ["a.rb"]), ["mruby", "a.rb"])

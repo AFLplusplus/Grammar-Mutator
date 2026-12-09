@@ -81,22 +81,36 @@ class ConverterTest(unittest.TestCase):
         self.assertEqual(rules["<s>"], [["a", " "]])
 
     def test_predicate_only_alternative_becomes_a_line_break(self) -> None:
-        rules, pmap = convert_with_map(
-            [
-                self.write(
-                    "T.g4",
-                    """
+        cases = [
+            (
+                "with another alternative and EOF",
+                """
             grammar T;
             s : A e ;
             e : ';' | EOF | {p()}? | {q()}? ;
             A : 'a' ;
         """,
-                )
-            ]
-        )
-        self.assertEqual(rules["<e>"], [[";", " "], ["\n"]])
-        self.assertEqual(pmap["kinds"]["<e>"], [["literal", "sep"], ["break"]])
-        self.assertEqual(pmap["version"], 2)
+                [[";", " "], ["\n"]],
+                [["literal", "sep"], ["break"]],
+            ),
+            (
+                "single predicate",
+                """
+            grammar T;
+            s : A e ;
+            e : {p()}? ;
+            A : 'a' ;
+        """,
+                [["\n"]],
+                [["break"]],
+            ),
+        ]
+        for name, text, expected_rules, expected_kinds in cases:
+            with self.subTest(case=name):
+                rules, pmap = convert_with_map([self.write("T.g4", text)])
+                self.assertEqual(rules["<e>"], expected_rules)
+                self.assertEqual(pmap["kinds"]["<e>"], expected_kinds)
+                self.assertEqual(pmap["version"], 2)
 
     def test_empty_and_action_only_alternatives_stay_empty(self) -> None:
         rules = self.convert_text("""
@@ -110,30 +124,20 @@ class ConverterTest(unittest.TestCase):
         self.assertEqual(rules["<f>"], [[";", " "], []])
 
     def test_no_break_when_another_alternative_can_be_empty(self) -> None:
-        rules, pmap = convert_with_map(
-            [
-                self.write(
-                    "T.g4",
-                    """
+        cases = [
+            (
+                "an empty alternative",
+                """
             grammar T;
             s : A e ;
             e : ';' | {p()}? | B? ;
             A : 'a' ;
             B : 'b' ;
         """,
-                )
-            ]
-        )
-        self.assertIn([], rules["<e>"])
-        self.assertNotIn(["\n"], rules["<e>"])
-        self.assertFalse(any("break" in a for a in pmap["kinds"]["<e>"]))
-
-    def test_no_break_when_another_alternative_reaches_an_empty_rule(self) -> None:
-        rules, pmap = convert_with_map(
-            [
-                self.write(
-                    "T.g4",
-                    """
+            ),
+            (
+                "an alternative that reaches an empty rule",
+                """
             grammar T;
             s : A e ;
             e : ';' | {p()}? | opt ;
@@ -141,29 +145,14 @@ class ConverterTest(unittest.TestCase):
             A : 'a' ;
             B : 'b' ;
         """,
-                )
-            ]
-        )
-        self.assertIn([], rules["<e>"])
-        self.assertNotIn(["\n"], rules["<e>"])
-        self.assertFalse(any("break" in a for a in pmap["kinds"]["<e>"]))
-
-    def test_single_predicate_alternative_is_a_line_break(self) -> None:
-        rules, pmap = convert_with_map(
-            [
-                self.write(
-                    "T.g4",
-                    """
-            grammar T;
-            s : A e ;
-            e : {p()}? ;
-            A : 'a' ;
-        """,
-                )
-            ]
-        )
-        self.assertEqual(rules["<e>"], [["\n"]])
-        self.assertEqual(pmap["kinds"]["<e>"], [["break"]])
+            ),
+        ]
+        for name, text in cases:
+            with self.subTest(case=name):
+                rules, pmap = convert_with_map([self.write("T.g4", text)])
+                self.assertIn([], rules["<e>"])
+                self.assertNotIn(["\n"], rules["<e>"])
+                self.assertFalse(any("break" in a for a in pmap["kinds"]["<e>"]))
 
     def test_subrule_alternative_stays_empty(self) -> None:
         rules, pmap = convert_with_map(
@@ -345,16 +334,26 @@ class ConverterTest(unittest.TestCase):
 
     # -- references --------------------------------------------------------
 
-    def test_undefined_parser_rule_is_an_error(self) -> None:
-        with self.assertRaises(G4Error) as caught:
-            self.convert_text("grammar T;\ns : missing 'a' ;\n")
-        self.assertIn("missing", str(caught.exception))
-
-    def test_parser_grammar_without_its_lexer_is_an_error(self) -> None:
-        parser = self.write("P.g4", "parser grammar P;\noptions { tokenVocab = L; }\ns : A ;\n")
-        with self.assertRaises(G4Error) as caught:
-            convert([parser])
-        self.assertIn("A", str(caught.exception))
+    def test_bad_references_are_errors(self) -> None:
+        self.write("P.g4", "parser grammar P;\noptions { tokenVocab = L; }\ns : A ;\n")
+        cases = [
+            ("undefined parser rule", "missing", lambda: self.convert_text("grammar T;\ns : missing 'a' ;\n")),
+            ("parser grammar without its lexer", "A", lambda: convert([Path(self.tmp.name) / "P.g4"])),
+            (
+                "import without the imported file",
+                "Common",
+                lambda: self.convert_text("grammar T;\nimport Common;\ns : ID ;\n"),
+            ),
+            (
+                "no finite test case",
+                "",
+                lambda: self.convert_text("grammar T;\ns : s 'a' ;\n"),
+            ),
+        ]
+        for name, message, run in cases:
+            with self.subTest(case=name), self.assertRaises(G4Error) as caught:
+                run()
+            self.assertIn(message, str(caught.exception))
 
     def test_declared_imaginary_token_is_not_an_error(self) -> None:
         rules = self.convert_text("""
@@ -363,11 +362,6 @@ class ConverterTest(unittest.TestCase):
             s : 'a' | INDENT 'b' ;
         """)
         self.assertEqual(rules["<s>"], [["a", " "]])
-
-    def test_import_without_the_imported_file_is_an_error(self) -> None:
-        with self.assertRaises(G4Error) as caught:
-            self.convert_text("grammar T;\nimport Common;\ns : ID ;\n")
-        self.assertIn("Common", str(caught.exception))
 
     def test_import_with_the_imported_file_works(self) -> None:
         common = self.write("Common.g4", "lexer grammar Common;\nID : 'i' ;\n")
@@ -487,13 +481,6 @@ class ConverterTest(unittest.TestCase):
         self.assertEqual(rules["<s>"], [["a", " "]])
         self.assertNotIn("<unused>", rules)
         self.assertNotIn("<U>", rules)
-
-    def test_no_finite_test_case_is_an_error(self) -> None:
-        with self.assertRaises(G4Error):
-            self.convert_text("""
-                grammar T;
-                s : s 'a' ;
-            """)
 
     def test_literal_that_looks_like_a_key_is_split(self) -> None:
         rules = self.convert_text("""
