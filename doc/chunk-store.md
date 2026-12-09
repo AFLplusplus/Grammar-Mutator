@@ -59,6 +59,8 @@ The mutator reads the files in the byte order of their names, not in the order o
 So two runs with the same folder give the same store.
 It reads only regular files.
 It leaves out sub-folders, links, and other kinds of files, and it does not count them.
+It opens each file one time, with no block and with no link, and it checks the type and the size on the open file.
+So a file that changes during the start cannot stop the start or pass the size limit.
 It parses each file with the parser of the build, with the [time limit](parsing.md#parse-time-limit) and the [parse cache](parsing.md#parse-cache) of the queue entries.
 A donor file adds its subtrees as a picked entry does (`chunk_store_keep_tree`).
 So the seen count of a new chunk is 1, and a donor file does not increase the seen count of a known chunk.
@@ -72,10 +74,13 @@ These files count as failed, and the store does not get their subtrees:
 - a file that gives no tree;
 - a file that does not fit in the store.
 
-When a file does not fit in the store (see [Limits](#limits)), the mutator prints one warning.
+When a file does not fit in the store (see [Limits](#limits)), or when memory runs out, the mutator prints one warning with the cause.
 It leaves out the rest of the files, and they also count as failed.
+When donor parses pass the time limit, the mutator prints one warning with their number.
+This warning is not the warning of the queue entries.
 
 At the end, the mutator prints one line with the folder, the two counts, the time, the number of chunks, and the memory of the store.
+In this line, `parse failures` is the part of the failed files that the parser rejected or stopped.
 `donor_files` and `donor_failed` in the [statistics file](statistics-file.md) show the two counts.
 The parses of the donor files do not count in `parses` and the other parse values.
 If the folder does not exist, or if the mutator cannot read it, the mutator prints an error and stops AFL++.
