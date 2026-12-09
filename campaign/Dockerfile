@@ -28,7 +28,7 @@ RUN apt-get update \
 
 # Layer 2: AFL++ at a fixed commit. A fetch of only this commit works also if
 # the upstream branch moves.
-ARG AFLPP_COMMIT=2b0c164f7a3dc7d3c9d140ebad9051918bec06ef
+ARG AFLPP_COMMIT=3385f711ee104ac58c416397901e81b6898860c8
 RUN git init -q /opt/aflplusplus \
  && cd /opt/aflplusplus \
  && git remote add origin https://github.com/AFLplusplus/AFLplusplus \
