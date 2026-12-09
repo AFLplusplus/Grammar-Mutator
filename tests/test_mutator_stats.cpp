@@ -217,11 +217,19 @@ TEST_F(MutatorStatsFile, LineEveryInterval) {
 
 }
 
-TEST_F(MutatorStatsFile, CountsInLines) {
+// Each row starts a new statistics file and gives its counts. "before" runs
+// before the file opens, "act" runs after it, and "check" reads the first line
+// (right after the open) and the last line (after the tick at 61 s).
+struct StatsRow {
 
-  mutator_stats_t *stats = mutator_stats_create(60);
-  ASSERT_NE(stats, nullptr);
-  mutator_stats_open(stats, dir.c_str(), kSecond);
+  const char *name;
+  void (*before)(mutator_stats_t *);
+  void (*act)(mutator_stats_t *);
+  void (*check)(const vector<string> &first, const vector<string> &last);
+
+};
+
+static void stats_counts_act(mutator_stats_t *stats) {
 
   mutator_stats_count_parse(stats, MUTATOR_PARSE_PICK, true, PARSE_OK);
   mutator_stats_count_parse(stats, MUTATOR_PARSE_NEW, false,
@@ -230,106 +238,83 @@ TEST_F(MutatorStatsFile, CountsInLines) {
   mutator_stats_count_own_tree(stats, MUTATOR_TREE_FUZZ);
   mutator_stats_count_own_tree(stats, MUTATOR_TREE_TRIM);
   mutator_stats_count_own_tree(stats, MUTATOR_TREE_TRIM);
-  mutator_stats_tick(stats, 61 * kSecond);
-
-  vector<string> lines = read_lines(stats_file(dir));
-  ASSERT_EQ(lines.size(), 3u);
-  vector<string> fields = split_fields(lines[2]);
-  ASSERT_EQ(fields.size(), kColumns);
-  EXPECT_EQ(fields[1], "3");
-  EXPECT_EQ(fields[2], "2");
-  EXPECT_EQ(fields[3], "1");
-  EXPECT_EQ(fields[7], "1");   // pick_parses
-  EXPECT_EQ(fields[8], "2");   // new_parses
-  EXPECT_EQ(fields[9], "1");   // fuzz_trees
-  EXPECT_EQ(fields[10], "2");  // trim_trees
-
-  mutator_stats_free(stats);
 
 }
 
-TEST_F(MutatorStatsFile, CacheClearsColumn) {
+static void stats_counts_check(const vector<string> &,
+                               const vector<string> &last) {
 
-  mutator_stats_t *stats = mutator_stats_create(60);
-  ASSERT_NE(stats, nullptr);
-  mutator_stats_open(stats, dir.c_str(), kSecond);
+  EXPECT_EQ(last[1], "3");
+  EXPECT_EQ(last[2], "2");
+  EXPECT_EQ(last[3], "1");
+  EXPECT_EQ(last[7], "1");   // pick_parses
+  EXPECT_EQ(last[8], "2");   // new_parses
+  EXPECT_EQ(last[9], "1");   // fuzz_trees
+  EXPECT_EQ(last[10], "2");  // trim_trees
+
+}
+
+static void stats_cache_act(mutator_stats_t *stats) {
+
   mutator_stats_count_cache_clear(stats);
   mutator_stats_count_cache_clear(stats);
   mutator_stats_count_cache_clear(nullptr);  // does nothing
-  mutator_stats_tick(stats, 61 * kSecond);
-
-  vector<string> lines = read_lines(stats_file(dir));
-  ASSERT_EQ(lines.size(), 3u);
-  EXPECT_EQ(lines[0], kHeader);
-  EXPECT_EQ(split_fields(lines[1])[11], "0");
-  EXPECT_EQ(split_fields(lines[2])[11], "2");
-
-  mutator_stats_free(stats);
 
 }
 
-TEST_F(MutatorStatsFile, OutputColumns) {
+static void stats_cache_check(const vector<string> &first,
+                              const vector<string> &last) {
 
-  mutator_stats_t *stats = mutator_stats_create(60);
-  ASSERT_NE(stats, nullptr);
-  mutator_stats_open(stats, dir.c_str(), kSecond);
+  EXPECT_EQ(first[11], "0");
+  EXPECT_EQ(last[11], "2");
+
+}
+
+static void stats_output_act(mutator_stats_t *stats) {
+
   mutator_stats_count_output(stats, MUTATOR_STAGE_RULES, MUTATOR_OUTPUT_RUN);
   mutator_stats_count_output(stats, MUTATOR_STAGE_RANDOM, MUTATOR_OUTPUT_DUP);
   mutator_stats_count_output(stats, MUTATOR_STAGE_SPLICE, MUTATOR_OUTPUT_BIG);
   // does nothing
   mutator_stats_count_output(nullptr, MUTATOR_STAGE_RULES, MUTATOR_OUTPUT_RUN);
-  mutator_stats_tick(stats, 61 * kSecond);
 
-  vector<string> lines = read_lines(stats_file(dir));
-  ASSERT_EQ(lines.size(), 3u);
-  vector<string> first = split_fields(lines[1]);
-  vector<string> last = split_fields(lines[2]);
-  ASSERT_EQ(first.size(), kColumns);
-  ASSERT_EQ(last.size(), kColumns);
+}
+
+static void stats_output_check(const vector<string> &first,
+                               const vector<string> &last) {
+
   EXPECT_EQ(first[12], "0");
   EXPECT_EQ(last[12], "3");  // fuzz_outputs
   EXPECT_EQ(last[13], "1");  // dup_outputs
   EXPECT_EQ(last[14], "1");  // big_outputs
 
-  mutator_stats_free(stats);
-
 }
 
 // The results of the harness status, in the order ok, syntax, error, other,
 // none (the counts come by GM_RESULT_* value: none first)
-TEST_F(MutatorStatsFile, StatusColumns) {
+static void stats_status_act(mutator_stats_t *stats) {
 
-  mutator_stats_t *stats = mutator_stats_create(60);
-  ASSERT_NE(stats, nullptr);
-  mutator_stats_open(stats, dir.c_str(), kSecond);
   const uint64_t counts[5] = {7, 1, 2, 3, 4};
   const uint64_t stages[MUTATOR_STAGE_COUNT][GM_RESULT_COUNT] = {};
   mutator_stats_set_status(stats, counts, stages);
   mutator_stats_set_status(nullptr, counts, stages);  // does nothing
-  mutator_stats_tick(stats, 61 * kSecond);
 
-  vector<string> lines = read_lines(stats_file(dir));
-  ASSERT_EQ(lines.size(), 3u);
-  EXPECT_EQ(lines[0], kHeader);
-  vector<string> first = split_fields(lines[1]);
-  vector<string> last = split_fields(lines[2]);
-  ASSERT_EQ(last.size(), kColumns);
+}
+
+static void stats_status_check(const vector<string> &first,
+                               const vector<string> &last) {
+
   EXPECT_EQ(vector<string>(first.begin() + 15, first.begin() + 20),
             vector<string>({"0", "0", "0", "0", "0"}));
   EXPECT_EQ(vector<string>(last.begin() + 15, last.begin() + 20),
             vector<string>({"1", "2", "3", "4", "7"}));
 
-  mutator_stats_free(stats);
-
 }
 
 // The columns of each stage: the outputs, then the harness results in the
 // order ok, syntax, error, other, none (the counts come by GM_RESULT_* value)
-TEST_F(MutatorStatsFile, StageColumns) {
+static void stats_stage_act(mutator_stats_t *stats) {
 
-  mutator_stats_t *stats = mutator_stats_create(60);
-  ASSERT_NE(stats, nullptr);
-  mutator_stats_open(stats, dir.c_str(), kSecond);
   mutator_stats_count_output(stats, MUTATOR_STAGE_RULES, MUTATOR_OUTPUT_RUN);
   mutator_stats_count_output(stats, MUTATOR_STAGE_RECURSIVE,
                              MUTATOR_OUTPUT_RUN);
@@ -346,14 +331,12 @@ TEST_F(MutatorStatsFile, StageColumns) {
       {11, 12, 13, 14, 15},
       {16, 17, 18, 19, 20}};
   mutator_stats_set_status(stats, counts, stages);
-  mutator_stats_tick(stats, 61 * kSecond);
 
-  vector<string> lines = read_lines(stats_file(dir));
-  ASSERT_EQ(lines.size(), 3u);
-  vector<string> first = split_fields(lines[1]);
-  vector<string> last = split_fields(lines[2]);
-  ASSERT_EQ(first.size(), kColumns);
-  ASSERT_EQ(last.size(), kColumns);
+}
+
+static void stats_stage_check(const vector<string> &first,
+                              const vector<string> &last) {
+
   for (size_t i = kStageColumn; i < kColumns; ++i)
     EXPECT_EQ(first[i], "0") << i;
   EXPECT_EQ(last[12], "5");  // fuzz_outputs
@@ -368,35 +351,76 @@ TEST_F(MutatorStatsFile, StageColumns) {
 
   }
 
-  mutator_stats_free(stats);
-
 }
 
 // The weights of the random, random recursive, and splicing mutations. The
 // first line has the weights of the first call too.
-TEST_F(MutatorStatsFile, WeightColumns) {
+static void stats_weight_before(mutator_stats_t *stats) {
 
-  mutator_stats_t *stats = mutator_stats_create(60);
-  ASSERT_NE(stats, nullptr);
   const uint64_t first[STAGE_WEIGHTS_COUNT] = {1000, 0, 7};
   mutator_stats_set_weights(stats, first);
-  mutator_stats_open(stats, dir.c_str(), kSecond);
+
+}
+
+static void stats_weight_act(mutator_stats_t *stats) {
+
+  const uint64_t first[STAGE_WEIGHTS_COUNT] = {1000, 0, 7};
   const uint64_t last[STAGE_WEIGHTS_COUNT] = {STAGE_WEIGHT_MAX, 1, 250};
   mutator_stats_set_weights(stats, last);
   mutator_stats_set_weights(nullptr, first);  // does nothing
-  mutator_stats_tick(stats, 61 * kSecond);
 
-  vector<string> lines = read_lines(stats_file(dir));
-  ASSERT_EQ(lines.size(), 3u);
-  vector<string> a = split_fields(lines[1]);
-  vector<string> b = split_fields(lines[2]);
-  ASSERT_EQ(a.size(), kColumns);
-  ASSERT_EQ(b.size(), kColumns);
-  EXPECT_EQ(vector<string>(a.begin() + kWeightColumn, a.end()),
+}
+
+static void stats_weight_check(const vector<string> &first,
+                               const vector<string> &last) {
+
+  EXPECT_EQ(vector<string>(first.begin() + kWeightColumn, first.end()),
             vector<string>({"1000", "0", "7"}));
-  EXPECT_EQ(vector<string>(b.begin() + kWeightColumn, b.end()),
+  EXPECT_EQ(vector<string>(last.begin() + kWeightColumn, last.end()),
             vector<string>({std::to_string(STAGE_WEIGHT_MAX), "1", "250"}));
-  mutator_stats_free(stats);
+
+}
+
+TEST_F(MutatorStatsFile, ColumnsOfTheCounts) {
+
+  const StatsRow rows[] = {
+
+      {"counts", nullptr, stats_counts_act, stats_counts_check},
+      {"cache_clears", nullptr, stats_cache_act, stats_cache_check},
+      {"outputs", nullptr, stats_output_act, stats_output_check},
+      {"status", nullptr, stats_status_act, stats_status_check},
+      {"stages", nullptr, stats_stage_act, stats_stage_check},
+      {"weights", stats_weight_before, stats_weight_act, stats_weight_check},
+
+  };
+
+  for (const StatsRow &row : rows) {
+
+    SCOPED_TRACE(row.name);
+    const fs::path folder = dir / row.name;
+    fs::create_directories(folder);
+    mutator_stats_t *stats = mutator_stats_create(60);
+    EXPECT_NE(stats, nullptr);
+    if (!stats) continue;
+    if (row.before) row.before(stats);
+    mutator_stats_open(stats, folder.c_str(), kSecond);
+    row.act(stats);
+    mutator_stats_tick(stats, 61 * kSecond);
+
+    // Read the file before the free, which writes a last line
+    vector<string> lines = read_lines(stats_file(folder));
+    mutator_stats_free(stats);
+    EXPECT_EQ(lines.size(), 3u);
+    if (lines.size() != 3u) continue;
+    EXPECT_EQ(lines[0], kHeader);
+    vector<string> first = split_fields(lines[1]);
+    vector<string> last = split_fields(lines[2]);
+    EXPECT_EQ(first.size(), kColumns);
+    EXPECT_EQ(last.size(), kColumns);
+    if (first.size() != kColumns || last.size() != kColumns) continue;
+    row.check(first, last);
+
+  }
 
 }
 
@@ -656,84 +680,126 @@ TEST_F(MutatorStatsMutator, CountsRealParses) {
 
 }
 
-TEST_F(MutatorStatsMutator, FirstOpenFromQueueNewEntry) {
+// AFL++ calls afl_custom_queue_new_entry for each seed before it calls
+// afl_custom_queue_get, so this call opens the file in a real run. So the
+// parse of a seed with no tree file counts as a new parse, and the pick reads
+// the tree file that the parse wrote.
+TEST_F(MutatorStatsMutator, ParseOfANewEntryCountsAsNewParse) {
 
-  // AFL++ calls afl_custom_queue_new_entry for each seed before it calls
-  // afl_custom_queue_get, so this call opens the file in a real run
-  fs::path instance = dir / "out" / "default";
-  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
-  string x = write_entry(instance / "queue", "x", valid);
-  afl_custom_queue_new_entry(data, (const uint8_t *)x.c_str(), nullptr);
-  stop();
+  const struct {
 
-  vector<string> lines = read_lines(stats_file(instance));
-  ASSERT_EQ(lines.size(), 3u);
-  EXPECT_EQ(split_fields(lines[1])[1], "0");  // the line before the parse
-  EXPECT_EQ(split_fields(lines[2])[1], "1");
-  EXPECT_EQ(split_fields(lines[2])[7], "0");  // pick_parses
-  EXPECT_EQ(split_fields(lines[2])[8], "1");  // new_parses
+    const char *name;
+    const char *entry;
+    bool        pick;
 
-}
+  } rows[] = {
 
-// AFL++ gives each seed to afl_custom_queue_new_entry before it picks the
-// seed. So the parse of a seed with no tree file counts as a new parse, and
-// the pick reads the tree file that the parse wrote.
-TEST_F(MutatorStatsMutator, SeedParseCountsAsNewParse) {
+      {"first_open", "x", false},
+      {"seed", "id:000000,time:0,execs:0,orig:s1", true},
 
-  fs::path instance = dir / "out" / "default";
-  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
-  string seed = write_entry(instance / "queue",
-                            "id:000000,time:0,execs:0,orig:s1", valid);
-  afl_custom_queue_new_entry(data, (const uint8_t *)seed.c_str(), nullptr);
-  EXPECT_EQ(queue_get(seed), 1);
-  stop();
+  };
 
-  vector<string> last = split_fields(read_lines(stats_file(instance)).back());
-  ASSERT_EQ(last.size(), kColumns);
-  EXPECT_EQ(last[1], "1");  // parses
-  EXPECT_EQ(last[7], "0");  // pick_parses
-  EXPECT_EQ(last[8], "1");  // new_parses
+  for (const auto &row : rows) {
+
+    SCOPED_TRACE(row.name);
+    fs::path instance = dir / "out" / row.name;
+    ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+    string fn = write_entry(instance / "queue", row.entry, valid);
+    afl_custom_queue_new_entry(data, (const uint8_t *)fn.c_str(), nullptr);
+    if (row.pick) EXPECT_EQ(queue_get(fn), 1);
+    stop();
+
+    vector<string> lines = read_lines(stats_file(instance));
+    EXPECT_EQ(lines.size(), 3u);
+    if (lines.size() != 3u) continue;
+    vector<string> first = split_fields(lines[1]);
+    vector<string> last = split_fields(lines[2]);
+    EXPECT_EQ(first.size(), kColumns);
+    EXPECT_EQ(last.size(), kColumns);
+    if (first.size() != kColumns || last.size() != kColumns) continue;
+    EXPECT_EQ(first[1], "0");  // the line before the parse
+    EXPECT_EQ(last[1], "1");   // parses
+    EXPECT_EQ(last[7], "0");   // pick_parses
+    EXPECT_EQ(last[8], "1");   // new_parses
+
+  }
 
 }
 
 // With a limit of 1 state, the parse of a new entry fills the cache above the
-// limit. So the mutator clears the cache after the parse.
-TEST_F(MutatorStatsMutator, ParseCacheLimitClearsAfterParse) {
+// limit. So the mutator clears the cache after the parse. With a limit of 0,
+// the mutator keeps the cache.
+TEST_F(MutatorStatsMutator, ParseCacheLimitClearsOrKeepsTheCache) {
 
-  setenv("PARSE_CACHE_STATES", "1", 1);
-  fs::path instance = dir / "out" / "default";
-  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
-  string x = write_entry(instance / "queue", "x", valid);
-  afl_custom_queue_new_entry(data, (const uint8_t *)x.c_str(), nullptr);
-  stop();
+  const struct {
 
-  size_t parser_states = 1, lexer_states = 1;
-  ASSERT_TRUE(tree_parser_cache_states(&parser_states, &lexer_states));
-  EXPECT_EQ(parser_states, 0u);
-  EXPECT_EQ(lexer_states, 0u);
+    const char *limit;
+    bool        clears;
 
-  vector<string> last = split_fields(read_lines(stats_file(instance)).back());
-  ASSERT_EQ(last.size(), kColumns);
-  EXPECT_EQ(last[1], "1");   // parses
-  EXPECT_EQ(last[4], "0");   // parser_states
-  EXPECT_EQ(last[5], "0");   // lexer_states
-  EXPECT_EQ(last[11], "1");  // cache_clears
+  } rows[] = {{"1", true}, {"0", false}};
+
+  for (const auto &row : rows) {
+
+    SCOPED_TRACE(row.limit);
+    setenv("PARSE_CACHE_STATES", row.limit, 1);
+    fs::path instance = dir / "out" / (string("limit_") + row.limit);
+    ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+    string x = write_entry(instance / "queue", "x", valid);
+    afl_custom_queue_new_entry(data, (const uint8_t *)x.c_str(), nullptr);
+    stop();
+
+    size_t parser_states = 1, lexer_states = 1;
+    EXPECT_TRUE(tree_parser_cache_states(&parser_states, &lexer_states));
+    if (row.clears) {
+
+      EXPECT_EQ(parser_states, 0u);
+      EXPECT_EQ(lexer_states, 0u);
+
+    } else {
+
+      EXPECT_GT(lexer_states, 0u);
+
+    }
+
+    vector<string> last = split_fields(read_lines(stats_file(instance)).back());
+    EXPECT_EQ(last.size(), kColumns);
+    if (last.size() != kColumns) continue;
+    EXPECT_EQ(last[1], "1");  // parses
+    if (row.clears) {
+
+      EXPECT_EQ(last[4], "0");   // parser_states
+      EXPECT_EQ(last[5], "0");   // lexer_states
+      EXPECT_EQ(last[11], "1");  // cache_clears
+
+    } else {
+
+      EXPECT_EQ(last[11], "0");  // cache_clears
+
+    }
+
+  }
 
 }
 
-// afl_custom_fuzz counts each output, and the dropped outputs by reason
-TEST_F(MutatorStatsMutator, FuzzCountsTheOutputs) {
+// afl_custom_fuzz counts each output, the dropped outputs by reason, and each
+// output for its stage (also a dropped output)
+TEST_F(MutatorStatsMutator, FuzzCountsTheOutputsByReasonAndStage) {
 
   fs::path instance = dir / "out" / "default";
   ASSERT_NO_FATAL_FAILURE(start("3600", instance));
   ASSERT_EQ(queue_get(write_entry(instance / "queue", "x", valid)), 1);
   uint32_t count = grammar_mutator_fuzz_steps(data);
   ASSERT_GT(count, 0u);
+  uint64_t seen[MUTATOR_STAGE_COUNT] = {};
   for (uint32_t i = 0; i < count; ++i) {
 
-    // A limit of 3 bytes drops most outputs of the entry (4 bytes or more)
+    // A limit of 3 bytes drops most outputs of the entry (4 bytes or more).
+    // The stage of an output is the stage that afl_custom_describe gives.
+    data->described_stage = UINT8_MAX;
     uint8_t *buf = nullptr;
     afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 3);
+    ASSERT_LT(data->described_stage, MUTATOR_STAGE_COUNT) << i;
+    ++seen[data->described_stage];
 
   }
 
@@ -747,34 +813,6 @@ TEST_F(MutatorStatsMutator, FuzzCountsTheOutputs) {
   EXPECT_EQ(outputs, count);
   EXPECT_GT(big, 0u);
   EXPECT_LE(dup + big, outputs);
-
-}
-
-// afl_custom_fuzz counts each output for its stage, also a dropped output
-TEST_F(MutatorStatsMutator, FuzzCountsTheOutputsByStage) {
-
-  fs::path instance = dir / "out" / "default";
-  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
-  ASSERT_EQ(queue_get(write_entry(instance / "queue", "x", valid)), 1);
-  uint32_t count = grammar_mutator_fuzz_steps(data);
-  ASSERT_GT(count, 0u);
-  uint64_t seen[MUTATOR_STAGE_COUNT] = {};
-  for (uint32_t i = 0; i < count; ++i) {
-
-    // The stage of an output is the stage that afl_custom_describe gives
-    data->described_stage = UINT8_MAX;
-    uint8_t *buf = nullptr;
-    afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 3);
-    ASSERT_LT(data->described_stage, MUTATOR_STAGE_COUNT) << i;
-    ++seen[data->described_stage];
-
-  }
-
-  stop();
-
-  vector<string> last = split_fields(read_lines(stats_file(instance)).back());
-  ASSERT_EQ(last.size(), kColumns);
-  EXPECT_EQ(last[12], std::to_string(count));  // fuzz_outputs
   size_t stages_with_outputs = 0;
   for (size_t s = 0; s < MUTATOR_STAGE_COUNT; ++s) {
 
@@ -858,26 +896,6 @@ TEST_F(MutatorStatsMutator, StageWeightsReachTheFile) {
     }
 
   }
-
-}
-
-TEST_F(MutatorStatsMutator, ParseCacheLimitZeroKeepsCache) {
-
-  setenv("PARSE_CACHE_STATES", "0", 1);
-  fs::path instance = dir / "out" / "default";
-  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
-  string x = write_entry(instance / "queue", "x", valid);
-  afl_custom_queue_new_entry(data, (const uint8_t *)x.c_str(), nullptr);
-  stop();
-
-  size_t parser_states = 0, lexer_states = 0;
-  ASSERT_TRUE(tree_parser_cache_states(&parser_states, &lexer_states));
-  EXPECT_GT(lexer_states, 0u);
-
-  vector<string> last = split_fields(read_lines(stats_file(instance)).back());
-  ASSERT_EQ(last.size(), kColumns);
-  EXPECT_EQ(last[1], "1");   // parses
-  EXPECT_EQ(last[11], "0");  // cache_clears
 
 }
 
