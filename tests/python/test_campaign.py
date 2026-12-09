@@ -3547,8 +3547,9 @@ class InContainerPlanTest(TempDirTest):
 
 # A fake Python for in-container.sh (GM_PYTHON). It logs each call. It makes
 # the seed downloads from FAKE_FIXTURES, and it replaces the steps that run a
-# target. Each other call goes to the real Python (FAKE_REAL_PYTHON). A replay
-# of a corpus writes the names of its files to corpus.txt.
+# target, and the campaign report. Each other call goes to the real Python
+# (FAKE_REAL_PYTHON). A replay of a corpus writes the names of its files to
+# corpus.txt.
 FAKE_PYTHON = """#!/bin/sh
 echo "$*" >> "$FAKE_PY_LOG"
 case "$2 $3" in
@@ -3565,6 +3566,7 @@ case "$2 $3" in
   "grammar_mutator.campaign.validity report") exit 0 ;;
   "grammar_mutator.coverage.replay run") ls "$4" > "$5/corpus.txt"; exit 0 ;;
   "grammar_mutator.coverage.replay summary") exit 0 ;;
+  "grammar_mutator.campaign.report "*) exit 0 ;;
 esac
 exec "$FAKE_REAL_PYTHON" "$@"
 """
@@ -3618,6 +3620,13 @@ class InContainerSeedsTest(TempDirTest):
             bench.chmod(0o755)
         write(self.dir / "bin" / "python", FAKE_PYTHON)
         (self.dir / "bin" / "python").chmod(0o755)
+        # The tree parse writes one tree for each seed, and afl-fuzz ends at
+        # once
+        parser = self.dir / "opt" / "gm-js" / "grammar_parser-javascript"
+        write(parser, '#!/bin/sh\nmkdir -p "$2"\nfor f in "$1"/*; do echo tree > "$2/${f##*/}"; done\n')
+        parser.chmod(0o755)
+        write(self.dir / "tool-bin" / "afl-fuzz", "#!/bin/sh\nexit 0\n")
+        (self.dir / "tool-bin" / "afl-fuzz").chmod(0o755)
         self.work = self.dir / "work"
         self.result = self.dir / "result"
         self.result.mkdir()
@@ -3634,6 +3643,8 @@ class InContainerSeedsTest(TempDirTest):
             FAKE_PY_LOG=str(log),
             FAKE_FIXTURES=str(self.dir / "fixtures"),
             FAKE_REAL_PYTHON=sys.executable,
+            GM_AFL_TMP=str(self.dir / "afl-tmp"),
+            PATH=f"{self.dir / 'tool-bin'}{os.pathsep}{os.environ['PATH']}",
         )
         result = subprocess.run(
             ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--result", str(self.result), *args],
@@ -3722,6 +3733,42 @@ class InContainerSeedsTest(TempDirTest):
         # No warning in the campaign log (cp -n warns with coreutils 9.4)
         self.assertEqual(result.stderr, "")
         self.assertEqual(self.names(dest), ["a.js", "b.js", "c.js"])
+
+    def test_js_run_gets_only_the_trees_of_the_js_subset(self) -> None:
+        self.container("--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--seed-count", "2")
+        (runs,) = (self.work / "runs").iterdir()
+        # The parse reads both subsets, and the run gets only its own trees
+        self.assertEqual(self.names(runs / "js-trees"), ["b.js", "c.js", "d.js"])
+        self.assertEqual(self.names(runs / "js-custom" / "default" / "trees"), ["b.js", "d.js"])
+        run_txt = (self.result / "js-custom" / "run.txt").read_text()
+        self.assertIn("seeds: 2\nseed_trees: 2\n", run_txt)
+
+    @unittest.skipIf(os.getuid() == 0, "root can write to a read-only folder")
+    def test_failed_tree_copy_stops(self) -> None:
+        write(self.dir / "seeds" / "a.js", "a")
+        write(self.dir / "trees" / "a.js", "tree")
+        dest = self.dir / "run" / "trees"
+        dest.mkdir(parents=True)
+        dest.chmod(0o555)
+        try:
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'. "$1"; seed_trees "{self.dir / "seeds"}" "{self.dir / "trees"}" "{dest}" || echo stopped',
+                    "bash",
+                    str(CAMPAIGN_DIR / "in-container.sh"),
+                ],
+                env=dict(os.environ, GM_FUNCTIONS_ONLY="1"),
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        finally:
+            dest.chmod(0o755)
+        self.assertEqual(result.stdout, "stopped\n", result.stderr)
+        self.assertIn("Permission denied", result.stderr)
 
     def test_run_gets_only_the_trees_of_its_seeds(self) -> None:
         # The trees come from both subsets, so they can hold the trees of

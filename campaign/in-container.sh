@@ -91,6 +91,10 @@ set -eu
 # campaign tools. A test sets GM_OPT and GM_TOOLS to its own folders.
 OPT=${GM_OPT:-/opt}
 TOOLS=${GM_TOOLS:-/opt/campaign}
+# The parent of the temporary folder of each run (AFL_TMPDIR of AFL++,
+# TMPDIR of Nautilus), a tmpfs of the container. A test sets GM_AFL_TMP to
+# its own folder.
+AFL_TMP=${GM_AFL_TMP:-/afl-tmp}
 
 log() {
   echo "[*] $(date -u +%H:%M:%S) $*"
@@ -204,21 +208,23 @@ js_qjs_seeds() {
 }
 
 # Copy the tree files of the seeds in the folder $1 from the tree folder $2
-# into the new folder $3, and print their number. The tree folder can hold
-# the trees of seeds that are not in $1 (see js_qjs_seeds).
+# into the new folder $3. Then print the number of files in $3. The tree
+# folder can hold the trees of seeds that are not in $1 (see js_qjs_seeds).
+# Return 1 if a copy fails. The caller runs the function in a command
+# substitution, where set -e has no effect.
 seed_trees() {
   local path
   local -a files=()
-  mkdir -p "$3"
+  mkdir -p "$3" || return 1
   for path in "$1"/*; do
     if [ -f "$2/${path##*/}" ]; then
       files+=("$2/${path##*/}")
     fi
   done
   if [ "${#files[@]}" -gt 0 ]; then
-    printf '%s\0' "${files[@]}" | xargs -0 cp -t "$3" --
+    printf '%s\0' "${files[@]}" | xargs -0 cp -t "$3" -- || return 1
   fi
-  echo "${#files[@]}"
+  find "$3" -type f | wc -l
 }
 
 # Print the number of the next kept session of the Nautilus or Fuzzilli run
@@ -1149,9 +1155,10 @@ fi
 # --seed-count: replace the seed folder of each target with its subset. The
 # Ruby folder holds the set of --ruby-seeds. The work folder of a campaign
 # is new (a resume uses the same seed count), so no step reads trees or
-# FuzzIL programs of another subset. JS_QJS_SEEDS is the folder of the tree
-# parse and of the FuzzIL compile: the JavaScript seeds, which hold the
-# QuickJS seeds, or with a subset the seeds of both subsets.
+# FuzzIL programs of another subset. The tree parse and the FuzzIL compile
+# read the folder JS_QJS_SEEDS. Without a subset, it is the JavaScript seed
+# folder, which holds the QuickJS seeds. With a subset, it holds the seeds of
+# both subsets.
 rm -rf "${SEEDS:?}/js-qjs"
 JS_QJS_SEEDS=$SEEDS/js
 if [ -n "$seed_count" ]; then
@@ -1364,7 +1371,7 @@ for run in $kept_runs; do
       if [ ! -d "$js_trees" ]; then
         log "parse the JavaScript seeds into trees"
         rm -rf "${js_trees:?}.tmp"
-        step timeout "$PARSE_LIMIT" /opt/gm-js/grammar_parser-javascript \
+        step timeout "$PARSE_LIMIT" "$OPT/gm-js/grammar_parser-javascript" \
           "$JS_QJS_SEEDS" "$js_trees.tmp" > "$RUNS_DIR/parse.log" 2>&1 || true
         mkdir -p "$js_trees.tmp"
         mv "$js_trees.tmp" "$js_trees"
@@ -1420,7 +1427,7 @@ start_run() {
   out=$RUN_DIR
   dest=$RESULT/$run
   # Each run has its own AFL_TMPDIR, because AFL++ writes .cur_input there
-  mkdir -p "/afl-tmp/$run"
+  mkdir -p "$AFL_TMP/$run"
   if [ -n "$left" ]; then
     # The run continues for the time left ("collect resume"). AFL++
     # continues from its output folder, and its time counts on from the
@@ -1447,7 +1454,8 @@ start_run() {
       :
     elif [ "${run%%-*}" = js ] || [ "${run%%-*}" = qjs ]; then
       # Only the trees of the seeds of the run
-      trees=$(seed_trees "$RUN_SEEDS" "$js_trees" "$out/default/trees")
+      trees=$(seed_trees "$RUN_SEEDS" "$js_trees" "$out/default/trees") \
+        || die "$run: the copy of the tree files failed"
     fi
     # A seeded Fuzzilli run starts from a copy of the imported corpus of its
     # target
@@ -1481,7 +1489,7 @@ start_run() {
         # Nautilus keeps its input file in TMPDIR. It uses the default
         # settings of its config.ron for all that the command does not set.
         mkdir -p "$out/workdir"
-        tool=(env TMPDIR="/afl-tmp/$run" "$NAUTILUS" -c "$NAUTILUS_CONFIG" -g "$RUN_GRAMMAR"
+        tool=(env TMPDIR="$AFL_TMP/$run" "$NAUTILUS" -c "$NAUTILUS_CONFIG" -g "$RUN_GRAMMAR"
               -o "$out/workdir" -- "$NAUTILUS_TARGET" "${RUN_TARGET[@]}")
         import=()
       else
@@ -1533,7 +1541,7 @@ start_run() {
       afl_command "$cpu" "$input" "$time"
       # A custom mutator that hangs does not give control back to AFL++, so
       # SIGINT alone cannot stop the run. --kill-after sends SIGKILL then.
-      env -C "$RUN_WORK" "${run_env[@]}" AFL_TMPDIR="/afl-tmp/$run" \
+      env -C "$RUN_WORK" "${run_env[@]}" AFL_TMPDIR="$AFL_TMP/$run" \
         "${RUN_MODE[@]}" \
         timeout --signal=INT --kill-after="$KILL_AFTER" \
         $((10#$time + GUARD_SECONDS)) \
