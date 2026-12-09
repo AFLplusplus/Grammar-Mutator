@@ -1826,6 +1826,25 @@ class RunCampaignOptionsTest(TempDirTest):
                     "(runs: 3, CPUs: 4)",
                 ),
             ],
+            # An option for one run kind needs a run of this kind in the runs
+            # that start (--only and --repeat count)
+            "run kind": [
+                (["--runs", "js-custom", "--mixed-no-det"], "--mixed-no-det needs a mixed run (js-mixed, ruby-mixed"),
+                (["--runs", "js-afl-dict", "--mixed-no-det"], "--mixed-no-det needs a mixed run"),
+                (
+                    ["--runs", "js-mixed,js-nautilus", "--only", "js-nautilus", "--mixed-no-det"],
+                    "in the runs (runs: js-nautilus)",
+                ),
+                (
+                    ["--runs", "js-custom,js-mixed", "--mixed-dict", "--afl-dict-no-det"],
+                    "--afl-dict-no-det needs an AFL++ run",
+                ),
+                (["--runs", "js-mixed", "--afl-dict-no-det"], "--afl-dict-no-det needs an AFL++ run with a dictionary"),
+                (
+                    ["--runs", "js-afl-dict,js-custom", "--repeat", "2", "--only", "js-custom-2", "--afl-dict-no-det"],
+                    "or qjs-afl-dict) in the runs (runs: js-custom-2)",
+                ),
+            ],
             "jobs": [
                 (["--jobs"], "--jobs needs a value"),
                 (["--jobs", ""], "--jobs must be a whole number greater than 0"),
@@ -1980,6 +1999,10 @@ class RunCampaignOptionsTest(TempDirTest):
             "comparison": [
                 ["--harness", "status", "--afl-timeout", "5", "--mixed-dict", "--mixed-no-det"],
                 ["--harness", "shell", "--afl-timeout", "10000"],
+                ["--runs", "js-mixed", "--mixed-no-det"],
+                ["--runs", "qjs-afl-dict", "--afl-dict-no-det"],
+                ["--runs", "js-custom,js-mixed", "--repeat", "2", "--only", "js-mixed-2", "--mixed-no-det"],
+                ["--runs", "js-afl-dict,js-custom", "--only", "js-afl-dict", "--afl-dict-no-det"],
                 ["--token-dict", "--runs", "js-mixed,ruby-afl-dict"],
                 ["--aflpp-commit", "3385f711ee104ac58c416397901e81b6898860c8"],
             ],
@@ -2604,19 +2627,20 @@ class RunCampaignEnvTest(TempDirTest):
     def test_comparison_options_reach_the_container(self) -> None:
         sha = "3385f711ee104ac58c416397901e81b6898860c8"
         call, versions = self.run_campaign(
-            "--harness", "status", "--afl-timeout", "200", "--mixed-dict", "--mixed-no-det", "--aflpp-commit", sha
-        )
+            "--harness", "status", "--afl-timeout", "200", "--mixed-dict", "--mixed-no-det", "--aflpp-commit", sha,
+            runs="ruby-mixed",
+        )  # fmt: skip
         self.assertIn(" --harness status --afl-timeout 200 --mixed-dict --mixed-no-det", call)
         self.assertNotIn("--afl-dict-no-det", call)
         self.assertIn(
-            f"--runs ruby-custom --ref HEAD --aflpp-commit {sha} --harness status --afl-timeout 200"
+            f"--runs ruby-mixed --ref HEAD --aflpp-commit {sha} --harness status --afl-timeout 200"
             " --mixed-dict --mixed-no-det\n",
             versions,
         )
-        call, versions = self.run_campaign("--afl-dict-no-det")
+        call, versions = self.run_campaign("--afl-dict-no-det", runs="ruby-afl-dict")
         self.assertIn(" --afl-dict-no-det", call)
         self.assertNotIn("--mixed-no-det", call)
-        self.assertIn("--runs ruby-custom --ref HEAD --afl-dict-no-det\n", versions)
+        self.assertIn("--runs ruby-afl-dict --ref HEAD --afl-dict-no-det\n", versions)
         # The defaults reach the container, and the command has no option
         call, versions = self.run_campaign()
         self.assertIn(" --harness shell --afl-timeout 1000 ", call)
@@ -2680,9 +2704,9 @@ class RunCampaignEnvTest(TempDirTest):
         self.assertLess(self.calls.index(downloads[0]), self.calls.index(call))
         self.assertNotIn("--allow-network", versions)
 
-    def run_campaign(self, *args: str) -> tuple:
-        """Run a ruby-custom campaign with a fake docker, in a new folder.
-        Return the call of in-container.sh and versions.txt."""
+    def run_campaign(self, *args: str, runs: str = "ruby-custom") -> tuple:
+        """Run a campaign of the runs RUNS with a fake docker, in a new
+        folder. Return the call of in-container.sh and versions.txt."""
         base = Path(tempfile.mkdtemp(dir=self.dir))
         bin_dir = base / "bin"
         write(bin_dir / "docker", FAKE_DOCKER)
@@ -2698,7 +2722,7 @@ class RunCampaignEnvTest(TempDirTest):
             FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
         )
         result = subprocess.run(
-            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", "ruby-custom", *args, "--out", str(out)],
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", runs, *args, "--out", str(out)],
             cwd=CAMPAIGN_DIR.parent,
             env=env,
             capture_output=True,
@@ -3120,8 +3144,8 @@ class RunCampaignRepeatTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_resume_with_another_harness_stops(self) -> None:
-        same = ["--seconds", "60", "--runs", "js-status"]
-        command = "campaign/run-campaign.sh --seconds 60 --runs js-status --ref HEAD"
+        same = ["--seconds", "60", "--runs", "js-status,js-mixed,js-afl-dict"]
+        command = "campaign/run-campaign.sh --seconds 60 --runs js-status,js-mixed,js-afl-dict --ref HEAD"
         other = "is not the value of the stopped campaign"
         cases = [
             (command, [*same, "--harness", "status"], f"--resume: --harness status {other} (shell)"),
@@ -3141,6 +3165,21 @@ class RunCampaignRepeatTest(TempDirTest):
         options = ["--harness", "status", "--afl-timeout", "200", "--mixed-dict", "--mixed-no-det", "--afl-dict-no-det"]
         result = self.resume_result(self.stopped_versions(command=" ".join([command, *options])), *same, *options)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_resume_follows_the_run_kind_rule_of_the_first_start(self) -> None:
+        # The same options and runs as the stopped campaign, but no run of
+        # the kind that the option needs: the resume stops
+        for option, message in (
+            ("--mixed-no-det", "--mixed-no-det needs a mixed run"),
+            ("--afl-dict-no-det", "--afl-dict-no-det needs an AFL++ run with a dictionary"),
+        ):
+            with self.subTest(option=option):
+                command = f"campaign/run-campaign.sh --seconds 60 --runs js-status --ref HEAD {option}"
+                result = self.resume_result(
+                    self.stopped_versions(command=command), "--seconds", "60", "--runs", "js-status", option
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
 
     def test_resume_compares_the_afl_commit_of_the_image(self) -> None:
         same = ["--seconds", "60", "--runs", "js-status"]
@@ -4164,6 +4203,21 @@ class InContainerSeedsTest(TempDirTest):
         self.assertIn("no text of the binary matches the pattern of <Identifier>", result.stdout + result.stderr)
         self.assertIn("in-container.sh: js: the dictionary of names failed", result.stderr)
         self.assertFalse((self.dir / "afl-fuzz.log").exists())
+
+    def test_versions_record_the_no_det_options(self) -> None:
+        self.token_dict_files()
+        for options, mixed, afl_dict in (
+            ([], "no", "no"),
+            (["--mixed-no-det"], "yes", "no"),
+            (["--afl-dict-no-det"], "no", "yes"),
+            (["--mixed-no-det", "--afl-dict-no-det"], "yes", "yes"),
+        ):
+            with self.subTest(options=options):
+                (self.result / "versions.txt").unlink(missing_ok=True)
+                self.container("--runs", "js-mixed,js-afl-dict", "--seconds", "1", "--ruby-grammar", "json", *options)
+                lines = (self.result / "versions.txt").read_text().splitlines()
+                self.assertIn(f"mixed_no_det: {mixed}", lines)
+                self.assertIn(f"afl_dict_no_det: {afl_dict}", lines)
 
     def test_without_token_dict_the_runs_have_no_dictionary_of_names(self) -> None:
         self.token_dict_files()

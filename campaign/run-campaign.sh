@@ -89,10 +89,10 @@ Options:
                    (afl-fuzz -x, the dictionary of the AFL++ runs with a
                    dictionary)
   --mixed-no-det   give each mixed run also afl-fuzz -z (no deterministic
-                   stage)
+                   stage); stop if no mixed run starts
   --afl-dict-no-det
                    give each AFL++ run with a dictionary also afl-fuzz -z
-                   (no deterministic stage)
+                   (no deterministic stage); stop if no such run starts
   --seed-count N   use only the first N seeds of each seed set, in the
                    order of the SHA-256 of their content (default: all
                    seeds). All runs, the validity check, and the replay
@@ -524,6 +524,22 @@ if [ "$only_set" = yes ]; then
   done
   instances=$kept
 fi
+
+# An option for one run kind needs a run of this kind in the runs that start
+# (a repeat <run>-<i> has the kind of its run). The script stops before any
+# run, so an option with no effect does not stay hidden.
+needs_run_kind() {
+  [ "$2" = yes ] || return 0
+  for name in $instances; do
+    case "$name" in
+      *-"$3"|*-"$3"-[0-9]*) return 0 ;;
+    esac
+  done
+  die "$1 needs $4 in the runs (runs: ${instances:-none})"
+}
+needs_run_kind --mixed-no-det "$mixed_no_det" mixed "a mixed run (js-mixed, ruby-mixed, or qjs-mixed)"
+needs_run_kind --afl-dict-no-det "$afl_dict_no_det" afl-dict \
+  "an AFL++ run with a dictionary (js-afl-dict, ruby-afl-dict, or qjs-afl-dict)"
 
 # A Nautilus or Fuzzilli run of this start (--only) needs the image of the
 # other fuzzers. A repeat <run>-<i> has the kind of its run.
