@@ -233,10 +233,11 @@ def subset_seeds(
     files = sorted((p for p in Path(src).iterdir() if p.is_file()), key=lambda p: (file_sha(p), p.name))
     if max_bytes is not None:
         small = [p for p in files if p.stat().st_size <= max_bytes]
-        if left_out is not None:
-            Path(left_out).write_text("".join(f"{p.name}\n" for p in files if p not in small))
         if not small:
             raise CollectError(f"{src}: no seed has at most {max_bytes} bytes")
+        if left_out is not None:
+            kept = {p.name for p in small}
+            Path(left_out).write_text("".join(f"{p.name}\n" for p in files if p.name not in kept))
         files = small
     chosen = files if count is None else files[:count]
     dest = Path(dest)
@@ -248,10 +249,16 @@ def subset_seeds(
     return len(chosen)
 
 
-def whole_number(text: str, what: str) -> int:
-    """Return TEXT as a whole number greater than 0 (no sign, no leading 0)."""
+MAX_BYTES_LIMIT = 1073741824
+
+
+def whole_number(text: str, what: str, upper: int | None = None) -> int:
+    """Return TEXT as a whole number greater than 0 (no sign, no leading 0),
+    and at most UPPER if given."""
     if not (text.isascii() and text.isdigit()) or text.startswith("0"):
         raise CollectError(f"{what} {text!r} is not a whole number greater than 0")
+    if upper is not None and int(text) > upper:
+        raise CollectError(f"{what} {text!r} is not a whole number from 1 to {upper}")
     return int(text)
 
 
@@ -497,7 +504,9 @@ def main(argv: list) -> int:
             given = dict(zip(options[::2], options[1::2], strict=True))
             if len(given) != len(options) // 2:
                 raise CollectError("an option of subset is given twice")
-            max_bytes = whole_number(given["--max-bytes"], "max bytes") if "--max-bytes" in given else None
+            max_bytes = (
+                whole_number(given["--max-bytes"], "max bytes", MAX_BYTES_LIMIT) if "--max-bytes" in given else None
+            )
             left_out = Path(given["--left-out"]) if "--left-out" in given else None
             print(subset_seeds(Path(argv[1]), Path(argv[2]), count, max_bytes, left_out))
             return 0

@@ -247,6 +247,16 @@ class CollectTest(TempDirTest):
         self.assertEqual(status, 1)
         self.assertIn("no seed has at most 9 bytes", err)
         self.assertFalse(dest.exists())
+        # No record of the left-out names when the check fails
+        left = self.dir / "left.txt"
+        status, _, err = run_cli(
+            collect, ["subset", str(src), str(dest), "all", "--max-bytes", "9", "--left-out", str(left)]
+        )
+        self.assertEqual(status, 1)
+        self.assertFalse(left.exists())
+        status, _, err = run_cli(collect, ["subset", str(src), str(dest), "all", "--max-bytes", "1073741825"])
+        self.assertEqual(status, 1)
+        self.assertIn("is not a whole number from 1 to 1073741824", err)
         for args in (
             ["--max-bytes", "0"],
             ["--max-bytes", "x"],
@@ -4179,6 +4189,25 @@ class InContainerSeedsTest(TempDirTest):
         self.container("--validity", "--ruby-grammar", "json", "--seed-count", "2")
         self.assertFalse((self.result / "seeds-left-out.txt").exists())
         self.assertNotIn("seed_left_out", (self.result / "versions.txt").read_text())
+
+    def test_seed_max_bytes_that_leaves_no_seed_stops_with_no_record(self) -> None:
+        # Make every JavaScript seed 3 bytes or more, with new hashes
+        fixtures = self.dir / "fixtures"
+        tools = self.dir / "tools"
+        for name, text in SUBSET_JS.items():
+            write(fixtures / "js-fetch" / "suite" / name, text + "xx")
+        sets = self.dir / "sets2"
+        collect.select_seeds(tools / "seeds" / "javascript.txt", fixtures / "js-fetch", sets / "js")
+        collect.select_seeds(tools / "seeds" / "quickjs.txt", fixtures / "js-fetch", sets / "qjs")
+        collect.select_seeds(tools / "seeds" / "ruby.txt", fixtures / "ruby-fetch", sets / "ruby")
+        hashes = collect.seed_hashes(
+            sets / "js", sets / "ruby", tools / "seeds" / "ruby-generated", fixtures / "shims.js", sets / "qjs"
+        )
+        write(tools / "seeds" / "hashes.txt", "".join(f"{k}: {v}\n" for k, v in hashes.items()))
+        result = self.run_container("--validity", "--ruby-grammar", "json", "--seed-max-bytes", "2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("js: the size limit of 2 bytes leaves no seed", result.stdout + result.stderr)
+        self.assertFalse((self.result / "seeds-left-out.txt").exists())
 
     def test_replay_profiles_the_limited_seeds(self) -> None:
         campaign = self.dir / "campaign"

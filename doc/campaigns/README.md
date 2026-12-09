@@ -230,9 +230,9 @@ in `versions.txt` stay the hashes of the full sets.
 
 #### Size limit of a seed
 
-`--seed-max-bytes N` leaves out the seeds with more than `N` bytes. A large
-seed can keep an AFL++ run busy for a long time (one JavaScript seed of
-424 KB held the AFL++ runs for a quarter of an hour). The limit is one rule
+`--seed-max-bytes N` leaves out the seeds with more than `N` bytes. A very
+large seed takes a long time for each run. AFL++ fuzzes each seed in turn.
+The limit is one rule
 for all tools:
 
 ```bash
@@ -246,8 +246,9 @@ bytes. With the limit only, the seed folder holds all seeds of at most `N`
 bytes. The rule looks at no coverage and at no result. The steps that get
 the subset are the steps of the list above, and the QuickJS set gets the
 same rule. The check of the full sets comes first, so the hashes in
-`versions.txt` stay the hashes of the full sets. The campaign stops if the
-limit leaves no seed in a seed set.
+`versions.txt` stay the hashes of the full sets. The campaign stops with a message
+that names the target if the limit leaves no seed in its seed set. It then
+writes no record.
 
 `--seed-max-bytes` cannot go with `--fuzzilli-seed-sample`, for the reason
 that `--seed-count` cannot: the sample is for the seeded Fuzzilli runs only,

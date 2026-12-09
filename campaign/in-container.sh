@@ -1297,24 +1297,27 @@ if [ -n "$seed_count" ] || [ -n "$seed_max_bytes" ]; then
   # --seed-max-bytes: the names of the seeds over the limit go to
   # seeds-left-out.txt of the result, and their numbers to versions.txt
   limit_args=()
-  if [ -n "$seed_max_bytes" ]; then
-    : > "$RESULT/seeds-left-out.txt"
-  fi
   for target in js qjs ruby; do
     if [ -n "$seed_max_bytes" ]; then
       limit_args=(--max-bytes "$seed_max_bytes" --left-out "$WORK/left-out-$target.txt")
     fi
-    subset_size=$(collect subset "$SEEDS/$target" "$SEEDS/$target.subset" "${seed_count:-all}" ${limit_args[@]+"${limit_args[@]}"})
+    subset_size=$(collect subset "$SEEDS/$target" "$SEEDS/$target.subset" "${seed_count:-all}" ${limit_args[@]+"${limit_args[@]}"}) \
+      || die "$target: the size limit of $seed_max_bytes bytes leaves no seed"
     rm -rf "${SEEDS:?}/$target"
     mv "$SEEDS/$target.subset" "$SEEDS/$target"
     log "$target: keep $subset_size seeds in the order of the content hash"
     if [ -n "$seed_max_bytes" ]; then
-      sed "s|^|$target/|" "$WORK/left-out-$target.txt" >> "$RESULT/seeds-left-out.txt"
       left_out_size=$(wc -l < "$WORK/left-out-$target.txt" | tr -d ' ')
       seed_left_out="$seed_left_out${seed_left_out:+ }$target=$left_out_size"
       log "$target: leave out $left_out_size seeds of more than $seed_max_bytes bytes"
     fi
   done
+  # The record comes after the last cut, so that a stop leaves none
+  if [ -n "$seed_max_bytes" ]; then
+    for target in js qjs ruby; do
+      sed "s|^|$target/|" "$WORK/left-out-$target.txt"
+    done > "$RESULT/seeds-left-out.txt"
+  fi
   JS_QJS_SEEDS=$SEEDS/js-qjs
   js_qjs_seeds "$JS_QJS_SEEDS"
 fi
