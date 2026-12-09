@@ -21,8 +21,9 @@ extern "C" {
 // The statistics file of one mutator: the parse counts, the prediction states
 // of the parse cache, the heap in use, the new entries that got a tree from
 // the mutator, the clears of the parse cache, the fuzz outputs and their
-// harness results, in total and for each stage, the stage weights, and the
-// donor files. All functions accept NULL and then do nothing. The functions
+// harness results, in total and for each stage, the stage weights, the picks
+// that the time limit ended, and the donor files. All functions accept NULL
+// and then do nothing. The functions
 // draw no random numbers and change no cache.
 typedef struct mutator_stats mutator_stats_t;
 
@@ -77,7 +78,8 @@ typedef enum {
 
 // The stage of a fuzz output, as afl_custom_describe gives it. The file
 // writes the columns of the first four stages in this order, then the stage
-// weights, and then the columns of the token stage.
+// weights, pick_time_limits, and the donor columns. The columns of the token
+// stage come last.
 typedef enum {
 
   MUTATOR_STAGE_RULES,      // the rules mutation
