@@ -337,10 +337,10 @@ The command skips each other object, for example one of the C library, and print
 A line with the words "removing unused section" in another form is an error. A line without these words is other output, and the command skips it.
 The command keeps only the sections of functions: `.text.NAME`, `.text.unlikely.NAME`, `.text.hot.NAME`, and `.text.startup.NAME`.
 It finds the source of each object. The source is the file below `SOURCE_ROOT` with the name of the object without `.o` or `.obj`. For example, `a.c.obj` and `a.o` both mean `a.c`. The suffixes `.c`, `.cc`, and `.cpp` count.
-A CMake object path (`.../<target>.dir/<folders>/<name>.o`) gives the folders of the source. The path of the file must end with them, because a file of another package can have the same name. An object with no such source is an error.
+A CMake object path (`.../<target>.dir/<folders>/<name>.o`) gives the folders of the source. The path of the file must end with them, because a file of another package can have the same name. CMake writes a leading `__` folder for each `../` of a source outside the folder of the target. The command drops each leading `__`. A `__` that is not leading is a normal folder. An object with no such source is an error.
 If two files still have this name, the folders of the object path choose one. A source that stays ambiguous is an error.
 The list has one `FILE FUNCTION` entry for each removed function, sorted.
-The comment `# not linked: the linker removed this function (OBJECT)` is above each file group. OBJECT is the object as the log gives it, so a person can see an odd mapping. If the entries of a file come from more than one object, each entry has its own comment.
+The comment `# not linked: the linker removed this function (OBJECT)` is above each file group. OBJECT is the object as the log gives it, so a person can see an odd mapping. If the entries of a file come from more than one object, each entry has its own comment. If one function comes from more than one object, OBJECT is the sorted list of the objects, separated by `, `: `(a.o, x/a.o)`.
 `--functions` reads the `coverage.json` of the coverage build. The command then leaves out each function that the coverage build does not hold, and prints how many.
 
 The reachable code of a target is the regions of the coverage build that the generated list does not name.
