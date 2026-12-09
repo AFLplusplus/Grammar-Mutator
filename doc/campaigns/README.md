@@ -27,7 +27,11 @@ The campaign runs four runs. By default, the runs go one after another. With
 The harness runs the same files as `jerry` and reports the result of each run
 to the mutator (see [../harness-status.md](../harness-status.md)). The report
 then shows the harness results of the run. Select it with
-`--runs js-status`, for example next to `js-custom`. The harness comes from
+`--runs js-status`, for example next to `js-custom`. The harness starts the
+fork server of AFL++ after the engine start and after `shims.js`, so a run
+does only the work of its own test file (see
+[../harness-status.md](../harness-status.md#deferred-start)). `ruby-status`
+does the same after the engine start. The harness comes from
 the working tree, also for an older mutator commit. A mutator commit without
 the status channel (before release 1.6.0) gives no harness results.
 

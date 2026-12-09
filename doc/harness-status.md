@@ -58,6 +58,32 @@ The record has these fields:
 | `error` | The error class. The harness defines the values; 0 means none. |
 | `stop` | The byte offset in the input where the run stopped, or `GM_STOP_NONE` if the harness does not know it. |
 
+## Deferred Start
+
+A harness that is built with `afl-clang-fast` can start the fork server late.
+AFL++ calls this the deferred fork server.
+Each run is then a copy of the process at the call of `__AFL_INIT()`, so the work before the call runs once, not once for each run.
+The JerryScript and mruby harnesses call `harness_start()` of [harness-common.h](../campaign/harness/harness-common.h).
+It writes the output that waits in a buffer, and then calls `__AFL_INIT()`.
+With another compiler, `__AFL_HAVE_MANUAL_CONTROL` is not set, and `harness_start()` does nothing.
+The harness then works as before.
+
+The common work is the engine start and the run of all files but the last.
+For JerryScript, an earlier file is the helper script `shims.js`.
+Each run reads and runs only the last file, the test file of the run.
+The harness reads the test file after the call, because AFL++ writes the file again for each run.
+The harness attaches the status segment before the call, because the mutator makes the segment before the fork server starts.
+Each run still writes its own report.
+
+The common work never gives a report.
+If an earlier file fails, the harness prints the error and stops with an exit code of 1 (for mruby, the status of `exit`).
+It stops before the fork server starts, so no run exists to report on.
+`afl-fuzz` then stops at the start with "Fork server handshake failed" and "the fuzzing target binary terminated before we could complete a handshake".
+Set `AFL_DEBUG_CHILD=1` to see the error of the harness above this message.
+
+The state of the engine is the same at the start of each run.
+So the random seed of the engine (for example `Math.random` in JerryScript) is the same in each run.
+
 ## Sample Harnesses
 
 The sample harnesses are in [campaign/harness/](../campaign/harness/).
@@ -71,6 +97,7 @@ It also compares the exit code with the exit code of the target.
 
 [campaign/harness/jerry-status.c](../campaign/harness/jerry-status.c) is a sample harness for JerryScript.
 It runs the files of its command line as the `jerry` shell does.
+The fork server starts before the last file (see [Deferred Start](#deferred-start)).
 It reports the `jerry_error_t` value of an unhandled exception as the error class.
 For a parse error, the stop offset is the location in the error message. For a run error, it is the location of the last throw in the input.
 The line information of JerryScript makes this location exact only to the line.
@@ -83,7 +110,8 @@ The smoke campaign runs this harness in its `js-status` run (see [campaigns/READ
 [campaign/harness/mruby-status.c](../campaign/harness/mruby-status.c) is a sample harness for mruby 4.0.0.
 It runs a file as the `mruby` command runs its program file.
 More files run in order, each with its own top-level local variables, as the `-r` option of `mruby` loads them.
-An error or a call of `exit` in an earlier file ends the run with `GM_RESULT_OTHER`.
+An error or a call of `exit` in an earlier file ends the run with no report.
+The fork server starts before the last file (see [Deferred Start](#deferred-start)).
 For the last file, the results are:
 
 | Result | Error class | Stop offset | When |
