@@ -95,6 +95,12 @@ Options:
                    seeds). All runs, the validity check, and the replay
                    get this subset. --resume and --replay take the value
                    of the result folder
+  --seed-max-bytes N
+                   leave out the seeds of more than N bytes (1 to
+                   1073741824; default: no limit). The limit applies before
+                   --seed-count. All runs, the validity check, and the
+                   replay get the same seeds. --resume and --replay take
+                   the value of the result folder
   --token-dict     give each mutator run a dictionary of names of its target
                    (the setting TOKEN_DICT), and each mixed run and each
                    AFL++ run with a dictionary the same names as a second
@@ -144,7 +150,7 @@ Options:
   --fuzzilli-seed-sample N
                    import only the programs of a fixed sample of N seeds
                    for the seeded Fuzzilli runs (default: all seeds; not
-                   with --seed-count)
+                   with --seed-count or --seed-max-bytes)
   --fuzzilli-max-instructions N
                    leave out the seed programs with more than N FuzzIL
                    instructions from the seed import (default: 10000;
@@ -254,6 +260,8 @@ validity_targets_set=no
 # The size of the seed subset of each target, or "all"
 seed_count=all
 seed_count_set=no
+seed_max_bytes=none
+seed_max_bytes_set=no
 # yes: the dictionary of names of each target (--token-dict)
 token_dict=no
 token_dict_set=no
@@ -294,6 +302,7 @@ while [ $# -gt 0 ]; do
     --mixed-dict) mixed_dict=yes; run_options="$run_options --mixed-dict" ;;
     --mixed-no-det) mixed_no_det=yes; run_options="$run_options --mixed-no-det" ;;
     --seed-count) [ $# -ge 2 ] || die "--seed-count needs a value"; seed_count=$2; seed_count_set=yes; shift ;;
+    --seed-max-bytes) [ $# -ge 2 ] || die "--seed-max-bytes needs a value"; seed_max_bytes=$2; seed_max_bytes_set=yes; shift ;;
     --token-dict) token_dict=yes; token_dict_set=yes ;;
     --validity-targets)
       [ $# -ge 2 ] || die "--validity-targets needs a value"
@@ -417,6 +426,16 @@ if [ "$seed_count_set" = yes ]; then
   esac
   # All seeded tools of a campaign get the same seeds
   [ "$fuzzilli_seed_sample" = 0 ] || die "--seed-count cannot go with --fuzzilli-seed-sample"
+fi
+if [ "$seed_max_bytes_set" = yes ]; then
+  # The length check comes first, so that the number compare cannot overflow
+  case "$seed_max_bytes" in
+    ''|*[!0-9]*|0*) die "--seed-max-bytes must be a whole number from 1 to 1073741824" ;;
+  esac
+  if [ "${#seed_max_bytes}" -gt 10 ] || [ "$seed_max_bytes" -gt 1073741824 ]; then
+    die "--seed-max-bytes must be a whole number from 1 to 1073741824"
+  fi
+  [ "$fuzzilli_seed_sample" = 0 ] || die "--seed-max-bytes cannot go with --fuzzilli-seed-sample"
 fi
 if [ "$jobs_set" = yes ]; then
   case "$jobs" in
@@ -566,29 +585,40 @@ if [ -n "$replay" ]; then
 fi
 
 # --resume and --replay use the seed subset of the campaign: the seed_count
-# line of its versions.txt. A campaign older than --seed-count used all
-# seeds. Print the value of the versions.txt $1.
-campaign_seed_count() {
-  value=$(sed -n 's/^seed_count: //p' "$1" | head -n 1)
-  case "${value:-all}" in
-    all) echo all ;;
-    *[!0-9]*|0*) die "the seed_count line of $1 is not a whole number or all ($value)" ;;
+# and seed_max_bytes lines of its versions.txt. A campaign older than the
+# option has no line and used all seeds. Print the value of the line $2 of the
+# versions.txt $1. $3 is the word for no limit (all or none).
+campaign_seed_value() {
+  value=$(sed -n "s/^$2: //p" "$1" | head -n 1)
+  case "${value:-$3}" in
+    "$3") echo "$3" ;;
+    *[!0-9]*|0*) die "the $2 line of $1 is not a whole number or $3 ($value)" ;;
     *) echo "$value" ;;
   esac
 }
 if [ -n "$replay" ]; then
-  campaign_count=$(campaign_seed_count "$replay/versions.txt") || exit 1
+  campaign_count=$(campaign_seed_value "$replay/versions.txt" seed_count all) || exit 1
   if [ "$seed_count_set" = yes ] && [ "$seed_count" != "$campaign_count" ]; then
     die "--replay: the campaign in $replay used the seed count $campaign_count, not $seed_count"
   fi
   seed_count=$campaign_count
+  campaign_limit=$(campaign_seed_value "$replay/versions.txt" seed_max_bytes none) || exit 1
+  if [ "$seed_max_bytes_set" = yes ] && [ "$seed_max_bytes" != "$campaign_limit" ]; then
+    die "--replay: the campaign in $replay used the seed size limit $campaign_limit, not $seed_max_bytes"
+  fi
+  seed_max_bytes=$campaign_limit
 fi
 if [ "$resume" = yes ]; then
-  campaign_count=$(campaign_seed_count "$out/versions.txt") || exit 1
+  campaign_count=$(campaign_seed_value "$out/versions.txt" seed_count all) || exit 1
   if [ "$seed_count_set" = yes ] && [ "$seed_count" != "$campaign_count" ]; then
     die "--resume: --seed-count $seed_count is not the seed count of the stopped campaign ($campaign_count)"
   fi
   seed_count=$campaign_count
+  campaign_limit=$(campaign_seed_value "$out/versions.txt" seed_max_bytes none) || exit 1
+  if [ "$seed_max_bytes_set" = yes ] && [ "$seed_max_bytes" != "$campaign_limit" ]; then
+    die "--resume: --seed-max-bytes $seed_max_bytes is not the seed size limit of the stopped campaign ($campaign_limit)"
+  fi
+  seed_max_bytes=$campaign_limit
 fi
 
 # --resume and --replay use the dictionary choice of the campaign: the
@@ -869,6 +899,9 @@ fi
 if [ "$seed_count_set" = yes ]; then
   command_line="$command_line --seed-count $seed_count"
 fi
+if [ "$seed_max_bytes_set" = yes ]; then
+  command_line="$command_line --seed-max-bytes $seed_max_bytes"
+fi
 if [ "$token_dict_set" = yes ]; then
   command_line="$command_line --token-dict"
 fi
@@ -910,6 +943,7 @@ else
     echo "command: $command_line"
     echo "run_mode: $run_mode"
     echo "seed_count: $seed_count"
+    echo "seed_max_bytes: $seed_max_bytes"
     echo "token_dict: $token_dict"
     for pair in $envs; do
       echo "env_${pair%%=*}: ${pair#*=}"
@@ -974,6 +1008,9 @@ if [ -n "$replay" ]; then
 fi
 if [ "$seed_count" != all ]; then
   set -- "$@" --seed-count "$seed_count"
+fi
+if [ "$seed_max_bytes" != none ]; then
+  set -- "$@" --seed-max-bytes "$seed_max_bytes"
 fi
 set -- "$@" --ruby-seeds "$ruby_seeds" --ruby-grammar "$ruby_grammar"
 

@@ -12,13 +12,13 @@
 #                        [--fuzzilli-seed-sample N]
 #                        [--fuzzilli-max-instructions N] [--harness H]
 #                        [--afl-timeout MS] [--mixed-dict] [--mixed-no-det]
-#                        [--seed-count N] [--token-dict]
+#                        [--seed-count N] [--seed-max-bytes N] [--token-dict]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
 #                        [--ruby-grammar GRAMMAR] [--afl-timeout MS]
 #                        [--env NAME=VALUE]... [--validity-targets LIST]
-#                        [--seed-count N]
+#                        [--seed-count N] [--seed-max-bytes N]
 #        in-container.sh --replay CAMPAIGN [--result DIR] [--ruby-seeds SET]
-#                        [--seed-count N]
+#                        [--seed-count N] [--seed-max-bytes N]
 #        in-container.sh --fetch-only
 #
 # With --fetch-only, the script only downloads the JavaScript test suites
@@ -96,6 +96,12 @@
 # seeds of its set, in the order of the SHA-256 of their content. The cut
 # comes after the hash check of the full sets. Every later step that reads
 # the seeds gets the subset.
+#
+# With --seed-max-bytes N, the subset holds only the seeds of at most N bytes.
+# The limit applies before --seed-count. The result folder gets the file
+# seeds-left-out.txt (the names of the seeds that the limit leaves out, one
+# for each line, as TARGET/NAME, in the hash order) and the line
+# seed_left_out of versions.txt (the number for each target).
 #
 # With --token-dict, the script makes a dictionary of names for each target
 # of the runs from the strings of the status harness of the target (see
@@ -327,6 +333,9 @@ validity_targets=
 # The size of the seed subset of each target (empty: all seeds).
 # run-campaign.sh checks it.
 seed_count=
+# The size limit of a seed in bytes (empty: no limit). run-campaign.sh checks
+# it.
+seed_max_bytes=
 # yes: the runs get the dictionary of names of their target (--token-dict)
 token_dict=no
 
@@ -361,6 +370,7 @@ while [ $# -gt 0 ]; do
     --mixed-no-det) mixed_no_det=yes ;;
     --validity-targets) validity_targets=$2; shift ;;
     --seed-count) seed_count=$2; shift ;;
+    --seed-max-bytes) seed_max_bytes=$2; shift ;;
     --token-dict) token_dict=yes ;;
     *) die "unknown option $1" ;;
   esac
@@ -1282,12 +1292,28 @@ fi
 # both subsets.
 rm -rf "${SEEDS:?}/js-qjs"
 JS_QJS_SEEDS=$SEEDS/js
-if [ -n "$seed_count" ]; then
+seed_left_out=
+if [ -n "$seed_count" ] || [ -n "$seed_max_bytes" ]; then
+  # --seed-max-bytes: the names of the seeds over the limit go to
+  # seeds-left-out.txt of the result, and their numbers to versions.txt
+  limit_args=()
+  if [ -n "$seed_max_bytes" ]; then
+    : > "$RESULT/seeds-left-out.txt"
+  fi
   for target in js qjs ruby; do
-    subset_size=$(collect subset "$SEEDS/$target" "$SEEDS/$target.subset" "$seed_count")
+    if [ -n "$seed_max_bytes" ]; then
+      limit_args=(--max-bytes "$seed_max_bytes" --left-out "$WORK/left-out-$target.txt")
+    fi
+    subset_size=$(collect subset "$SEEDS/$target" "$SEEDS/$target.subset" "${seed_count:-all}" ${limit_args[@]+"${limit_args[@]}"})
     rm -rf "${SEEDS:?}/$target"
     mv "$SEEDS/$target.subset" "$SEEDS/$target"
-    log "$target: keep the first $subset_size seeds in the order of the content hash"
+    log "$target: keep $subset_size seeds in the order of the content hash"
+    if [ -n "$seed_max_bytes" ]; then
+      sed "s|^|$target/|" "$WORK/left-out-$target.txt" >> "$RESULT/seeds-left-out.txt"
+      left_out_size=$(wc -l < "$WORK/left-out-$target.txt" | tr -d ' ')
+      seed_left_out="$seed_left_out${seed_left_out:+ }$target=$left_out_size"
+      log "$target: leave out $left_out_size seeds of more than $seed_max_bytes bytes"
+    fi
   done
   JS_QJS_SEEDS=$SEEDS/js-qjs
   js_qjs_seeds "$JS_QJS_SEEDS"
@@ -1299,6 +1325,9 @@ if [ "$resume" = no ]; then
     echo "seed_sets: $seed_sets"
     echo "ruby_seeds: $ruby_seeds"
     echo "ruby_grammar: $ruby_grammar"
+    if [ -n "$seed_max_bytes" ]; then
+      echo "seed_left_out: $seed_left_out"
+    fi
   } >> "$RESULT/versions.txt"
 fi
 

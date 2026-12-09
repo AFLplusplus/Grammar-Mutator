@@ -1867,6 +1867,13 @@ class RunCampaignOptionsTest(TempDirTest):
                     for value in ("", "0", "0100", "x", "-5", "1.5")
                 ],
             ],
+            "seed max bytes": [
+                (["--seed-max-bytes"], "--seed-max-bytes needs a value"),
+                *[
+                    (["--seed-max-bytes", value], "--seed-max-bytes must be a whole number from 1 to 1073741824")
+                    for value in ("", "0", "0100", "x", "-5", "1.5", "1073741825", "99999999999999999999")
+                ],
+            ],
             "fuzzilli import mode": [
                 (["--fuzzilli-import-mode"], "--fuzzilli-import-mode"),
                 (["--fuzzilli-import-mode", "minimized"], "--fuzzilli-import-mode"),
@@ -1944,6 +1951,13 @@ class RunCampaignOptionsTest(TempDirTest):
                 ["--validity", "--seed-count", "100"],
                 ["--replay", str(self.campaign_result()), "--seed-count", "100"],
             ],
+            "seed max bytes": [
+                ["--seed-max-bytes", "100000"],
+                ["--seed-max-bytes", "1", "--seed-count", "100"],
+                ["--seed-max-bytes", "1073741824", "--runs", "js-fuzzilli-seeded"],
+                ["--validity", "--seed-max-bytes", "100000"],
+                ["--replay", str(self.campaign_result()), "--seed-max-bytes", "100000"],
+            ],
             "fuzzilli max instructions": [
                 ["--runs", "js-fuzzilli-seeded", "--fuzzilli-max-instructions", value] for value in ("0", "5000")
             ],
@@ -1979,6 +1993,19 @@ class RunCampaignOptionsTest(TempDirTest):
         for args in (
             ["--seed-count", "100", "--fuzzilli-seed-sample", "50"],
             ["--fuzzilli-seed-sample", "50", "--seed-count", "100"],
+        ):
+            with self.subTest(args=args):
+                result = self.run_script("--runs", "js-fuzzilli-seeded", *args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_seed_max_bytes_and_fuzzilli_seed_sample_stop(self) -> None:
+        # The sample is for the seeded Fuzzilli runs only, so the other
+        # seeded tools would get other seeds
+        message = "--seed-max-bytes cannot go with --fuzzilli-seed-sample"
+        for args in (
+            ["--seed-max-bytes", "1000", "--fuzzilli-seed-sample", "50"],
+            ["--fuzzilli-seed-sample", "50", "--seed-max-bytes", "1000"],
         ):
             with self.subTest(args=args):
                 result = self.run_script("--runs", "js-fuzzilli-seeded", *args)
@@ -2590,6 +2617,21 @@ class RunCampaignEnvTest(TempDirTest):
         self.assertNotIn("--seed-count", versions)
         self.assertIn("seed_count: all\n", versions)
 
+    def test_seed_max_bytes_reaches_the_container(self) -> None:
+        call, versions = self.run_campaign("--seed-max-bytes", "100000")
+        self.assertIn(" --seed-max-bytes 100000 ", call)
+        self.assertIn("--runs ruby-custom --ref HEAD --seed-max-bytes 100000\n", versions)
+        self.assertIn("seed_max_bytes: 100000\n", versions)
+        # With the count too: both reach the container, and both are recorded
+        call, versions = self.run_campaign("--seed-count", "100", "--seed-max-bytes", "5")
+        self.assertIn(" --seed-count 100 --seed-max-bytes 5 ", call)
+        self.assertIn("seed_count: 100\nseed_max_bytes: 5\n", versions)
+        # Without the option, the runs get all seeds
+        call, versions = self.run_campaign()
+        self.assertNotIn("--seed-max-bytes", call)
+        self.assertNotIn("--seed-max-bytes", versions)
+        self.assertIn("seed_max_bytes: none\n", versions)
+
     def test_token_dict_option_gives_the_runs_their_files(self) -> None:
         call, versions = self.run_campaign("--token-dict")
         self.assertIn(" --token-dict ", call)
@@ -3144,6 +3186,43 @@ class RunCampaignRepeatTest(TempDirTest):
                 )
                 log = self.dir / "docker.log"
                 self.assertNotIn(" in-container.sh ", log.read_text() if log.exists() else "")
+
+    def test_resume_takes_the_seed_max_bytes_of_the_stopped_campaign(self) -> None:
+        same = ["--seconds", "60", "--runs", "js-status"]
+
+        def container_call() -> str:
+            calls = [c for c in (self.dir / "docker.log").read_text().splitlines() if "in-container.sh --result" in c]
+            return calls[-1]
+
+        # The value comes from versions.txt, also without the option
+        for args in (same, [*same, "--seed-max-bytes", "5000"]):
+            with self.subTest(args=args):
+                result = self.resume_result(self.stopped_versions(seed_max_bytes="5000"), *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(" --seed-max-bytes 5000 ", container_call())
+        result = self.resume_result(self.stopped_versions(seed_max_bytes="none"), *same)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--seed-max-bytes", container_call())
+        # A campaign older than the option used no limit
+        cases = [
+            (self.stopped_versions(seed_max_bytes="5000"), "250", "(5000)"),
+            (self.stopped_versions(seed_max_bytes="none"), "100", "(none)"),
+            (self.stopped_versions(), "100", "(none)"),
+        ]
+        for versions, limit, old in cases:
+            with self.subTest(versions=versions, limit=limit):
+                (self.dir / "docker.log").unlink(missing_ok=True)
+                result = self.resume_result(versions, *same, "--seed-max-bytes", limit)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(
+                    f"--resume: --seed-max-bytes {limit} is not the seed size limit of the stopped campaign {old}",
+                    result.stderr,
+                )
+                log = self.dir / "docker.log"
+                self.assertNotIn(" in-container.sh ", log.read_text() if log.exists() else "")
+        result = self.resume_result(self.stopped_versions(seed_max_bytes="5x"), *same)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("is not a whole number or none (5x)", result.stderr)
 
     def test_resume_keeps_the_token_dict_choice(self) -> None:
         same = ["--seconds", "60", "--runs", "js-status"]
@@ -4061,6 +4140,53 @@ class InContainerSeedsTest(TempDirTest):
         versions = (self.result / "versions.txt").read_text()
         self.assertIn(f"seeds_javascript_sha256: {self.hashes['seeds_javascript_sha256']}\n", versions)
 
+    def test_seed_max_bytes_cuts_the_seed_folders_and_records_the_left_out_seeds(self) -> None:
+        # d.js (4 bytes) is the only seed over 1 byte; the QuickJS set and
+        # the Ruby set have none
+        calls = self.container("--validity", "--ruby-grammar", "json", "--seed-max-bytes", "1")
+        steps = [c.split()[2:4] for c in calls if c.startswith("-m grammar_mutator.campaign.collect ")]
+        check = steps.index(["check-hashes", str(self.dir / "tools" / "seeds" / "hashes.txt")])
+        seeds = self.work / "seeds"
+        cuts = [(i, step[1]) for i, step in enumerate(steps) if step[0] == "subset"]
+        self.assertEqual(sorted(path for _, path in cuts), [str(seeds / t) for t in ("js", "qjs", "ruby")])
+        self.assertTrue(all(i > check for i, _ in cuts), steps)
+        self.assertEqual(self.names(seeds / "js"), ["a.js", "b.js", "c.js"])
+        self.assertEqual(self.names(seeds / "qjs"), ["a.js", "b.js", "c.js"])
+        self.assertEqual(self.names(seeds / "ruby"), ["a.rb", "b.rb", "c.rb"])
+        # The tree parse and the FuzzIL compile read the folder of both
+        # subsets, as with --seed-count
+        self.assertEqual(self.names(seeds / "js-qjs"), ["a.js", "b.js", "c.js"])
+        # The record: the names of the left-out seeds of each target
+        self.assertEqual((self.result / "seeds-left-out.txt").read_text(), "js/d.js\n")
+        versions = (self.result / "versions.txt").read_text()
+        self.assertIn("seed_left_out: js=1 qjs=0 ruby=0\n", versions)
+        # The sample of the validity check is the whole limited set
+        (stamp,) = (self.work / "validity").iterdir()
+        self.assertEqual(self.names(stamp / "js" / "seeds"), ["a.js", "b.js", "c.js"])
+        # The hashes of the full sets stay
+        self.assertIn(f"seeds_javascript_sha256: {self.hashes['seeds_javascript_sha256']}\n", versions)
+
+    def test_seed_max_bytes_applies_before_seed_count(self) -> None:
+        # Without the limit, the two seeds with the lowest hashes are b.js
+        # and d.js. With it, d.js is out, and the place goes to the next.
+        self.container("--validity", "--ruby-grammar", "json", "--seed-count", "2", "--seed-max-bytes", "1")
+        seeds = self.work / "seeds"
+        self.assertEqual(self.names(seeds / "js"), ["b.js", "c.js"])
+        self.assertEqual((self.result / "seeds-left-out.txt").read_text(), "js/d.js\n")
+        self.assertIn("seed_left_out: js=1 qjs=0 ruby=0\n", (self.result / "versions.txt").read_text())
+
+    def test_without_seed_max_bytes_nothing_is_recorded(self) -> None:
+        self.container("--validity", "--ruby-grammar", "json", "--seed-count", "2")
+        self.assertFalse((self.result / "seeds-left-out.txt").exists())
+        self.assertNotIn("seed_left_out", (self.result / "versions.txt").read_text())
+
+    def test_replay_profiles_the_limited_seeds(self) -> None:
+        campaign = self.dir / "campaign"
+        write(campaign / "versions.txt", "".join(f"{k}: {v}\n" for k, v in self.hashes.items()))
+        write_queue_archive(campaign / "js-custom" / "queue.tar.gz")
+        self.container("--replay", str(campaign), "--ruby-grammar", "json", "--seed-max-bytes", "1")
+        self.assertEqual((self.result / "seeds-js" / "corpus.txt").read_text().split(), ["a.js", "b.js", "c.js"])
+
     def test_without_seed_count_the_seed_folders_stay_whole(self) -> None:
         calls = self.container("--validity", "--ruby-grammar", "json")
         self.assertFalse([c for c in calls if " collect subset " in f" {c} "])
@@ -4205,6 +4331,7 @@ class RunCampaignReplayTest(TempDirTest):
         hashes: str | None = None,
         ruby_seeds: str = "mruby",
         seed_count: str | None = None,
+        seed_max_bytes: str | None = None,
         token_dict: str | None = None,
     ) -> tuple:
         """Run --replay on a campaign result. Return the result, the docker calls, and the campaign folder.
@@ -4226,6 +4353,7 @@ class RunCampaignReplayTest(TempDirTest):
             + hashes
             + f"seed_sets: committed\nruby_seeds: {ruby_seeds}\n"
             + (f"seed_count: {seed_count}\n" if seed_count is not None else "")
+            + (f"seed_max_bytes: {seed_max_bytes}\n" if seed_max_bytes is not None else "")
             + (f"token_dict: {token_dict}\n" if token_dict is not None else ""),
         )
         write(campaign / "ruby-custom" / "queue.tar.gz", b"")
@@ -4333,6 +4461,40 @@ class RunCampaignReplayTest(TempDirTest):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(
             f"the seed_count line of {campaign}/versions.txt is not a whole number or all (1x)", result.stderr
+        )
+        self.assertEqual([c for c in calls if c.startswith("build ")], [])
+
+    def test_replay_uses_the_seed_max_bytes_of_the_campaign(self) -> None:
+        for args in ((), ("--seed-max-bytes", "5000")):
+            with self.subTest(args=args):
+                result, calls, campaign = self.replay(*args, result_file="README.md", seed_max_bytes="5000")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = [c for c in calls if "in-container.sh --result" in c]
+                self.assertEqual(len(runs), 1, calls)
+                self.assertIn(" --replay /campaign --seed-max-bytes 5000 ", runs[0])
+                self.assertIn("seed_max_bytes: 5000\n", (campaign / "coverage" / "versions.txt").read_text())
+                shutil.rmtree(campaign / "coverage")
+        # A campaign older than the option used no limit
+        result, calls, campaign = self.replay(result_file="README.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertNotIn("--seed-max-bytes", runs[0])
+        self.assertIn("seed_max_bytes: none\n", (campaign / "coverage" / "versions.txt").read_text())
+
+    def test_replay_with_another_seed_max_bytes_stops(self) -> None:
+        for seed_max_bytes, limit, old in ((None, "100", "none"), ("none", "100", "none"), ("5000", "250", "5000")):
+            with self.subTest(seed_max_bytes=seed_max_bytes, limit=limit):
+                result, calls, _campaign = self.replay("--seed-max-bytes", limit, seed_max_bytes=seed_max_bytes)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(
+                    f"--replay: the campaign in {self.dir / 'my campaign'} used the seed size limit {old}, not {limit}",
+                    result.stderr,
+                )
+                self.assertEqual([c for c in calls if c.startswith("build ")], [])
+        result, calls, campaign = self.replay(seed_max_bytes="1x")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            f"the seed_max_bytes line of {campaign}/versions.txt is not a whole number or none (1x)", result.stderr
         )
         self.assertEqual([c for c in calls if c.startswith("build ")], [])
 
