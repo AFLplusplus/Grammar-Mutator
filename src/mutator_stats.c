@@ -234,7 +234,7 @@ static void write_line(mutator_stats_t *stats) {
   fprintf(stats->file, ", %llu", (unsigned long long)stats->pick_time_limits);
   fprintf(stats->file, ", %llu, %llu", (unsigned long long)stats->donor_files,
           (unsigned long long)stats->donor_failed);
-  // The token stage is newer than the weights
+  // The token stage is newer than the other columns, so it comes last
   write_stage(stats, MUTATOR_STAGE_TOKEN);
   fputc('\n', stats->file);
   fflush(stats->file);

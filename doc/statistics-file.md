@@ -70,7 +70,7 @@ Each line after it holds these values:
 
 The 24 values after `full_adds` and the last 6 values give the outputs and the harness results for each stage of the fuzz stage.
 The stages come in this order, with six values each.
-The token stage is newer than the stage weights, so its values come after them:
+The token stage is newer than the other columns, so its values come last, after the donor values:
 
 | Stage | Prefix | Label in the queue file names |
 |---|---|---|
