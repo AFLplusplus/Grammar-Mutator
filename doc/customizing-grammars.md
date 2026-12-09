@@ -205,15 +205,23 @@ For 115 of the 338 failures, the first error is a method with a keyword
 name, such as `x.class`. Other frequent forms are a call after `.` with
 arguments and no parentheses, and `yield 1`. The local changes add these
 three forms. The changed grammar parses 183 more seeds, and each seed that
-parsed before still parses. With 4 parser threads, `grammar_parser-ruby`
-parses the 853 seeds that both grammars accept in 3.9 s without the changes
-and in 4.0 s with them. All 1,191 seeds take 4.9 s and 5.9 s.
+parsed before still parses. The parse time is almost the same. With 4
+parser threads, `grammar_parser-ruby` gives these times:
 
-The 155 seeds that still fail have many small causes. The first error
-shows these frequent forms: a symbol of an operator or a variable (`:<`,
-`:@a`), a call of a method with a constant name (`Complex(1, 2)`), an
-argument list or a literal that continues on the next line, a percent
-literal or a heredoc, `class A::B`, and a beginless range (`(..10)`).
+| Seeds | Without the changes | With the changes |
+|---|---:|---:|
+| The 853 seeds that both grammars accept | 3.9 s | 4.0 s |
+| All 1,191 seeds | 4.9 s | 5.9 s |
+
+The 155 seeds that still fail have many small causes. These are the
+frequent forms at the first error:
+
+- a symbol of an operator or a variable, for example `:<` or `:@a`;
+- a call of a method with a constant name, for example `Complex(1, 2)`;
+- an argument list or a literal that continues on the next line;
+- a percent literal or a heredoc;
+- `class A::B`;
+- a beginless range, for example `(..10)`.
 
 The trees explain the campaign results. In the validity check, 21.8% of
 the `.g4` outputs ran with no error, and 1.6% of the `ruby.json` outputs.

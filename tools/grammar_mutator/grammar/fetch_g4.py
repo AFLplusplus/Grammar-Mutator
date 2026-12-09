@@ -61,8 +61,8 @@ class Grammar:
     changed: dict[str, str] = field(default_factory=dict)  # file name -> SHA-256 after the changes
 
 
-# Each old text is one line or a part of one line of the fetched file, so
-# that this list holds as little upstream text as possible.
+# Each old text is one line or a part of one line of the fetched file. So
+# this list holds as little upstream text as possible.
 RUBY_CHANGES = (
     # A keyword as a method name after ".", "&.", or "::" (x.class, x.end),
     # and arguments with no parentheses after such a method (foo.bar 1, 2)
@@ -73,11 +73,12 @@ RUBY_CHANGES = (
     ),
     # yield with arguments and no parentheses (yield 1)
     Change("RubyParser.g4", "KW_YIELD parenArgs?", "KW_YIELD (parenArgs | commandArgs)?"),
-    # The new rules. In Ruby, an argument with no parentheses cannot start
-    # with an operator or with "if", "unless", "while", or "until": these
-    # continue the expression or are modifiers. So the first argument is a
-    # simple operand. A full expression there makes the parse of a modifier
-    # look ahead to the end of the file.
+    # The new rules. The first argument with no parentheses is only a simple
+    # operand. The parser does not see spaces, so it cannot tell an argument
+    # "-1" from a subtraction "- 1". Ruby reads "if", "unless", "while", and
+    # "until" after a method name as modifiers. With a full expression as the
+    # first argument, the parser looks ahead to the end of the file at each
+    # modifier.
     Change(
         "RubyParser.g4",
         "// ---------- Literals ----------",
@@ -149,9 +150,9 @@ def apply_changes(grammar: Grammar, data: dict[str, bytes]) -> None:
     check the SHA-256 of each changed file.
 
     The module finds each old text in the fetched file, not in a changed
-    file, so the order of the changes has no effect. Stop with a message if
-    an old text is not one line, is not in the fetched file exactly one
-    time, or overlaps the old text of another change."""
+    file, so the order of the changes has no effect. Stop with a message in
+    these cases: an old text is not in one line, or it is not in the fetched
+    file exactly one time, or it overlaps another old text."""
     places: dict[str, list[tuple[int, int, Change]]] = {}
     for change in grammar.changes:
         where = f"{grammar.folder}/{change.file}"

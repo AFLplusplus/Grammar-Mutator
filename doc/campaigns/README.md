@@ -666,9 +666,10 @@ three 1-hour `ruby-custom` runs for each grammar gave these results:
 | `ruby.json` | 14,474 | 14,471 to 14,480 | 5,774 | 1.6% | 0 of 1,191 |
 
 These runs used an older seed prelude. With the current prelude, 853 seeds
-had a `.g4` tree (1,036 with the local changes of the grammar), and 21.8%
-of the `.g4` outputs of the validity check ran with no error. The runs were
-not done again, because the edge ranges of the two grammars are far apart.
+had a `.g4` tree, and 21.8% of the `.g4` outputs of the validity check ran
+with no error. With the local changes of the grammar, 1,036 seeds have a
+tree. The runs were not done again, because the edge ranges of the two
+grammars are far apart.
 
 The seeds alone reach 13,426 edges. So the `.g4` runs found about five
 times as many new edges as the `ruby.json` runs.

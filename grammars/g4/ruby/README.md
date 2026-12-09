@@ -59,14 +59,21 @@ text of the upstream files. The changes let the parser accept these forms:
   `foo.bar 1, 2`;
 - `yield` with arguments and no parentheses, for example `yield 1`.
 
-In the last two forms, the first argument must be a simple operand: a
-literal, a variable, a name, `self`, `nil`, `true`, `false`, a lambda, or
-a `key:` pair. Ruby reads `if`, `unless`, `while`, and `until` after a
-method name as a modifier, not as an argument. With a full expression as
-the first argument, the parser looks ahead to the end of the file at each
-modifier, and the parse of the seeds takes more than two times as long. The
-parser does not see spaces, so it cannot tell `foo.bar -1` from
-`foo.bar - 1`. Thus `foo.bar -1` parses as a subtraction, and
+In the last two forms, the first argument must be a simple operand. A simple
+operand is a literal, a variable, a name, `self`, `nil`, `true`, `false`, a
+lambda, or a `key:` pair. Ruby reads `if`, `unless`, `while`, and `until` after a
+method name as a modifier, not as an argument. A full expression as the
+first argument makes the parser look ahead to the end of the file at each
+modifier. Then the parse of the seeds takes more than two times as long.
+
+The parser does not see spaces, so it cannot tell `foo.bar -1` from
+`foo.bar - 1`. Some calls get a tree that is not the Ruby tree:
+
+- `foo.bar -1` parses as `(foo.bar) - 1`;
+- `foo.bar x + 1` parses as `(foo.bar x) + 1`;
+- `foo.bar x.y` parses as `(foo.bar x).y`.
+
+The tree keeps all of the text, so the mutator can use it. But
 `foo.bar x + 1, y` does not parse.
 
 With the changes, 1,036 of the 1,191 mruby seeds parse, not 853. No seed
@@ -98,8 +105,8 @@ parse of the mruby test seeds):
   `BEGIN`/`END`, `__END__`, `_1`, and `it`;
 - a splat in a `rescue` clause (`rescue *list => e`) and in a `when`
   clause;
-- a method call after `.` with no parentheses and a first argument that
-  is not a simple operand, for example `foo.bar x + 1, y` (see
+- a method call after `.` with no parentheses and a complex first
+  argument, for example `foo.bar x + 1, y` (see
   [Local Changes](#local-changes));
 - `class A::B`;
 - an expression that continues on the next line after a comma, for example
