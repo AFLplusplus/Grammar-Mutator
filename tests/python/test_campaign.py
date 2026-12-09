@@ -2029,6 +2029,12 @@ class InContainerOptionsTest(TempDirTest):
         self.assertEqual(lines[1:], [f"{opt}/gm-ruby json", f"{opt}/gm-ruby/src/benchmark/benchmark-ruby"])
 
 
+# The AFL++ commit of the image of the fake docker (the default of
+# campaign/Dockerfile)
+AFL_COMMIT = "3385f711ee104ac58c416397901e81b6898860c8"
+OLD_AFL_COMMIT = "2b0c164f7a3dc7d3c9d140ebad9051918bec06ef"
+
+
 # A fake docker: it logs each call and gives the output that run-campaign.sh
 # reads. "docker info" gives FAKE_DOCKER_INFO for each format.
 FAKE_DOCKER = """#!/bin/sh
@@ -2037,8 +2043,12 @@ case "$1" in
   info) echo "$FAKE_DOCKER_INFO" ;;
   image) echo sha256:fake ;;
 esac
+# The AFL++ commit of the image: FAKE_AFL_COMMIT, or AFL_COMMIT
+case "$*" in
+  *" git -C /opt/aflplusplus rev-parse HEAD") echo "${FAKE_AFL_COMMIT:-@AFL_COMMIT@}" ;;
+esac
 exit 0
-"""
+""".replace("@AFL_COMMIT@", AFL_COMMIT)
 
 
 # A fake docker that also lists the files of the build context (the last
@@ -2785,13 +2795,14 @@ class RunCampaignRepeatTest(TempDirTest):
         ).stdout.strip()
         values = {
             "mutator_commit": head,
+            "afl_commit": AFL_COMMIT,
             "command": "campaign/run-campaign.sh --seconds 60 --runs js-status --ref HEAD",
             "work_folder": "runs/20261207T000000Z",
         }
         values.update(changes)
         return "".join(f"{key}: {value}\n" for key, value in values.items())
 
-    def resume_result(self, versions: str, *args: str) -> subprocess.CompletedProcess:
+    def resume_result(self, versions: str, *args: str, afl_commit: str = AFL_COMMIT) -> subprocess.CompletedProcess:
         bin_dir = self.dir / "bin"
         write(bin_dir / "docker", FAKE_DOCKER)
         (bin_dir / "docker").chmod(0o755)
@@ -2803,6 +2814,7 @@ class RunCampaignRepeatTest(TempDirTest):
             TMPDIR=str(self.dir),
             FAKE_DOCKER_LOG=str(self.dir / "docker.log"),
             FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+            FAKE_AFL_COMMIT=afl_commit,
         )
         return subprocess.run(
             ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--out", str(out), "--resume", *args],
@@ -2881,7 +2893,6 @@ class RunCampaignRepeatTest(TempDirTest):
             (command, [*same, "--afl-timeout", "200"], f"--resume: --afl-timeout 200 {other} (1000)"),
             (f"{command} --afl-timeout 200", same, f"--resume: --afl-timeout 1000 {other} (200)"),
             (command, [*same, "--mixed-dict"], "--resume: --mixed-dict is not an option of the stopped campaign"),
-            (command, [*same, "--aflpp-commit", "a" * 40], f"--resume: --aflpp-commit {'a' * 40} {other} ()"),
             (f"{command} --mixed-no-det", same, "--resume: the stopped campaign has --mixed-no-det"),
         ]
         for old, args, message in cases:
@@ -2893,6 +2904,38 @@ class RunCampaignRepeatTest(TempDirTest):
         result = self.resume_result(self.stopped_versions(command=" ".join([command, *options])), *same, *options)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_resume_compares_the_afl_commit_of_the_image(self) -> None:
+        same = ["--seconds", "60", "--runs", "js-status"]
+        # The stopped campaign used an older default commit, and the new
+        # image has the new default: one campaign must not run two AFL++
+        # commits
+        result = self.resume_result(self.stopped_versions(afl_commit=OLD_AFL_COMMIT), *same)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            f"--resume: the image has the AFL++ commit {AFL_COMMIT}, not the commit of the stopped campaign"
+            f" ({OLD_AFL_COMMIT}); give --aflpp-commit {OLD_AFL_COMMIT}",
+            result.stderr,
+        )
+        self.assertNotIn(" in-container.sh ", (self.dir / "docker.log").read_text())
+        # The option names the commit of the stopped campaign, which is the
+        # default: the resume goes on
+        result = self.resume_result(self.stopped_versions(), *same, "--aflpp-commit", AFL_COMMIT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The image of --aflpp-commit has the old commit: the resume goes on
+        result = self.resume_result(
+            self.stopped_versions(afl_commit=OLD_AFL_COMMIT),
+            *same,
+            "--aflpp-commit",
+            OLD_AFL_COMMIT,
+            afl_commit=OLD_AFL_COMMIT,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # A versions.txt without the line cannot show the commit
+        versions = "".join(line + "\n" for line in self.stopped_versions().splitlines() if "afl_commit" not in line)
+        result = self.resume_result(versions, *same)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("--resume: versions.txt has no afl_commit line", result.stderr)
+
     def test_resume_keeps_versions_and_reaches_the_container(self) -> None:
         out = self.dir / "result"
         versions = self.stopped_versions()
@@ -2903,9 +2946,10 @@ class RunCampaignRepeatTest(TempDirTest):
         self.assertIn(" --resume", runs[0])
         versions = versions_after
         lines = versions.splitlines()
-        self.assertEqual(lines[:3], self.stopped_versions().splitlines())
-        self.assertEqual(len(lines), 4, lines)
-        self.assertRegex(lines[3], r"^resume: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ image_id sha256:fake$")
+        stopped = self.stopped_versions().splitlines()
+        self.assertEqual(lines[: len(stopped)], stopped)
+        self.assertEqual(len(lines), len(stopped) + 1, lines)
+        self.assertRegex(lines[-1], r"^resume: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ image_id sha256:fake$")
 
     def test_one_repeat_keeps_the_run_names(self) -> None:
         calls, versions = self.run_campaign("--runs", "js-status", "--parallel", "5")

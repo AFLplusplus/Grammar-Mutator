@@ -531,7 +531,8 @@ short=$(git rev-parse --short "$commit")
 
 # A resume continues the runs of the stopped campaign, so it needs the same
 # mutator commit, time, runs, repeats, volume, seeds, Ruby grammar, seed
-# import, mutator settings, and afl-fuzz options.
+# import, mutator settings, and afl-fuzz options. The AFL++ commit is
+# compared after the image build (see below).
 # versions.txt holds them: the commit, the command, and the env_ lines.
 if [ "$resume" = yes ]; then
   old_commit=$(sed -n 's/^mutator_commit: //p' "$out/versions.txt" | head -n 1)
@@ -571,7 +572,6 @@ if [ "$resume" = yes ]; then
   same_value --fuzzilli-import-mode default "$fuzzilli_import_mode"
   same_value --fuzzilli-seed-sample 0 "$fuzzilli_seed_sample"
   same_value --fuzzilli-max-instructions 10000 "$fuzzilli_max_instructions"
-  same_value --aflpp-commit "" "$aflpp_commit"
   same_value --harness shell "$harness"
   same_value --afl-timeout 1000 "$afl_timeout"
   # Stop if the option $1 (a flag) is in the command of the stopped campaign
@@ -672,6 +672,17 @@ fi
 if [ "$build_only" = yes ]; then
   echo "[+] The image $image is ready"
   exit 0
+fi
+
+# A resume needs the AFL++ commit of the stopped campaign. The default of
+# the Dockerfile can be newer than that commit, so compare the commit of the
+# image with the afl_commit line of versions.txt.
+if [ "$resume" = yes ]; then
+  old_afl=$(sed -n 's/^afl_commit: //p' "$out/versions.txt" | head -n 1)
+  [ -n "$old_afl" ] || die "--resume: versions.txt has no afl_commit line"
+  new_afl=$(docker run --rm "$image" git -C /opt/aflplusplus rev-parse HEAD)
+  [ "$new_afl" = "$old_afl" ] \
+    || die "--resume: the image has the AFL++ commit $new_afl, not the commit of the stopped campaign ($old_afl); give --aflpp-commit $old_afl"
 fi
 
 # The result folder: --out, or the next free doc/campaigns/<UTC date>[-N]

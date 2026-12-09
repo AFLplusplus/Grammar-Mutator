@@ -543,13 +543,15 @@ campaign/run-campaign.sh --runs ruby-custom --seconds 3600 \
 
 The script compares the mutator commit, `--seconds`, `--runs`, `--repeat`,
 `--volume`, `--ruby-grammar`, `--ruby-seeds`, `--fuzzilli-import-mode`,
-`--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--aflpp-commit`,
-`--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, and the
-`--env` settings with `versions.txt`. An option that is not in the command of
-`versions.txt` has its default there. The script stops if one of them is
-different. `--only`, `--parallel`, and `--cpuset-cpus` can be
-different. The container also stops if the volume does not have the work
-folder of `versions.txt`.
+`--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--harness`,
+`--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, and the `--env` settings
+with `versions.txt`. An option that is not in the command of `versions.txt`
+has its default there. The script stops if one of them is different. After
+the image build, it also compares the AFL++ commit of the image with the
+`afl_commit` line of `versions.txt`. If the default of `campaign/Dockerfile`
+changed after the stop, give `--aflpp-commit` with the old commit.
+`--only`, `--parallel`, and `--cpuset-cpus` can be different. The container
+also stops if the volume does not have the work folder of `versions.txt`.
 
 The `work_folder` line of `versions.txt` names the folder of the AFL++
 output folders in the volume. For each run, the container then does one of
