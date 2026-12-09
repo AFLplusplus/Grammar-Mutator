@@ -3549,8 +3549,8 @@ class InContainerPlanTest(TempDirTest):
     def test_token_dict_needs_the_status_harness_of_each_target(self) -> None:
         # The strings come from the status harness, also with --harness
         # shell. A Nautilus run and a Fuzzilli run need no harness.
-        def checks(*args: str) -> list:
-            result = self.plan(*args)
+        def checks(*args: str, opt: Path | None = None) -> list:
+            result = self.plan(*args, opt=opt)
             self.assertEqual(result.returncode, 0, result.stderr)
             return [line for line in result.stdout.splitlines() if line.startswith("check: harness")]
 
@@ -3559,6 +3559,15 @@ class InContainerPlanTest(TempDirTest):
             ["check: harness /opt/harness/jerry-status", "check: harness /opt/harness/mruby-status"],
         )
         self.assertEqual(checks("--runs", "js-nautilus,js-fuzzilli", "--token-dict"), [])
+        # No run uses the dictionary of a Ruby mutator run with the json
+        # grammar, so it needs no harness
+        opt = self.dir / "opt"
+        write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
+        self.assertEqual(checks("--runs", "ruby-custom", "--token-dict", "--ruby-grammar", "json", opt=opt), [])
+        self.assertEqual(
+            checks("--runs", "ruby-custom,ruby-mixed", "--token-dict", "--ruby-grammar", "json", opt=opt),
+            [f"check: harness {opt}/harness/mruby-status"],
+        )
         self.assertEqual(checks("--runs", "js-custom,js-afl-dict"), [])
 
     def test_token_dict_and_env_token_dict_stop(self) -> None:
@@ -3913,6 +3922,17 @@ class InContainerSeedsTest(TempDirTest):
             json.loads((folder / "token-dict.json").read_text()), {"<Identifier>": ["Reflect", "padStart"]}
         )
         self.assertEqual(self.names(runs / "token-dict"), ["qjs"])
+
+    def test_token_dict_that_no_run_uses_is_not_made(self) -> None:
+        # The Ruby json grammar has no token key, so a Ruby mutator run
+        # without a mixed run uses no dictionary: no harness, no files
+        self.token_dict_files()
+        (self.dir / "opt" / "harness" / "mruby-status").unlink()
+        self.container("--runs", "ruby-custom", "--seconds", "1", "--token-dict", "--ruby-grammar", "json")
+        (runs,) = (self.work / "runs").iterdir()
+        self.assertFalse((runs / "token-dict").exists())
+        self.assertEqual(self.afl_calls()["ruby-custom"][0], "TOKEN_DICT=")
+        self.assertNotIn("token_dict_texts", (self.result / "ruby-custom" / "run.txt").read_text())
 
     def test_token_dict_without_a_status_harness_stops(self) -> None:
         self.token_dict_files()

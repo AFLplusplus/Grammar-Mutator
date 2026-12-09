@@ -1019,9 +1019,13 @@ start_checks() {
     case "$harness:${base#*-}" in
       *:status|status:mixed|status:afl-dict) need=yes ;;
     esac
-    case "$token_dict:$(run_kind "$run")" in
-      yes:mutator|yes:afl-dict) need=yes ;;
-    esac
+    # A run that uses the dictionary of its target (see plan_run)
+    if [ "$token_dict" = yes ]; then
+      plan_run "$run"
+      if [ -n "$RUN_TOKEN_DICT$RUN_NAMES_DICT" ]; then
+        need=yes
+      fi
+    fi
     if [ "$need" = yes ]; then
       case "${base%%-*}" in
         js) program=$JERRY_STATUS ;;
@@ -1468,19 +1472,22 @@ else
 fi
 mkdir -p "$RUNS_DIR"
 
-# --token-dict: the dictionary of names of each target that has a mutator run
-# or an AFL++ run with a dictionary in this start. The status harness of the
+# --token-dict: the dictionary of names of each target that has a run that
+# uses it (a mutator run with a token key, a mixed run, or an AFL++ run with
+# a dictionary) in this start. The status harness of the
 # target exists (start_checks).
 if [ "$token_dict" = yes ]; then
   made=" "
   for run in "${instances[@]}"; do
-    case "$(run_kind "$run"):$made" in
-      mutator:*" ${run%%-*} "*|afl-dict:*" ${run%%-*} "*) ;;
-      mutator:*|afl-dict:*)
-        make_token_dict "$run"
-        made="$made${run%%-*} "
-        ;;
+    plan_run "$run"
+    case "$made" in
+      *" ${run%%-*} "*) continue ;;
     esac
+    # Only a target with a run that uses the dictionary gets one
+    if [ -n "$RUN_TOKEN_DICT$RUN_NAMES_DICT" ]; then
+      make_token_dict "$run"
+      made="$made${run%%-*} "
+    fi
   done
 fi
 

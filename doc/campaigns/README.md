@@ -265,10 +265,22 @@ mutator (a keyword is not a name). The data of the targets is in
 | Ruby | `<IDENTIFIER__type>` | `[a-z_][A-Za-z0-9_]*[?!]?` |
 | Ruby | `<CONSTANT__type>` | `[A-Z][A-Za-z0-9_]*` |
 
-A status harness gives some hundreds to some thousands of texts. Some real
-names can be missing if the engine does not keep them as NUL-separated
-strings in `.rodata`. The tool stops, and the campaign stops, if a key gets
-no text.
+A status harness gives some hundreds to some thousands of texts. The rule has
+three accepted limits:
+
+- A name that the linker stores only as the end of a longer string is not
+  found. For example, `prototype` is not in the JerryScript dictionary.
+- Some names of environment variables and of error constants stay in the
+  dictionary, because they are NUL-separated strings of `.rodata` too.
+- The terminals that the tool removes come only from the grammar of the
+  mutator build of the run. For Ruby, this is the `.g4` grammar (or
+  `ruby.json` with `--ruby-grammar json`), not the union of both grammars that
+  `--mixed-dict` uses.
+
+The tool stops, and the campaign stops, if a key gets no text or if the ELF
+file has a broken section table. The container makes the dictionary of a
+target only if a run uses it. A Ruby mutator run with `--ruby-grammar json`
+and no mixed run or AFL++ run with a dictionary uses none.
 
 Each run gets the dictionary like this:
 
