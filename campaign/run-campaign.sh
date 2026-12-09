@@ -94,16 +94,17 @@ Options:
                    leave out the seed programs with more than N FuzzIL
                    instructions from the seed import (default: 10000;
                    0: no limit)
-  --env NAME=VALUE set a mutator setting for each run (once each). These
-                   names take a whole number: RULES_MUTATION_STEPS,
+  --env NAME=VALUE set a mutator setting for each run (once each). These names
+                   take a whole number: RULES_MUTATION_STEPS,
                    RANDOM_MUTATION_STEPS, RANDOM_RECURSIVE_MUTATION_STEPS,
                    SPLICING_MUTATION_STEPS, TRIMMING_STEPS,
                    PARSE_TIME_BUDGET_MS, PARSE_CACHE_STATES, OUTPUT_HASHES,
                    RULES_MUTATION_ONCE, FUZZ_STEPS_MAX, CHUNK_STORE_MAX_MB,
-                   SPLICE_RARE_DONORS, SPLICE_MAX_NODES. These names take a
-                   word or a path in the container (letters, digits, and
-                   _ . / : + -): ALTERNATIVE_WEIGHTS, STAGE_WEIGHTS. A
-                   mutator that does not read a setting ignores it
+                   SPLICE_RARE_DONORS, SPLICE_MAX_NODES, REGEN_SIZE_FACTOR.
+                   These names take a word or a path in the container
+                   (letters, digits, and _ . / : + -): ALTERNATIVE_WEIGHTS,
+                   STAGE_WEIGHTS. A mutator that does not read a setting
+                   ignores it
   -h, --help       show this text
 EOF
 }
@@ -125,6 +126,7 @@ add_env() {
     SPLICING_MUTATION_STEPS|TRIMMING_STEPS|PARSE_TIME_BUDGET_MS|\
     PARSE_CACHE_STATES|OUTPUT_HASHES|RULES_MUTATION_ONCE|FUZZ_STEPS_MAX) kind=number ;;
     CHUNK_STORE_MAX_MB|SPLICE_RARE_DONORS|SPLICE_MAX_NODES) kind=number ;;
+    REGEN_SIZE_FACTOR) kind=number ;;
     # A word, or a path in the container
     ALTERNATIVE_WEIGHTS|STAGE_WEIGHTS) kind=word ;;
     *) die "--env: $name is not a mutator setting" ;;

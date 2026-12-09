@@ -1995,6 +1995,47 @@ TEST(CustomMutatorEnv, FuzzStepsMax) {
 
 }
 
+// Return regen_size_factor_from_env() for REGEN_SIZE_FACTOR=value, and the
+// text on stderr
+static size_t regen_factor_from(const char *value, string *err) {
+
+  setenv("REGEN_SIZE_FACTOR", value, 1);
+  testing::internal::CaptureStderr();
+  size_t factor = regen_size_factor_from_env();
+  *err = testing::internal::GetCapturedStderr();
+  unsetenv("REGEN_SIZE_FACTOR");
+  return factor;
+
+}
+
+TEST(CustomMutatorEnv, RegenSizeFactor) {
+
+  string err;
+  unsetenv("REGEN_SIZE_FACTOR");
+  EXPECT_EQ(regen_size_factor_from_env(), 0u);
+  EXPECT_EQ(regen_factor_from("", &err), 0u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(regen_factor_from("0", &err), 0u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(regen_factor_from("3", &err), 3u);
+  EXPECT_EQ(err, "");
+  EXPECT_EQ(regen_factor_from("4294967295", &err), 4294967295u);
+  EXPECT_EQ(err, "");
+
+  const string warning =
+      "[grammar mutator] warning: REGEN_SIZE_FACTOR must be a whole number "
+      "from 0 to 4294967295. The mutator uses 0.\n";
+  const char *too_long = "1000000000000000000000000";
+  for (const char *value :
+       {"4294967296", too_long, "-1", "+7", " 7", "7 ", "1.5", "abc"}) {
+
+    EXPECT_EQ(regen_factor_from(value, &err), 0u) << value;
+    EXPECT_EQ(err, warning) << value;
+
+  }
+
+}
+
 TEST(CustomMutatorEnv, RulesMutationStepsDefault) {
 
   unsetenv("RULES_MUTATION_STEPS");

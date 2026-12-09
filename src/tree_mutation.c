@@ -21,10 +21,38 @@
 #include "chunk_store.h"
 
 static size_t max_tree_len = 1000;
+static size_t regen_factor = 0;
 
 void tree_set_max_len(size_t max_len) {
 
   max_tree_len = max_len;
+
+}
+
+// The number of bytes that a subtree serializes to
+static size_t subtree_data_len(const ftree_t *t, uint32_t i) {
+
+  size_t data_len = 0;
+  for (uint32_t k = i; k < i + t->nodes[i].size; ++k)
+    if (t->nodes[k].size == 1) data_len += t->nodes[k].val_len;
+  return data_len;
+
+}
+
+void tree_set_regen_factor(size_t factor) {
+
+  regen_factor = factor;
+
+}
+
+size_t regen_limit(size_t global, size_t min_cost, size_t factor,
+                   size_t bytes) {
+
+  if (!factor) return global;
+  size_t limit = bytes > SIZE_MAX / factor ? SIZE_MAX : factor * bytes;
+  if (limit < min_cost) limit = min_cost;
+  if (limit < REGEN_MIN_LIMIT) limit = REGEN_MIN_LIMIT;
+  return limit < global ? limit : global;
 
 }
 
@@ -33,14 +61,27 @@ void tree_set_max_len(size_t max_len) {
 // then has the bytes of the input.
 #define MUTATION_TRIES 8
 
-// Generate a subtree of the node type `type` into the tree `out`, which this
-// function clears first. Return false if memory runs out.
-static bool generate(ftree_t *out, uint32_t type, int rule_id) {
+size_t regen_limit_for(const ftree_t *tree, uint32_t node) {
+
+  if (!regen_factor) return max_tree_len;
+  return regen_limit(max_tree_len, node_min_lens[tree->nodes[node].type],
+                     regen_factor, subtree_data_len(tree, node));
+
+}
+
+// Generate a subtree to replace the node `node` of `tree` into the tree `out`,
+// which this function clears first. The subtree has the type of the node. Its
+// limit follows the size of the node (see regen_limit_for). Return false if
+// memory runs out.
+static bool generate(ftree_t *out, const ftree_t *tree, uint32_t node,
+                     int rule_id) {
+
+  uint32_t type = tree->nodes[node].type;
+  size_t   limit = regen_limit_for(tree, node);
 
   ftree_clear(out);
   int      consumed = 0;
-  uint32_t root =
-      gen_funcs[type](out, FT_NONE, (int)max_tree_len, &consumed, rule_id);
+  uint32_t root = gen_funcs[type](out, FT_NONE, (int)limit, &consumed, rule_id);
   return root != FT_NONE && !out->oom;
 
 }
@@ -84,7 +125,7 @@ bool random_mutation(tree_t *tree, tree_edit_t *edit) {
     }
 
     // Generate a new subtree
-    if (unlikely(!generate(&edit->scratch[0], tree->ft.nodes[node].type, -1)))
+    if (unlikely(!generate(&edit->scratch[0], &tree->ft, node, -1)))
       return false;
 
     if (ftree_text_equal(&tree->ft, node, &edit->scratch[0], 0)) continue;
@@ -112,7 +153,7 @@ bool rules_mutation(tree_t *tree, uint32_t node, uint32_t rule_id,
   if (unlikely(tree->ft.nodes[node].rule == rule_id)) return false;
 
   // Generate a new subtree
-  if (!generate(&edit->scratch[0], type, (int)rule_id)) return false;
+  if (!generate(&edit->scratch[0], &tree->ft, node, (int)rule_id)) return false;
   tree_edit_clear(edit);
   tree_edit_add(edit, tree, node, TREE_DONOR_SCRATCH, 0, 0);
   return true;
@@ -151,16 +192,6 @@ size_t rules_mutation_count(tree_t *tree) {
   }
 
   return ret;
-
-}
-
-// The number of bytes that a subtree serializes to
-static size_t subtree_data_len(const ftree_t *t, uint32_t i) {
-
-  size_t data_len = 0;
-  for (uint32_t k = i; k < i + t->nodes[i].size; ++k)
-    if (t->nodes[k].size == 1) data_len += t->nodes[k].val_len;
-  return data_len;
 
 }
 
