@@ -1421,17 +1421,26 @@ class CovCheckProofsTest(CompiledTargetTest):
         self.assertNotIn("__wrap_", traps.read_text(encoding="utf-8"))
 
     def test_cov_traps_rejects_a_name_that_is_not_a_c_identifier(self) -> None:
+        # The folder of the run holds files, so a "*" that the shell expands
+        # would give their names. An empty name must not be dropped.
         proofs = self.tmp / "bad.txt"
         traps = self.tmp / "bad.c"
-        for name in ("1st", "a-b", "a;system", "f()"):
+        (self.tmp / "o.c").write_text("", encoding="utf-8")
+        for name in ("1st", "a-b", "a;system", "f()", "*", ""):
             with self.subTest(name=name):
                 proofs.write_text(f"# r\ntrap {name}\n", encoding="utf-8")
+                traps.unlink(missing_ok=True)
                 result = subprocess.run(
-                    [str(COV_TRAPS), str(proofs), str(traps)], capture_output=True, text=True, check=False
+                    [str(COV_TRAPS), str(proofs), str(traps)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    cwd=self.tmp,
                 )
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn(f"cov-traps: the trap name {name} is not a C identifier", result.stderr)
+                self.assertIn(f"cov-traps: the trap name '{name}' is not a C identifier", result.stderr)
                 self.assertEqual(result.stdout, "")
+                self.assertFalse(traps.exists())
 
     def test_cov_check_fails_if_the_real_function_is_linked(self) -> None:
         result = self.cov_check(self.build(self.source, wrap=False))
