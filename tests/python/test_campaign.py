@@ -1783,6 +1783,13 @@ class RunCampaignOptionsTest(TempDirTest):
                 (["--fuzzilli-max-instructions", value], "--fuzzilli-max-instructions must be a whole number")
                 for value in ("", "05", "x")
             ],
+            "seed count": [
+                (["--seed-count"], "--seed-count needs a value"),
+                *[
+                    (["--seed-count", value], "--seed-count must be a whole number greater than 0")
+                    for value in ("", "0", "0100", "x", "-5", "1.5")
+                ],
+            ],
             "fuzzilli import mode": [
                 (["--fuzzilli-import-mode"], "--fuzzilli-import-mode"),
                 (["--fuzzilli-import-mode", "minimized"], "--fuzzilli-import-mode"),
@@ -1852,6 +1859,14 @@ class RunCampaignOptionsTest(TempDirTest):
             # CPU 0 is valid
             "parallel": [["--runs", "ruby-custom,js-custom", "--parallel", "0,7"]],
             "fuzzilli seed sample": [["--runs", "js-fuzzilli-seeded", "--fuzzilli-seed-sample", "300"]],
+            # A seed subset for the runs, for the validity check, and for the
+            # replay (which compares it with the campaign later)
+            "seed count": [
+                ["--seed-count", "100"],
+                ["--runs", "js-fuzzilli-seeded", "--seed-count", "1000"],
+                ["--validity", "--seed-count", "100"],
+                ["--replay", str(self.campaign_result()), "--seed-count", "100"],
+            ],
             "fuzzilli max instructions": [
                 ["--runs", "js-fuzzilli-seeded", "--fuzzilli-max-instructions", value] for value in ("0", "5000")
             ],
@@ -1878,6 +1893,19 @@ class RunCampaignOptionsTest(TempDirTest):
                     result = self.run_script(*args)
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+
+    def test_seed_count_and_fuzzilli_seed_sample_stop(self) -> None:
+        # The seeded Fuzzilli runs import the whole subset, so that every
+        # seeded tool gets the same seeds
+        message = "--seed-count cannot go with --fuzzilli-seed-sample"
+        for args in (
+            ["--seed-count", "100", "--fuzzilli-seed-sample", "50"],
+            ["--fuzzilli-seed-sample", "50", "--seed-count", "100"],
+        ):
+            with self.subTest(args=args):
+                result = self.run_script("--runs", "js-fuzzilli-seeded", *args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
 
     def campaign_result(self) -> Path:
         """Write a campaign result with the queue of one run."""
@@ -2473,6 +2501,17 @@ class RunCampaignEnvTest(TempDirTest):
         for option in ("--aflpp-commit", "--harness", "--afl-timeout", "--mixed"):
             self.assertNotIn(option, versions)
 
+    def test_seed_count_reaches_the_container(self) -> None:
+        call, versions = self.run_campaign("--seed-count", "100")
+        self.assertIn(" --seed-count 100 ", call)
+        self.assertIn("--runs ruby-custom --ref HEAD --seed-count 100\n", versions)
+        self.assertIn("seed_count: 100\n", versions)
+        # Without the option, the runs get the full seed sets
+        call, versions = self.run_campaign()
+        self.assertNotIn("--seed-count", call)
+        self.assertNotIn("--seed-count", versions)
+        self.assertIn("seed_count: all\n", versions)
+
     def test_defaults_and_no_network(self) -> None:
         # The container gets the default seeds and grammar; the command stays
         # as before
@@ -2983,6 +3022,39 @@ class RunCampaignRepeatTest(TempDirTest):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("--resume: versions.txt has no afl_commit line", result.stderr)
 
+    def test_resume_takes_the_seed_count_of_the_stopped_campaign(self) -> None:
+        same = ["--seconds", "60", "--runs", "js-status"]
+
+        def container_call() -> str:
+            calls = [c for c in (self.dir / "docker.log").read_text().splitlines() if "in-container.sh --result" in c]
+            return calls[-1]
+
+        # The value comes from versions.txt, also without the option
+        for args in (same, [*same, "--seed-count", "100"]):
+            with self.subTest(args=args):
+                result = self.resume_result(self.stopped_versions(seed_count="100"), *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(" --seed-count 100 ", container_call())
+        result = self.resume_result(self.stopped_versions(seed_count="all"), *same)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--seed-count", container_call())
+        # A campaign older than the option used the full seed sets
+        cases = [
+            (self.stopped_versions(seed_count="100"), "250", "(100)"),
+            (self.stopped_versions(seed_count="all"), "100", "(all)"),
+            (self.stopped_versions(), "100", "(all)"),
+        ]
+        for versions, count, old in cases:
+            with self.subTest(versions=versions, count=count):
+                (self.dir / "docker.log").unlink(missing_ok=True)
+                result = self.resume_result(versions, *same, "--seed-count", count)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(
+                    f"--resume: --seed-count {count} is not the seed count of the stopped campaign {old}", result.stderr
+                )
+                log = self.dir / "docker.log"
+                self.assertNotIn(" in-container.sh ", log.read_text() if log.exists() else "")
+
     def test_resume_keeps_versions_and_reaches_the_container(self) -> None:
         out = self.dir / "result"
         versions = self.stopped_versions()
@@ -3473,6 +3545,178 @@ class InContainerPlanTest(TempDirTest):
                 self.assertIn(message, result.stderr)
 
 
+# A fake Python for in-container.sh (GM_PYTHON). It logs each call. It makes
+# the seed downloads from FAKE_FIXTURES, and it replaces the steps that run a
+# target. Each other call goes to the real Python (FAKE_REAL_PYTHON). A replay
+# of a corpus writes the names of its files to corpus.txt.
+FAKE_PYTHON = """#!/bin/sh
+echo "$*" >> "$FAKE_PY_LOG"
+case "$2 $3" in
+  "grammar_mutator.seeds.javascript fetch")
+    mkdir -p "$4/seeds"
+    cp -R "$FAKE_FIXTURES/js-fetch/." "$4/seeds/"
+    cp "$FAKE_FIXTURES/shims.js" "$4/shims.js"
+    exit 0 ;;
+  "grammar_mutator.seeds.ruby fetch")
+    mkdir -p "$6/seeds"
+    cp -R "$FAKE_FIXTURES/ruby-fetch/." "$6/seeds/"
+    exit 0 ;;
+  "grammar_mutator.campaign.validity classify") : > "$6"; exit 0 ;;
+  "grammar_mutator.campaign.validity report") exit 0 ;;
+  "grammar_mutator.coverage.replay run") ls "$4" > "$5/corpus.txt"; exit 0 ;;
+  "grammar_mutator.coverage.replay summary") exit 0 ;;
+esac
+exec "$FAKE_REAL_PYTHON" "$@"
+"""
+
+
+# The small seed sets of InContainerSeedsTest. Each set has a seed whose name
+# comes first but whose content hash is the highest, so that a subset by name
+# differs from the subset by hash.
+SUBSET_JS = {"a.js": "a", "b.js": "c", "c.js": "b", "d.js": "same"}
+SUBSET_QJS = ("a.js", "b.js", "c.js")
+SUBSET_RUBY = {"a.rb": "a", "b.rb": "c", "c.rb": "b"}
+SUBSET_GENERATED = {"0": "x = 1\n", "1": "y = 2\n", "2": "z = 3\n"}
+
+
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and bash_has_maps(), "in-container.sh needs Linux and bash 4 or later"
+)
+class InContainerSeedsTest(TempDirTest):
+    """The seed steps of in-container.sh, with a fake Python and small seed
+    sets in place of the downloads and of the committed sets."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        fixtures = self.dir / "fixtures"
+        for name, text in SUBSET_JS.items():
+            write(fixtures / "js-fetch" / "suite" / name, text)
+        write(fixtures / "shims.js", "var print;\n")
+        for name, text in SUBSET_RUBY.items():
+            write(fixtures / "ruby-fetch" / "test" / name, text)
+        tools = self.dir / "tools"
+        write(tools / "platform.sh", "#!/bin/sh\necho 'os: test'\n")
+        (tools / "platform.sh").chmod(0o755)
+        write(tools / "seeds" / "javascript.txt", "".join(f"{name}\n" for name in SUBSET_JS))
+        write(tools / "seeds" / "quickjs.txt", "".join(f"{name}\n" for name in SUBSET_QJS))
+        write(tools / "seeds" / "ruby.txt", "".join(f"{name}\n" for name in SUBSET_RUBY))
+        for name, text in SUBSET_GENERATED.items():
+            write(tools / "seeds" / "ruby-generated" / name, text)
+        # The hashes of the full sets, as the campaign makes them
+        sets = self.dir / "sets"
+        collect.select_seeds(tools / "seeds" / "javascript.txt", fixtures / "js-fetch", sets / "js")
+        collect.select_seeds(tools / "seeds" / "quickjs.txt", fixtures / "js-fetch", sets / "qjs")
+        collect.select_seeds(tools / "seeds" / "ruby.txt", fixtures / "ruby-fetch", sets / "ruby")
+        self.hashes = collect.seed_hashes(
+            sets / "js", sets / "ruby", tools / "seeds" / "ruby-generated", fixtures / "shims.js", sets / "qjs"
+        )
+        write(tools / "seeds" / "hashes.txt", "".join(f"{k}: {v}\n" for k, v in self.hashes.items()))
+        # The benchmark program of each validity target writes no output
+        for build, grammar in (("gm-js", "javascript"), ("gm-ruby", "ruby")):
+            bench = self.dir / "opt" / build / "src" / "benchmark" / f"benchmark-{grammar}"
+            write(bench, "#!/bin/sh\necho 'outputs seeds=0'\n")
+            bench.chmod(0o755)
+        write(self.dir / "bin" / "python", FAKE_PYTHON)
+        (self.dir / "bin" / "python").chmod(0o755)
+        self.work = self.dir / "work"
+        self.result = self.dir / "result"
+        self.result.mkdir()
+
+    def container(self, *args: str) -> list:
+        """Run in-container.sh with ARGS. Return the calls of the fake Python."""
+        log = self.dir / "python.log"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
+        env.update(
+            GM_PYTHON=str(self.dir / "bin" / "python"),
+            GM_WORK_DIR=str(self.work),
+            GM_OPT=str(self.dir / "opt"),
+            GM_TOOLS=str(self.dir / "tools"),
+            FAKE_PY_LOG=str(log),
+            FAKE_FIXTURES=str(self.dir / "fixtures"),
+            FAKE_REAL_PYTHON=sys.executable,
+        )
+        result = subprocess.run(
+            ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--result", str(self.result), *args],
+            cwd=self.dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return log.read_text().splitlines()
+
+    def names(self, folder: Path) -> list:
+        return sorted(p.name for p in folder.iterdir())
+
+    def test_seed_count_cuts_the_seed_folders(self) -> None:
+        calls = self.container("--validity", "--ruby-grammar", "json", "--seed-count", "2")
+        # The check of the committed sets sees the full sets. The cut of each
+        # seed folder of a target comes after it.
+        steps = [c.split()[2:4] for c in calls if c.startswith("-m grammar_mutator.campaign.collect ")]
+        check = steps.index(["check-hashes", str(self.dir / "tools" / "seeds" / "hashes.txt")])
+        seeds = self.work / "seeds"
+        cuts = [(i, step[1]) for i, step in enumerate(steps) if step[0] == "subset"]
+        self.assertEqual(sorted(path for _, path in cuts), [str(seeds / t) for t in ("js", "qjs", "ruby")])
+        self.assertTrue(all(i > check for i, _ in cuts), steps)
+        # The two seeds with the lowest content hashes
+        self.assertEqual(self.names(seeds / "js"), ["b.js", "d.js"])
+        self.assertEqual(self.names(seeds / "qjs"), ["b.js", "c.js"])
+        self.assertEqual(self.names(seeds / "ruby"), ["b.rb", "c.rb"])
+        # The sets of the hash check stay whole
+        self.assertEqual(len(self.names(seeds / "ruby-mruby")), 3)
+        # The sample of 50 seeds of the validity check is the whole subset
+        (stamp,) = (self.work / "validity").iterdir()
+        for target in ("js", "qjs", "ruby"):
+            self.assertEqual(self.names(stamp / target / "seeds"), self.names(seeds / target))
+        # The versions of the result keep the hashes of the full sets
+        versions = (self.result / "versions.txt").read_text()
+        self.assertIn(f"seeds_javascript_sha256: {self.hashes['seeds_javascript_sha256']}\n", versions)
+
+    def test_without_seed_count_the_seed_folders_stay_whole(self) -> None:
+        calls = self.container("--validity", "--ruby-grammar", "json")
+        self.assertFalse([c for c in calls if " collect subset " in f" {c} "])
+        self.assertEqual(self.names(self.work / "seeds" / "js"), sorted(SUBSET_JS))
+
+    def test_replay_profiles_the_seed_subset(self) -> None:
+        campaign = self.dir / "campaign"
+        write(campaign / "versions.txt", "".join(f"{k}: {v}\n" for k, v in self.hashes.items()))
+        write_queue_archive(campaign / "js-custom" / "queue.tar.gz")
+        self.container("--replay", str(campaign), "--ruby-grammar", "json", "--seed-count", "2")
+        # The check of the seeds of the campaign sees the full sets, and the
+        # seed profile comes from the subset
+        self.assertEqual((self.result / "seeds-js" / "corpus.txt").read_text().split(), ["b.js", "d.js"])
+        self.assertEqual((self.result / "js-custom" / "corpus.txt").read_text().split(), ["id:000000"])
+
+    def test_tree_parse_and_compile_get_the_quickjs_seeds_of_a_subset(self) -> None:
+        # The subset of the QuickJS set can hold a seed that the JavaScript
+        # subset does not hold
+        seeds = self.dir / "seeds"
+        write(seeds / "js" / "a.js", "a")
+        write(seeds / "js" / "b.js", "b")
+        write(seeds / "qjs" / "b.js", "b")
+        write(seeds / "qjs" / "c.js", "c")
+        dest = self.dir / "both"
+        write(dest / "old.js", "old")
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'. "$1"; SEEDS="{seeds}"; js_qjs_seeds "{dest}"',
+                "bash",
+                str(CAMPAIGN_DIR / "in-container.sh"),
+            ],
+            env=dict(os.environ, GM_FUNCTIONS_ONLY="1"),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.names(dest), ["a.js", "b.js", "c.js"])
+
+
 @unittest.skipUnless(
     sys.platform.startswith("linux") and os.getuid() != 0,
     "run-campaign.sh gives the files back only to a user other than root on Linux",
@@ -3480,12 +3724,20 @@ class InContainerPlanTest(TempDirTest):
 class RunCampaignReplayTest(TempDirTest):
     """run-campaign.sh --replay with a fake docker."""
 
-    def replay(self, *args: str, result_file: str = "", hashes: str | None = None, ruby_seeds: str = "mruby") -> tuple:
+    def replay(
+        self,
+        *args: str,
+        result_file: str = "",
+        hashes: str | None = None,
+        ruby_seeds: str = "mruby",
+        seed_count: str | None = None,
+    ) -> tuple:
         """Run --replay on a campaign result. Return the result, the docker calls, and the campaign folder.
 
         The campaign has the seed hashes HASHES, by default those of
         campaign/seeds/hashes.txt, and its Ruby runs used the Ruby seed set
-        RUBY_SEEDS.
+        RUBY_SEEDS. SEED_COUNT is the seed_count line of the campaign (None:
+        no line, as in a campaign older than --seed-count).
         """
         bin_dir = self.dir / "bin"
         write(bin_dir / "docker", FAKE_DOCKER_RESULT)
@@ -3495,7 +3747,10 @@ class RunCampaignReplayTest(TempDirTest):
             hashes = (CAMPAIGN_DIR / "seeds" / "hashes.txt").read_text(encoding="utf-8")
         write(
             campaign / "versions.txt",
-            "mutator_commit: x\n" + hashes + f"seed_sets: committed\nruby_seeds: {ruby_seeds}\n",
+            "mutator_commit: x\n"
+            + hashes
+            + f"seed_sets: committed\nruby_seeds: {ruby_seeds}\n"
+            + (f"seed_count: {seed_count}\n" if seed_count is not None else ""),
         )
         write(campaign / "ruby-custom" / "queue.tar.gz", b"")
         log = self.dir / "docker.log"
@@ -3566,6 +3821,44 @@ class RunCampaignReplayTest(TempDirTest):
         runs = [c for c in calls if "in-container.sh --result" in c]
         self.assertEqual(len(runs), 1, calls)
         self.assertIn(" --replay /campaign --ruby-seeds generated", runs[0])
+
+    def test_replay_uses_the_seed_count_of_the_campaign(self) -> None:
+        # The seed profile of the replay ("above the seeds") comes from the
+        # subset of the campaign, also without the option
+        for args in ((), ("--seed-count", "100")):
+            with self.subTest(args=args):
+                result, calls, campaign = self.replay(*args, result_file="README.md", seed_count="100")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = [c for c in calls if "in-container.sh --result" in c]
+                self.assertEqual(len(runs), 1, calls)
+                self.assertIn(" --replay /campaign --seed-count 100 ", runs[0])
+                self.assertIn("seed_count: 100\n", (campaign / "coverage" / "versions.txt").read_text())
+                shutil.rmtree(campaign / "coverage")
+        # A campaign older than the option used the full seed sets
+        result, calls, campaign = self.replay(result_file="README.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, calls)
+        self.assertNotIn("--seed-count", runs[0])
+        self.assertIn("seed_count: all\n", (campaign / "coverage" / "versions.txt").read_text())
+
+    def test_replay_with_another_seed_count_stops(self) -> None:
+        for seed_count, count, old in ((None, "100", "all"), ("all", "100", "all"), ("100", "250", "100")):
+            with self.subTest(seed_count=seed_count, count=count):
+                result, calls, _campaign = self.replay("--seed-count", count, seed_count=seed_count)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(
+                    f"--replay: the campaign in {self.dir / 'my campaign'} used the seed count {old}, not {count}",
+                    result.stderr,
+                )
+                self.assertEqual([c for c in calls if c.startswith("build ")], [])
+        # A bad line must not reach the container
+        result, calls, campaign = self.replay(seed_count="1x")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            f"the seed_count line of {campaign}/versions.txt is not a whole number or all (1x)", result.stderr
+        )
+        self.assertEqual([c for c in calls if c.startswith("build ")], [])
 
     def test_replay_without_result_leaves_no_folder(self) -> None:
         result, _calls, campaign = self.replay()

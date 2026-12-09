@@ -90,6 +90,11 @@ Options:
                    dictionary)
   --mixed-no-det   give each mixed run also afl-fuzz -z (no deterministic
                    stage)
+  --seed-count N   use only the first N seeds of each seed set, in the
+                   order of the SHA-256 of their content (default: all
+                   seeds). All runs, the validity check, and the replay
+                   get this subset. --resume and --replay take the value
+                   of the result folder
   --validity       run the validity check: write the outputs of each stage
                    for a fixed sample of seeds, run them in JerryScript,
                    mruby, and QuickJS, and count the results (not with
@@ -127,7 +132,8 @@ Options:
                    (default: default)
   --fuzzilli-seed-sample N
                    import only the programs of a fixed sample of N seeds
-                   for the seeded Fuzzilli runs (default: all seeds)
+                   for the seeded Fuzzilli runs (default: all seeds; not
+                   with --seed-count)
   --fuzzilli-max-instructions N
                    leave out the seed programs with more than N FuzzIL
                    instructions from the seed import (default: 10000;
@@ -234,6 +240,9 @@ mixed_dict=no
 mixed_no_det=no
 validity_targets=
 validity_targets_set=no
+# The size of the seed subset of each target, or "all"
+seed_count=all
+seed_count_set=no
 # The options that --validity and --replay cannot go with, as they were given
 run_options=
 # The options that only --replay cannot go with
@@ -270,6 +279,7 @@ while [ $# -gt 0 ]; do
       ;;
     --mixed-dict) mixed_dict=yes; run_options="$run_options --mixed-dict" ;;
     --mixed-no-det) mixed_no_det=yes; run_options="$run_options --mixed-no-det" ;;
+    --seed-count) [ $# -ge 2 ] || die "--seed-count needs a value"; seed_count=$2; seed_count_set=yes; shift ;;
     --validity-targets)
       [ $# -ge 2 ] || die "--validity-targets needs a value"
       validity_targets=$2
@@ -378,6 +388,13 @@ if [ "$validity_targets_set" = yes ]; then
     ''|,*|*,|*,,*|*[!a-z0-9,]*)
       die "--validity-targets needs target names separated by commas, for example js,ruby" ;;
   esac
+fi
+if [ "$seed_count_set" = yes ]; then
+  case "$seed_count" in
+    ''|*[!0-9]*|0*) die "--seed-count must be a whole number greater than 0" ;;
+  esac
+  # All seeded tools of a campaign get the same seeds
+  [ "$fuzzilli_seed_sample" = 0 ] || die "--seed-count cannot go with --fuzzilli-seed-sample"
 fi
 if [ "$jobs_set" = yes ]; then
   case "$jobs" in
@@ -524,6 +541,32 @@ if [ -n "$replay" ]; then
   if [ "$campaign_ruby" != "$ruby_seeds" ]; then
     die "--replay: the Ruby runs of the campaign in $replay used the Ruby seed set ${campaign_ruby:-unknown}, not $ruby_seeds; give --ruby-seeds ${campaign_ruby:-SET}"
   fi
+fi
+
+# --resume and --replay use the seed subset of the campaign: the seed_count
+# line of its versions.txt. A campaign older than --seed-count used all
+# seeds. Print the value of the versions.txt $1.
+campaign_seed_count() {
+  value=$(sed -n 's/^seed_count: //p' "$1" | head -n 1)
+  case "${value:-all}" in
+    all) echo all ;;
+    *[!0-9]*|0*) die "the seed_count line of $1 is not a whole number or all ($value)" ;;
+    *) echo "$value" ;;
+  esac
+}
+if [ -n "$replay" ]; then
+  campaign_count=$(campaign_seed_count "$replay/versions.txt") || exit 1
+  if [ "$seed_count_set" = yes ] && [ "$seed_count" != "$campaign_count" ]; then
+    die "--replay: the campaign in $replay used the seed count $campaign_count, not $seed_count"
+  fi
+  seed_count=$campaign_count
+fi
+if [ "$resume" = yes ]; then
+  campaign_count=$(campaign_seed_count "$out/versions.txt") || exit 1
+  if [ "$seed_count_set" = yes ] && [ "$seed_count" != "$campaign_count" ]; then
+    die "--resume: --seed-count $seed_count is not the seed count of the stopped campaign ($campaign_count)"
+  fi
+  seed_count=$campaign_count
 fi
 
 commit=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref $ref"
@@ -775,6 +818,9 @@ fi
 if [ "$validity_targets_set" = yes ]; then
   command_line="$command_line --validity-targets $validity_targets"
 fi
+if [ "$seed_count_set" = yes ]; then
+  command_line="$command_line --seed-count $seed_count"
+fi
 
 image_id=$(docker image inspect -f '{{.Id}}' "$image")
 # A resume keeps versions.txt of the stopped campaign. The image of a resume
@@ -812,6 +858,7 @@ else
     echo "image_id: $image_id"
     echo "command: $command_line"
     echo "run_mode: $run_mode"
+    echo "seed_count: $seed_count"
     for pair in $envs; do
       echo "env_${pair%%=*}: ${pair#*=}"
     done
@@ -869,6 +916,9 @@ if [ "$validity" = yes ]; then
 fi
 if [ -n "$replay" ]; then
   set -- --replay /campaign
+fi
+if [ "$seed_count" != all ]; then
+  set -- "$@" --seed-count "$seed_count"
 fi
 set -- "$@" --ruby-seeds "$ruby_seeds" --ruby-grammar "$ruby_grammar"
 

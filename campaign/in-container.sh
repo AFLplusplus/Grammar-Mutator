@@ -12,10 +12,13 @@
 #                        [--fuzzilli-seed-sample N]
 #                        [--fuzzilli-max-instructions N] [--harness H]
 #                        [--afl-timeout MS] [--mixed-dict] [--mixed-no-det]
+#                        [--seed-count N]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
 #                        [--ruby-grammar GRAMMAR] [--afl-timeout MS]
 #                        [--env NAME=VALUE]... [--validity-targets LIST]
+#                        [--seed-count N]
 #        in-container.sh --replay CAMPAIGN [--result DIR] [--ruby-seeds SET]
+#                        [--seed-count N]
 #        in-container.sh --fetch-only
 #
 # With --fetch-only, the script only downloads the JavaScript test suites
@@ -77,11 +80,17 @@
 # also the dictionary of the grammar (-x), and --mixed-no-det gives it -z.
 # With --validity-targets, the validity check checks only the targets of
 # LIST, separated by commas.
+#
+# With --seed-count N, the seed folder of each target holds only the first N
+# seeds of its set, in the order of the SHA-256 of their content. The cut
+# comes after the hash check of the full sets. Every later step that reads
+# the seeds gets the subset.
 set -eu
 
-# The folder of the mutator builds of the image. A test sets GM_OPT to its
-# own folder.
+# The folder of the mutator builds of the image, and the folder of the
+# campaign tools. A test sets GM_OPT and GM_TOOLS to its own folders.
 OPT=${GM_OPT:-/opt}
+TOOLS=${GM_TOOLS:-/opt/campaign}
 
 log() {
   echo "[*] $(date -u +%H:%M:%S) $*"
@@ -181,6 +190,18 @@ fuzzilli_import() {
   log "$prefix: the import kept $(sed -n 's/^seeds_imported: //p' "$dir/import.txt") programs in $(sed -n 's/^seed_import_seconds: //p' "$dir/import.txt") s"
 }
 
+# Copy the JavaScript seeds and the QuickJS seeds into the new folder $1.
+# The QuickJS seeds are a part of the JavaScript seeds. But with
+# --seed-count, the QuickJS subset can hold seeds that the JavaScript subset
+# does not hold. The tree parse and the FuzzIL compile read this folder, so
+# that each run of both targets gets the trees and programs of its seeds.
+js_qjs_seeds() {
+  rm -rf "${1:?}"
+  mkdir -p "$1"
+  cp -R "$SEEDS/js/." "$1/"
+  cp -Rn "$SEEDS/qjs/." "$1/"
+}
+
 # Print the number of the next kept session of the Nautilus or Fuzzilli run
 # in the folder $1: the first number with no file of a kept session.
 session_number() {
@@ -260,6 +281,9 @@ afl_timeout=1000
 mixed_dict=no
 mixed_no_det=no
 validity_targets=
+# The size of the seed subset of each target (empty: all seeds).
+# run-campaign.sh checks it.
+seed_count=
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -291,6 +315,7 @@ while [ $# -gt 0 ]; do
     --mixed-dict) mixed_dict=yes ;;
     --mixed-no-det) mixed_no_det=yes ;;
     --validity-targets) validity_targets=$2; shift ;;
+    --seed-count) seed_count=$2; shift ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -308,7 +333,6 @@ case "$harness" in
   *) die "unknown harness $harness" ;;
 esac
 
-TOOLS=/opt/campaign
 # Run a module of the Python package of the campaign tools (the package
 # grammar_mutator of the working tree, in $TOOLS/python). uv passes SIGINT
 # and SIGTERM to Python.
@@ -1095,6 +1119,26 @@ elif ! collect check-hashes "$TOOLS/seeds/hashes.txt" \
   fi
   die "the seeds are not the committed seed sets; make new seed sets with --new-seed-sets (this starts a new baseline)"
 fi
+# A replay needs the seeds of its campaign: both Ruby sets and the QuickJS
+# set, as in the check of the committed sets. The check sees the full sets,
+# so it comes before the cut below.
+if [ -n "$replay" ]; then
+  collect check-hashes "$replay/versions.txt" "$SEEDS/js" "$SEEDS/ruby-mruby" \
+    "$SEEDS/ruby-generated" "$SEEDS/shims.js" "$SEEDS/qjs" \
+    || die "the seeds are not the seeds of the campaign in $replay"
+fi
+# --seed-count: replace the seed folder of each target with its subset. The
+# Ruby folder holds the set of --ruby-seeds. The work folder of a campaign
+# is new (a resume uses the same seed count), so no step reads trees or
+# FuzzIL programs of another subset.
+if [ -n "$seed_count" ]; then
+  for target in js qjs ruby; do
+    subset_size=$(collect subset "$SEEDS/$target" "$SEEDS/$target.subset" "$seed_count")
+    rm -rf "${SEEDS:?}/$target"
+    mv "$SEEDS/$target.subset" "$SEEDS/$target"
+    log "$target: keep the first $subset_size seeds in the order of the content hash"
+  done
+fi
 # versions.txt of a resume has these lines from the first start
 if [ "$resume" = no ]; then
   {
@@ -1197,11 +1241,6 @@ replay_queues() {
   local stamp dir run target list
   local -a cmd=()
   local -A replayed=()
-  # The campaign used the seeds that the steps above made: both Ruby sets
-  # and the QuickJS set, as in the check of the committed sets
-  collect check-hashes "$replay/versions.txt" "$SEEDS/js" "$SEEDS/ruby-mruby" \
-    "$SEEDS/ruby-generated" "$SEEDS/shims.js" "$SEEDS/qjs" \
-    || die "the seeds are not the seeds of the campaign in $replay"
   replay_runs
   log "the time limit of one replay run is $REPLAY_TIMEOUT_MS ms"
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -1291,19 +1330,22 @@ done
 
 # The JavaScript runs get the tree files of the seeds. The parse takes
 # minutes, so it runs once for each campaign, before the first run. The
-# QuickJS seeds are a part of the JavaScript seeds, so the qjs runs use the
-# same trees. A resume keeps the trees of the first start.
+# parse reads the JavaScript seeds and the QuickJS seeds, so the qjs runs use
+# the same trees. A resume keeps the trees of the first start.
 js_trees=$RUNS_DIR/js-trees
+# The seeds of the parse and of the compile (see js_qjs_seeds)
+js_seeds=$RUNS_DIR/js-qjs-seeds
 for run in $kept_runs; do
   case "$(run_kind "$run"):$run" in
     mutator:js-*|mutator:qjs-*)
       if [ ! -d "$js_trees" ]; then
         log "parse the JavaScript seeds into trees"
         rm -rf "${js_trees:?}.tmp"
-      step timeout "$PARSE_LIMIT" /opt/gm-js/grammar_parser-javascript \
-        "$SEEDS/js" "$js_trees.tmp" > "$RUNS_DIR/parse.log" 2>&1 || true
-      mkdir -p "$js_trees.tmp"
-      mv "$js_trees.tmp" "$js_trees"
+        js_qjs_seeds "$js_seeds"
+        step timeout "$PARSE_LIMIT" /opt/gm-js/grammar_parser-javascript \
+          "$js_seeds" "$js_trees.tmp" > "$RUNS_DIR/parse.log" 2>&1 || true
+        mkdir -p "$js_trees.tmp"
+        mv "$js_trees.tmp" "$js_trees"
       fi
       break
       ;;
@@ -1311,8 +1353,8 @@ for run in $kept_runs; do
 done
 
 # The seeded Fuzzilli runs get the seeds as FuzzIL programs. The compile
-# runs once for each campaign: the QuickJS seeds are a part of the
-# JavaScript seeds. A seed runs after shims.js, so each program starts with
+# runs once for each campaign, on the JavaScript seeds and the QuickJS seeds
+# (see js_qjs_seeds). A seed runs after shims.js, so each program starts with
 # shims.js. A resume keeps the programs of the first start (the compile
 # writes compile.txt at its end).
 fuzzilli_seeds=$RUNS_DIR/fuzzilli-seeds
@@ -1320,8 +1362,9 @@ case "$kept_runs" in
   *"-fuzzilli-seeded "*)
     if [ ! -f "$fuzzilli_seeds/compile.txt" ]; then
       log "compile the JavaScript seeds to FuzzIL programs"
+      js_qjs_seeds "$js_seeds"
       step timeout "$COMPILE_LIMIT" "${PY[@]}" -m grammar_mutator.campaign.baselines compile \
-        "$SEEDS/js" "$SEEDS/shims.js" "$fuzzilli_seeds" --tool "$FUZZILTOOL" \
+        "$js_seeds" "$SEEDS/shims.js" "$fuzzilli_seeds" --tool "$FUZZILTOOL" \
         --jobs "$(nproc)" > "$RUNS_DIR/compile.log" 2>&1 \
         || { tail -20 "$RUNS_DIR/compile.log"; die "the seed compile failed"; }
       log "$(tail -n 1 "$RUNS_DIR/compile.log")"

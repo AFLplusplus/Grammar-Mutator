@@ -66,6 +66,11 @@ to the JavaScript seeds. The options `--ref`, `--volume`, `--out`,
 - `--validity-targets LIST` checks only these targets, separated by commas,
   for example `js,ruby`. By default, the check checks all targets of the
   table below. An unknown name stops the check before any work.
+- `--seed-count N` takes the sample from the seed subset of
+  [../campaigns/README.md](../campaigns/README.md#seed-subsets). The sample
+  size stays 50. A subset smaller than 50 gives the whole subset. The
+  `Seeds` count of each target in the README gives the number of seeds,
+  and `versions.txt` holds `seed_count`.
 
 ```bash
 campaign/run-campaign.sh --validity --validity-targets js,ruby \
