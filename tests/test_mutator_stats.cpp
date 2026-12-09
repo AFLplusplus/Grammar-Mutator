@@ -52,9 +52,9 @@ static const char *kHeader =
     "recursive_ok, recursive_syntax, recursive_error, recursive_other, "
     "recursive_none, splice_outputs, splice_ok, splice_syntax, splice_error, "
     "splice_other, splice_none, random_weight, recursive_weight, "
-    "splice_weight";
+    "splice_weight, pick_time_limits";
 // The number of values in a line
-static const size_t kColumns = 50;
+static const size_t kColumns = 51;
 // The first stage column, and the columns of each stage: outputs, ok,
 // syntax, error, other, none
 static const size_t kStageColumn = 23;
@@ -374,10 +374,32 @@ static void stats_weight_act(mutator_stats_t *stats) {
 static void stats_weight_check(const vector<string> &first,
                                const vector<string> &last) {
 
-  EXPECT_EQ(vector<string>(first.begin() + kWeightColumn, first.end()),
+  EXPECT_EQ(vector<string>(first.begin() + kWeightColumn,
+                           first.begin() + kWeightColumn + 3),
             vector<string>({"1000", "0", "7"}));
-  EXPECT_EQ(vector<string>(last.begin() + kWeightColumn, last.end()),
+  EXPECT_EQ(vector<string>(last.begin() + kWeightColumn,
+                           last.begin() + kWeightColumn + 3),
             vector<string>({std::to_string(STAGE_WEIGHT_MAX), "1", "250"}));
+
+}
+
+// The picks that the time limit ended: the last column
+static void stats_pick_limit_act(mutator_stats_t *stats) {
+
+  mutator_stats_count_pick_time_limit(stats);
+  mutator_stats_count_pick_time_limit(stats);
+  mutator_stats_count_pick_time_limit(nullptr);  // does nothing
+
+}
+
+static void stats_pick_limit_check(const vector<string> &first,
+                                   const vector<string> &last) {
+
+  EXPECT_EQ(first.back(), "0");
+  EXPECT_EQ(last.back(), "2");
+  EXPECT_EQ(vector<string>(last.begin() + kWeightColumn,
+                           last.begin() + kWeightColumn + 3),
+            vector<string>({"0", "0", "0"}));
 
 }
 
@@ -391,6 +413,8 @@ TEST_F(MutatorStatsFile, ColumnsOfTheCounts) {
       {"status", nullptr, stats_status_act, stats_status_check},
       {"stages", nullptr, stats_stage_act, stats_stage_check},
       {"weights", stats_weight_before, stats_weight_act, stats_weight_check},
+      {"pick_time_limits", nullptr, stats_pick_limit_act,
+       stats_pick_limit_check},
 
   };
 
@@ -878,20 +902,23 @@ TEST_F(MutatorStatsMutator, StageWeightsReachTheFile) {
     ASSERT_EQ(first.size(), kColumns);
     ASSERT_EQ(last.size(), kColumns);
     const string random = fixed ? "500000000" : "300";
-    EXPECT_EQ(vector<string>(first.begin() + kWeightColumn, first.end()),
+    EXPECT_EQ(vector<string>(first.begin() + kWeightColumn,
+                             first.begin() + kWeightColumn + 3),
               vector<string>({random, "1000", "1000"}))
         << mode;
     if (fixed) {
 
       EXPECT_EQ(want, vector<uint64_t>({500000000, 1000, 1000}));
-      EXPECT_EQ(vector<string>(last.begin() + kWeightColumn, last.end()),
+      EXPECT_EQ(vector<string>(last.begin() + kWeightColumn,
+                               last.begin() + kWeightColumn + 3),
                 vector<string>({random, "1000", "1000"}));
 
     } else {
 
       // Floors for the random and the random recursive mutation
       EXPECT_EQ(want, vector<uint64_t>({30, 100, 3000}));
-      EXPECT_EQ(vector<string>(last.begin() + kWeightColumn, last.end()),
+      EXPECT_EQ(vector<string>(last.begin() + kWeightColumn,
+                               last.begin() + kWeightColumn + 3),
                 vector<string>({"30", "100", "3000"}));
 
     }

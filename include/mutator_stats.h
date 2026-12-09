@@ -63,6 +63,9 @@ void mutator_stats_count_own_tree(mutator_stats_t      *stats,
 // Count one clear of the parse cache (PARSE_CACHE_STATES)
 void mutator_stats_count_cache_clear(mutator_stats_t *stats);
 
+// Count one pick that FUZZ_PICK_MS ended
+void mutator_stats_count_pick_time_limit(mutator_stats_t *stats);
+
 // What afl_custom_fuzz did with one output
 typedef enum {
 
