@@ -152,7 +152,7 @@ size_t regen_size_factor_from_env(void) {
 
 size_t token_mutation_steps_from_env(void) {
 
-  return whole_number_from_env("TOKEN_MUTATION_STEPS", 0);
+  return whole_number_from_env("TOKEN_MUTATION_STEPS", 0, UINT32_MAX);
 
 }
 
