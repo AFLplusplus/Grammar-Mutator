@@ -243,9 +243,9 @@ afl-fuzz -i SEEDS -o OUT -V SECONDS -t MS -x grammar.dict -- TARGET
 ```
 
 The options are those of the campaign runs, plus `-x`. `MS` is the value of
-`--afl-timeout` (default: 1000). The result folder of
-the run holds `grammar.dict`, and `run.txt` holds the token count
-(`dictionary_tokens`) and the grammars (`dictionary_grammars`).
+`--afl-timeout` (default: 1000). The result folder of the run holds
+`grammar.dict`, and `run.txt` holds the token count (`dictionary_tokens`)
+and the grammars (`dictionary_grammars`).
 
 ### Nautilus
 

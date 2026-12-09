@@ -72,8 +72,9 @@ campaign/run-campaign.sh --validity --validity-targets js,ruby \
   --env STAGE_WEIGHTS=adaptive
 ```
 
-As the runs of a campaign, the check runs with no network. Do not do other heavy work on the computer during the check,
-because the timeouts depend on the speed.
+As the runs of a campaign, the check runs with no network. Do not do other
+heavy work on the computer during the check, because the timeouts depend on
+the speed.
 
 ## The result classes
 
