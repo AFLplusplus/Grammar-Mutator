@@ -156,8 +156,7 @@ jobs:
       with:
         version: "0.13.10"
     - name: Install dependencies
-      run: |
-        bash .github/workflows/setup-deps.sh
+      uses: ./.github/actions/setup
     - name: Select the grammar files
       run: |
         case "${{ matrix.grammar }}" in
@@ -182,7 +181,9 @@ jobs:
       # The coverage tests compile a target with the profile runtime of clang,
       # and run llvm-profdata and llvm-cov of the same LLVM
       if: matrix.build == 'make' && matrix.grammar == 'json'
-      run: sudo apt-get install -y --no-install-recommends clang-18 llvm-18 libclang-rt-18-dev
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends clang-18 llvm-18 libclang-rt-18-dev
     - name: Python unit tests
       # After the make build: the C++ compile test needs the ANTLR C++ runtime
       # source of the build. The variables make the C++ compile test and the
@@ -261,8 +262,9 @@ jobs:
       with:
         version: "0.13.10"
     - name: Install dependencies
-      run: |
-        bash .github/workflows/setup-deps.sh
+      uses: ./.github/actions/setup
+      with:
+        valgrind: "true"
     - name: Create build directory
       run: |
         mkdir build
@@ -301,8 +303,9 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - name: Install dependencies
-      run: |
-        bash .github/workflows/setup-deps.sh
+      uses: ./.github/actions/setup
+      with:
+        valgrind: "true"
     - name: Build the ambiguous test grammar
       run: |
         cmake -S . -B build -DANTLR_JAR_LOCATION=$(realpath antlr-4.13.2-complete.jar) -DGRAMMAR_FILE=$(realpath tests/json/ambiguous_list.json)
@@ -326,8 +329,9 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - name: Install dependencies
-      run: |
-        bash .github/workflows/setup-deps.sh
+      uses: ./.github/actions/setup
+      with:
+        valgrind: "true"
     - name: Compile
       run: |
         make -f GNUmakefile UV= ENABLE_TESTING=1 GRAMMAR_FILE=grammars/ruby.json ANTLR_JAR_LOCATION=./antlr-4.13.2-complete.jar -j$(nproc)
@@ -357,8 +361,9 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - name: Install dependencies
-      run: |
-        bash .github/workflows/setup-deps.sh
+      uses: ./.github/actions/setup
+      with:
+        valgrind: "true"
     - name: Compile
       run: |
         make -f GNUmakefile UV= ENABLE_TESTING=1 GRAMMAR_FILE=grammars/${{ matrix.grammar }}.json ANTLR_JAR_LOCATION=./antlr-4.13.2-complete.jar -j$(nproc)
