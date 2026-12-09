@@ -310,8 +310,8 @@ working tree. The replay does these steps:
    `mruby @@` for the `ruby-` runs, and `qjs --script -I shims.js @@` for
    the `qjs-` runs.
 5. It stops each run of the replay after 5 times the `afl-fuzz -t` of the
-   campaign (the `afl_timeout_ms` line of its `versions.txt`, 1000 for an
-   older campaign), and after at least 5000 ms.
+   campaign, but not before 5000 ms. The `afl_timeout_ms` line of
+   `versions.txt` holds `-t` (1000 for an older campaign).
 6. It writes the reports and a summary table.
 
 The replay makes the seed sets of `campaign/seeds` again. So it can replay
@@ -543,11 +543,12 @@ campaign/run-campaign.sh --runs ruby-custom --seconds 3600 \
   --ref <mutator_commit> --out doc/campaigns/<date> --resume
 ```
 
-The script compares the mutator commit, `--seconds`, `--runs`, `--repeat`,
-`--volume`, `--ruby-grammar`, `--ruby-seeds`, `--fuzzilli-import-mode`,
-`--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--harness`,
-`--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, and the `--env` settings
-with `versions.txt`. An option that is not in the command of `versions.txt`
+The script compares these values with `versions.txt`: the mutator commit,
+`--seconds`, `--runs`, `--repeat`, and `--volume`. It also compares
+`--ruby-grammar`, `--ruby-seeds`, `--fuzzilli-import-mode`,
+`--fuzzilli-seed-sample`, and `--fuzzilli-max-instructions`. It also
+compares `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, and
+the `--env` settings. An option that is not in the command of `versions.txt`
 has its default there. The script stops if one of them is different. After
 the image build, it also compares the AFL++ commit of the image with the
 `afl_commit` line of `versions.txt`. If the default of `campaign/Dockerfile`

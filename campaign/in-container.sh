@@ -46,11 +46,12 @@
 # AFL++ run, it also prints the dictionary (if any) and the afl-fuzz command
 # of the first start. With --resume, also the resume step of each run and
 # the input and time of afl-fuzz. With --replay, it prints the replay plan
-# of each run folder: the target, the exclude list, the command, and the
-# time limit of one replay run. A dry run changes no file and needs no
-# container. The tests use it, with GM_WORK_DIR (the work folder, default
-# /work), GM_PYTHON (the Python of the campaign tools, default uv in the
-# image), and GM_OPT (the folder of the mutator builds, default /opt).
+# of each run folder. The plan has the target, the exclude list, the
+# command, and the time limit of one replay run. A dry run changes no file
+# and needs no container. The tests use it, with GM_WORK_DIR (the work
+# folder, default /work), GM_PYTHON (the Python of the campaign tools,
+# default uv in the image), and GM_OPT (the folder of the mutator builds,
+# default /opt).
 #
 # With --replay, the script makes and checks the seeds as for a campaign.
 # Then it replays the seed sets and the queues of the campaign result folder
@@ -773,8 +774,8 @@ run_header() {
 # Set REPLAY_TIMEOUT_MS, the time limit of one run of the coverage replay in
 # ms. A queue entry ran in less than the afl-fuzz -t of the campaign (the
 # afl_timeout_ms line of its versions.txt; 1000 for an older campaign). A
-# coverage build can be slower, so the limit is 5 times that time, and at
-# least 5000 ms.
+# coverage build can be slower. So the limit is 5 times that time, but not
+# less than 5000 ms.
 replay_timeout() {
   local ms
   ms=$(sed -n 's/^afl_timeout_ms: //p' "$replay/versions.txt" | head -n 1)

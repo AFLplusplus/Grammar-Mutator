@@ -675,7 +675,7 @@ if [ "$build_only" = yes ]; then
 fi
 
 # A resume needs the AFL++ commit of the stopped campaign. The default of
-# the Dockerfile can be newer than that commit, so compare the commit of the
+# the Dockerfile can be newer than that commit. So compare the commit of the
 # image with the afl_commit line of versions.txt.
 if [ "$resume" = yes ]; then
   old_afl=$(sed -n 's/^afl_commit: //p' "$out/versions.txt" | head -n 1)
