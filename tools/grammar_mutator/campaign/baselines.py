@@ -73,7 +73,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from grammar_mutator.campaign.collect import QUEUE_ARCHIVE, archive_queue, entries
+from grammar_mutator.campaign.collect import QUEUE_ARCHIVE, archive_queues, entries
 from grammar_mutator.campaign.report import parse_key_values
 from grammar_mutator.campaign.validity import sample_names
 
@@ -94,6 +94,9 @@ LOG_HEAD_BYTES = 1 << 20
 LOG_TAIL_BYTES = 1 << 20
 # The time between two checks of a run
 POLL_S = 0.2
+# The interval in seconds of the times file of a running tool (stop:
+# running). A VM stop kills the step, so a resume reads the last of these.
+TIMES_EVERY_S = 30
 # The longest message of a seed in compile.tsv
 MESSAGE_LIMIT = 200
 
@@ -109,8 +112,16 @@ class BaselineError(Exception):
 
 
 def write_key_values(path: Path, values: dict, mode: str = "w") -> None:
-    with open(path, mode, encoding="utf-8") as handle:
-        handle.write("".join(f"{key}: {value}\n" for key, value in values.items()))
+    """Write VALUES as "key: value" lines to PATH. A new file (mode "w")
+    replaces PATH only when it is complete, so a kill leaves the old file."""
+    text = "".join(f"{key}: {value}\n" for key, value in values.items())
+    if mode == "a":
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(text)
+        return
+    partial = Path(path).with_name(f".{Path(path).name}.partial")
+    partial.write_text(text, encoding="utf-8")
+    os.replace(partial, path)
 
 
 # compile
@@ -425,8 +436,13 @@ def run_tool(
     start_after: str | None = None,
     start_limit: int = 3600,
     grace: int = 60,
+    times_every: float = TIMES_EVERY_S,
 ) -> int:
-    """Run COMMAND with a time limit. Return the exit code of this step."""
+    """Run COMMAND with a time limit. Return the exit code of this step.
+
+    While the tool runs, the step writes TIMES each TIMES_EVERY seconds with
+    "stop: running", so that a resume after a kill knows the fuzz time.
+    """
     stop_signal: list = []
 
     def on_signal(signum: int, _frame: object) -> None:
@@ -440,11 +456,29 @@ def run_tool(
     assert run.proc is not None
     stop = ""
     stopped_at: float | None = None
+    written: float | None = None
+
+    def times_values(end: float, stop: str) -> dict:
+        fuzz_start = start if start_after is None else run.marker_time
+        values = {
+            "start_unix": int(start),
+            "fuzz_start_unix": int(fuzz_start) if fuzz_start is not None else "none",
+            "end_unix": int(end),
+            "fuzz_seconds": round(min(end, stopped_at or end) - fuzz_start) if fuzz_start is not None else 0,
+            "stop": stop,
+        }
+        if start_after is not None:
+            values["import_seconds"] = round((fuzz_start or end) - start)
+        return values
+
     try:
         while True:
             now = time.time()
             if run.proc.poll() is not None:
                 break
+            if written is None or now - written >= times_every:
+                write_key_values(times, times_values(now, "running"))
+                written = now
             if stopped_at is None:
                 if stop_signal:
                     stop = "signal"
@@ -468,18 +502,8 @@ def run_tool(
     # a marker in the last output counts.
     if not stop:
         stop = "exit" if start_after is None or run.marker_time else "no-start"
-    end = time.time()
-    fuzz_start = start if start_after is None else run.marker_time
-    values = {
-        "start_unix": int(start),
-        "fuzz_start_unix": int(fuzz_start) if fuzz_start is not None else "none",
-        "end_unix": int(end),
-        "fuzz_seconds": round(min(end, stopped_at or end) - fuzz_start) if fuzz_start is not None else 0,
-        "stop": stop,
-        "tool_exit_code": code,
-    }
-    if start_after is not None:
-        values["import_seconds"] = round((fuzz_start or end) - start)
+    values = times_values(time.time(), stop)
+    values["tool_exit_code"] = code
     write_key_values(times, values)
     if stop in ("deadline", "signal"):
         return 0
@@ -574,70 +598,127 @@ def link_or_copy(source: Path, dest: Path) -> None:
         shutil.copyfile(source, dest)
 
 
-def collect_fuzzilli(run_dir: Path, text: str) -> tuple:
-    storage = run_dir / "storage"
-    block = last_block(text, "Fuzzer Statistics")
+def tool_values(tool: str, text: str) -> tuple:
+    """Return the values and the statistics text of the output TEXT of one
+    session of TOOL (the last statistics of the session)."""
     values = {}
-    for key, name in FUZZILLI_KEYS.items():
-        if key in block:
-            value = block[key]
-            # A rate keeps its unit; a count or a percentage of edges keeps the number
-            if name in ("correctness_rate", "timeout_rate"):
-                value = value.split(" ")[0]
-            elif name != "tool_coverage":
-                value = leading_number(value) or value
-            values[name] = value
-    took = IMPORT_TOOK.findall(strip_ansi(text))
-    if took:
-        values["tool_import_seconds"] = took[-1]
-    corpus = run_dir / "corpus"
-    if corpus.exists():
-        shutil.rmtree(corpus)
-    corpus.mkdir()
-    programs = files(storage / "corpus", ".js")
-    for program in programs:
-        link_or_copy(program, corpus / program.name)
-    values["corpus"] = len(programs)
-    values["crashes"] = len(files(storage / "crashes", ".js"))
-    stats = "\n".join(f"{key}: {value}" for key, value in block.items())
-    return values, stats
-
-
-def collect_nautilus(run_dir: Path, text: str) -> tuple:
-    outputs = run_dir / "workdir" / "outputs"
-    found = last_values(text, (*NAUTILUS_KEYS, "Run Time", "Executions per Sec"))
-    values = {}
-    for key, name in NAUTILUS_KEYS.items():
-        number = leading_number(found.get(key))
-        if number is not None:
-            values[name] = number
-    values["corpus"] = len(files(outputs / "queue"))
-    values["crashes"] = len(files(outputs / "signaled"))
-    values["timeouts"] = len(files(outputs / "timeout"))
+    if tool == "fuzzilli":
+        found = last_block(text, "Fuzzer Statistics")
+        for key, name in FUZZILLI_KEYS.items():
+            if key in found:
+                value = found[key]
+                # A rate keeps its unit; a count or a percentage of edges keeps the number
+                if name in ("correctness_rate", "timeout_rate"):
+                    value = value.split(" ")[0]
+                elif name != "tool_coverage":
+                    value = leading_number(value) or value
+                values[name] = value
+        took = IMPORT_TOOK.findall(strip_ansi(text))
+        if took:
+            values["tool_import_seconds"] = took[-1]
+    else:
+        found = last_values(text, (*NAUTILUS_KEYS, "Run Time", "Executions per Sec"))
+        for key, name in NAUTILUS_KEYS.items():
+            number = leading_number(found.get(key))
+            if number is not None:
+                values[name] = number
     stats = "\n".join(f"{key}: {value}" for key, value in found.items())
     return values, stats
 
 
-COLLECTORS = {"fuzzilli": collect_fuzzilli, "nautilus": collect_nautilus}
+def session_numbers(run_dir: Path) -> list:
+    """Return the numbers of the earlier sessions of a resumed run.
 
-# The corpus folder of a run of each tool, in its run folder
-CORPUS_FOLDERS = {"fuzzilli": Path("corpus"), "nautilus": Path("workdir/outputs/queue")}
+    A resume keeps the files of the stopped session i as tool-<i>.log,
+    times-<i>.txt, run-<i>.log, and (Nautilus) workdir-<i>. See keep_session
+    in in-container.sh.
+    """
+    numbers = set()
+    if run_dir.is_dir():
+        for path in run_dir.iterdir():
+            match = SESSION_NAME.fullmatch(path.name)
+            if match:
+                numbers.add(int(match.group(1)))
+    return sorted(numbers)
+
+
+def corpus_sources(tool: str, run_dir: Path) -> list:
+    """Return the (folder, prefix) pairs of the corpus of a run.
+
+    Fuzzilli goes on in its storage folder, so its corpus is the corpus/
+    folder of collect_run. Each Nautilus session has its own outputs. A file
+    of an earlier session i gets the prefix s<i>- in the queue archive.
+    """
+    if tool == "fuzzilli":
+        return [(run_dir / "corpus", "")]
+    sessions = [(run_dir / f"workdir-{i}" / "outputs" / "queue", f"s{i}-") for i in session_numbers(run_dir)]
+    return [*sessions, (run_dir / "workdir" / "outputs" / "queue", "")]
+
+
+def collect_files(tool: str, run_dir: Path) -> dict:
+    """Return the file counts of a run: its corpus, crashes, and (Nautilus)
+    timeouts, over all sessions. Make the corpus/ folder of a Fuzzilli run."""
+    if tool == "fuzzilli":
+        storage = run_dir / "storage"
+        corpus = run_dir / "corpus"
+        if corpus.exists():
+            shutil.rmtree(corpus)
+        corpus.mkdir()
+        programs = files(storage / "corpus", ".js")
+        for program in programs:
+            link_or_copy(program, corpus / program.name)
+        return {"corpus": len(programs), "crashes": len(files(storage / "crashes", ".js"))}
+    outputs = [run_dir / f"workdir-{i}" / "outputs" for i in session_numbers(run_dir)]
+    outputs.append(run_dir / "workdir" / "outputs")
+    return {
+        "corpus": sum(len(files(folder / "queue")) for folder in outputs),
+        "crashes": sum(len(files(folder / "signaled")) for folder in outputs),
+        "timeouts": sum(len(files(folder / "timeout")) for folder in outputs),
+    }
+
+
+TOOLS = ("fuzzilli", "nautilus")
+
+# The names of the files of an earlier session of a resumed run
+SESSION_NAME = re.compile(r"(?:tool|run|times|workdir)-([1-9][0-9]*)(?:\.log|\.txt)?")
+
+# The counts of the tool output that start at zero in each session (a new
+# process). They add up over the sessions. The rates, the coverage, and the
+# corpus size of the tool are of the last session.
+SESSION_COUNTS = ("execs", "crashes_total", "asan_crashes", "timeouts", "interesting_samples")
+
+# The times of a session that add up over the sessions
+SESSION_TIMES = ("import_seconds", "fuzz_seconds")
 
 
 def collect_run(tool: str, run_dir: Path, dest: Path, exit_code: int) -> None:
-    """Add the result of one run of TOOL to DEST/run.txt."""
-    if tool not in COLLECTORS:
+    """Add the result of one run of TOOL to DEST/run.txt.
+
+    A resumed run has several sessions (see session_numbers). The counts and
+    the times add up over the sessions, and the crash files and the corpus
+    of all sessions count.
+    """
+    if tool not in TOOLS:
         raise BaselineError(f"unknown tool {tool} (fuzzilli or nautilus)")
     run_dir = Path(run_dir)
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     lines = {"exit_code": exit_code, "tool": tool}
+    numbers = session_numbers(run_dir)
+    if numbers:
+        lines["sessions"] = len(numbers) + 1
     times = run_dir / "times.txt"
     if times.is_file():
         found = parse_key_values(times)
         for key in ("stop", "import_seconds", "fuzz_seconds"):
             if key in found:
                 lines[key] = found[key]
+    for number in numbers:
+        earlier = run_dir / f"times-{number}.txt"
+        found = parse_key_values(earlier) if earlier.is_file() else {}
+        for key in SESSION_TIMES:
+            if found.get(key, "").isdigit():
+                lines[key] = int(lines.get(key) or 0) + int(found[key])
     compiled = run_dir / "compile.txt"
     if compiled.is_file():
         found = parse_key_values(compiled)
@@ -653,19 +734,30 @@ def collect_run(tool: str, run_dir: Path, dest: Path, exit_code: int) -> None:
         ):
             if key in found:
                 lines[key] = found[key]
-    text = ""
-    log = run_dir / "tool.log"
-    if log.is_file():
-        text = log.read_text(encoding="utf-8", errors="replace")
-    values, stats = COLLECTORS[tool](run_dir, text)
+    values, stats = tool_values(tool, read_log(run_dir / "tool.log"))
+    for number in numbers:
+        earlier, _ = tool_values(tool, read_log(run_dir / f"tool-{number}.log"))
+        for name in SESSION_COUNTS:
+            if str(earlier.get(name, "")).isdigit():
+                total = str(values.get(name, "0"))
+                if total.isdigit():
+                    values[name] = str(int(total) + int(earlier[name]))
     lines.update(values)
+    lines.update(collect_files(tool, run_dir))
     # An empty corpus (for example a run that stopped before its first
     # program) gives no archive, so the replay does not get an empty queue
-    corpus = run_dir / CORPUS_FOLDERS[tool]
-    if corpus.is_dir() and entries(corpus):
-        archive_queue(corpus, dest / QUEUE_ARCHIVE)
+    sources = [(folder, prefix) for folder, prefix in corpus_sources(tool, run_dir) if entries(folder)]
+    if sources:
+        archive_queues(sources, dest / QUEUE_ARCHIVE)
     write_key_values(dest / "run.txt", lines, mode="a")
     (dest / "stats.txt").write_text(stats + "\n" if stats else "", encoding="utf-8")
+
+
+def read_log(path: Path) -> str:
+    """Return the text of a tool log, or "" if there is none."""
+    if not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8", errors="replace")
 
 
 # CLI

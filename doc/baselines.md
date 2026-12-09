@@ -77,7 +77,8 @@ tarball holds the commit of the tag (`git get-tar-commit-id`).
 `campaign/baselines/Dockerfile` makes the image of the baselines. It starts
 from the campaign image of the same mutator commit, so it has the same AFL++,
 target builds, seeds, and campaign tools. `run-campaign.sh` builds it when a
-selected run is a Nautilus or Fuzzilli run, with the tag
+run of this start (of `--only`, or of the selection without `--only`) is a
+Nautilus or Fuzzilli run, with the tag
 `grammar-mutator-baselines:<commit>`. The AFL++ runs with a dictionary need
 only the campaign image. To build the image only:
 
@@ -280,8 +281,9 @@ mutation engine and the basic corpus. The time limit of the profile is
 
 - `--storagePath`: Fuzzilli writes its corpus, its crashes, and its
   settings there. Without it, Fuzzilli keeps no corpus for the replay.
-- `--resume` (seeded runs only): Fuzzilli first imports the corpus in the
-  storage folder, which is a copy of the seed import (see below).
+- `--resume` (seeded runs, and a run that continues after a stop): Fuzzilli
+  first imports the corpus in the storage folder. For a seeded run, this
+  corpus is a copy of the seed import (see below).
 
 The run step stops Fuzzilli with SIGINT at the end of the time. `stdbuf -oL`
 makes Fuzzilli write each output line at once.
@@ -363,7 +365,8 @@ stopped with SIGILL after 499 s. Its imported corpus held programs of
 The seed compile and the seed import have fixed time limits. So a campaign
 with a seeded Fuzzilli run needs a number of CPUs in its container. The
 step `grammar_mutator.campaign.baselines check-cpus` stops the campaign at
-its start, before any work, if the container has fewer CPUs:
+its start, before any work, if the container has fewer CPUs. The check
+runs only if a run of this start (of `--only`) is a seeded run:
 
 | Step | Cost (measured) | Time limit | Fewest CPUs |
 |---|---|---|---|
@@ -438,7 +441,35 @@ A Nautilus or Fuzzilli run has no AFL++ files. The collect step
 | `tool_queue`, `tool_chunks`, `asan_crashes` | the values of the last status screen of Nautilus |
 
 Each run folder also has `stats.txt`, the last statistics of the tool. A
-failed run also has `tool-end.txt`, the end of the output of the tool. The
+failed run also has `tool-end.txt`, the end of the output of the tool.
+
+### Resumed runs
+
+`run-campaign.sh --resume` continues a stopped campaign (see
+[campaigns/README.md](campaigns/README.md#resume-a-stopped-campaign)). The
+run step writes `times.txt` every 30 s while the tool runs (`stop:
+running`). So after a stop without warning, the resume knows the fuzz time
+of the stopped session, minus at most 30 s.
+
+- A stopped Fuzzilli run continues from its storage folder with
+  `--resume`, for the time that is left. Fuzzilli imports its corpus again
+  first, and the time counts from the end of this import. The crash files
+  stay in the storage folder. A stop during this import leaves
+  `storage/old_corpus`, which Fuzzilli refuses. So the next resume moves
+  these programs back to `storage/corpus`.
+- A stopped Nautilus run starts again for the time that is left, because
+  Nautilus cannot continue a session. The stopped session i first moves to
+  `workdir-<i>`, with its corpus and its crash files, as AFL++ keeps
+  `crashes.<time>`.
+
+The files of each stopped session stay as `times-<i>.txt`, `tool-<i>.log`,
+and `run-<i>.log`. The collect step adds the line `sessions` (the number of
+sessions). Over all sessions, it adds up `import_seconds`, `fuzz_seconds`,
+`execs`, `crashes_total`, `asan_crashes`, `timeouts`, and
+`interesting_samples`. The crash files, the time-out files, and the corpus
+of all Nautilus sessions count, and `queue.tar.gz` holds the corpus files of
+all sessions. A file of session i has the prefix `s<i>-` there. The other
+values are of the last session. The
 campaign report shows these runs in the table "Other fuzzers". The AFL++
 runs with a dictionary are AFL++ runs, so they are in the tables of the
 AFL++ runs.
@@ -451,7 +482,7 @@ the Docker volume, relative to its root.
 | Tool | Corpus folder |
 |---|---|
 | AFL++ (mutator and dictionary runs) | `runs/<UTC time>/<run>/default/queue`, as AFL++ writes it |
-| Nautilus | `runs/<UTC time>/<run>/workdir/outputs/queue` |
+| Nautilus | `runs/<UTC time>/<run>/workdir/outputs/queue` (a resumed run also has `workdir-<i>/outputs/queue`) |
 | Fuzzilli | `runs/<UTC time>/<run>/corpus`: links to the JavaScript files of the corpus of Fuzzilli (`storage/corpus/*.js`) |
 
 Fuzzilli writes each corpus program as JavaScript, lifted from FuzzIL. So

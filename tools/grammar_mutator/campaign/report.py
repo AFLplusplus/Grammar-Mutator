@@ -166,7 +166,8 @@ STATUS_HEADINGS = ["Run", "Counted runs", "OK", "Syntax error", "Error", "Other"
 STATUS_TEXT = (
     "Harness results: the runs of the fuzz outputs, by the result that the "
     "harness reported (see doc/harness-status.md of the mutator), at "
-    "the last line of the statistics file. A run whose target never reported "
+    "the last line of the statistics file. For a resumed run, the counts are "
+    "summed over the sessions of the file. A run whose target never reported "
     "has no row."
 )
 OUTPUT_TEXT = (
@@ -186,7 +187,8 @@ STAGE_HEADINGS = ["Run", "Stage", "Outputs", "Counted runs", "OK", "Syntax error
 STAGE_TEXT = (
     "The outputs of each stage of the mutator, and the runs of these outputs "
     "by the result that the harness reported. The values come from the last "
-    "line of the statistics file. Outputs also counts the outputs that the "
+    "line of the statistics file. For a resumed run, they are summed over the "
+    "sessions of the file. Outputs also counts the outputs that the "
     "mutator dropped. The shares are of the counted runs of the stage. A run "
     "whose target never reported has no rows."
 )
@@ -612,6 +614,12 @@ def run_rows(runs: list, versions: dict) -> list:
         timeouts = number(run.info.get("seed_timeouts"))
         if timeouts:
             notes.append(f"{count(timeouts)} seeds timed out")
+        # A run that continued after a stop (in-container.sh --resume)
+        resumes = number(run.info.get("resumes"))
+        if resumes == 1:
+            notes.append("resumed once")
+        elif resumes:
+            notes.append(f"resumed {count(resumes)} times")
         rows.append(
             [
                 run.name,
@@ -824,9 +832,16 @@ def cache_growth_row(run: Run) -> list:
         return [run.name, NA, NA, NA, ref_states, ref_heap]
     first, last = run.cache[0], run.cache[-1]
     # The window starts at the last line at or before the middle of the run
-    # time, so it covers at least the second half
+    # time, so it covers at least the second half. It starts no earlier than
+    # the last session of a resumed run: the values of two processes do not
+    # subtract.
     middle = (first.unix_time + last.unix_time) / 2
-    start = [line for line in run.cache if line.unix_time <= middle][-1]
+    at_middle = max(i for i, line in enumerate(run.cache) if line.unix_time <= middle)
+    last_session = max(
+        (i for i in range(1, len(run.cache)) if new_session(run.cache[i - 1], run.cache[i])),
+        default=0,
+    )
+    start = run.cache[max(at_middle, last_session)]
     parses = last.parses - start.parses
     states = heap = NA
     # A clear makes the states and the heap drop
@@ -847,13 +862,43 @@ def reported(counts: list | tuple) -> bool:
     return sum(counts) != counts[-1]
 
 
+# The values of a statistics line that only grow during one session of the
+# mutator. The states, the heap, and the chunk store values can drop.
+GROWING = ("parses", "failed", "limit", "fuzz_outputs", "dup_outputs", "big_outputs", *STATUS_COLUMNS)
+
+
+def new_session(before: StatsLine, line: StatsLine) -> bool:
+    """True if LINE starts a new session: a value that only grows dropped.
+
+    Each start of AFL++ (also a resume) is a new process, so its counts
+    start again from 0 in its first line.
+    """
+    for name in GROWING:
+        old, new = getattr(before, name), getattr(line, name)
+        if old is not None and new is not None and new < old:
+            return True
+    if before.stages and line.stages:
+        return any(new < old for old, new in zip(before.stages, line.stages))
+    return False
+
+
+def session_ends(lines: list) -> list:
+    """The last line of each session of a statistics file, in their order."""
+    ends = []
+    for before, line in zip(lines, lines[1:]):
+        if new_session(before, line):
+            ends.append(before)
+    return [*ends, lines[-1]] if lines else []
+
+
 def harness_counts(run: Run) -> list | None:
-    """The harness results of the last line of a run, in the order of
-    STATUS_COLUMNS. None if its file has none or if no harness reported."""
-    last = run.cache[-1] if run.cache else None
-    if last is None or last.status_ok is None:
+    """The harness results of a run, in the order of STATUS_COLUMNS: the
+    counts of the last line, summed over the sessions of a resumed run. None
+    if its file has none or if no harness reported."""
+    ends = session_ends(run.cache or [])
+    if not ends or ends[-1].status_ok is None:
         return None
-    counts = [getattr(last, name) for name in STATUS_COLUMNS]
+    counts = [sum(getattr(line, name) or 0 for line in ends) for name in STATUS_COLUMNS]
     return counts if reported(counts) else None
 
 
@@ -868,13 +913,15 @@ def status_row(run: Run) -> list | None:
 
 def stage_rows(run: Run) -> list:
     """The rows of the validity table of a run: one row for each stage. An
-    empty list if its file has no stage columns or if no harness reported."""
-    last = run.cache[-1] if run.cache else None
-    if last is None or last.stages is None:
+    empty list if its file has no stage columns or if no harness reported.
+    The values of a resumed run are summed over the sessions of its file."""
+    ends = [line for line in session_ends(run.cache or []) if line.stages is not None]
+    if not ends:
         return []
+    values = [sum(column) for column in zip(*(line.stages for line in ends))]
     width = len(STAGE_PARTS)
     # Each stage: outputs, ok, syntax, error, other, none
-    stages = [last.stages[i * width : (i + 1) * width] for i in range(len(STAGES))]
+    stages = [values[i * width : (i + 1) * width] for i in range(len(STAGES))]
     if not any(reported(values[1:]) for values in stages):
         return []
     rows = []
@@ -902,7 +949,7 @@ def render_stages(runs: list) -> str:
         if not run_rows:
             continue
         rows += run_rows
-        if run.cache and not stage_sums_equal(run.cache[-1]):
+        if not all(stage_sums_equal(line) for line in session_ends(run.cache or [])):
             differ.append(run.name)
     if not rows:
         return ""

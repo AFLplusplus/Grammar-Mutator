@@ -31,10 +31,15 @@ Options:
                    ruby-afl-dict, qjs-afl-dict (AFL++ with a dictionary of
                    the grammar), js-nautilus, ruby-nautilus, qjs-nautilus,
                    js-fuzzilli, qjs-fuzzilli, js-fuzzilli-seeded, and
-                   qjs-fuzzilli-seeded; a Nautilus or Fuzzilli run also
-                   builds the image campaign/baselines/Dockerfile
+                   qjs-fuzzilli-seeded; a Nautilus or Fuzzilli run of
+                   --only (or of the selection) also builds the image
+                   campaign/baselines/Dockerfile
   --repeat N       run each run N times (default: 1); repeat i of a run
                    has the result folder <run>-<i>, for example js-status-2
+  --only LIST      run only these runs of the selection, separated by
+                   commas, with their result folder names (for example
+                   js-status-2,ruby-status-1 with --repeat); the other runs
+                   of the selection do not run
   --ref REF        the git commit of the mutator (default: HEAD)
   --parallel CPUS  run the runs at the same time, each on its own CPU;
                    CPUS has one CPU number for each run, in the run order
@@ -61,7 +66,8 @@ Options:
                    Ruby .g4 grammar) or json (grammars/ruby.json). A
                    mutator commit without the .g4 grammar uses json
   --build-only     build the image (and the image of the other fuzzers,
-                   if a selected run needs it) and stop
+                   if a run of --only or of the selection needs it) and
+                   stop
   --jobs N         the number of parallel make jobs of the builds in the
                    images (default: the number of CPUs)
   --volume NAME    the Docker volume of the work data
@@ -72,16 +78,26 @@ Options:
   --validity       run the validity check: write the outputs of each stage
                    for a fixed sample of seeds, run them in JerryScript,
                    mruby, and QuickJS, and count the results (not with
-                   --runs, --seconds, --parallel, --env, --repeat,
-                   --fuzzilli-import-mode, --fuzzilli-seed-sample,
+                   --runs, --seconds, --parallel, --env, --repeat, --only,
+                   --resume, --fuzzilli-import-mode, --fuzzilli-seed-sample,
                    --fuzzilli-max-instructions, or --new-seed-sets)
   --replay DIR     replay the queues of the campaign result DIR on the
                    source coverage builds, and write the coverage reports
                    to DIR/coverage (then -2, -3, ... if it exists; or to
                    --out); not with --runs, --seconds, --parallel, --env,
-                   --repeat, --fuzzilli-import-mode, --fuzzilli-seed-sample,
-                   --fuzzilli-max-instructions, --new-seed-sets, or
-                   --validity
+                   --repeat, --only, --resume, --fuzzilli-import-mode,
+                   --fuzzilli-seed-sample, --fuzzilli-max-instructions,
+                   --new-seed-sets, or --validity
+  --resume         continue the campaign in the result folder of --out
+                   after a stop: the finished runs stay, a stopped AFL++
+                   run continues from its output folder (afl-fuzz -i -)
+                   and a stopped Fuzzilli run from its storage (--resume)
+                   for the rest of its time, a stopped Nautilus run starts
+                   a new session for the rest of its time (the stopped
+                   session stays), and a run that did not start starts.
+                   Give the options of the stopped campaign again.
+                   versions.txt stays and gets a resume line (not with
+                   --new-seed-sets)
   --fuzzilli-import-mode MODE
                    the corpus import mode of Fuzzilli for the seeded
                    Fuzzilli runs: default (keep the programs with new
@@ -185,6 +201,9 @@ fuzzilli_seed_sample=0
 # Fuzzilli does 5 mutations, and each can append a whole corpus program. So
 # a seed program must stay below 65,535 / 6 instructions.
 fuzzilli_max_instructions=10000
+only=
+only_set=no
+resume=no
 # The options that --validity and --replay cannot go with, as they were given
 run_options=
 
@@ -195,6 +214,8 @@ while [ $# -gt 0 ]; do
     --ref) [ $# -ge 2 ] || die "--ref needs a value"; ref=$2; shift ;;
     --parallel) [ $# -ge 2 ] && [ -n "$2" ] || die "--parallel needs a value"; parallel=$2; run_options="$run_options --parallel"; shift ;;
     --repeat) [ $# -ge 2 ] || die "--repeat needs a value"; repeat=$2; repeat_set=yes; run_options="$run_options --repeat"; shift ;;
+    --only) [ $# -ge 2 ] && [ -n "$2" ] || die "--only needs a value"; only=$2; only_set=yes; run_options="$run_options --only"; shift ;;
+    --resume) resume=yes; run_options="$run_options --resume" ;;
     --cpuset-cpus) [ $# -ge 2 ] || die "--cpuset-cpus needs a value"; cpuset=$2; cpuset_set=yes; shift ;;
     --new-seed-sets) new_seed_sets=yes; run_options="$run_options --new-seed-sets" ;;
     --ruby-seeds) [ $# -ge 2 ] || die "--ruby-seeds needs a value"; ruby_seeds=$2; shift ;;
@@ -259,6 +280,11 @@ if [ -n "$replay" ]; then
   [ -f "$1" ] || die "--replay: no run folder in $replay has queue.tar.gz"
   replay=$(cd "$replay" && pwd)
 fi
+if [ "$resume" = yes ]; then
+  [ "$new_seed_sets" = no ] || die "--resume cannot go with --new-seed-sets"
+  [ -n "$out" ] || die "--resume needs --out (the result folder of the stopped campaign)"
+  [ -f "$out/versions.txt" ] || die "--resume: no versions.txt in $out"
+fi
 
 case "$seconds" in
   ''|*[!0-9]*|0*) die "--seconds must be a whole number of seconds without a leading 0" ;;
@@ -304,10 +330,8 @@ for run in $(echo "$runs" | tr ',' ' '); do
   esac
 done
 
-# The selected runs in the run order, each once. A Nautilus or Fuzzilli run
-# needs the image of the other fuzzers.
+# The selected runs in the run order, each once
 selected=
-baselines=no
 for run in js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status \
            qjs-custom qjs-mixed qjs-status \
            js-afl-dict js-nautilus js-fuzzilli js-fuzzilli-seeded \
@@ -315,10 +339,6 @@ for run in js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status \
            qjs-afl-dict qjs-nautilus qjs-fuzzilli qjs-fuzzilli-seeded; do
   case ",$runs," in
     *",$run,"*) selected="${selected:+$selected }$run" ;;
-    *) continue ;;
-  esac
-  case "$run" in
-    *-nautilus|*-fuzzilli|*-fuzzilli-seeded) baselines=yes ;;
   esac
 done
 
@@ -335,6 +355,39 @@ for run in $selected; do
       i=$((i + 1))
     done
   fi
+done
+
+# --only keeps the named repeats, in the run order
+if [ "$only_set" = yes ]; then
+  only_words=$(echo "$only" | tr ',' ' ')
+  seen=" "
+  for name in $only_words; do
+    case " $instances " in
+      *" $name "*) ;;
+      *) die "--only: $name is not a run of the selection (runs: $instances)" ;;
+    esac
+    case "$seen" in
+      *" $name "*) die "--only: $name is in the list more than once" ;;
+    esac
+    seen="$seen$name "
+  done
+  kept=
+  for name in $instances; do
+    case "$seen" in
+      *" $name "*) kept="${kept:+$kept }$name" ;;
+    esac
+  done
+  instances=$kept
+fi
+
+# A Nautilus or Fuzzilli run of this start (--only) needs the image of the
+# other fuzzers. A repeat <run>-<i> has the kind of its run.
+baselines=no
+for name in $instances; do
+  case "$name" in
+    *-nautilus|*-nautilus-[0-9]*|*-fuzzilli|*-fuzzilli-[0-9]*) baselines=yes ;;
+    *-fuzzilli-seeded|*-fuzzilli-seeded-[0-9]*) baselines=yes ;;
+  esac
 done
 
 # --parallel gives the n-th CPU to the n-th repeat. The map holds run@cpu
@@ -393,6 +446,56 @@ fi
 
 commit=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref $ref"
 short=$(git rev-parse --short "$commit")
+
+# A resume continues the runs of the stopped campaign, so it needs the same
+# mutator commit, time, runs, repeats, volume, seeds, Ruby grammar, seed
+# import, and mutator settings.
+# versions.txt holds them: the commit, the command, and the env_ lines.
+if [ "$resume" = yes ]; then
+  old_commit=$(sed -n 's/^mutator_commit: //p' "$out/versions.txt" | head -n 1)
+  [ "$old_commit" = "$commit" ] \
+    || die "--resume: the mutator commit $commit is not the commit of the stopped campaign ($old_commit); give --ref $old_commit"
+  old_command=$(sed -n 's/^command: //p' "$out/versions.txt" | head -n 1)
+  # Print the value of the option $1 in the command of the stopped
+  # campaign, or $2 if the command does not have it
+  old_value() {
+    printf '%s\n' "$old_command" | awk -v name="$1" -v value="$2" '
+      { for (i = 1; i < NF; i++) if ($i == name) { value = $(i + 1); break } }
+      END { print value }'
+  }
+  old_seconds=$(old_value --seconds unknown)
+  [ "$old_seconds" = "$seconds" ] \
+    || die "--resume: --seconds $seconds is not the time of the stopped campaign ($old_seconds)"
+  old_runs=$(old_value --runs unknown)
+  [ "$old_runs" = "$runs" ] \
+    || die "--resume: --runs $runs is not the runs of the stopped campaign ($old_runs)"
+  old_repeat=$(old_value --repeat 1)
+  [ "$old_repeat" = "$repeat" ] \
+    || die "--resume: --repeat $repeat is not the repeats of the stopped campaign ($old_repeat)"
+  # The AFL++ output folders of the stopped campaign are in its volume
+  old_volume=$(old_value --volume grammar-mutator-campaign)
+  [ "$old_volume" = "$volume" ] \
+    || die "--resume: --volume $volume is not the volume of the stopped campaign ($old_volume)"
+  # The seeds, the Ruby grammar, and the seed import of the runs. The
+  # command has an option only if it is not the default.
+  # Stop if the option $1 (default $2) of the stopped campaign is not $3
+  same_value() {
+    old=$(old_value "$1" "$2")
+    [ "$old" = "$3" ] \
+      || die "--resume: $1 $3 is not the value of the stopped campaign ($old)"
+  }
+  same_value --ruby-grammar g4 "$ruby_grammar"
+  same_value --ruby-seeds mruby "$ruby_seeds"
+  same_value --fuzzilli-import-mode default "$fuzzilli_import_mode"
+  same_value --fuzzilli-seed-sample 0 "$fuzzilli_seed_sample"
+  same_value --fuzzilli-max-instructions 10000 "$fuzzilli_max_instructions"
+  old_envs=$(sed -n 's/^env_\([^:]*\): /\1=/p' "$out/versions.txt" | LC_ALL=C sort | tr '\n' ' ')
+  # The pairs have no space and no pattern character (see add_env)
+  # shellcheck disable=SC2086
+  new_envs=$(for pair in $envs; do echo "$pair"; done | LC_ALL=C sort | tr '\n' ' ')
+  [ "$old_envs" = "$new_envs" ] \
+    || die "--resume: the mutator settings (--env) are not the settings of the stopped campaign (${old_envs:-none})"
+fi
 working_tree=clean
 if [ -n "$(git status --porcelain)" ]; then
   working_tree=changed
@@ -505,6 +608,9 @@ fi
 if [ "$repeat" -ne 1 ]; then
   command_line="$command_line --repeat $repeat"
 fi
+if [ "$only_set" = yes ]; then
+  command_line="$command_line --only $only"
+fi
 if [ -n "$parallel" ]; then
   command_line="$command_line --parallel $parallel"
 fi
@@ -540,52 +646,64 @@ if [ "$fuzzilli_max_instructions" != 10000 ]; then
 fi
 
 image_id=$(docker image inspect -f '{{.Id}}' "$image")
-{
-  echo "mutator_ref: $ref"
-  echo "mutator_commit: $commit"
-  echo "working_tree: $working_tree"
-  # The campaign tools (scripts, Python package, harnesses, exclude lists)
-  # come from the working tree
-  echo "tools_commit: $(git rev-parse HEAD)"
-  echo "base_image: $(sed -n 's/^FROM //p' campaign/Dockerfile)"
-  # The versions in the image, read from the image
-  # shellcheck disable=SC2016
-  docker run --rm "$image" sh -c '
-    echo "afl_commit: $(git -C /opt/aflplusplus rev-parse HEAD)"
-    echo "jerryscript: $(/opt/jerryscript-3.0.0/build/bin/jerry --version 2>&1 | head -n 1)"
-    echo "mruby: $(/opt/mruby-4.0.0/bin/mruby --version 2>&1 | head -n 1)"
-    echo "quickjs: $(cat /opt/quickjs-2788d71e/VERSION) (commit 2788d71e)"
-    echo "clang: $(clang-18 --version | head -n 1)"
-    dpkg-query -W -f="package_\${Package}: \${Version}\n" clang-18 llvm-18 libc6 gcc-13
-    if [ -f /opt/fuzzilli/COMMIT ]; then
-      echo "fuzzilli_commit: $(cat /opt/fuzzilli/COMMIT)"
-      echo "swift: $(cat /opt/fuzzilli/SWIFT_VERSION)"
-      echo "nautilus_commit: $(cat /opt/nautilus/COMMIT)"
-      echo "rust: $(cat /opt/nautilus/RUST_VERSION)"
-      echo "node: $(node --version)"
-    fi'
-  if [ "$baselines" = yes ]; then
-    echo "campaign_image_id: $(docker image inspect -f '{{.Id}}' "$campaign_image")"
-  fi
-  echo "image_id: $image_id"
-  echo "command: $command_line"
-  echo "run_mode: $run_mode"
-  for pair in $envs; do
-    echo "env_${pair%%=*}: ${pair#*=}"
-  done
-  if [ "$baselines" = yes ]; then
-    echo "fuzzilli_import_mode: $fuzzilli_import_mode"
-    echo "fuzzilli_seed_sample: $fuzzilli_seed_sample"
-    echo "fuzzilli_max_instructions: $fuzzilli_max_instructions"
-  fi
-} > "$out/versions.txt"
+# A resume keeps versions.txt of the stopped campaign. The image of a resume
+# can be a new build of the same commits, for example on a new machine.
+if [ "$resume" = yes ]; then
+  echo "resume: $(date -u +%Y-%m-%dT%H:%M:%SZ) image_id $image_id" >> "$out/versions.txt"
+else
+  {
+    echo "mutator_ref: $ref"
+    echo "mutator_commit: $commit"
+    echo "working_tree: $working_tree"
+    # The campaign tools (scripts, Python package, harnesses, exclude lists)
+    # come from the working tree
+    echo "tools_commit: $(git rev-parse HEAD)"
+    echo "base_image: $(sed -n 's/^FROM //p' campaign/Dockerfile)"
+    # The versions in the image, read from the image
+    # shellcheck disable=SC2016
+    docker run --rm "$image" sh -c '
+      echo "afl_commit: $(git -C /opt/aflplusplus rev-parse HEAD)"
+      echo "jerryscript: $(/opt/jerryscript-3.0.0/build/bin/jerry --version 2>&1 | head -n 1)"
+      echo "mruby: $(/opt/mruby-4.0.0/bin/mruby --version 2>&1 | head -n 1)"
+      echo "quickjs: $(cat /opt/quickjs-2788d71e/VERSION) (commit 2788d71e)"
+      echo "clang: $(clang-18 --version | head -n 1)"
+      dpkg-query -W -f="package_\${Package}: \${Version}\n" clang-18 llvm-18 libc6 gcc-13
+      if [ -f /opt/fuzzilli/COMMIT ]; then
+        echo "fuzzilli_commit: $(cat /opt/fuzzilli/COMMIT)"
+        echo "swift: $(cat /opt/fuzzilli/SWIFT_VERSION)"
+        echo "nautilus_commit: $(cat /opt/nautilus/COMMIT)"
+        echo "rust: $(cat /opt/nautilus/RUST_VERSION)"
+        echo "node: $(node --version)"
+      fi'
+    if [ "$baselines" = yes ]; then
+      echo "campaign_image_id: $(docker image inspect -f '{{.Id}}' "$campaign_image")"
+    fi
+    echo "image_id: $image_id"
+    echo "command: $command_line"
+    echo "run_mode: $run_mode"
+    for pair in $envs; do
+      echo "env_${pair%%=*}: ${pair#*=}"
+    done
+    if [ "$baselines" = yes ]; then
+      echo "fuzzilli_import_mode: $fuzzilli_import_mode"
+      echo "fuzzilli_seed_sample: $fuzzilli_seed_sample"
+      echo "fuzzilli_max_instructions: $fuzzilli_max_instructions"
+    fi
+  } > "$out/versions.txt"
+fi
 
 set -- --seconds "$seconds" --runs "$runs"
 if [ "$repeat" -ne 1 ]; then
   set -- "$@" --repeat "$repeat"
 fi
+if [ "$only_set" = yes ]; then
+  set -- "$@" --only "$only"
+fi
 if [ -n "$parallel" ]; then
   set -- "$@" --parallel "$map"
+fi
+if [ "$resume" = yes ]; then
+  set -- "$@" --resume
 fi
 if [ "$new_seed_sets" = yes ]; then
   set -- "$@" --new-seed-sets
