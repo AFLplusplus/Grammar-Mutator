@@ -16,6 +16,7 @@
 // grammar, they skip, and the other tests check that nothing changes.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -609,11 +610,11 @@ TEST_F(TokenStage, TheNewNodeHasTheParsedShape) {
 
 }
 
-// The token steps are a share of the steps that are not rules steps: N / (N +
-// the weights of the random, random recursive, and splicing mutations of the
-// pick). They come at fixed places, the first such step is one, and the
-// share does not depend on FUZZ_STEPS_MAX or on the adaptive weights. A pick
-// with FIXED_FUZZ_COUNT then has exactly N token steps.
+// The token stage takes the share N / (N + W) of the steps that are not rules
+// steps (the slots), at fixed places. W is the sum of the weights of the
+// random, random recursive, and splicing mutations of the pick. A counter
+// for the whole run gives the places, so the share does not depend on the
+// length of a pick, on FUZZ_STEPS_MAX, or on the adaptive weights.
 TEST_F(TokenStage, StepsAreAShareOfThePick) {
 
   if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
@@ -635,39 +636,59 @@ TEST_F(TokenStage, StepsAreAShareOfThePick) {
                                    {"FUZZ_STEPS_MAX", row.max},
                                    {"STAGE_WEIGHTS", row.mode}}));
     ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
-    uint32_t planned = grammar_mutator_fuzz_steps(data);
+    grammar_mutator_fuzz_steps(data);
     // The weight of the random recursive mutation counts only for a tree
     // with a recursion
     uint64_t weights = data->total_random_mutation_steps +
                        data->total_random_recursive_mutation_steps +
                        data->total_splicing_mutation_steps;
-    ASSERT_GT(weights, 0u);
-    uint64_t every = (200 + weights) / 200;
     ASSERT_EQ((200 + weights) % 200, 0u);
-    // The steps of a pick with no FUZZ_STEPS_MAX: all step variables
-    if (string(row.max) == "0") EXPECT_EQ(planned, 200 + weights);
-    uint32_t         calls = string(row.max) == "0" ? planned : 100;
+    uint64_t every = (200 + weights) / 200;
+    // 1000 calls: FUZZ_STEPS_MAX=700 ends the steps of the pick at 700
+    uint32_t         steps = string(row.max) == "0" ? 1000 : 700;
     vector<uint32_t> token_steps;
-    for (uint32_t k = 0; k < calls; ++k) {
+    for (uint32_t k = 0; k < 1000; ++k) {
 
       data->described_stage = UINT8_MAX;
       fuzz(1);
+      if (k >= steps) EXPECT_EQ(data->described_stage, UINT8_MAX) << k;
       if (data->described_stage == MUTATOR_STAGE_TOKEN)
         token_steps.push_back(k);
 
     }
 
-    ASSERT_EQ(token_steps.size(), (calls + every - 1) / every);
+    ASSERT_EQ(token_steps.size(), steps / every);
     for (uint32_t i = 0; i < token_steps.size(); ++i)
-      EXPECT_EQ(token_steps[i], every * i) << i;
-    if (string(row.max) == "0") EXPECT_EQ(token_steps.size(), 200u);
+      EXPECT_EQ(token_steps[i], every * i + every - 1) << i;
 
   }
 
 }
 
-// The token steps do not change how the rules steps and the other steps take
-// turns: every second step that is not a token step is a rules step
+// The stages of `calls` fuzz calls of one pick of `entry`. A call with no
+// output gives UINT8_MAX.
+static vector<int> pick_stages(my_mutator_t *data, const string &entry,
+                               int calls) {
+
+  vector<int> stages;
+  EXPECT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
+  grammar_mutator_fuzz_steps(data);
+  for (int k = 0; k < calls; ++k) {
+
+    data->described_stage = UINT8_MAX;
+    uint8_t *buf = nullptr;
+    afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+    stages.push_back(data->described_stage);
+
+  }
+
+  return stages;
+
+}
+
+// The rules steps keep every second step while the entry has rules pairs
+// left, as with no token step. The token stage takes one quarter of the
+// other steps with N = 1000 and the default weights.
 TEST_F(TokenStage, RulesStepsKeepTheirTurn) {
 
   if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
@@ -677,26 +698,95 @@ TEST_F(TokenStage, RulesStepsKeepTheirTurn) {
 
     ASSERT_NO_FATAL_FAILURE(start({{"TOKEN_MUTATION_STEPS", run ? "1000" : "0"},
                                    {"FUZZ_STEPS_MAX", "0"}}));
-    ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
-    grammar_mutator_fuzz_steps(data);
-    for (int k = 0; k < 200; ++k) {
+    stages[run] = pick_stages(data, entry, 400);
 
-      data->described_stage = UINT8_MAX;
-      fuzz(1);
-      int stage = data->described_stage;
-      ASSERT_NE(stage, UINT8_MAX) << k;
-      // Only the rules turn is fixed. The other stages come from draws.
-      if (stage != MUTATOR_STAGE_TOKEN)
-        stages[run].push_back(stage == MUTATOR_STAGE_RULES);
+  }
+
+  ASSERT_EQ(data->total_random_recursive_mutation_steps, 1000u)
+      << "the tree has a recursion";
+  size_t rules = 0, slots = 0, tokens = 0;
+  for (size_t k = 0; k < stages[1].size(); ++k) {
+
+    bool rule[2] = {stages[0][k] == MUTATOR_STAGE_RULES,
+                    stages[1][k] == MUTATOR_STAGE_RULES};
+    EXPECT_EQ(rule[0], rule[1]) << k;
+    if (rule[1]) {
+
+      ++rules;
+      EXPECT_EQ(k % 2, 0u) << k;
+
+    } else {
+
+      ++slots;
+      if (stages[1][k] == MUTATOR_STAGE_TOKEN) ++tokens;
 
     }
 
   }
 
-  ASSERT_GT(stages[1].size(), 50u);
-  stages[0].resize(stages[1].size());
-  EXPECT_EQ(stages[0], stages[1]);
-  EXPECT_EQ(stages[1][0], 1);  // the rules pairs of the entry are not done
+  EXPECT_GT(rules, 5u);
+  EXPECT_EQ(tokens, slots / 4);
+
+}
+
+// With rules pairs left and the three other weights 0, the rules steps and
+// the token steps take turns
+TEST_F(TokenStage, RulesAndTokenStepsTakeTurns) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  string entry = write_entry("x", kNumbers);
+  ASSERT_NO_FATAL_FAILURE(start({{"TOKEN_MUTATION_STEPS", "50"},
+                                 {"RANDOM_MUTATION_STEPS", "0"},
+                                 {"RANDOM_RECURSIVE_MUTATION_STEPS", "0"},
+                                 {"SPLICING_MUTATION_STEPS", "0"},
+                                 {"FUZZ_STEPS_MAX", "0"}}));
+  vector<int> stages = pick_stages(data, entry, 20);
+  ASSERT_GE(data->total_rules_mutation_steps, 10u);
+  for (size_t k = 0; k < stages.size(); ++k)
+    EXPECT_EQ(stages[k], k % 2 ? MUTATOR_STAGE_TOKEN : MUTATOR_STAGE_RULES)
+        << k;
+
+}
+
+// With no rules pairs and the three other weights 0, each step is a token
+// step
+TEST_F(TokenStage, EachStepIsATokenStepWithNoOtherStage) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  string entry = write_entry("x", kNumbers);
+  ASSERT_NO_FATAL_FAILURE(start_token_steps(""));
+  for (int stage : pick_stages(data, entry, 50))
+    EXPECT_EQ(stage, MUTATOR_STAGE_TOKEN);
+
+}
+
+// A small weight keeps its share over many short picks: the counter runs
+// over the whole run, so a pick does not start with a token step
+TEST_F(TokenStage, ASmallWeightKeepsItsShareOverManyPicks) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  string entry = write_entry("x", kNumbers);
+  ASSERT_NO_FATAL_FAILURE(
+      start({{"TOKEN_MUTATION_STEPS", "1"}, {"RULES_MUTATION_STEPS", "0"}}));
+  size_t   tokens = 0, slots = 0;
+  uint64_t weights = 0;
+  for (int pick = 0; pick < 600; ++pick) {
+
+    for (int stage : pick_stages(data, entry, 10)) {
+
+      ++slots;
+      if (stage == MUTATOR_STAGE_TOKEN) ++tokens;
+
+    }
+
+    weights = 1 + data->total_random_mutation_steps +
+              data->total_random_recursive_mutation_steps +
+              data->total_splicing_mutation_steps;
+
+  }
+
+  double share = (double)slots / (double)weights;
+  EXPECT_LE(std::abs((double)tokens - share), 1.0) << tokens << " " << share;
 
 }
 

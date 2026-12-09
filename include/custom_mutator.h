@@ -166,13 +166,14 @@ typedef struct my_mutator {
   size_t total_random_mutation_steps;
   size_t total_random_recursive_mutation_steps;
   size_t total_splicing_mutation_steps;
-  // TOKEN_MUTATION_STEPS (0 for a grammar with no token key), the token
-  // weight of this pick, the token steps of this pick so far, and the steps
-  // of this pick so far that are not rules steps
+  // TOKEN_MUTATION_STEPS (0 for a grammar with no token key), and the token
+  // weight of this pick
   size_t token_mutation_steps;
   size_t total_token_mutation_steps;
-  size_t token_steps_pick;
-  size_t other_steps_pick;
+  // The counter of the places of the token steps, for the whole run: each
+  // slot adds the token weight, and a slot that reaches the sum of the
+  // weights is a token step
+  uint64_t token_acc;
   // The token nodes of `tree_cur`. The first token step of a pick finds them
   // (`token_list_ready`).
   token_list_t token_list;

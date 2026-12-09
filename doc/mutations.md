@@ -261,18 +261,22 @@ The first token step of a pick finds the token nodes and their candidates.
 The other token steps of the pick use this list.
 
 **Share of the token steps.** N is a weight, as the step variables of the other mutations are.
-The token steps are a share of the steps that are not rules steps.
-The share is N / (N + W).
+The rules steps keep their turns: while the entry has rules pairs left for the pick, every second step is a rules step.
+Each other step is a slot.
+The token steps are the share N / (N + W) of the slots.
 W is the sum of the step variables of the random, random recursive, and splicing mutations of the pick.
 The random recursive mutation counts only for a tree with a recursion.
-For example, `TOKEN_MUTATION_STEPS=1000` with the default step variables gives one quarter of these steps.
-The token steps come at fixed places, spread evenly, and the first of these steps is a token step.
-The places make no random draw, so the token stage does not change the draws of the other mutations.
-The share does not depend on `FUZZ_STEPS_MAX`, on the number of calls that AFL++ makes, or on the [adaptive weights](#adaptive-weights).
-With `FIXED_FUZZ_COUNT`, a pick has N more steps, and N of its steps are token steps.
+For example, `TOKEN_MUTATION_STEPS=1000` with the default step variables gives one quarter of the slots.
+If W is 0, each slot is a token step.
 
-The token steps do not change the turns of the rules steps.
-While the entry has rules pairs left for the pick, every second step that is not a token step is a rules step.
+A counter gives the places of the token steps, with no random draw.
+Each slot adds N to the counter.
+When the counter reaches N + W, the slot is a token step, and the counter loses N + W.
+The counter runs over the whole run, not over one pick.
+So the share does not depend on the length of a pick, on `FUZZ_STEPS_MAX`, or on the [adaptive weights](#adaptive-weights).
+A slot that is not a token step uses the old draw among the other three mutations.
+With N = 0, the counter does not change, and the steps are the same as without the token stage.
+With `FIXED_FUZZ_COUNT`, a pick has N more steps, and the token steps are the same share of its slots.
 The token outputs do not count for the adaptive weights.
 So the update after each 1,000 outputs counts only the outputs of the other mutations.
 
