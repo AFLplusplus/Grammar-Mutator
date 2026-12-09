@@ -50,7 +50,9 @@ So the image build stops if a coverage build gives no coverage data.
 With `--proofs`, `cov-check` also checks each proof of the proof file (see [Proofs](#proofs)).
 
 The image builds the JerryScript and mruby engines in layer 8, and links the harness in a late layer, after the harness sources.
-So a change of a harness links the harness again, but does not build the engines again.
+Layer 8 gets only the inputs of the engine builds: `cov-clang`, `mruby.rb`, and the option and macro lines of the proof files (`tools/coverage-build/` of the context).
+The other coverage files (`cov-check`, `cov-traps`, `cov-trap.h`, and the full proof files) come with the late layer, in `/opt/campaign/coverage`.
+So a change of a harness, a trap, a reason, or `cov-check` does not build the engines again.
 
 ### Adding a Target
 
@@ -262,9 +264,11 @@ The lines of a function come from `llvm-cov report -show-functions`.
 
 #### The Hand-Written QuickJS List
 
-An entry of the QuickJS list names code that no test case can reach through the campaign command line `qjs --script -I shims.js FILE`: only another option of `qjs` calls the code.
+An entry of the QuickJS list names code that no test case can reach through the campaign command line `qjs --script -I shims.js FILE`.
+Only another option of `qjs` calls this code.
 A test case can start the coverage build itself as a child process with `os.exec`, and give it other options.
-The child writes its own raw profile (`%p` in the file name), so an excluded entry, for example the help text of `qjs`, can get counts.
+The child writes its own raw profile (`%p` in the file name).
+So an excluded entry, for example the help text of `qjs`, can get counts.
 The effect is very small.
 Change the list only with a reason for each entry, and change this table too.
 
@@ -300,9 +304,20 @@ A line has one of these forms:
 
 | Line | Proof | Change of the build | Check of `cov-check` |
 |---|---|---|---|
-| `option TEXT` | Not in the target | JerryScript: the compile flag `TEXT`. mruby: `--without-gem=NAME` leaves out the gem `NAME` ([mruby.rb](../campaign/coverage/mruby.rb)). | The build log holds `TEXT`. The JerryScript log is verbose, so it holds each compile command. `mruby.rb` writes the line `--without-gem=NAME` when it removes the gem, and stops if the build has no such gem. |
+| `option TEXT PATH` | Not in the target | JerryScript: the compile flag `TEXT`. mruby: `--without-gem=NAME` leaves out the gem `NAME` ([mruby.rb](../campaign/coverage/mruby.rb)). `PATH` is a source file or folder of the feature. | The original source holds `PATH`, and the coverage build holds no region of `PATH`. So the check shows the effect of the option, not only its text in a log. |
 | `macro NAME FILE A-B` | Dead by a macro | The lines `A` to `B` of `FILE` each become a lone backslash, so no other line moves. | See below. |
-| `trap NAME` | Trap | The image build writes `traps.c` with a function `__wrap_NAME` that calls `cov_trap` of [cov-trap.h](../campaign/coverage/cov-trap.h). The link option `-Wl,--wrap=NAME` sends each call of `NAME` to it, so the archive member of `NAME` is not linked. | The binary defines `__wrap_NAME` and does not define `NAME` (`nm --defined-only`). |
+| `trap NAME` | Trap | [cov-traps](../campaign/coverage/cov-traps) writes `traps.c` with a function `__wrap_NAME` that calls `cov_trap` of [cov-trap.h](../campaign/coverage/cov-trap.h). The link option `-Wl,--wrap=NAME` sends each call of `NAME` to it, so the archive member of `NAME` is not linked. | The binary defines `__wrap_NAME` and does not define `NAME` (`nm --defined-only`). |
+
+An option proof changes the program, not only the count.
+The status build keeps the feature, but the coverage build does not have it.
+So the replay of a test case that uses the feature runs in another way:
+
+- JerryScript: the coverage build gives a syntax error for a file with `import(`. No code of the file runs, so the replay loses all regions of this test case.
+- mruby: the socket classes are not defined. The replay of a script stops with an error at the first use of a socket class. The replay loses the regions after this point.
+- mruby: the build also leaves out the gem `mruby-error`, because only the socket gem needs it.
+
+In two local queues of the status harnesses (1,271 JavaScript and 1,053 Ruby test cases), no test case used `import(` or a socket class.
+To keep a feature in the count, remove its option line from the proof file.
 
 The checks of a macro line prove that the change did what the line says:
 
@@ -332,10 +347,12 @@ The mruby library of both builds is a thin archive, so the linker output names t
 Two mruby gems have a `class.c`, for example.
 
 Without the LLVM passes, nothing is inlined.
-So each call of the source stays a call in the object, and the linker removes a function only if no kept code calls it or takes its address.
+So each call of the source stays a call in the object.
+The linker then removes a function only if no kept code calls it or takes its address.
 The optimizations of the coverage build can only remove calls.
 So a function that the coverage build can run is never in the list.
-With inlining, a function that only one file calls could be a part of its caller, and its own copy would go: the list would name code that runs.
+With inlining, a function can be a part of each of its callers.
+Then the linker can remove its own copy, and the list would name code that runs.
 
 The function list of the coverage report and the kept functions of the second build agree.
 A replay of the test files in `tests/g4/corpus` on these builds gave these numbers:
@@ -351,16 +368,17 @@ A replay of the test files in `tests/g4/corpus` on these builds gave these numbe
 
 The differences have these causes. None of them excludes code that the coverage build can run:
 
-- A function of a header (a static function of `khash.h`, an inline function of `value.h`): the report names the header, and the linker output names the object of the source file. `--functions` leaves out the 21 removed functions that the report does not hold, so they stay in the count.
-- A function that the source never calls (an unused static function): the second build does not emit it, but the report holds it with no count. It stays in the count.
-- The 61 dispatch routines of the JerryScript template: the report counts them as one function of the template header, and the second build names the files that include the template.
+- A function of a header, for example a static function of `khash.h`: the report names the header. The linker output names the object of the source file. `--functions` leaves out the 21 removed functions that the report does not hold, so they stay in the count.
+- An unused static function: the second build does not emit it. The report holds it with no count, so it stays in the count.
+- The 61 dispatch routines of the JerryScript template: the report counts them as one function of the template header. The second build names the files that include the template.
 - The harness and the traps: their objects are not below the build root, so the not-linked step skips them. They stay in the count.
 - mruby copies its headers to `src/build/host/include`, so the report can name a header two times.
 
 The image runs these steps for each target (see the late layer of [campaign/Dockerfile](../campaign/Dockerfile)):
 
 ```bash
-cov-check --proofs PROOFS --source SRC --original ORIGINAL --build-log LOG BINARY FILE
+cov-traps PROOFS traps.c    # mruby: prints the --wrap options of the link
+cov-check --proofs PROOFS --source SRC --original ORIGINAL BINARY FILE
 python -m grammar_mutator.coverage.replay run CHECK_FOLDER OUT -- BINARY @@
 python -m grammar_mutator.coverage.reachable not-linked gc/link.log SRC not-linked.txt \
     --build-root gc --functions OUT/coverage.json

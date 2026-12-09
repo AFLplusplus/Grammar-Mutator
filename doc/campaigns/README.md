@@ -255,10 +255,10 @@ and the profile steps.
 | mruby 4.0.0 | `/opt/coverage/mruby/mruby-status` | `mruby-status @@` |
 | QuickJS 2021-03-27 | `/opt/coverage/quickjs/qjs` | `qjs --script -I shims.js @@` |
 
-The JerryScript and mruby builds are the builds of the status harness,
-with the engine options of the status harness build and the changes of
-the proof file of the target. The QuickJS build has the build options of
-the campaign `qjs`. `llvm-profdata` and `llvm-cov` of the same LLVM are on
+The JerryScript and mruby builds are the builds of the status harness.
+They use the engine options of the status harness build, and the changes
+of the proof file of the target. The QuickJS build has the build options
+of the campaign `qjs`. `llvm-profdata` and `llvm-cov` of the same LLVM are on
 the PATH of the image.
 
 To get the profile and the coverage totals of a seed set or a queue, run
@@ -306,8 +306,8 @@ working tree. The replay does these steps:
    The command is `jerry-status shims.js @@` for the `js-` runs. It is
    `mruby-status @@` for the `ruby-` runs, and `qjs --script -I shims.js @@`
    for the `qjs-` runs. The replay of the `js-` and `ruby-` runs uses the
-   proved exclude list of the image with `--exclude-strict`: it fails if a
-   corpus covers excluded code.
+   proved exclude list of the image with `--exclude-strict`. Then the
+   replay fails if a corpus covers excluded code.
 5. It stops each run of the replay after 5000 ms.
 6. It writes the reports and a summary table.
 
