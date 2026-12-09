@@ -4,11 +4,15 @@
 
    Usage: jerry-status FILE...
 
-   Under AFL++ (built with afl-clang-fast), the fork server starts after the
-   engine start and the run of all files but the last (the helper script
-   shims.js). Each run then reads and runs only the last file, in a copy of
-   that state. A failure of an earlier file stops the harness with exit code 1
-   and no report, before the fork server starts.
+   Built with an AFL++ compiler (afl-clang-fast, afl-clang-lto, or
+   afl-gcc-fast), the fork server starts after the engine start and the run of
+   all files but the last (the helper script shims.js). Each run then reads
+   and runs only the last file, in a copy of that state. A failure of an
+   earlier file stops the harness with exit code 1 and no report, before the
+   fork server starts, so afl-fuzz stops at its start. In a build with no
+   deferred start (for example gcc in QEMU mode), the same failure happens in
+   each run: exit code 1, no report, and the statistics file shows only "no
+   report".
 
    The harness runs the files in order, as the `jerry` shell does, with the
    same global functions (assert, gc, print, sourceName, createRealm) and the
@@ -277,9 +281,15 @@ int main(int argc, char **argv) {
 
     if (jerry_value_is_exception(parsed)) {
 
-      result = last ? GM_RESULT_SYNTAX : GM_RESULT_OTHER;
-      error = error_class(parsed);
-      stop = last ? parse_error_offset(parsed) : GM_STOP_NONE;
+      // An earlier file gives no report
+      if (last) {
+
+        result = GM_RESULT_SYNTAX;
+        error = error_class(parsed);
+        stop = parse_error_offset(parsed);
+
+      }
+
       jerryx_print_unhandled_exception(parsed);
       goto exit;
 
@@ -289,10 +299,14 @@ int main(int argc, char **argv) {
     jerry_value_free(parsed);
     if (jerry_value_is_exception(ran)) {
 
-      result = last ? GM_RESULT_ERROR : GM_RESULT_OTHER;
-      error = error_class(ran);
-      stop =
-          last ? offset_of(src, len, throw_line, throw_column) : GM_STOP_NONE;
+      if (last) {
+
+        result = GM_RESULT_ERROR;
+        error = error_class(ran);
+        stop = offset_of(src, len, throw_line, throw_column);
+
+      }
+
       jerryx_print_unhandled_exception(ran);
       goto exit;
 

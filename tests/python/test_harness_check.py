@@ -82,6 +82,9 @@ class DeferredStartTest(unittest.TestCase):
                 self.assertEqual(text.count("harness_start()"), 1)
                 self.assertLess(text.index(engine_start), text.index("harness_start()"))
                 self.assertLess(text.index("harness_start()"), text.index("read_file(argv[i]"))
+                # Only the run of the last file starts the fork server, so the
+                # common work (shims.js) runs before it
+                self.assertRegex(text, r"if \(last\) \{\s*harness_start\(\);")
 
     def test_the_quickjs_harness_has_no_deferred_start(self) -> None:
         text = self.read("qjs-status.c")

@@ -60,13 +60,14 @@ The record has these fields:
 
 ## Deferred Start
 
-A harness that is built with `afl-clang-fast` can start the fork server late.
+A harness that is built with an AFL++ compiler (`afl-clang-fast`, `afl-clang-lto`, or `afl-gcc-fast`) can start the fork server late.
 AFL++ calls this the deferred fork server.
 Each run is then a copy of the process at the call of `__AFL_INIT()`, so the work before the call runs once, not once for each run.
 The JerryScript and mruby harnesses call `harness_start()` of [harness-common.h](../campaign/harness/harness-common.h).
 It writes the output that waits in a buffer, and then calls `__AFL_INIT()`.
-With another compiler, `__AFL_HAVE_MANUAL_CONTROL` is not set, and `harness_start()` does nothing.
-The harness then works as before.
+The AFL++ compilers set the macro `__AFL_HAVE_MANUAL_CONTROL`.
+With another compiler, the macro is not set, and `harness_start()` does nothing.
+The harness then works as before, if the common work has no error.
 
 The common work is the engine start and the run of all files but the last.
 For JerryScript, an earlier file is the helper script `shims.js`.
@@ -81,8 +82,14 @@ It stops before the fork server starts, so no run exists to report on.
 `afl-fuzz` then stops at the start with "Fork server handshake failed" and "the fuzzing target binary terminated before we could complete a handshake".
 Set `AFL_DEBUG_CHILD=1` to see the error of the harness above this message.
 
+A build with no deferred start (for example gcc in QEMU mode, or a fork server that starts at `main`) does not stop at the start.
+The same failure then happens in each run: the harness stops with an exit code of 1 and writes no report.
+Before the deferred start, these runs reported `GM_RESULT_OTHER`.
+Now the [statistics file](statistics-file.md) shows only "no report" for all results.
+Run alone, the harness prints the error and exits with 1.
+
 The state of the engine is the same at the start of each run.
-So the random seed of the engine (for example `Math.random` in JerryScript) is the same in each run.
+So the random seed of the engine (for example `Math.random` in JerryScript, or `Random` in mruby) is the same in each run.
 
 ## Sample Harnesses
 

@@ -4,11 +4,14 @@
 
    Usage: mruby-status FILE...
 
-   Under AFL++ (built with afl-clang-fast), the fork server starts after the
-   engine start and the run of all files but the last. Each run then reads and
-   runs only the last file, in a copy of that state. An error of an earlier
-   file stops the harness with its exit code and no report, before the fork
-   server starts.
+   Built with an AFL++ compiler (afl-clang-fast, afl-clang-lto, or
+   afl-gcc-fast), the fork server starts after the engine start and the run of
+   all files but the last. Each run then reads and runs only the last file, in
+   a copy of that state. An error of an earlier file stops the harness with
+   its exit code and no report, before the fork server starts, so afl-fuzz
+   stops at its start. In a build with no deferred start (for example gcc in
+   QEMU mode), the same failure happens in each run: its exit code, no report,
+   and the statistics file shows only "no report".
 
    The harness runs one file as the `mruby` command runs its program file:
    ARGV is empty, $0 is the file name, and $DEBUG is false. A compiled mruby
@@ -312,25 +315,18 @@ int main(int argc, char **argv) {
       // A call of exit ends the run with its status, as in mruby. In an
       // earlier file, the last file does not run.
       code = MRB_EXC_EXIT_STATUS(mrb, exc);
-      if (last) {
-
-        stop = backtrace_offset(mrb, exc, argv[i], src, len);
-
-      } else {
-
-        result = GM_RESULT_OTHER;
-        error = error_class(mrb, exc);
-        stop = GM_STOP_NONE;
-
-      }
-
+      if (last) stop = backtrace_offset(mrb, exc, argv[i], src, len);
       break;
 
     }
 
     code = 1;
+    // mruby prints a run error. The parser and the code generator print
+    // their errors.
+    if (ran == RAN_ERROR) mrb_print_error(mrb);
+    if (!last) break;  // an earlier file gives no report
     error = exc ? error_class(mrb, exc) : ran == RAN_SYNTAX ? ERROR_SYNTAX : 0;
-    if (!last || ran == RAN_OTHER) {
+    if (ran == RAN_OTHER) {
 
       result = GM_RESULT_OTHER;
       stop = GM_STOP_NONE;
@@ -346,9 +342,6 @@ int main(int argc, char **argv) {
 
     }
 
-    // mruby prints a run error. The parser and the code generator print
-    // their errors.
-    if (ran == RAN_ERROR) mrb_print_error(mrb);
     break;
 
   }
