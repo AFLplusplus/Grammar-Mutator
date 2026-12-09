@@ -216,6 +216,9 @@ class CFuzzer(PyCompiledFuzzer):
         name = self.k_to_s(k)
         kid = self.k_to_id(k)
         result = []
+        # A minimal tree also sets *consumed to the length of its text. A
+        # token text above its limit gives a negative limit to the next
+        # siblings, and each of them gets a minimal tree.
         result.append(
             f"""
 uint32_t gen_node_{name}(ftree_t *t, uint32_t parent, int max_len,
@@ -226,6 +229,7 @@ uint32_t gen_node_{name}(ftree_t *t, uint32_t parent, int max_len,
 {self.token_hook_src(k)}
   if (max_len < {min_cost}) {{
     val = map_rand({len(cheap_trees)});
+    *consumed = (int)pool_vals_len_k{kid}[val];
     return ftree_append_records(t, parent, pool_nodes_k{kid}[val],
                                 pool_n_k{kid}[val],
                                 (const uint8_t *)pool_vals_k{kid}[val],

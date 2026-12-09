@@ -1109,3 +1109,42 @@ TEST_F(TokenDict, TheGeneratorWritesDictionaryTexts) {
   tree_free(tree);
 
 }
+
+TEST_F(TokenDict, EachSubtreeGivesTheLengthOfItsText) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  uint32_t type = number_type();
+  ASSERT_NE(type, 0u);
+  // A text above the limit leaves a negative length for the next siblings.
+  // Each of them gets its minimal tree, and must give the length of that tree.
+  ASSERT_TRUE(token_dict_load(number_dict(type, {string(200, '7')}).c_str()));
+  token_dict_set_percent(100);
+  gen_token_hook = token_dict_gen_hook;
+  random_set_seed(1);
+  ftree_t t;
+  ftree_init(&t);
+  size_t n_types = sizeof(gen_funcs) / sizeof(gen_funcs[0]), checked = 0;
+  for (uint32_t gen_type = 1; gen_type < n_types; ++gen_type) {
+
+    // The limit fits the root, so only the children can get a minimal tree
+    for (int extra = 0; extra <= 40; extra += 4) {
+
+      int max_len = (int)node_min_lens[gen_type] + extra;
+      ftree_clear(&t);
+      int consumed = 0;
+      if (gen_funcs[gen_type](&t, FT_NONE, max_len, &consumed, -1) == FT_NONE)
+        continue;
+      EXPECT_FALSE(t.oom);
+      EXPECT_EQ((uint32_t)consumed, t.vals_len)
+          << node_type_str((int)gen_type) << " max_len=" << max_len;
+      ++checked;
+
+    }
+
+  }
+
+  gen_token_hook = NULL;
+  ftree_free(&t);
+  EXPECT_GT(checked, 0u);
+
+}
