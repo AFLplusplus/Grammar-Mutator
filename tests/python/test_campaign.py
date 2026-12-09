@@ -16,6 +16,7 @@ Run them with `make test-python`.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -185,6 +186,78 @@ class CollectTest(TempDirTest):
         self.assertEqual([p.name for p in dest.iterdir()], ["a.js"])
         collect.subset_seeds(src, dest, 2)
         self.assertEqual(sorted(p.name for p in dest.iterdir()), ["a.js", "b.js"])
+
+    def sized_seeds(self) -> Path:
+        """A folder with files of 10, 50, and 51 bytes. The file of 51 bytes
+        is first in the hash order, and the file of 10 bytes is last."""
+        src = self.dir / "sized"
+        by_hash = sorted(
+            (hashlib.sha256(bytes([i]) * size).hexdigest(), i, size) for i in range(40) for size in (10, 50, 51)
+        )
+        first = next(item for item in by_hash if item[2] == 51)
+        middle = next(item for item in by_hash if item[2] == 50 and item[0] > first[0])
+        last = next(item for item in reversed(by_hash) if item[2] == 10 and item[0] > middle[0])
+        for name, (_, i, size) in (("big.js", first), ("mid.js", middle), ("tiny.js", last)):
+            write(src / name, bytes([i]) * size)
+        return src
+
+    def test_subset_max_bytes_leaves_out_the_large_files(self) -> None:
+        src = self.sized_seeds()
+        dest = self.dir / "dest"
+        left = self.dir / "left.txt"
+        status, out, err = run_cli(
+            collect, ["subset", str(src), str(dest), "all", "--max-bytes", "50", "--left-out", str(left)]
+        )
+        self.assertEqual((status, out), (0, "2\n"), err)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["mid.js", "tiny.js"])
+        self.assertEqual(left.read_text(), "big.js\n")
+        # The limit is "at most": the file of 50 bytes stays, at 49 it goes,
+        # in the hash order
+        collect.subset_seeds(src, dest, None, 49, left)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["tiny.js"])
+        self.assertEqual(left.read_text(), "big.js\nmid.js\n")
+
+    def test_subset_max_bytes_applies_before_the_count(self) -> None:
+        # big.js is first in the hash order. With the limit, it does not use
+        # the place of the count.
+        src = self.sized_seeds()
+        dest = self.dir / "dest"
+        self.assertEqual(collect.subset_seeds(src, dest, 1), 1)
+        self.assertEqual([p.name for p in dest.iterdir()], ["big.js"])
+        self.assertEqual(collect.subset_seeds(src, dest, 1, 50), 1)
+        self.assertEqual([p.name for p in dest.iterdir()], ["mid.js"])
+        self.assertEqual(collect.subset_seeds(src, dest, 5, 50), 2)
+
+    def test_subset_without_the_limit_is_as_before(self) -> None:
+        src = self.sized_seeds()
+        dest = self.dir / "dest"
+        left = self.dir / "left.txt"
+        self.assertEqual(collect.subset_seeds(src, dest, 2), 2)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["big.js", "mid.js"])
+        # All means no count. --left-out writes no file without a limit.
+        status, out, err = run_cli(collect, ["subset", str(src), str(dest), "all", "--left-out", str(left)])
+        self.assertEqual((status, out), (0, "3\n"), err)
+        self.assertEqual(len(list(dest.iterdir())), 3)
+        self.assertFalse(left.exists())
+
+    def test_subset_max_bytes_errors(self) -> None:
+        src = self.sized_seeds()
+        dest = self.dir / "dest"
+        status, _, err = run_cli(collect, ["subset", str(src), str(dest), "all", "--max-bytes", "9"])
+        self.assertEqual(status, 1)
+        self.assertIn("no seed has at most 9 bytes", err)
+        self.assertFalse(dest.exists())
+        for args in (
+            ["--max-bytes", "0"],
+            ["--max-bytes", "x"],
+            ["--max-bytes", "-5"],
+            ["--max-bytes"],
+            ["--other", "1"],
+        ):
+            with self.subTest(args=args):
+                status, _, err = run_cli(collect, ["subset", str(src), str(dest), "all", *args])
+                self.assertEqual(status, 1, err)
+                self.assertFalse(dest.exists())
 
     def test_label_of_a_seed_from_an_earlier_queue(self) -> None:
         # An AFL++ queue used as seeds: the name of the seed holds the "op:"

@@ -14,7 +14,7 @@ Usage: python -m grammar_mutator.campaign.collect seed-sha DIR
        python -m grammar_mutator.campaign.collect hashes JS_DIR RUBY_DIR GENERATED_DIR SHIMS [QJS_DIR]
        python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR GENERATED_DIR SHIMS [QJS_DIR]
        python -m grammar_mutator.campaign.collect select LIST FETCHED DEST
-       python -m grammar_mutator.campaign.collect subset SRC DEST COUNT
+       python -m grammar_mutator.campaign.collect subset SRC DEST COUNT [--max-bytes N] [--left-out FILE]
        python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG
        python -m grammar_mutator.campaign.collect resume RUN_DIR DEST PLANNED [--dry-run]
        python -m grammar_mutator.campaign.collect -h | --help
@@ -32,7 +32,12 @@ select    Copy the seeds named in LIST (one name per line) from anywhere
 subset    Copy the first COUNT files of the folder SRC into DEST, in the
           ascending order of the SHA-256 of their content as hex text. A
           tie goes by the file name. A COUNT larger than the set copies the
-          whole set. DEST is made again. Print the number of copied files.
+          whole set; COUNT can be "all". DEST is made again. Print the
+          number of copied files. With --max-bytes N, only the files of at
+          most N bytes count: the limit applies before COUNT, and a limit
+          that leaves no file is an error. With --left-out FILE, write the
+          names of the files that the limit leaves out to FILE, one name
+          for each line, in the same order.
 run       Copy the stats files of the AFL++ instance folder INSTANCE into
           DEST, keep the queue files in DEST/queue.tar.gz, and add the exit
           code, the seeds that timed out (from the afl-fuzz output LOG), and
@@ -68,7 +73,7 @@ USAGE = (
     "       python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR GENERATED_DIR SHIMS"
     " [QJS_DIR]\n"
     "       python -m grammar_mutator.campaign.collect select LIST FETCHED DEST\n"
-    "       python -m grammar_mutator.campaign.collect subset SRC DEST COUNT\n"
+    "       python -m grammar_mutator.campaign.collect subset SRC DEST COUNT [--max-bytes N] [--left-out FILE]\n"
     "       python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG\n"
     "       python -m grammar_mutator.campaign.collect resume RUN_DIR DEST PLANNED [--dry-run]\n"
     "       python -m grammar_mutator.campaign.collect -h | --help"
@@ -208,16 +213,32 @@ def select_seeds(names_file: Path, fetched: Path, dest: Path) -> int:
     return len(names)
 
 
-def subset_seeds(src: Path, dest: Path, count: int) -> int:
+def subset_seeds(
+    src: Path,
+    dest: Path,
+    count: int | None,
+    max_bytes: int | None = None,
+    left_out: Path | None = None,
+) -> int:
     """Copy the first COUNT files of SRC into DEST, in the order of the
-    SHA-256 of their content (see the usage text).
+    SHA-256 of their content (see the usage text). COUNT None means all
+    files. With MAX_BYTES, only the files of at most MAX_BYTES bytes count,
+    before COUNT is applied; no such file is an error. With LEFT_OUT, write
+    the names of the files over the limit to that file, in the same order.
 
     The order uses no file name (except for a tie), no coverage, and no
     result. So a larger COUNT gives a set that holds the smaller sets.
     Return the number of copied files.
     """
-    files = [p for p in Path(src).iterdir() if p.is_file()]
-    chosen = sorted(files, key=lambda p: (file_sha(p), p.name))[:count]
+    files = sorted((p for p in Path(src).iterdir() if p.is_file()), key=lambda p: (file_sha(p), p.name))
+    if max_bytes is not None:
+        small = [p for p in files if p.stat().st_size <= max_bytes]
+        if left_out is not None:
+            Path(left_out).write_text("".join(f"{p.name}\n" for p in files if p not in small))
+        if not small:
+            raise CollectError(f"{src}: no seed has at most {max_bytes} bytes")
+        files = small
+    chosen = files if count is None else files[:count]
     dest = Path(dest)
     if dest.exists():
         shutil.rmtree(dest)
@@ -225,6 +246,13 @@ def subset_seeds(src: Path, dest: Path, count: int) -> int:
     for path in chosen:
         shutil.copyfile(path, dest / path.name)
     return len(chosen)
+
+
+def whole_number(text: str, what: str) -> int:
+    """Return TEXT as a whole number greater than 0 (no sign, no leading 0)."""
+    if not (text.isascii() and text.isdigit()) or text.startswith("0"):
+        raise CollectError(f"{what} {text!r} is not a whole number greater than 0")
+    return int(text)
 
 
 def label_of(name: str) -> str:
@@ -461,10 +489,17 @@ def main(argv: list) -> int:
         if len(argv) == 4 and argv[0] == "select":
             print(select_seeds(Path(argv[1]), Path(argv[2]), Path(argv[3])))
             return 0
-        if len(argv) == 4 and argv[0] == "subset":
-            if not (argv[3].isascii() and argv[3].isdigit()) or argv[3].startswith("0"):
-                raise CollectError(f"count {argv[3]!r} is not a whole number greater than 0")
-            print(subset_seeds(Path(argv[1]), Path(argv[2]), int(argv[3])))
+        if len(argv) >= 4 and argv[0] == "subset":
+            count = None if argv[3] == "all" else whole_number(argv[3], "count")
+            options = argv[4:]
+            if len(options) % 2 or any(o not in ("--max-bytes", "--left-out") for o in options[::2]):
+                raise CollectError(f"unknown subset option in {' '.join(options)}")
+            given = dict(zip(options[::2], options[1::2], strict=True))
+            if len(given) != len(options) // 2:
+                raise CollectError("an option of subset is given twice")
+            max_bytes = whole_number(given["--max-bytes"], "max bytes") if "--max-bytes" in given else None
+            left_out = Path(given["--left-out"]) if "--left-out" in given else None
+            print(subset_seeds(Path(argv[1]), Path(argv[2]), count, max_bytes, left_out))
             return 0
         if len(argv) == 7 and argv[0] == "run" and argv[3] == "--exit-code" and argv[5] == "--log":
             try:
