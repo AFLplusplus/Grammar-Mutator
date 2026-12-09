@@ -207,6 +207,19 @@ class ReachableTest(unittest.TestCase):
         self.assertEqual(self.status, 0, self.stderr)
         self.assertEqual([line for line in lines if not line.startswith("#")], [self.entry("lib/src/a.c", "f")])
 
+    def test_a_path_with_only_dunder_folders_takes_the_one_source_with_the_name(self) -> None:
+        obj = "build/CMakeFiles/x.dir/__/a.c.o"
+        self.source("lib/a.c")
+        (self.root / "a.c").unlink()
+        lines = self.not_linked(gnu(".text.f", obj))
+        self.assertEqual(self.status, 0, self.stderr)
+        self.assertEqual([line for line in lines if not line.startswith("#")], [self.entry("lib/a.c", "f")])
+        # With a second a.c, no folder chooses between the two
+        self.source("a.c")
+        self.not_linked(gnu(".text.f", obj))
+        self.assertEqual(self.status, 1)
+        self.assertIn("more than one source", self.stderr)
+
     def test_a_dunder_folder_with_no_matching_source_is_an_error(self) -> None:
         self.source("other/a.c")
         self.not_linked(gnu(".text.f", "build/CMakeFiles/x.dir/__/src/a.c.o"))
