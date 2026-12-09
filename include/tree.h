@@ -540,6 +540,14 @@ tree_t *load_tree_from_test_case_ex(const char     *filename,
                                     parse_status_t *status);
 
 /**
+ * Parse the first "file_size" bytes of the open file "fd", as
+ * load_tree_from_test_case_ex does. The function does not close "fd". If it
+ * cannot map the file, it returns NULL and does not change "status".
+ */
+tree_t *load_tree_from_fd_ex(int fd, size_t file_size, parse_budget_t *budget,
+                             parse_status_t *status);
+
+/**
  * Write/Serialize a tree to a file. On an error, the function prints a message
  * and returns false. If there is not sufficient memory to serialize the tree,
  * or if the write is not complete, it also removes the file.

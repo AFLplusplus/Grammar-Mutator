@@ -1386,8 +1386,6 @@ tree_t *load_tree_from_test_case_ex(const char     *filename,
                                     parse_budget_t *budget,
                                     parse_status_t *status) {
 
-  tree_t *tree = NULL;
-
   // Read the corresponding test case from file
   int fd = open(filename, O_RDONLY);
   if (unlikely(fd < 0)) return NULL;  // may not exist
@@ -1402,11 +1400,18 @@ tree_t *load_tree_from_test_case_ex(const char     *filename,
 
   }
 
-  size_t file_size = info.st_size;
+  tree_t *tree = load_tree_from_fd_ex(fd, info.st_size, budget, status);
+  close(fd);
+  return tree;
+
+}
+
+tree_t *load_tree_from_fd_ex(int fd, size_t file_size, parse_budget_t *budget,
+                             parse_status_t *status) {
+
   if (file_size == 0) {
 
     // Do not map an empty file. Parse an empty buffer.
-    close(fd);
     static const uint8_t empty = 0;
     return tree_parse(&empty, 0, budget, status);
 
@@ -1417,15 +1422,12 @@ tree_t *load_tree_from_test_case_ex(const char     *filename,
   if (unlikely(buf == MAP_FAILED)) {
 
     perror("Cannot map the test case file to the memory");
-    close(fd);
     return NULL;
 
   }
 
-  close(fd);
-
   // Parse the data to build the tree
-  tree = tree_parse(buf, file_size, budget, status);
+  tree_t *tree = tree_parse(buf, file_size, budget, status);
   munmap(buf, file_size);
   return tree;
 

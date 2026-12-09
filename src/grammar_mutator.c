@@ -463,17 +463,17 @@ void afl_custom_deinit(my_mutator_t *data) {
 
 }
 
-/* Parse the test case file "fn" with the time limit. Set "*status" as
-  load_tree_from_test_case_ex does, so NULL with PARSE_OK means that the file
-  was not read. After a parse, clear the parse cache if it passed its limit.
-  Print each warning of a failed parse once per run. */
-static tree_t *parse_file(my_mutator_t *data, const char *fn,
-                          parse_status_t *status) {
+/* The common step after each parse of a test case or a donor file. "tree"
+  and "status" are the result of the load function: NULL with PARSE_OK means
+  that the file was not read. After a parse, clear the parse cache if it passed
+  its limit. Print each warning of a failed parse once per run. Only a queue
+  entry ("entry") gets the warning of the time limit; the donor load counts its
+  own. Return "tree". */
+static tree_t *parse_done(my_mutator_t *data, tree_t *tree,
+                          parse_status_t status, bool entry) {
 
-  *status = PARSE_OK;
-  tree_t *tree = load_tree_from_test_case_ex(fn, data->budget, status);
   // NULL with PARSE_OK means that the file was not read, so no parse occurred
-  bool parsed = tree || *status != PARSE_OK;
+  bool parsed = tree || status != PARSE_OK;
   // Clear the parse cache if it passed the limit. No parse runs here.
   if (parsed && parse_cache_check(data->parse_cache_states))
     mutator_stats_count_cache_clear(data->stats);
@@ -482,7 +482,7 @@ static tree_t *parse_file(my_mutator_t *data, const char *fn,
   // Print each warning once per run, not once per test case.
   static bool warned_thread = false, warned_limit = false;
 
-  if (*status == PARSE_LIMIT && !warned_limit) {
+  if (entry && status == PARSE_LIMIT && !warned_limit) {
 
     warned_limit = true;
     fprintf(stderr,
@@ -492,7 +492,7 @@ static tree_t *parse_file(my_mutator_t *data, const char *fn,
 
   }
 
-  if (*status == PARSE_THREAD_ERROR && !warned_thread) {
+  if (status == PARSE_THREAD_ERROR && !warned_thread) {
 
     warned_thread = true;
     fprintf(stderr,
@@ -517,8 +517,9 @@ static tree_t *parse_entry(my_mutator_t *data, const char *fn,
 
   if (map_get(&data->rejected, fn)) return NULL;
 
-  parse_status_t status;
-  tree_t        *tree = parse_file(data, fn, &status);
+  parse_status_t status = PARSE_OK;
+  tree_t        *tree = load_tree_from_test_case_ex(fn, data->budget, &status);
+  tree = parse_done(data, tree, status, true);
   if (unlikely(data->stats) && (tree || status != PARSE_OK))
     mutator_stats_count_parse(data->stats, source, tree != NULL, status);
   if (tree) return tree;
@@ -555,6 +556,33 @@ static int compare_names(const struct dirent **a, const struct dirent **b) {
 
 }
 
+/* Parse the donor file "path", which lstat found as a regular file. Open it
+  one time, with no block and no link, and check its type and size on the open
+  file. So a file that changes after lstat cannot block the start or pass the
+  size limit. Set "*status" to the status of the parse; PARSE_OK with NULL
+  means that the file was left out with no parse. */
+static tree_t *parse_donor(my_mutator_t *data, const char *path,
+                           parse_status_t *status) {
+
+  *status = PARSE_OK;
+  int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+  if (fd < 0) return NULL;
+
+  struct stat info;
+  tree_t     *tree = NULL;
+  if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 &&
+      (uint64_t)info.st_size <= DONOR_MAX_BYTES) {
+
+    tree = load_tree_from_fd_ex(fd, info.st_size, data->budget, status);
+    tree = parse_done(data, tree, *status, false);
+
+  }
+
+  close(fd);
+  return tree;
+
+}
+
 void grammar_mutator_load_donors(my_mutator_t *data, const char *dir) {
 
   uint64_t        begin = parse_budget_now_ns();
@@ -570,8 +598,10 @@ void grammar_mutator_load_donors(my_mutator_t *data, const char *dir) {
 
   }
 
-  size_t files = 0, failed = 0;
-  bool   full = false;
+  // The failed files that the parser rejected, and those that passed the
+  // time limit
+  size_t files = 0, failed = 0, rejected = 0, limit = 0;
+  bool   stopped = false;
   for (int i = 0; i < n; ++i) {
 
     char        path[PATH_MAX];
@@ -588,7 +618,7 @@ void grammar_mutator_load_donors(my_mutator_t *data, const char *dir) {
     // Leave out a sub-folder, a link, and any other file that is not regular
     if (!S_ISREG(info.st_mode)) continue;
 
-    if (full || info.st_size == 0 || (uint64_t)info.st_size > DONOR_MAX_BYTES) {
+    if (stopped) {
 
       ++failed;
       continue;
@@ -596,28 +626,36 @@ void grammar_mutator_load_donors(my_mutator_t *data, const char *dir) {
     }
 
     parse_status_t status;
-    tree_t        *tree = parse_file(data, path, &status);
-    if (tree && chunk_store_keep_tree(tree)) {
-
-      ++files;
-
-    } else {
+    tree_t        *tree = parse_donor(data, path, &status);
+    if (!tree) {
 
       ++failed;
-      if (tree) {
-
-        // The store is full. Leave out the rest of the files.
-        full = true;
-        fprintf(stderr,
-                "[grammar mutator] warning: the chunk store is full "
-                "(CHUNK_STORE_MAX_MB). The mutator leaves out the rest of the "
-                "donor files.\n");
-
-      }
+      if (status != PARSE_OK) ++rejected;
+      if (status == PARSE_LIMIT) ++limit;
+      continue;
 
     }
 
+    chunk_store_add_t added = chunk_store_keep_tree(tree);
     tree_free(tree);
+    if (added == CHUNK_STORE_ADDED) {
+
+      ++files;
+      continue;
+
+    }
+
+    // Leave out the rest of the files
+    ++failed;
+    stopped = true;
+    fprintf(stderr,
+            added == CHUNK_STORE_FULL
+                ? "[grammar mutator] warning: the chunk store is full "
+                  "(CHUNK_STORE_MAX_MB). The mutator leaves out the rest of "
+                  "the donor files.\n"
+                : "[grammar mutator] warning: out of memory in the chunk "
+                  "store. The mutator leaves out the rest of the donor "
+                  "files.\n");
 
   }
 
@@ -625,11 +663,19 @@ void grammar_mutator_load_donors(my_mutator_t *data, const char *dir) {
   data->donor_files += files;
   data->donor_failed += failed;
   mutator_stats_set_donors(data->stats, data->donor_files, data->donor_failed);
+  if (limit)
+    fprintf(stderr,
+            "[grammar mutator] warning: donor files that passed the parse "
+            "time limit: %zu. They give no subtrees. Set PARSE_TIME_BUDGET_MS "
+            "to a larger number of ms, or to 0 for no limit.\n",
+            limit);
   fprintf(stderr,
           "[grammar mutator] DONOR_DIR %s: files with a tree %zu, failed "
-          "files %zu, time %.1f s, chunks %zu, store %zu KiB.\n",
-          dir, files, failed, (double)(parse_budget_now_ns() - begin) / 1e9,
-          chunk_store_count(), chunk_store_bytes() / 1024);
+          "files %zu (parse failures %zu), time %.1f s, chunks %zu, store "
+          "%zu KiB.\n",
+          dir, files, failed, rejected,
+          (double)(parse_budget_now_ns() - begin) / 1e9, chunk_store_count(),
+          chunk_store_bytes() / 1024);
 
 }
 

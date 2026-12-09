@@ -242,6 +242,27 @@ class DonorDir : public ::testing::Test {
 
   }
 
+  // End the warm-up of the parse budget and set a limit of 1 ns, so that each
+  // later parse passes the time limit
+  void force_parse_limit() {
+
+    ASSERT_NE(data->budget, nullptr);
+    parse_budget_set_min_ns(data->budget, 1);
+    for (int i = 0; i < PARSE_BUDGET_WARMUP; ++i)
+      parse_budget_record(data->budget, 1, 1000);
+
+  }
+
+  // Load the donor files of `folder` into the started mutator, and keep the
+  // text that the load prints in `printed`
+  void load(const fs::path &folder) {
+
+    testing::internal::CaptureStderr();
+    grammar_mutator_load_donors(data, folder.c_str());
+    printed = testing::internal::GetCapturedStderr();
+
+  }
+
   // Give the seed `text` to the mutator as a new entry, pick it, and return
   // `n` fuzz outputs
   vector<string> outputs_of_seed(const string &text, size_t n) {
@@ -383,7 +404,9 @@ TEST_F(DonorDir, AFileThatDoesNotParseIsLeftOut) {
   EXPECT_EQ(data->donor_failed, 3u);
   EXPECT_NE(chunk_with_text(texts[0]), CHUNK_NONE);
   // The start prints the two counts
-  EXPECT_NE(printed.find("files with a tree 1, failed files 3,"), string::npos)
+  EXPECT_NE(
+      printed.find("files with a tree 1, failed files 3 (parse failures 1)"),
+      string::npos)
       << printed;
 
 }
@@ -522,9 +545,7 @@ TEST_F(DonorDir, AFullStoreLeavesOutTheRestOfTheFiles) {
   write_file(more / "c", texts[0]);
   write_file(more / "d", texts[1]);
   chunk_store_set_max_chunks((uint32_t)chunks);
-  testing::internal::CaptureStderr();
-  grammar_mutator_load_donors(data, more.c_str());
-  printed = testing::internal::GetCapturedStderr();
+  load(more);
 
   EXPECT_EQ(data->donor_files, 1u);
   EXPECT_EQ(data->donor_failed, 3u);
@@ -534,5 +555,77 @@ TEST_F(DonorDir, AFullStoreLeavesOutTheRestOfTheFiles) {
        at = printed.find("is full", at + 1))
     ++warnings;
   EXPECT_EQ(warnings, 1u) << printed;
+
+}
+
+static const char *const kDonorLimitWarning =
+    "donor files that passed the parse time limit: ";
+
+// A file of exactly DONOR_MAX_BYTES gets a parse. A larger file gets none.
+// The files are not UTF-8, so a parse fails at once, and the start line
+// counts it as a parse failure.
+TEST_F(DonorDir, AFileOfTheSizeLimitIsParsed) {
+
+  ASSERT_NO_FATAL_FAILURE(start(nullptr));
+
+  const fs::path at_limit = dir / "at_limit";
+  fs::create_directories(at_limit);
+  write_file(at_limit / "a", string(DONOR_MAX_BYTES, '\xff'));
+  load(at_limit);
+  EXPECT_EQ(data->donor_failed, 1u);
+  EXPECT_NE(printed.find("failed files 1 (parse failures 1)"), string::npos)
+      << printed;
+
+  const fs::path above = dir / "above";
+  fs::create_directories(above);
+  write_file(above / "a", string(DONOR_MAX_BYTES + 1, '\xff'));
+  load(above);
+  EXPECT_EQ(data->donor_failed, 2u);
+  EXPECT_NE(printed.find("failed files 1 (parse failures 0)"), string::npos)
+      << printed;
+
+}
+
+// A donor parse that passes the time limit gets its own warning. It does not
+// use the warning of the queue entries, which a later entry still prints.
+TEST_F(DonorDir, ADonorParseThatPassesTheLimitHasItsOwnWarning) {
+
+  vector<string> texts = donor_texts(1);
+  if (texts.empty()) GTEST_SKIP() << kTooFewTrees;
+  write_file(donors / "a", texts[0]);
+  write_file(donors / "b", texts[0]);
+  ASSERT_NO_FATAL_FAILURE(start(nullptr));
+  ASSERT_NO_FATAL_FAILURE(force_parse_limit());
+
+  load(donors);
+  EXPECT_EQ(data->donor_failed, 2u);
+  EXPECT_NE(printed.find(string(kDonorLimitWarning) + "2."), string::npos)
+      << printed;
+  EXPECT_EQ(printed.find("entry"), string::npos) << printed;
+
+  const fs::path fn = queue / "seed";
+  write_file(fn, texts[0]);
+  testing::internal::CaptureStderr();
+  afl_custom_queue_new_entry(data, (const uint8_t *)fn.c_str(), nullptr);
+  printed = testing::internal::GetCapturedStderr();
+  EXPECT_NE(printed.find("so the entry has no tree"), string::npos) << printed;
+
+}
+
+// A file that the mutator cannot open counts as failed
+TEST_F(DonorDir, AFileThatTheMutatorCannotReadFails) {
+
+  if (geteuid() == 0) GTEST_SKIP() << "root can read a file of mode 000";
+  vector<string> texts = donor_texts(1);
+  if (texts.empty()) GTEST_SKIP() << kTooFewTrees;
+  write_file(donors / "a", texts[0]);
+  write_file(donors / "b", texts[0]);
+  ASSERT_EQ(chmod((donors / "b").c_str(), 0), 0);
+
+  ASSERT_NO_FATAL_FAILURE(start(donors.c_str()));
+  EXPECT_EQ(data->donor_files, 1u);
+  EXPECT_EQ(data->donor_failed, 1u);
+  EXPECT_NE(printed.find("failed files 1 (parse failures 0)"), string::npos)
+      << printed;
 
 }
