@@ -475,8 +475,9 @@ static inline int map_rand(int v) {
 
 static int get_random_len(int num_subnodes, int total_remaining_len) {
   int ret = total_remaining_len;
-  // A token text can use more than its budget. The children then get their
-  // smallest trees, with no draw.
+  // A token text, or a forced rule above the limit (a rules step with
+  // REGEN_SIZE_FACTOR), can use more than its budget. The children then get
+  // their smallest trees, with no draw.
   if (total_remaining_len < 0) return ret;
   int temp = 0;
   for (int i = 0; i < num_subnodes - 1; ++i) {
