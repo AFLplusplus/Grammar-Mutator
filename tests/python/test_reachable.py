@@ -193,6 +193,31 @@ class ReachableTest(unittest.TestCase):
         lines = self.not_linked(gnu(".text.f", "build/CMakeFiles/x.dir/other/a.c.obj"))
         self.assertEqual([line for line in lines if not line.startswith("#")], [self.entry("other/a.c", "f")])
 
+    def test_one_function_from_two_objects_names_both_sorted(self) -> None:
+        lines = self.not_linked(gnu(".text.f", "x/a.o"), gnu(".text.f", "a.o"))
+        self.assertEqual(
+            lines,
+            ["# not linked: the linker removed this function (a.o, x/a.o)", self.entry("a.c", "f")],
+        )
+
+    def test_a_leading_dunder_folder_means_one_folder_up(self) -> None:
+        self.source("lib/src/a.c")
+        obj = "build/CMakeFiles/x.dir/__/src/a.c.o"
+        lines = self.not_linked(gnu(".text.f", obj))
+        self.assertEqual(self.status, 0, self.stderr)
+        self.assertEqual([line for line in lines if not line.startswith("#")], [self.entry("lib/src/a.c", "f")])
+
+    def test_a_dunder_folder_with_no_matching_source_is_an_error(self) -> None:
+        self.source("other/a.c")
+        self.not_linked(gnu(".text.f", "build/CMakeFiles/x.dir/__/src/a.c.o"))
+        self.assertEqual(self.status, 1)
+        self.assertIn("no source file", self.stderr)
+
+    def test_a_dunder_folder_that_is_not_leading_is_a_normal_folder(self) -> None:
+        self.source("src/__/a.c")
+        lines = self.not_linked(gnu(".text.f", "build/CMakeFiles/x.dir/src/__/a.c.o"))
+        self.assertEqual([line for line in lines if not line.startswith("#")], [self.entry("src/__/a.c", "f")])
+
     def test_an_object_of_another_package_has_no_source(self) -> None:
         # The project holds src/inflate.c, but the object is of zlib
         self.source("src/inflate.c")

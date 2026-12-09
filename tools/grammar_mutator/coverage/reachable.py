@@ -111,11 +111,16 @@ def source_index(root: Path) -> dict:
 def source_folders(folders: tuple) -> tuple:
     """Return the folders of the source that a CMake object path gives, or ().
 
-    A CMake object path is ".../<target>.dir/<source folders>/<name>.o".
+    A CMake object path is ".../<target>.dir/<source folders>/<name>.o". Each
+    leading "__" folder means one folder up, and is dropped.
     """
     for index in range(len(folders) - 1, -1, -1):
         if folders[index].endswith(".dir"):
-            return folders[index + 1 :]
+            rest = list(folders[index + 1 :])
+            # CMake writes "__" for a source outside the folder of the target ("../")
+            while rest and rest[0] == "__":
+                rest.pop(0)
+            return tuple(rest)
     return ()
 
 
