@@ -153,6 +153,31 @@ class TokenDictTest(unittest.TestCase):
         path.write_bytes(good)
         self.assertEqual(self.strings(path)[0], 0)
 
+    def test_a_nobits_section_outside_the_file_is_not_read(self) -> None:
+        # A section like .bss has a size but no bytes in the file, so its
+        # offset and size can be outside the file. The name makes it a
+        # .rodata section, so only its type keeps it out of the search.
+        good = make_elf({".rodata": b"\x00Math\x00", ".rodata.bss": b"x"})
+        shoff = struct.unpack_from("<Q", good, 0x28)[0]
+        data = bytearray(good)
+        entry = shoff + 2 * 64
+        struct.pack_into("<I", data, entry + 4, 8)  # SHT_NOBITS
+        struct.pack_into("<QQ", data, entry + 24, len(good) + 100, 10**6)
+        path = self.dir / "target"
+        path.write_bytes(bytes(data))
+        status, _out, err = self.strings(path)
+        self.assertEqual((status, err), (0, ""))
+        written = json.loads((self.dir / "tokens.json").read_text())
+        self.assertEqual(written, {"<Identifier>": ["Math"]})
+
+    def test_an_empty_rodata_section_is_not_an_error(self) -> None:
+        path = self.dir / "target"
+        path.write_bytes(make_elf({".rodata": b"", ".rodata.str1.1": b"clz32\x00"}))
+        status, _out, err = self.strings(path)
+        self.assertEqual((status, err), (0, ""))
+        written = json.loads((self.dir / "tokens.json").read_text())
+        self.assertEqual(written, {"<Identifier>": ["clz32"]})
+
     def test_sections_that_overlap_are_an_error(self) -> None:
         # Two .rodata sections that both have the size of the file. With
         # many such sections, the search would run many times.
