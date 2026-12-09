@@ -251,6 +251,14 @@ The options are those of the campaign runs, plus `-x`. `MS` is the value of
 `grammar.dict`, and `run.txt` holds the token count (`dictionary_tokens`)
 and the grammars (`dictionary_grammars`).
 
+With `--token-dict`, the run gets a second dictionary, `names.dict`: the names
+of the target from the strings of its status harness, as
+`-x grammar.dict -x names.dict`. The mutator runs of the campaign get the same
+names as the setting `TOKEN_DICT`, so each fuzzer sees the same input. See
+[Name dictionary](campaigns/README.md#name-dictionary). The line
+`names_dictionary_texts` of `run.txt` holds the number of texts. The grammar
+dictionary and the names dictionary can hold the same text. AFL++ keeps both.
+
 ### Nautilus
 
 ```

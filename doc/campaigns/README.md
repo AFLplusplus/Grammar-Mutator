@@ -228,6 +228,71 @@ the option has no line, and it used all seeds.
 The `seeds` line of `run.txt` gives the seed count of each run. The hashes
 in `versions.txt` stay the hashes of the full sets.
 
+### Name dictionary
+
+With a small seed set, the test cases hold few names of the builtin
+functions of a target (for example `clz32` or `each_with_index`). The names
+are strings in the target program. `--token-dict` makes a dictionary of names
+from these strings:
+
+```bash
+campaign/run-campaign.sh --runs js-status,js-mixed,js-afl-dict --seed-count 100 --token-dict
+```
+
+The container makes the dictionary once for each target of the runs, before
+the first run. The program is the status harness of the target
+(`/opt/harness/jerry-status`, `/opt/harness/mruby-status`, or
+`/opt/harness/qjs-status`), because it holds the engine. The tool
+`grammar_mutator.grammar.token_dict` only reads the bytes of the file. It
+runs no program, and it uses no seed, no coverage, and no result of a run.
+A QuickJS dictionary exists only if a QuickJS run is in the campaign.
+
+The tool takes each run of printable ASCII characters with 2 to 64
+characters. A longer run is not a string. For each token key of the target,
+it keeps each string that the pattern of the key matches from its start to
+its end. It removes each string that is a terminal of the grammar of the
+mutator (a keyword is not a name). The data of the targets is in
+`in-container.sh`:
+
+| Target | Token key | Pattern |
+|---|---|---|
+| JavaScript, QuickJS | `<Identifier>` | `[A-Za-z_$][A-Za-z0-9_$]*` |
+| Ruby | `<IDENTIFIER__type>` | `[a-z_][A-Za-z0-9_]*[?!]?` |
+| Ruby | `<CONSTANT__type>` | `[A-Z][A-Za-z0-9_]*` |
+
+A binary of an engine holds some thousands of such strings. Many of them are
+names of the C code, not names of the language. The dictionary keeps them.
+The tool stops, and the campaign stops, if a key gets no text.
+
+Each run gets the dictionary like this:
+
+- Each mutator run (custom, mixed, and status) gets the setting `TOKEN_DICT`
+  with the path of `token-dict.json` of its target. A Ruby run with
+  `--ruby-grammar json` gets no `TOKEN_DICT`, because the JSON grammar has no
+  token key.
+- Each mixed run and each AFL++ run with a dictionary also gets
+  `names.dict`, the same names as an AFL++ dictionary, as an `afl-fuzz -x`
+  option after the dictionary of the grammar (`--mixed-dict`, or the
+  dictionary of the AFL++ run). So the AFL++ baseline gets the same names.
+  AFL++ takes at most four `-x` options, and a token of at most 128 bytes.
+  A run has at most two options and a name has at most 64 bytes.
+- The Nautilus and Fuzzilli runs get nothing.
+
+The campaign sets `TOKEN_DICT` itself, so `--env TOKEN_DICT=...` cannot go
+with `--token-dict`. `--token-dict` cannot go with `--validity`.
+
+`versions.txt` gets the line `token_dict: yes`, or `token_dict: no` without
+the option. `--resume` and `--replay` take the value from the result folder.
+They stop if `--token-dict` is given and the campaign did not use it. A result
+older than the option has no line, and it used no dictionary. The folder of
+the work volume `token-dict/<target>/` keeps `token-dict.json`, `names.dict`,
+and `make.txt` (the number of texts for each key), and a resume uses them
+again. The result folder of each run keeps `token-dict.json` and
+`names.dict`. The `run.txt` of a run has the line `token_dict_texts` (the
+number of texts for each key, for a run with `TOKEN_DICT`) and the line
+`names_dictionary_texts` (the number of different texts, for a run with
+`names.dict`).
+
 The subset tool also runs alone. It prints the number of copied files:
 
 ```bash
@@ -481,7 +546,8 @@ Options:
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. With `--replay DIR`, the default is `DIR/coverage`. |
 | `--seed-count N` | all seeds | Use only the first `N` seeds of each seed set, in the order of the SHA-256 of their content. All runs, the validity check, and the replay get this subset. `--resume` and `--replay` take the value of the result folder. It cannot go with `--fuzzilli-seed-sample`. See [Seed subsets](#seed-subsets). |
-| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). The settings of `--env` reach the benchmark program of the check, and `--afl-timeout` sets its time limit. It cannot go with `--runs`, `--seconds`, `--parallel`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--mixed-dict`, or `--mixed-no-det`. |
+| `--token-dict` | off | Make a dictionary of names from the strings of the status harness of each target. Each mutator run gets it as `TOKEN_DICT`, and each mixed run and each AFL++ run with a dictionary gets it as a second `afl-fuzz -x` dictionary. `--resume` and `--replay` take the value of the result folder. It cannot go with `--validity` or with `--env TOKEN_DICT`. See [Name dictionary](#name-dictionary). |
+| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). The settings of `--env` reach the benchmark program of the check, and `--afl-timeout` sets its time limit. It cannot go with `--runs`, `--seconds`, `--parallel`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--mixed-dict`, `--mixed-no-det`, or `--token-dict`. |
 | `--validity-targets LIST` | all targets | Check only these targets of the validity check, separated by commas, for example `js,ruby`. Only with `--validity`. |
 | `--replay DIR` | off | Replay the queues of the campaign result `DIR` on the coverage builds, in place of the fuzzing runs. The campaign must have used the seed sets of `campaign/seeds`. See [Replay the queues](#replay-the-queues). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, or `--validity`. |
 | `--resume` | off | Continue a stopped campaign in the result folder of `--out`. See [Resume a stopped campaign](#resume-a-stopped-campaign). It cannot go with `--new-seed-sets`. |
@@ -600,7 +666,9 @@ compares `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, and
 the `--env` settings. An option that is not in the command of `versions.txt`
 has its default there. The script stops if one of them is different. The
 resume takes the seed count from the `seed_count` line of `versions.txt`,
-and stops if `--seed-count` gives another value. After
+and stops if `--seed-count` gives another value. It takes the dictionary
+choice from the `token_dict` line, and stops if `--token-dict` is given and
+the campaign did not use it. After
 the image build, it also compares the AFL++ commit of the image with the
 `afl_commit` line of `versions.txt`. If the default of `campaign/Dockerfile`
 changed after the stop, give `--aflpp-commit` with the old commit.
@@ -731,6 +799,8 @@ already, and the script does not change them.
   - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed;
   - `grammar.dict`: the dictionary of an AFL++ run with a dictionary, or of
     a mixed run with `--mixed-dict`;
+  - `token-dict.json` and `names.dict`: the dictionary of names of the
+    target, with `--token-dict` (see [Name dictionary](#name-dictionary));
   - `crashes.tar.gz`: the crash files of an AFL++ run (`crashes/<name>`,
     and `crashes/crashes.<time>/<name>` for the old files of a resumed
     run), without `README.txt`, only if the run has crash files. Git
