@@ -29,6 +29,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from elf_helpers import make_elf
+
 from grammar_mutator.campaign import baselines, collect, report
 
 CAMPAIGN_DIR = Path(__file__).resolve().parents[2] / "campaign"
@@ -3794,9 +3796,10 @@ class InContainerSeedsTest(TempDirTest):
         return sorted(p.name for p in folder.iterdir())
 
     def harness(self, name: str, data: bytes) -> None:
-        """Write the status harness NAME, an executable with the bytes DATA."""
+        """Write the status harness NAME, an executable ELF file with the
+        bytes DATA in its .rodata section."""
         path = self.dir / "opt" / "harness" / name
-        write(path, data)
+        write(path, make_elf({".text": b"\x90", ".rodata": data}))
         path.chmod(0o755)
 
     def token_dict_files(self) -> None:
@@ -3806,7 +3809,7 @@ class InContainerSeedsTest(TempDirTest):
         opt = self.dir / "opt"
         # The ruby json is a keyword: "def" is no name. The harness holds one
         # name that is a keyword, and some that are not.
-        self.harness("jerry-status", b"\x00Math\x00clz32\x00def\x00a b\x00\x01Array\x00")
+        self.harness("jerry-status", b"\x00Math\x00clz32\x00def\x00a b\x00Array\x00")
         self.harness("qjs-status", b"\x00Reflect\x00padStart\x00")
         self.harness("mruby-status", b"\x00each_with_index\x00empty?\x00Array\x00def\x00")
         grammar = json.dumps({"<start>": [["def", "<x>"]], "<x>": [["x"]]})

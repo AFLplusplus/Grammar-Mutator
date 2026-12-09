@@ -15,9 +15,14 @@ Usage: python -m grammar_mutator.grammar.token_dict strings BINARY
            --grammar GRAMMAR_JSON [--grammar GRAMMAR_JSON ...]
            --out FILE [--afl-dict FILE]
 
-The command reads the bytes of BINARY. It runs no program. A string is a run
-of printable ASCII characters (0x20 to 0x7E) with 2 to 64 characters. A run
-that is longer is not a string, and the command does not cut it. For each
+BINARY is an ELF file. The command reads its bytes and runs no program. It
+reads only the sections whose name starts with .rodata. It does not read the
+code, the symbol tables, or the debug sections, so machine code and the names
+of C functions give no text. A string is a run of printable ASCII characters
+(0x20 to 0x7E) with 2 to 64 characters, with a NUL byte or the section start
+before it and a NUL byte after it. A longer run is not a string, and the
+command does not cut it. A file that is not ELF, or that has no .rodata
+section, is an error. For each
 --token, the command keeps each string that REGEX matches from its start to
 its end. It removes each string that is a terminal of a grammar (a keyword
 must not become a name), sorts the rest, and writes the list for KEY. FILE is
@@ -35,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -45,18 +51,52 @@ from grammar_mutator.grammar import afl_dict
 MIN_TEXT = 2
 MAX_TEXT = 64
 
-# The characters of a string, as bytes
-STRING_RUN = re.compile(rb"[\x20-\x7e]+")
+# A string of a section: printable ASCII characters between NUL bytes (or
+# the section start before them)
+STRING_RUN = re.compile(rb"(?:^|(?<=\x00))([\x20-\x7e]{%d,%d})(?=\x00)" % (MIN_TEXT, MAX_TEXT))
+
+# The section type of a section without bytes in the file (SHT_NOBITS)
+SHT_NOBITS = 8
 
 
 class TokenDictError(Exception):
     """A problem with the input. The message tells the person."""
 
 
+def rodata_sections(data: bytes) -> list:
+    """Return the bytes of each section of the ELF file DATA whose name
+    starts with .rodata. The header gives the class and the byte order."""
+    if len(data) < 20 or data[:4] != b"\x7fELF" or data[4] not in (1, 2) or data[5] not in (1, 2):
+        raise TokenDictError("not an ELF file")
+    wide = data[4] == 2
+    end = ">" if data[5] == 2 else "<"
+    # e_shoff, then e_shentsize, e_shnum, and e_shstrndx
+    shoff_at, shentsize_at = (0x28, 0x3A) if wide else (0x20, 0x2E)
+    try:
+        (shoff,) = struct.unpack_from(f"{end}{'Q' if wide else 'I'}", data, shoff_at)
+        shentsize, shnum, shstrndx = struct.unpack_from(f"{end}HHH", data, shentsize_at)
+        # name, type, flags, address, offset, and size of each section
+        layout = f"{end}II" + ("QQQQ" if wide else "IIII")
+        fields = [struct.unpack_from(layout, data, shoff + index * shentsize) for index in range(shnum)]
+    except struct.error as exc:
+        raise TokenDictError("not an ELF file (the section headers are cut)") from exc
+    if not fields or shstrndx >= len(fields):
+        raise TokenDictError("not an ELF file (no section name table)")
+    names = data[fields[shstrndx][4] : fields[shstrndx][4] + fields[shstrndx][5]]
+    sections = []
+    for name, kind, _flags, _addr, offset, size in fields:
+        text = names[name : names.find(b"\x00", name)]
+        if text.startswith(b".rodata") and kind != SHT_NOBITS:
+            sections.append(data[offset : offset + size])
+    if not sections:
+        raise TokenDictError("the file has no .rodata section")
+    return sections
+
+
 def printable_strings(data: bytes) -> set:
-    """Return the different runs of printable ASCII characters in DATA that
-    have MIN_TEXT to MAX_TEXT characters."""
-    return {run.decode("ascii") for run in STRING_RUN.findall(data) if MIN_TEXT <= len(run) <= MAX_TEXT}
+    """Return the different strings of the .rodata sections of the ELF file
+    DATA (see STRING_RUN)."""
+    return {run.decode("ascii") for section in rodata_sections(data) for run in STRING_RUN.findall(section)}
 
 
 def token_lists(strings: set, tokens: dict, terminals: set) -> dict:

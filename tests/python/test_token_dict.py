@@ -22,6 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from elf_helpers import make_elf
 from test_afl_dict import afl_read
 
 from grammar_mutator.grammar import token_dict
@@ -38,9 +39,14 @@ class TokenDictTest(unittest.TestCase):
         self.grammar = self.dir / "grammar.json"
         self.grammar.write_text(json.dumps({"<start>": [["if", "<Identifier>"]], "<Identifier>": [["x"]]}))
 
-    def binary(self, *chunks: bytes) -> Path:
+    def binary(self, *chunks: bytes, **sections: bytes) -> Path:
+        """Write an ELF file. The texts CHUNKS are strings of .rodata, each
+        between NUL bytes. SECTIONS gives other sections (by name, with the
+        dot as an underscore: _text for .text)."""
         path = self.dir / "target"
-        path.write_bytes(b"\x7f\x00\x01" + b"\x00".join(chunks) + b"\x00\xff")
+        rodata = b"\x01\x00" + b"\x00".join(chunks) + b"\x00\xff"
+        others = {"." + name.removeprefix("_"): data for name, data in sections.items()}
+        path.write_bytes(make_elf({".text": b"\x90\x90", ".rodata": rodata, **others}))
         return path
 
     def run_tool(self, *args: str) -> tuple:
@@ -64,6 +70,49 @@ class TokenDictTest(unittest.TestCase):
         written = json.loads((self.dir / "tokens.json").read_text())
         self.assertEqual(written, {"<Identifier>": ["Math", "clz32"]})
         self.assertEqual(out.splitlines(), ["<Identifier>=2", "names=2"])
+
+    def test_only_the_rodata_sections_are_read(self) -> None:
+        # The same text in the code, in a symbol table, in a debug section,
+        # and in a .rodata.str1.1 section. A name with no NUL byte after it
+        # (the end of the section) and a name that is a part of a longer run
+        # do not count.
+        elf = make_elf(
+            {
+                ".text": b"\x00InText\x00",
+                ".strtab": b"\x00InStrtab\x00",
+                ".debug_str": b"\x00InDebug\x00",
+                ".rodata": b"\x00InRodata\x00NoNulAfter",
+                ".rodata.str1.1": b"InSecond\x00",
+                ".data.rel.ro": b"\x00InData\x00",
+            }
+        )
+        path = self.dir / "target"
+        path.write_bytes(elf)
+        self.assertEqual(self.strings(path)[0], 0)
+        written = json.loads((self.dir / "tokens.json").read_text())
+        # InSecond has the section start before it
+        self.assertEqual(written, {"<Identifier>": ["InRodata", "InSecond"]})
+
+    def test_every_elf_class_and_byte_order_is_read(self) -> None:
+        for bits in (64, 32):
+            for big in (False, True):
+                with self.subTest(bits=bits, big=big):
+                    path = self.dir / "target"
+                    path.write_bytes(make_elf({".text": b"\x00InText\x00", ".rodata": b"\x00Math\x00"}, bits, big))
+                    self.assertEqual(self.strings(path)[0], 0)
+                    written = json.loads((self.dir / "tokens.json").read_text())
+                    self.assertEqual(written, {"<Identifier>": ["Math"]})
+
+    def test_a_file_that_is_not_elf_is_an_error(self) -> None:
+        path = self.dir / "target"
+        for data in (b"\x00Math\x00clz32\x00", b"", b"\x7fELF\x02\x01\x01", make_elf({".text": b"\x00Math\x00"})):
+            with self.subTest(data=data[:12]):
+                path.write_bytes(data)
+                status, out, err = self.strings(path)
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn("token_dict:", err)
+                self.assertRegex(err, "not an ELF file|no .rodata section")
+                self.assertFalse((self.dir / "tokens.json").exists())
 
     def test_a_name_in_a_longer_run_does_not_count(self) -> None:
         # The tool keeps whole runs: the text "name" of "a name:" is not a run
