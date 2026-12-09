@@ -198,6 +198,45 @@ static bool all_digits(const string &text) {
 
 }
 
+// Return true if `out` is `in` with the text of exactly one token of
+// `tokens` replaced by a candidate text: a dictionary text (`dict` of the
+// type `dict_type`), the text of another token of its type, or a boundary
+// number for a text of digits. Mark the source of the text in `saw`.
+static bool one_token_replaced(const string &in, const vector<token> &tokens,
+                               uint32_t dict_type, const vector<string> &dict,
+                               const string &out, bool saw[TOKEN_SOURCES]) {
+
+  bool found = false;
+  for (const token &tok : tokens) {
+
+    size_t end = tok.off + tok.text.size();
+    size_t tail = in.size() - end;
+    if (out.size() < tok.off + tail ||
+        out.compare(0, tok.off, in, 0, tok.off) != 0 ||
+        out.compare(out.size() - tail, tail, in, end, tail) != 0)
+      continue;
+    string text = out.substr(tok.off, out.size() - tok.off - tail);
+    if (text == tok.text) continue;
+    bool in_dict = tok.type == dict_type &&
+                   std::find(dict.begin(), dict.end(), text) != dict.end();
+    bool in_tree = false;
+    for (const token &t : tokens)
+      if (t.type == tok.type && t.text == text) in_tree = true;
+    bool in_numbers =
+        all_digits(tok.text) &&
+        std::find(kBoundary.begin(), kBoundary.end(), text) != kBoundary.end();
+    if (!in_dict && !in_tree && !in_numbers) continue;
+    found = true;
+    if (in_dict && !in_tree) saw[TOKEN_SOURCE_DICT] = true;
+    if (in_tree && !in_dict) saw[TOKEN_SOURCE_TREE] = true;
+    if (in_numbers && !in_dict && !in_tree) saw[TOKEN_SOURCE_NUMBER] = true;
+
+  }
+
+  return found;
+
+}
+
 class TokenTest : public ::testing::Test {
 
  protected:
@@ -329,12 +368,13 @@ TEST_F(TokenTexts, ReadsTheDictionary) {
   if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
   uint32_t type = number_type();
   ASSERT_NE(type, 0u);
-  // A repeated text and a repeated key count once. An escape gives its byte.
-  string path =
-      write_file("dict.json", "{" + json_quote(key_of(type)) +
-                                  ": [\"7\", \"a\\u0041\", \"7\"]," +
-                                  json_quote(key_of(type)) + ": [\"" +
-                                  string(TOKEN_TEXT_MAX, 'x') + "\"]}");
+  // A repeated text and a repeated key count once. An escape gives its
+  // bytes, also a NUL byte.
+  string path = write_file("dict.json",
+                           "{" + json_quote(key_of(type)) +
+                               R"(: ["7", "a\u0041", "7", "q\"b\\c\u0000d"],)" +
+                               json_quote(key_of(type)) + ": [\"" +
+                               string(TOKEN_TEXT_MAX, 'x') + "\"]}");
   ASSERT_TRUE(token_dict_load(path.c_str()));
   set<string> texts;
   for (uint32_t i = 0; i < token_dict_count(type); ++i) {
@@ -344,8 +384,9 @@ TEST_F(TokenTexts, ReadsTheDictionary) {
 
   }
 
-  EXPECT_EQ(token_dict_count(type), 3u);
-  EXPECT_EQ(texts, set<string>({"7", "aA", string(TOKEN_TEXT_MAX, 'x')}));
+  EXPECT_EQ(token_dict_count(type), 4u);
+  EXPECT_EQ(texts, set<string>({"7", "aA", string("q\"b\\c\0d", 7),
+                                string(TOKEN_TEXT_MAX, 'x')}));
   for (uint32_t other = 0; other < kNodeTypes; ++other)
     if (other != type) EXPECT_EQ(token_dict_count(other), 0u) << other;
 
@@ -515,33 +556,7 @@ TEST_F(TokenStage, ReplacesOneTokenText) {
     ASSERT_FALSE(out.empty());
     // The output is the input with the text of exactly one token replaced
     // by a candidate text
-    bool found = false;
-    for (const token &tok : tokens) {
-
-      size_t end = tok.off + tok.text.size();
-      size_t tail = kNumbers.size() - end;
-      if (out.size() < tok.off + tail ||
-          out.compare(0, tok.off, kNumbers, 0, tok.off) != 0 ||
-          out.compare(out.size() - tail, tail, kNumbers, end, tail) != 0)
-        continue;
-      string text = out.substr(tok.off, out.size() - tok.off - tail);
-      if (text == tok.text) continue;
-      bool in_dict = tok.type == type &&
-                     std::find(dict.begin(), dict.end(), text) != dict.end();
-      bool in_tree = false;
-      for (const token &t : tokens)
-        if (t.type == tok.type && t.text == text) in_tree = true;
-      bool in_numbers = all_digits(tok.text) &&
-                        std::find(kBoundary.begin(), kBoundary.end(), text) !=
-                            kBoundary.end();
-      if (!in_dict && !in_tree && !in_numbers) continue;
-      found = true;
-      if (in_dict && !in_tree) saw[TOKEN_SOURCE_DICT] = true;
-      if (in_tree && !in_dict) saw[TOKEN_SOURCE_TREE] = true;
-      if (in_numbers && !in_dict && !in_tree) saw[TOKEN_SOURCE_NUMBER] = true;
-
-    }
-
+    bool found = one_token_replaced(kNumbers, tokens, type, dict, out, saw);
     EXPECT_TRUE(found) << out;
 
   }
@@ -594,27 +609,46 @@ TEST_F(TokenStage, TheNewNodeHasTheParsedShape) {
 
 }
 
-// The token steps of a pick are spread evenly over its steps, and the first
-// step is one. With 700 steps and 100 token steps, every seventh step is a
-// token step. The adaptive weights do not change this share.
-TEST_F(TokenStage, StepsAreSpreadOverThePick) {
+// The token steps are a share of the steps that are not rules steps: N / (N +
+// the weights of the random, random recursive, and splicing mutations of the
+// pick). They come at fixed places, the first such step is one, and the
+// share does not depend on FUZZ_STEPS_MAX or on the adaptive weights. A pick
+// with FIXED_FUZZ_COUNT then has exactly N token steps.
+TEST_F(TokenStage, StepsAreAShareOfThePick) {
 
   if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
   string entry = write_entry("x", kNumbers);
-  for (const char *mode : {"fixed", "adaptive"}) {
+  const struct {
 
-    SCOPED_TRACE(mode);
-    ASSERT_NO_FATAL_FAILURE(start({{"TOKEN_MUTATION_STEPS", "100"},
+    const char *mode, *max;
+
+  } rows[] = {{"fixed", "0"}, {"adaptive", "0"}, {"fixed", "700"}};
+
+  for (const auto &row : rows) {
+
+    SCOPED_TRACE(string(row.mode) + " " + row.max);
+    ASSERT_NO_FATAL_FAILURE(start({{"TOKEN_MUTATION_STEPS", "200"},
                                    {"RANDOM_MUTATION_STEPS", "200"},
                                    {"RANDOM_RECURSIVE_MUTATION_STEPS", "200"},
                                    {"SPLICING_MUTATION_STEPS", "200"},
                                    {"RULES_MUTATION_STEPS", "0"},
-                                   {"FUZZ_STEPS_MAX", "0"},
-                                   {"STAGE_WEIGHTS", mode}}));
+                                   {"FUZZ_STEPS_MAX", row.max},
+                                   {"STAGE_WEIGHTS", row.mode}}));
     ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
-    ASSERT_EQ(grammar_mutator_fuzz_steps(data), 700u);
+    uint32_t planned = grammar_mutator_fuzz_steps(data);
+    // The weight of the random recursive mutation counts only for a tree
+    // with a recursion
+    uint64_t weights = data->total_random_mutation_steps +
+                       data->total_random_recursive_mutation_steps +
+                       data->total_splicing_mutation_steps;
+    ASSERT_GT(weights, 0u);
+    uint64_t every = (200 + weights) / 200;
+    ASSERT_EQ((200 + weights) % 200, 0u);
+    // The steps of a pick with no FUZZ_STEPS_MAX: all step variables
+    if (string(row.max) == "0") EXPECT_EQ(planned, 200 + weights);
+    uint32_t         calls = string(row.max) == "0" ? planned : 100;
     vector<uint32_t> token_steps;
-    for (uint32_t k = 0; k < 700; ++k) {
+    for (uint32_t k = 0; k < calls; ++k) {
 
       data->described_stage = UINT8_MAX;
       fuzz(1);
@@ -623,11 +657,153 @@ TEST_F(TokenStage, StepsAreSpreadOverThePick) {
 
     }
 
-    ASSERT_EQ(token_steps.size(), 100u);
+    ASSERT_EQ(token_steps.size(), (calls + every - 1) / every);
     for (uint32_t i = 0; i < token_steps.size(); ++i)
-      EXPECT_EQ(token_steps[i], 7 * i) << i;
+      EXPECT_EQ(token_steps[i], every * i) << i;
+    if (string(row.max) == "0") EXPECT_EQ(token_steps.size(), 200u);
 
   }
+
+}
+
+// The token steps do not change how the rules steps and the other steps take
+// turns: every second step that is not a token step is a rules step
+TEST_F(TokenStage, RulesStepsKeepTheirTurn) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  string      entry = write_entry("x", kNumbers);
+  vector<int> stages[2];
+  for (int run = 0; run < 2; ++run) {
+
+    ASSERT_NO_FATAL_FAILURE(start({{"TOKEN_MUTATION_STEPS", run ? "1000" : "0"},
+                                   {"FUZZ_STEPS_MAX", "0"}}));
+    ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
+    grammar_mutator_fuzz_steps(data);
+    for (int k = 0; k < 200; ++k) {
+
+      data->described_stage = UINT8_MAX;
+      fuzz(1);
+      int stage = data->described_stage;
+      ASSERT_NE(stage, UINT8_MAX) << k;
+      // Only the rules turn is fixed. The other stages come from draws.
+      if (stage != MUTATOR_STAGE_TOKEN)
+        stages[run].push_back(stage == MUTATOR_STAGE_RULES);
+
+    }
+
+  }
+
+  ASSERT_GT(stages[1].size(), 50u);
+  stages[0].resize(stages[1].size());
+  EXPECT_EQ(stages[0], stages[1]);
+  EXPECT_EQ(stages[1][0], 1);  // the rules pairs of the entry are not done
+
+}
+
+// The token outputs do not count for the adaptive weights
+TEST_F(TokenStage, TokenOutputsDoNotCountForTheAdaptiveWeights) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  string entry = write_entry("x", kNumbers);
+  setenv("STAGE_WEIGHTS", "adaptive", 1);
+  ASSERT_NO_FATAL_FAILURE(start_token_steps(""));
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
+  size_t outputs = 0;
+  for (const string &out : fuzz(50))
+    if (!out.empty()) ++outputs;
+  EXPECT_EQ(outputs, 50u);
+  EXPECT_EQ(data->stage_weights.period_outputs, 0u);
+
+}
+
+// A token step can replace a token node that a token step made
+TEST_F(TokenStage, ASecondStepOnAReplacedNode) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  uint32_t type = number_type();
+  ASSERT_NE(type, 0u);
+  const vector<string> dict = {"7", "65"};
+  string               entry = write_entry("x", kNumbers);
+  ASSERT_NO_FATAL_FAILURE(start_token_steps(number_dict(type, dict)));
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
+  string first = fuzz(1)[0];
+  ASSERT_FALSE(first.empty());
+  tree_t *kept = tree_edit_apply(data->tree_cur, &data->out_edit);
+  ASSERT_NE(kept, nullptr);
+  ASSERT_TRUE(tree_to_buf(kept));
+  ASSERT_EQ(string((const char *)kept->data_buf, kept->data_len), first);
+  uint32_t replaced = data->out_edit.repl[0].node;
+
+  vector<token> tokens = tokens_of(kept);
+  token_list_t  list;
+  token_list_init(&list);
+  ASSERT_TRUE(token_list_build(&list, kept));
+  bool picked = false;
+  for (uint32_t i = 0; i < list.n_picks; ++i)
+    if (list.entries[list.picks[i]].node == replaced) picked = true;
+  EXPECT_TRUE(picked);
+
+  tree_edit_t edit;
+  tree_edit_init(&edit);
+  bool     saw[TOKEN_SOURCES] = {false, false, false};
+  uint8_t *buf = nullptr;
+  size_t   size = 0, len = 0;
+  size_t   on_replaced = 0;
+  for (int i = 0; i < 100; ++i) {
+
+    ASSERT_TRUE(token_mutation(kept, &list, &edit));
+    ASSERT_TRUE(tree_edit_bytes(kept, &edit, &buf, &size, &len));
+    string out((const char *)buf, len);
+    EXPECT_TRUE(one_token_replaced(first, tokens, type, dict, out, saw)) << out;
+    if (edit.repl[0].node == replaced) ++on_replaced;
+
+  }
+
+  EXPECT_GT(on_replaced, 0u);
+  free(buf);
+  tree_edit_free(&edit);
+  token_list_free(&list);
+  tree_free(kept);
+
+}
+
+// A dictionary text with a NUL byte reaches the output, the tree of the
+// output, and its tree file
+TEST_F(TokenStage, ATextWithANulByteWorks) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  uint32_t type = number_type();
+  ASSERT_NE(type, 0u);
+  const string nul(
+      "4\0"
+      "2",
+      3);
+  string path = write_file(
+      "dict.json", "{" + json_quote(key_of(type)) + R"(: ["4\u00002"]})");
+  string entry = write_entry("x", kNumbers);
+  ASSERT_NO_FATAL_FAILURE(start_token_steps(path));
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
+  bool seen = false;
+  for (int i = 0; i < 200 && !seen; ++i) {
+
+    string out = fuzz(1)[0];
+    if (out.find(nul) == string::npos) continue;
+    seen = true;
+    tree_t *kept = tree_edit_apply(data->tree_cur, &data->out_edit);
+    ASSERT_NE(kept, nullptr);
+    string file = (dir / "tree").string();
+    ASSERT_TRUE(write_tree_to_file(kept, file.c_str()));
+    tree_t *again = read_tree_from_file(file.c_str());
+    ASSERT_NE(again, nullptr);
+    ASSERT_TRUE(tree_to_buf(again));
+    EXPECT_EQ(string((const char *)again->data_buf, again->data_len), out);
+    EXPECT_TRUE(tree_equal(kept, again));
+    tree_free(kept);
+    tree_free(again);
+
+  }
+
+  EXPECT_TRUE(seen);
 
 }
 
@@ -680,9 +856,10 @@ TEST_F(TokenStage, OffGivesTheSameOutputs) {
              {"TOKEN_DICT_PERCENT", "0"},
              {"TOKEN_MUTATION_STEPS", "0"}};
     if (run == 1 && !token_keys_exist())
+      // Bad values give no other warning
       env = {{"TOKEN_DICT", dict},
-             {"TOKEN_DICT_PERCENT", "100"},
-             {"TOKEN_MUTATION_STEPS", "50"}};
+             {"TOKEN_DICT_PERCENT", "x"},
+             {"TOKEN_MUTATION_STEPS", "y"}};
     testing::internal::CaptureStderr();
     start(env);
     err = testing::internal::GetCapturedStderr();

@@ -64,7 +64,6 @@ typedef struct my_mutator {
   bool   pick_ready;
   size_t pick_step;         // the fuzz steps of this pick so far
   size_t rules_steps_pick;  // the rules steps of this pick so far
-  size_t pick_steps;        // the old step count of this pick
   // The largest number of fuzz steps in a pick, 0 for no limit
   // (FUZZ_STEPS_MAX)
   size_t fuzz_steps_max;
@@ -168,10 +167,12 @@ typedef struct my_mutator {
   size_t total_random_recursive_mutation_steps;
   size_t total_splicing_mutation_steps;
   // TOKEN_MUTATION_STEPS (0 for a grammar with no token key), the token
-  // steps of this pick, and the token steps of this pick so far
+  // weight of this pick, the token steps of this pick so far, and the steps
+  // of this pick so far that are not rules steps
   size_t token_mutation_steps;
   size_t total_token_mutation_steps;
   size_t token_steps_pick;
+  size_t other_steps_pick;
   // The token nodes of `tree_cur`. The first token step of a pick finds them
   // (`token_list_ready`).
   token_list_t token_list;

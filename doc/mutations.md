@@ -18,7 +18,7 @@ The other steps pick the random, random recursive, or splicing mutation.
 The three step variables are their weights, so equal values give equal shares.
 In a tree with no recursion, the random recursive mutation has the weight 0.
 With `STAGE_WEIGHTS=adaptive`, the weights change during the run (see [Adaptive Weights](#adaptive-weights)).
-With `TOKEN_MUTATION_STEPS`, some steps of each pick are token steps (see [Token Stage](#token-stage)).
+With `TOKEN_MUTATION_STEPS`, a share of the steps are token steps (see [Token Stage](#token-stage)).
 
 AFL++ can double the steps of a pick at each new find in the pick, up to a limit.
 So a pick can have thousands of steps.
@@ -231,33 +231,50 @@ A bad value gives a warning and 0.
 ### Token Stage
 
 A `.g4` grammar has token types: the keys of its lexer rules, for example `<Identifier>` or `<NUMBER>`.
-A parsed token is a node of its token type with an unknown rule (`RULE_ID_UNKNOWN`) and one leaf with the text of the token.
+A parsed token is a node of its token type with one leaf, which holds the text of the token.
+The node has an unknown rule (`RULE_ID_UNKNOWN`).
 A generated token is a subtree of single characters.
 A JSON grammar has no token types, so the settings of this section do nothing with a JSON grammar.
 If one of them is set, the mutator prints one warning.
 
-**Token steps.** With `TOKEN_MUTATION_STEPS=N`, each pick gets N steps of the stage `token` (`op:gm-token`).
+**Token steps.** `TOKEN_MUTATION_STEPS=N` turns on the stage `token` (`op:gm-token`).
 A token step replaces the text of one token node of the tree.
-The new subtree has the shape of a parsed token, so the tree of a kept output is the tree that the parser gives, and the chunk store and the trim use it as they use a parsed token.
+The new subtree has the shape of a parsed token: a token node with one leaf.
+So the chunk store and the trim use it as they use a parsed token.
+The text of the tree of a kept output is the output bytes.
+The tree can differ from the tree that the parser gives for these bytes.
+For example, the lexer can read a dictionary text such as `-0` as two tokens.
+
 The candidate texts of a token node come from three sources:
 
 - The dictionary texts of its type (`TOKEN_DICT`).
 - The texts of the other token nodes of its type in the tree.
-- The boundary numbers 0, 1, 127, 128, 255, 256, 32767, 32768, 65535, 65536, 2147483647, 2147483648, 4294967295, 4294967296, 9007199254740991, 9007199254740992, and 18446744073709551615, if the text of the node has only decimal digits.
+- The boundary numbers 0, 1, 127, 128, 255, 256, 32767, 32768, 65535, 65536, 2147483647, 2147483648, 4294967295, 4294967296, 9007199254740991, 9007199254740992, and 18446744073709551615. Only a node whose text has only decimal digits gets them.
 
 A text equal to the text of the node is not a candidate.
 A step picks a token node with a candidate, with an even chance for each node.
-Then it picks a source with an even chance among the sources that have a candidate, and then a text of the source.
+Then it picks a source with an even chance among the sources that have a candidate.
+Then it picks a text of the source.
 So a type with many dictionary texts does not hide the other sources.
 A tree with no candidate gives no output for the step, and AFL++ does no run.
+The first token step of a pick finds the token nodes and their candidates.
+The other token steps of the pick use this list.
 
-The first token step of a pick finds the token nodes and their candidates once, and the other token steps of the pick use this list.
-The token steps are spread evenly over the steps of the pick, and the first step of a pick is a token step.
-For example, with 700 steps and `TOKEN_MUTATION_STEPS=100`, every seventh step is a token step.
-The steps of a pick include the token steps, and `FUZZ_STEPS_MAX` limits the sum.
-If the other mutations have no step, the token steps take all steps.
-The order of the token steps makes no random draw, so the token stage does not change the draws of the other mutations.
-[Adaptive weights](#adaptive-weights) do not change the share of the token stage.
+**Share of the token steps.** N is a weight, as the step variables of the other mutations are.
+The token steps are a share of the steps that are not rules steps.
+The share is N / (N + W).
+W is the sum of the step variables of the random, random recursive, and splicing mutations of the pick.
+The random recursive mutation counts only for a tree with a recursion.
+For example, `TOKEN_MUTATION_STEPS=1000` with the default step variables gives one quarter of these steps.
+The token steps come at fixed places, spread evenly, and the first of these steps is a token step.
+The places make no random draw, so the token stage does not change the draws of the other mutations.
+The share does not depend on `FUZZ_STEPS_MAX`, on the number of calls that AFL++ makes, or on the [adaptive weights](#adaptive-weights).
+With `FIXED_FUZZ_COUNT`, a pick has N more steps, and N of its steps are token steps.
+
+The token steps do not change the turns of the rules steps.
+While the entry has rules pairs left for the pick, every second step that is not a token step is a rules step.
+The token outputs do not count for the adaptive weights.
+So the update after each 1,000 outputs counts only the outputs of the other mutations.
 
 **Dictionary.** `TOKEN_DICT=<file>` gives texts for the token types.
 The file is a JSON object from a token type to a list of texts:
@@ -269,22 +286,36 @@ The file is a JSON object from a token type to a list of texts:
 }
 ```
 
-The key of a token type is its key in the JSON grammar of the build (`grammars/g4_grammar.json`, or `f1/grammar.json` in a CMake build folder).
-A text is a JSON string of 1 to 256 bytes (UTF-8).
+The key of a token type is its key in the JSON grammar of the build.
+This is `grammars/g4_grammar.json`, or `f1/grammar.json` in a CMake build folder.
+A text is a JSON string of 1 to 256 bytes.
+A text can hold any byte, also a NUL byte (`\u0000`).
 The mutator removes repeated texts, and it reads each object of a repeated key.
-The mutator stops at the start with a message if it cannot read the file, if the file is not a JSON object of lists of strings, if a text has 0 or more than 256 bytes, or if a key is not a token type of the grammar.
+The mutator stops at the start with a message in these cases:
+
+- It cannot read the file.
+- The file is not a JSON object of lists of strings.
+- A text has 0 bytes or more than 256 bytes.
+- A key is not a token type of the grammar.
+
 To find these problems before a run, check the file against the parse map of the build:
 
 ```bash
-uv run python -m grammar_mutator.grammar.token_dict grammars/g4_parse_map.json --check names.json
+uv run python -m grammar_mutator.grammar.token_dict_check grammars/g4_parse_map.json names.json
 ```
 
 A CMake build writes the parse map to `f1/parse_map.json` in the build folder.
+A file that the check accepts is a file that the mutator accepts.
+The check is stricter in one point: the file must be UTF-8.
 
-**Generator.** When the random or the rules mutation generates a node of a token type with dictionary texts, it writes a token node with one dictionary text in `TOKEN_DICT_PERCENT` percent (default 50) of the cases.
+**Generator.** The random and the rules mutations can write dictionary texts.
+The generator then makes some nodes of a token type with dictionary texts as one token node with one dictionary text.
+`TOKEN_DICT_PERCENT` (default 50) sets the share of these nodes in percent.
 The node has the shape of a parsed token.
 The text can be longer than the length limit of the node.
-If the limit of a node is below its shortest text, the generator copies a minimal tree that the build made, and the token nodes in that copy keep their texts.
+The later children of the parent then get their smallest trees.
+If the limit of a node is below its shortest text, the generator copies a minimal tree that the build made.
+The token nodes in that copy keep their texts.
 The root of a rules step keeps its rule, so the generator does not replace it.
 `grammar_generator-<name>` and the trim do not use the dictionary.
 With `TOKEN_DICT_PERCENT=0`, or with no dictionary, the generator makes the same random draws as without the settings.

@@ -272,7 +272,8 @@ bool token_texts_load_from_env(size_t *steps, uint32_t percent) {
   if (!token_keys_exist()) {
 
     const char *share = getenv("TOKEN_DICT_PERCENT");
-    if ((path && *path) || *steps || (share && *share))
+    const char *count = getenv("TOKEN_MUTATION_STEPS");
+    if ((path && *path) || *steps || (share && *share) || (count && *count))
       fprintf(stderr,
               "[grammar mutator] warning: the grammar has no token types. The "
               "mutator ignores TOKEN_DICT, TOKEN_MUTATION_STEPS, and "

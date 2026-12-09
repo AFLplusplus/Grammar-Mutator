@@ -355,11 +355,14 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   data->fuzz_steps_max = fuzz_steps_max_from_env();
   data->fuzz_pick_ms = fuzz_pick_ms_from_env();
 
-  // A bad dictionary stops the start
-  data->token_mutation_steps = token_mutation_steps_from_env();
+  // A bad dictionary stops the start. A grammar with no token key does not
+  // read the values, so that it gives one warning only.
+  bool tokens = token_keys_exist();
+  data->token_mutation_steps = tokens ? token_mutation_steps_from_env() : 0;
   token_list_init(&data->token_list);
-  if (!token_texts_load_from_env(&data->token_mutation_steps,
-                                 token_dict_percent_from_env()))
+  if (!token_texts_load_from_env(
+          &data->token_mutation_steps,
+          tokens ? token_dict_percent_from_env() : TOKEN_DICT_PERCENT_DEFAULT))
     exit(EXIT_FAILURE);
 
   // The configured weights. The fixed mode uses them as before.
@@ -1317,6 +1320,7 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
   data->total_splicing_mutation_steps = 0;
   data->total_token_mutation_steps = 0;
   data->token_steps_pick = 0;
+  data->other_steps_pick = 0;
   data->token_list_ready = false;
   if (!data->tree_cur) return 0;
 
@@ -1382,12 +1386,25 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
     total += counts[i] < UINT32_MAX ? counts[i] : UINT32_MAX;
   if (data->fuzz_steps_max && total > data->fuzz_steps_max)
     total = data->fuzz_steps_max;
-  if (total > UINT32_MAX) total = UINT32_MAX;
-  // The token steps of the pick are at most its steps
-  if (data->total_token_mutation_steps > total)
-    data->total_token_mutation_steps = total;
-  data->pick_steps = total;
-  return (uint32_t)total;
+  return total < UINT32_MAX ? (uint32_t)total : UINT32_MAX;
+
+}
+
+/* Return true if the next step that is not a rules step is a token step. The
+  token steps are the share N / W of these steps: N is the token weight of the
+  pick, and W is N plus the step variables of the random, random recursive,
+  and splicing mutations of the pick. The token steps are spread evenly, and
+  the first step is one. The test makes no random draw, and it does not use
+  the adaptive weights or the step count of the pick. */
+static bool token_step_due(const my_mutator_t *data) {
+
+  uint64_t n = data->total_token_mutation_steps;
+  if (!n) return false;
+  uint64_t w = n + data->total_random_mutation_steps +
+               data->total_random_recursive_mutation_steps +
+               data->total_splicing_mutation_steps;
+  uint64_t m = data->other_steps_pick;
+  return ((m + 1) * n + w - 1) / w > (m * n + w - 1) / w;
 
 }
 
@@ -1396,7 +1413,9 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
   random recursive (2), or splicing (3) mutation, with their step counts as
   weights. In the adaptive mode, the draw weight of a stage takes the place of
   a step count that is not 0. A weight above STAGE_WEIGHT_MAX counts as
-  STAGE_WEIGHT_MAX, so that the sum fits random_below. If one side has no
+  STAGE_WEIGHT_MAX, so that the sum fits random_below. A step that is not a
+  rules step can be a token step (4, see token_step_due). The token steps do
+  not count in the turns of the rules steps. If one side has no
   step, the other side takes the step. Return -1 if neither side has one. */
 static int pick_fuzz_stage(my_mutator_t *data) {
 
@@ -1414,7 +1433,14 @@ static int pick_fuzz_stage(my_mutator_t *data) {
 
   }
 
-  if (rules && (sum == 0 || data->pick_step % 2 == 0)) return 0;
+  // The turns of the rules steps count only the steps that are not token
+  // steps. With no token step, the turn is the step number.
+  bool others = sum || data->total_token_mutation_steps;
+  if (rules && (!others || (data->pick_step - data->token_steps_pick) % 2 == 0))
+    return 0;
+  bool token = token_step_due(data);
+  ++data->other_steps_pick;
+  if (token) return MUTATOR_STAGE_TOKEN;
   if (sum == 0) return -1;
 
   uint64_t r = random_below((uint32_t)sum);
@@ -1426,20 +1452,6 @@ static int pick_fuzz_stage(my_mutator_t *data) {
   }
 
   return 3;
-
-}
-
-/* Return true if the next fuzz step of the pick is a token step. The token
-  steps of the pick are spread evenly over the steps of the pick, and the
-  first step is one. The test makes no random draw, so the token steps do not
-  change the draws of the other stages, and the stage weights do not change
-  their share. */
-static bool token_step_due(const my_mutator_t *data) {
-
-  uint64_t n = data->total_token_mutation_steps, total = data->pick_steps;
-  if (data->token_steps_pick >= n) return false;
-  uint64_t k = data->pick_step;
-  return ((k + 1) * n + total - 1) / total > (k * n + total - 1) / total;
 
 }
 
@@ -1546,17 +1558,8 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   }
 
-  // After FUZZ_STEPS_MAX steps or FUZZ_PICK_MS ms, the pick gives no output.
-  // A token step comes when it is due, or when no other stage has a step.
-  int stage = -1;
-  if (!data->pick_limited && !steps_done) {
-
-    stage = token_step_due(data) ? MUTATOR_STAGE_TOKEN : pick_fuzz_stage(data);
-    if (stage < 0 && data->token_steps_pick < data->total_token_mutation_steps)
-      stage = MUTATOR_STAGE_TOKEN;
-
-  }
-
+  // After FUZZ_STEPS_MAX steps or FUZZ_PICK_MS ms, the pick gives no output
+  int stage = data->pick_limited || steps_done ? -1 : pick_fuzz_stage(data);
   if (stage < 0) {
 
     *out_buf = NULL;
@@ -1695,7 +1698,9 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
     result = MUTATOR_OUTPUT_DUP;
   if (unlikely(data->stats))
     mutator_stats_count_output(data->stats, data->described_stage, result);
+  // The token outputs do not count for the adaptive weights
   if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE &&
+      data->described_stage != MUTATOR_STAGE_TOKEN &&
       stage_weights_count_output(&data->stage_weights, data->described_stage))
     set_stats_weights(data);
   if (result != MUTATOR_OUTPUT_RUN) {
