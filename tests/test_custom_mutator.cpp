@@ -37,6 +37,7 @@
 #include "gtest/gtest.h"
 #include "alt_weights_helpers.h"
 #include "tree_edit_helpers.h"
+#include "grammar_helpers.h"
 
 using namespace std;
 
@@ -317,15 +318,23 @@ TEST_F(CustomMutatorTest, FuzzingParsingError) {
   tree_get_size(tree);
   tree_to_buf(tree);
   tree_get_recursion_edges(tree);
-  // The old count with no step limit
+  // The old count with no step limit. The pick uses the tree of the parse,
+  // not the tree that wrote the bytes, so it gets the count of the parse
+  // tree. (With some grammars, both trees give the same count.)
   mutator->data->fuzz_steps_max = 0;
-  int num = grammar_mutator_fuzz_steps(mutator->data);
-  int expected_num = rules_mutation_count(tree) +
+  int     num = grammar_mutator_fuzz_steps(mutator->data);
+  tree_t *parsed = tree_from_buf(tree->data_buf, tree->data_len);
+  ASSERT_NE(parsed, nullptr);
+  EXPECT_FALSE(tree_equal(parsed, tree));
+  tree_get_size(parsed);
+  tree_get_recursion_edges(parsed);
+  int expected_num = rules_mutation_count(parsed) +
                      default_random_mutation_steps +
                      default_splicing_mutation_steps;
-  if (tree_recursion_edges_left(tree) > 0)
+  if (tree_recursion_edges_left(parsed) > 0)
     expected_num += default_random_recursive_mutation_steps;
-  EXPECT_NE(num, expected_num);
+  tree_free(parsed);
+  EXPECT_EQ(num, expected_num);
   for (int i = 0; i < num; ++i) {
 
     buf_size = afl_custom_fuzz(mutator->data, tree->data_buf, tree->data_len,
@@ -607,6 +616,7 @@ TEST_F(CustomMutatorTest, TrimStepWithNoTreeResetsTheRulesState) {
 // out of the new edge list.
 TEST_F(CustomMutatorTest, TrimDropsTheTriedRecursionEdgeFromTheNewList) {
 
+  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
   // A small tree has no recursion edges. Take the first tree with 3 or more.
   random_set_seed(1234);
   tree_t *tree = nullptr;
@@ -706,6 +716,9 @@ TEST_F(CustomMutatorTest, TrimmingStepsSetting) {
   // stays in effect, and the default cannot come back.
   if (getenv("TRIMMING_STEPS"))
     GTEST_SKIP() << "TRIMMING_STEPS is set in the environment";
+  // A tree with no recursion edge has a trim step for each nonterminal node
+  if (grammar_max_nonterminals() <= kDefaultTrimmingSteps)
+    GTEST_SKIP() << "no tree of the grammar has more than 30 trim steps";
 
   // Take the first tree with more trim steps than the default. Few trees are
   // this large, so try many. The lists of the tree give its step count.
@@ -877,6 +890,7 @@ TEST_F(CustomMutatorTest, DescribeNamesTheStageOfEachOutput) {
 // AFL++ gives the space left in the file name. The label must fit in it.
 TEST_F(CustomMutatorTest, DescribeCutsToTheMaximumLength) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   const string fn = queue_random_tree(queue_dir, tree_out_dir, "describe_len");
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
             1);
@@ -895,6 +909,7 @@ TEST_F(CustomMutatorTest, DescribeCutsToTheMaximumLength) {
 // its own description.
 TEST_F(CustomMutatorTest, DescribeIsNullBeforeTheFirstOutput) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   const string fn = queue_random_tree(queue_dir, tree_out_dir, "describe_new");
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
             1);
@@ -971,6 +986,7 @@ TEST_F(CustomMutatorTest, QueueNewEntryDuringTrim) {
 // a case that AFL++ adds during the trim of the next queue entry.
 TEST_F(CustomMutatorTest, QueueNewEntryDuringTrimAfterFuzzing) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   random_set_seed(1234);
 
   uint8_t *buf = nullptr;
@@ -1269,6 +1285,7 @@ TEST_F(CustomMutatorTest, QueueNewEntryReplacesAWrongTreeFile) {
 // callback must keep the tree that the stage uses.
 TEST_F(CustomMutatorTest, QueueNewEntryWithoutOriginalKeepsTheCurrentTree) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
   random_set_seed(1234);
   auto         tree = gen_init__(20);
@@ -1318,6 +1335,7 @@ TEST_F(CustomMutatorTest, QueueNewEntryWithoutOriginalKeepsTheCurrentTree) {
 // the custom stage. Then the last mutated tree is not the tree of the entry.
 TEST_F(CustomMutatorTest, QueueNewEntryFromAnotherStage) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   random_set_seed(1234);
 
   uint8_t *buf = nullptr;
@@ -1480,6 +1498,7 @@ TEST_F(CustomMutatorTest, OutputHashesZeroKeepsDuplicates) {
 // `grammar_mutator_fuzz_steps`. After a trim, these are the trimmed bytes.
 TEST_F(CustomMutatorTest, EntryHashIsTheCurrentTree) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   random_set_seed(1234);
 
   auto tree = gen_init__(1000);
@@ -1521,6 +1540,7 @@ TEST_F(CustomMutatorTest, EntryHashIsTheCurrentTree) {
 // The usual case: AFL++ queues the custom fuzz output as it is
 TEST_F(CustomMutatorTest, QueueNewEntryOfTheFuzzOutput) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   random_set_seed(1234);
 
   uint8_t *buf = nullptr;
@@ -1589,19 +1609,25 @@ static void expect_current_bytes(my_mutator_t *data) {
 // and its bytes and byte offsets are valid for the next steps.
 TEST_F(CustomMutatorTest, OutputsAreTheBytesOfTheirEditTrees) {
 
+  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
   ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
+  // A tree with recursion edges and enough nodes for several trim successes
   random_set_seed(1234);
   tree_t *tree = nullptr;
   for (int i = 0; i < 100; ++i) {
 
     tree_free(tree);
     tree = gen_init__(1000);
-    if (tree_get_recursion_edges(tree) && tree_recursion_edges_left(tree) >= 2)
+    if (tree_get_recursion_edges(tree) &&
+        tree_recursion_edges_left(tree) >= 2 &&
+        tree_get_non_terminal_nodes(tree) &&
+        tree_non_terminals_left(tree) >= 20)
       break;
 
   }
 
   ASSERT_GE(tree_recursion_edges_left(tree), 2u);
+  ASSERT_GE(tree_non_terminals_left(tree), 20u);
   pick_tree(mutator->data, queue_dir, tree_out_dir, tree, "edit_outputs");
   tree_free(tree);
 
@@ -1624,7 +1650,9 @@ TEST_F(CustomMutatorTest, OutputsAreTheBytesOfTheirEditTrees) {
 
     }
 
-    // Trim steps. Every third step is a success.
+    // Trim steps. Every third step is a success, if it keeps half of the
+    // bytes or more. A step that removes more can leave too few nodes for
+    // more steps, for example the trim of the only statement of a program.
     int32_t max = afl_custom_init_trim(data, nullptr, 0);
     ASSERT_GT(max, 0);
     int32_t cur = 0;
@@ -1636,7 +1664,7 @@ TEST_F(CustomMutatorTest, OutputsAreTheBytesOfTheirEditTrees) {
       EXPECT_EQ(string((const char *)buf, len),
                 applied_bytes(data->tree_cur, &data->out_edit))
           << round << " " << step;
-      bool success = step % 3 == 2;
+      bool success = step % 3 == 2 && 2 * len >= data->tree_cur->data_len;
       cur = afl_custom_post_trim(data, success);
       if (success) {
 
@@ -1662,7 +1690,9 @@ TEST_F(CustomMutatorTest, OutputsAreTheBytesOfTheirEditTrees) {
 
 // Pick an entry with unknown rule ids, and fuzz until an output replaces a
 // node below the root. A parse of its bytes gives known rule ids, so the tree
-// of the edit is not the parse tree. Return the output bytes.
+// of the edit is not the parse tree. Return the output bytes. The callers
+// turn the output hashes off: with a grammar of few trees (for example two),
+// the hashes drop each output after the first.
 static string output_below_the_root(my_mutator_t *data, const string &queue_dir,
                                     const string &tree_out_dir,
                                     const string &name) {
@@ -1693,6 +1723,8 @@ static string output_below_the_root(my_mutator_t *data, const string &queue_dir,
 // edit of the output, not a parse tree of its bytes
 TEST_F(CustomMutatorTest, QueueNewEntryOfAFuzzOutputWritesItsEditTree) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
+  ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
   my_mutator_t *data = mutator->data;
   string out = output_below_the_root(data, queue_dir, tree_out_dir, "kept");
   ASSERT_FALSE(out.empty());
@@ -1770,6 +1802,8 @@ TEST_F(CustomMutatorTest, QueueNewEntryOfAFailedTrimStepWritesItsEditTree) {
 // that.
 TEST_F(CustomMutatorTest, QueueNewEntryAfterTheNextPickUsesTheLastOutput) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
+  ASSERT_NO_FATAL_FAILURE(restart_without_output_hashes());
   my_mutator_t *data = mutator->data;
   string out = output_below_the_root(data, queue_dir, tree_out_dir, "last_a");
   ASSERT_FALSE(out.empty());
@@ -2096,6 +2130,7 @@ TEST(CustomMutatorEnv, RulesMutationStepsDefault) {
 
 TEST(CustomMutatorEnv, AlternativeWeights) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   uint32_t type = 1;
   while (node_num_rules[type] < 2) {
 
@@ -2127,6 +2162,10 @@ TEST(CustomMutatorEnv, AlternativeWeights) {
   remove(path);
 
 }
+
+// The reason of a skip for a test that needs an entry with 7 rules pairs
+static const char *const kNoSevenPairs =
+    "no tree of the grammar has 7 rules pairs";
 
 // Set the step counts for a test of the rules stage, and set them back after it
 class RulesStageTest : public CustomMutatorTest {
@@ -2160,11 +2199,21 @@ class RulesStageTest : public CustomMutatorTest {
   }
 
   // Write a generated entry "name" with at least 7 rules pairs, and its tree
-  // file. Return its file name and its number of rules pairs.
-  string write_entry(const string &name, size_t *pairs) {
+  // file. With `recursive`, the tree also has a recursion edge. Return its
+  // file name and its number of rules pairs.
+  string write_entry(const string &name, size_t *pairs,
+                     bool recursive = false) {
+
+    auto fits = [recursive](tree_t *t) {
+
+      return rules_mutation_count(t) >= 7 &&
+             (!recursive ||
+              (tree_get_recursion_edges(t) && tree_recursion_edges_left(t)));
+
+    };
 
     tree_t *tree = gen_init__(1000);
-    for (int i = 0; i < 100 && rules_mutation_count(tree) < 7; ++i) {
+    for (int i = 0; i < 100 && !fits(tree); ++i) {
 
       tree_free(tree);
       tree = gen_init__(1000);
@@ -2217,6 +2266,7 @@ static pairs_t slice(const pairs_t &pairs, size_t from, size_t to) {
 
 TEST_F(RulesStageTest, RulesStageSpreadsOverPicks) {
 
+  if (grammar_max_rules_pairs() < 7) GTEST_SKIP() << kNoSevenPairs;
   random_set_seed(1234);
   size_t pairs = 0;
   string a = write_entry("spread", &pairs);
@@ -2243,6 +2293,7 @@ TEST_F(RulesStageTest, RulesStageSpreadsOverPicks) {
 // last pair that ran.
 TEST_F(RulesStageTest, RulesOnceGoesOnAfterAPartialPick) {
 
+  if (grammar_max_rules_pairs() < 7) GTEST_SKIP() << kNoSevenPairs;
   random_set_seed(1234);
   size_t pairs = 0;
   string a = write_entry("partial", &pairs);
@@ -2269,6 +2320,7 @@ TEST_F(RulesStageTest, RulesOnceGoesOnAfterAPartialPick) {
 
 TEST_F(RulesStageTest, RulesOnceOffStartsAgain) {
 
+  if (grammar_max_rules_pairs() < 7) GTEST_SKIP() << kNoSevenPairs;
   random_set_seed(1234);
   size_t pairs = 0;
   string a = write_entry("again", &pairs);
@@ -2282,6 +2334,7 @@ TEST_F(RulesStageTest, RulesOnceOffStartsAgain) {
 
 TEST_F(RulesStageTest, RulesOnceKeepsEachEntry) {
 
+  if (grammar_max_rules_pairs() < 7) GTEST_SKIP() << kNoSevenPairs;
   random_set_seed(1234);
   size_t pairs_a = 0, pairs_b = 0;
   string a = write_entry("entry_a", &pairs_a);
@@ -2300,6 +2353,7 @@ TEST_F(RulesStageTest, RulesOnceKeepsEachEntry) {
 
 TEST_F(RulesStageTest, RulesOnceStartsAgainAfterTrim) {
 
+  if (grammar_max_rules_pairs() < 7) GTEST_SKIP() << kNoSevenPairs;
   random_set_seed(1234);
   size_t pairs = 0;
   string a = write_entry("trimmed", &pairs);
@@ -2337,6 +2391,7 @@ TEST_F(RulesStageTest, RulesOnceStartsAgainAfterTrim) {
 
 TEST_F(RulesStageTest, RulesDoneAboveThePairsGivesNoRules) {
 
+  if (grammar_max_rules_pairs() < 7) GTEST_SKIP() << kNoSevenPairs;
   random_set_seed(1234);
   size_t pairs = 0;
   string a = write_entry("above", &pairs);
@@ -2352,11 +2407,13 @@ TEST_F(RulesStageTest, RulesDoneAboveThePairsGivesNoRules) {
 // the pair count of the stage is their number.
 TEST_F(RulesStageTest, RulesStageSkipsTheRulesOfWeightZero) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   random_set_seed(1234);
   size_t  pairs = 0;
   string  a = write_entry("weight_zero", &pairs);
   pairs_t all = all_pairs(a);
   ASSERT_EQ(all.size(), pairs);
+  ASSERT_FALSE(all.empty());
 
   // The rule of the first pair gets the weight 0 in its node type
   std::vector<uint32_t> types;
@@ -2382,6 +2439,7 @@ TEST_F(RulesStageTest, RulesStageSkipsTheRulesOfWeightZero) {
 // that the walk passes over is not a done pair.
 TEST_F(RulesStageTest, RulesStageWithWeightsSpreadsOverPicks) {
 
+  if (grammar_max_rules_pairs() < 7) GTEST_SKIP() << kNoSevenPairs;
   random_set_seed(1234);
   size_t  pairs = 0;
   string  a = write_entry("weight_zero_picks", &pairs);
@@ -2446,6 +2504,7 @@ TEST_F(CustomMutatorTest, FixedFuzzCountIsTheOldCount) {
 // AFL++ gives no step count, so the first fuzz call of a pick sets it up
 TEST_F(CustomMutatorTest, FuzzWithoutSetupCallSetsUpThePick) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   random_set_seed(1234);
   const string fn = queue_random_tree(queue_dir, tree_out_dir, "no_setup");
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
@@ -2525,9 +2584,10 @@ TEST_F(RulesStageTest, StageWeights) {
 
 TEST_F(RulesStageTest, HugeWeightsDoNotOverflow) {
 
+  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
   random_set_seed(1234);
   size_t pairs = 0;
-  string a = write_entry("huge", &pairs);
+  string a = write_entry("huge", &pairs, true);
   default_rules_mutation_steps = 0;
   default_random_mutation_steps = SIZE_MAX;
   default_random_recursive_mutation_steps = SIZE_MAX;
@@ -2571,6 +2631,7 @@ TEST_F(RulesStageTest, NoStageGivesNoOutput) {
 // rules pair that ran.
 TEST_F(RulesStageTest, FuzzStepsMaxStopsThePick) {
 
+  if (grammar_max_rules_pairs() < 7) GTEST_SKIP() << kNoSevenPairs;
   random_set_seed(1234);
   size_t pairs = 0;
   string a = write_entry("steps_max", &pairs);
@@ -2622,6 +2683,9 @@ TEST_F(RulesStageTest, FuzzStepsMaxStopsThePick) {
 // most FUZZ_STEPS_MAX
 TEST_F(RulesStageTest, FuzzStepsMaxLimitsTheOldCount) {
 
+  // With one tree, a pick has no rules step and no recursive step, so it has
+  // only the 2 steps of the random and splicing mutations
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   random_set_seed(1234);
   size_t pairs = 0;
   string a = write_entry("steps_max_count", &pairs);
@@ -2682,6 +2746,7 @@ TEST_F(RulesStageTest, TrimBeforeTheFirstFuzzCall) {
 // no step uses a node of the tree of another pick (Valgrind checks this).
 TEST_F(RulesStageTest, PicksOfTwoEntriesWithoutSetupCalls) {
 
+  if (grammar_max_rules_pairs() < 7) GTEST_SKIP() << kNoSevenPairs;
   random_set_seed(1234);
   size_t pairs_a = 0, pairs_b = 0;
   string a = write_entry("two_a", &pairs_a);
@@ -2726,9 +2791,13 @@ TEST_F(RulesStageTest, TrimSetsUpThePickAgain) {
       0);
   // The trim builds the node list again, so a later fuzz call sets up again
   EXPECT_FALSE(mutator->data->pick_ready);
-  grammar_mutator_fuzz_steps(mutator->data);
+  // A setup now would take nodes from the list of the trim. A small tree
+  // (for example of a grammar with one nonterminal below the root) then has
+  // no node left for the trim step. So set the flag as a setup does.
+  mutator->data->pick_ready = true;
   uint8_t *buf = nullptr;
   afl_custom_trim(mutator->data, &buf);
+  ASSERT_NE(buf, nullptr);
   afl_custom_post_trim(mutator->data, 1);
   EXPECT_FALSE(mutator->data->pick_ready);
 
@@ -2764,7 +2833,7 @@ class StageWeightsMutatorTest : public RulesStageTest {
   void pick(const string &name) {
 
     size_t pairs = 0;
-    string fn = write_entry(name, &pairs);
+    string fn = write_entry(name, &pairs, true);
     ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
               1);
     // The setup of the pick makes the list of the recursion edges
@@ -2820,6 +2889,7 @@ class StageWeightsMutatorTest : public RulesStageTest {
 // (each output uses a step). The runs come from afl_custom_post_run.
 TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsTheOutputsOfEachStage) {
 
+  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
   ASSERT_NO_FATAL_FAILURE(restart("adaptive", false));
   random_set_seed(1234);
   ASSERT_NO_FATAL_FAILURE(pick("sw_outputs"));
@@ -2855,6 +2925,7 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsTheOutputsOfEachStage) {
 // stage. A new entry with other bytes is not.
 TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsAFindOfAFuzzOutput) {
 
+  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
   ASSERT_NO_FATAL_FAILURE(restart("adaptive", true));
   random_set_seed(1234);
   ASSERT_NO_FATAL_FAILURE(pick("sw_find"));
@@ -2881,6 +2952,7 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsAFindOfAFuzzOutput) {
 // A new queue entry from a failed trim step is not a find of the fuzz stage
 TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsNoFindOfATrimOutput) {
 
+  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
   ASSERT_NO_FATAL_FAILURE(restart("adaptive", true));
   random_set_seed(1234);
   ASSERT_NO_FATAL_FAILURE(pick("sw_trim"));
@@ -2954,6 +3026,7 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsTheRunsOfEachStage) {
 // does not count for the period
 TEST_F(StageWeightsMutatorTest, CallsAfterFuzzStepsMaxDoNotCount) {
 
+  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
   ASSERT_NO_FATAL_FAILURE(restart("adaptive", true));
   mutator->data->fuzz_steps_max = 5;
   random_set_seed(1234);
@@ -2985,10 +3058,11 @@ static std::vector<int> stages_of_pick(my_mutator_t *data, const string &fn,
 // adaptive mode, and counts nothing
 TEST_F(StageWeightsMutatorTest, FixedModeIgnoresTheAdaptiveWeights) {
 
+  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
   ASSERT_NO_FATAL_FAILURE(restart("fixed", true));
   random_set_seed(1234);
   size_t pairs = 0;
-  string fn = write_entry("sw_fixed", &pairs);
+  string fn = write_entry("sw_fixed", &pairs, true);
   random_set_seed(99);
   std::vector<int> want = stages_of_pick(mutator->data, fn, 300);
   std::set<int>    seen(want.begin(), want.end());
@@ -3010,10 +3084,11 @@ TEST_F(StageWeightsMutatorTest, FixedModeIgnoresTheAdaptiveWeights) {
 // stage with the weight 0 in the pick stays 0.
 TEST_F(StageWeightsMutatorTest, AdaptiveModeUsesTheDrawWeights) {
 
+  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
   ASSERT_NO_FATAL_FAILURE(restart("adaptive", true));
   random_set_seed(1234);
   size_t           pairs = 0;
-  string           fn = write_entry("sw_current", &pairs);
+  string           fn = write_entry("sw_current", &pairs, true);
   stage_weights_t &w = mutator->data->stage_weights;
   for (int big = 0; big < STAGE_WEIGHTS_COUNT; ++big) {
 

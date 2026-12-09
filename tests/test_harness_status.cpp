@@ -31,6 +31,7 @@
 #include "utils.h"
 
 #include "gtest/gtest.h"
+#include "grammar_helpers.h"
 
 using namespace std;
 
@@ -204,14 +205,22 @@ TEST_F(HarnessStatusTest, DroppedFuzzOutputSetsNoFlag) {
   ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)fn.c_str()), 1);
   uint32_t count = grammar_mutator_fuzz_steps(data);
   ASSERT_GT(count, 0u);
+  uint32_t dropped = 0;
   for (uint32_t i = 0; i < count; ++i) {
 
     uint8_t *buf = nullptr;
-    // max_size 1: every output is too big, so the mutator drops it
-    EXPECT_EQ(afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1), 0u);
-    EXPECT_FALSE(data->status_pending);
+    // max_size 1: the mutator drops each output that is too big. A grammar
+    // with test cases of 1 byte (for example JSON "0") also gives outputs.
+    size_t n = afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1);
+    EXPECT_EQ(data->status_pending, n > 0);
+    EXPECT_LE(n, 1u);
+    // If each test case has 2 bytes or more, each output is too big
+    if (node_min_lens[1] > 1) EXPECT_EQ(n, 0u);
+    if (!n) ++dropped;
 
   }
+
+  EXPECT_GT(dropped, 0u);
 
   remove_directory(out_dir.c_str());
 
@@ -219,6 +228,7 @@ TEST_F(HarnessStatusTest, DroppedFuzzOutputSetsNoFlag) {
 
 TEST_F(HarnessStatusTest, FuzzOutputSetsFlagAndQueueGetClearsIt) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   string out_dir = "afl_test_status_out2";
   ASSERT_TRUE(create_directory(out_dir.c_str()));
   ASSERT_TRUE(create_directory((out_dir + "/queue").c_str()));
@@ -486,6 +496,10 @@ static vector<string> last_stats_fields(const string &path) {
 // the totals.
 TEST(HarnessStatusStats, FuzzOutputResultsReachStageColumns) {
 
+  // Each output with new bytes gives a run. The test needs more than 10 runs.
+  if (grammar_tree_count() < 12)
+    GTEST_SKIP() << "the grammar has fewer than 12 trees, and the output "
+                    "hashes drop an output with known bytes";
   string out_dir = "afl_test_status_stage";
   ASSERT_TRUE(create_directory(out_dir.c_str()));
   ASSERT_TRUE(create_directory((out_dir + "/queue").c_str()));

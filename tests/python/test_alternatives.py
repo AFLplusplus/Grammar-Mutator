@@ -25,7 +25,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from g4_helpers import ROOT
+from g4_helpers import ROOT, require_meta_parser
 
 from grammar_mutator.grammar import alternatives
 from grammar_mutator.grammar.alternatives import alternative_text, check_weights, parse_weights, weights_template
@@ -185,6 +185,10 @@ class KeyTableTest(unittest.TestCase):
 
 
 class JavaScriptWeightsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        require_meta_parser()
+
     def test_javascript_weights_match_the_grammar(self) -> None:
         rules = convert([JS_DIR / "JavaScriptLexer.g4", JS_DIR / "JavaScriptParser.g4"])
         weights = json.loads((JS_DIR / "alternative-weights.json").read_text())

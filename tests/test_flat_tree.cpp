@@ -10,6 +10,7 @@
 
 #include "gtest/gtest.h"
 #include "gtest_ext.h"
+#include "grammar_helpers.h"
 
 // The fixture of test_tree.cpp: output "{{123}}". Records in pre-order:
 // 0 root, 1 "{", 2 copy of the root without the outer braces (size 5),
@@ -701,6 +702,7 @@ TEST(FlatTreeTest, ReplaceAndCloneRejectAnAliasedOutput) {
 
 TEST(FlatTreeTest, ReplaceWithDescendantOfSameTree) {
 
+  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
   srand(4);
   random_set_seed(4);
   ftree_t out;
@@ -1164,6 +1166,7 @@ TEST(FlatTreeTest, CountMatchesNodeGetSize) {
 
 TEST(FlatTreeTest, PicksMakeTheSameDrawsAsNodePicks) {
 
+  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
   srand(7);
   int with_edges = 0;
 

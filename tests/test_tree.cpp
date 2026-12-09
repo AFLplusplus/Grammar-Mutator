@@ -38,6 +38,7 @@
 #include "gtest/gtest.h"
 #include "gtest_ext.h"
 #include "tree_edit_helpers.h"
+#include "grammar_helpers.h"
 
 // The bytes of a node_t tree, from a tree_t copy of it
 static std::string node_bytes(node_t *root) {
@@ -282,6 +283,133 @@ TEST_F(TreeTest, ParseTreeFromBuffer) {
                recovered_tree2->data_len);
   tree_free(tree2);
   tree_free(recovered_tree2);
+
+}
+
+// The terminal of a rule with one terminal. Return false for another rule.
+static bool one_terminal(uint32_t type, uint32_t rule, std::string *terminal) {
+
+  bool                     ok;
+  std::vector<rule_symbol> symbols = rule_symbols(type, rule, &ok);
+  if (!ok || symbols.size() != 1 || symbols[0].type) return false;
+  *terminal = symbols[0].text;
+  return true;
+
+}
+
+// Return true if each rule of the node type is one terminal, and the type has
+// two rules or more. ANTLR makes such a rule one set of tokens.
+static bool is_set_type(uint32_t type) {
+
+  // The answers, found once for each type: -1 for not known yet
+  static std::vector<int> known(kNodeTypes, -1);
+  if (known[type] < 0) {
+
+    std::string terminal;
+    known[type] = node_num_rules[type] >= 2;
+    for (uint32_t rule = 0; known[type] && rule < node_num_rules[type]; ++rule)
+      if (!one_terminal(type, rule, &terminal)) known[type] = 0;
+
+  }
+
+  return known[type] == 1;
+
+}
+
+// A rule of one terminal per alternative: the rule id of a parsed node must be
+// the alternative of its text. ANTLR matches such a rule as one set of
+// tokens. The generated parser then gives the first alternative for all.
+TEST_F(TreeTest, ParseGivesTheRuleIdOfAOneTerminalAlternative) {
+
+  bool any = false;
+  for (uint32_t type = 1; type < kNodeTypes; ++type)
+    any = any || is_set_type(type);
+  if (!any)
+    GTEST_SKIP() << "no rule of the grammar has one terminal in each "
+                    "of two or more alternatives";
+
+  size_t checked = 0, not_first = 0;
+  for (uint64_t seed = 1; seed <= 100; ++seed) {
+
+    random_set_seed(seed);
+    tree_t *gen = gen_init__(200);
+    ASSERT_NE(gen, nullptr);
+    ASSERT_TRUE(tree_to_buf(gen));
+    tree_t *parsed = tree_from_buf(gen->data_buf, gen->data_len);
+    tree_free(gen);
+    if (!parsed) continue;
+    const ftree_t *ft = &parsed->ft;
+    for (uint32_t i = 0; i + 1 < ft->n; ++i) {
+
+      const fnode_t *f = &ft->nodes[i];
+      const fnode_t *child = &ft->nodes[i + 1];
+      if (!f->type || !is_set_type(f->type) || f->size != 2 || child->type)
+        continue;
+      ASSERT_LT(f->rule, node_num_rules[f->type]);
+      std::string terminal;
+      ASSERT_TRUE(one_terminal(f->type, f->rule, &terminal));
+      std::string text((const char *)ft->vals + child->val_off, child->val_len);
+      EXPECT_EQ(terminal, text) << node_type_str(f->type) << " " << f->rule;
+      ++checked;
+      if (f->rule) ++not_first;
+
+    }
+
+    tree_free(parsed);
+
+  }
+
+  // The generator makes the rules of a set at random, so the parses must give
+  // other rules than the first one too
+  EXPECT_GT(checked, 0u);
+  EXPECT_GT(not_first, 0u);
+
+}
+
+// The generator gives each rule its symbols: a nonterminal child of the type
+// of the symbol, and a terminal child with the bytes of the terminal (UTF-8)
+TEST_F(TreeTest, GeneratedRuleHasTheSymbolsOfTheRule) {
+
+  size_t terminals = 0;
+  for (uint32_t type = 1; type < kNodeTypes; ++type) {
+
+    for (uint32_t rule = 0; rule < node_num_rules[type]; ++rule) {
+
+      bool                     ok;
+      std::vector<rule_symbol> symbols = rule_symbols(type, rule, &ok);
+      ASSERT_TRUE(ok) << node_type_str(type) << " " << rule;
+      ftree_t t;
+      ftree_init(&t);
+      random_set_seed(rule);
+      int consumed = 0;
+      ASSERT_EQ(gen_funcs[type](&t, FT_NONE, 1000, &consumed, (int)rule), 0u);
+      ASSERT_FALSE(t.oom);
+      EXPECT_EQ(t.nodes[0].rule, rule);
+      std::vector<uint32_t> children;
+      for (uint32_t c = 1; c < t.nodes[0].size; c += t.nodes[c].size)
+        children.push_back(c);
+      ASSERT_EQ(children.size(), symbols.size())
+          << node_type_str(type) << " " << rule;
+      for (size_t k = 0; k < symbols.size(); ++k) {
+
+        const fnode_t *c = &t.nodes[children[k]];
+        EXPECT_EQ(c->type, symbols[k].type)
+            << node_type_str(type) << " " << rule << " " << k;
+        if (symbols[k].type) continue;
+        EXPECT_EQ(std::string((const char *)t.vals + c->val_off, c->val_len),
+                  symbols[k].text)
+            << node_type_str(type) << " " << rule << " " << k;
+        ++terminals;
+
+      }
+
+      ftree_free(&t);
+
+    }
+
+  }
+
+  EXPECT_GT(terminals, 0u);
 
 }
 

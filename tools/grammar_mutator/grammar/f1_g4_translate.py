@@ -83,7 +83,14 @@ entry
         )
         for k in self.grammar_keys:
             rules = self.grammar[k]
-            v = "\n    | ".join([self.rule_to_s(rule, self.grammar) for rule in rules])
+            alts = [self.rule_to_s(rule, self.grammar) for rule in rules]
+            # ANTLR makes a rule with one terminal in each alternative one set
+            # of tokens. The parser then gives the alternative number 1 for
+            # each token, so the rule id is wrong. A block in parentheses is
+            # not a terminal, so ANTLR keeps the alternatives.
+            if len(rules) > 1 and all(len(rule) == 1 and rule[0] not in self.grammar for rule in rules):
+                alts = [f"({alt})" for alt in alts]
+            v = "\n    | ".join(alts)
             lines.append(
                 f"""\
 {self.to_key(k)}

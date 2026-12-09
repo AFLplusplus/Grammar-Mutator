@@ -29,7 +29,7 @@ import sys
 
 from grammar_mutator.grammar.alternatives import alternative_text
 from grammar_mutator.grammar.f1_common import LimitFuzzer
-from grammar_mutator.grammar.g4_c_gen import cpp_string
+from grammar_mutator.grammar.g4_c_gen import c_string_body, cpp_string
 from grammar_mutator.grammar.tree_file import FT_NONE, TERM_ID, Node, flat_records
 
 
@@ -139,18 +139,6 @@ class PyCompiledFuzzer(PooledFuzzer):
         t = t.replace("\v", "\\v")
         return t.replace('"', '\\"')
 
-    def esc_char(self, t):
-        assert len(t) == 1
-        t = t.replace("\\", "\\\\")
-        t = t.replace("\n", "\\n")
-        t = t.replace("\r", "\\r")
-        t = t.replace("\t", "\\t")
-        t = t.replace("\b", "\\b")
-        t = t.replace("\v", "\\v")
-        t = t.replace("'", "\\'")
-        t = t.replace('"', '\\"')
-        return t.replace("\x00", "\\x00")  # null character
-
     def k_to_s(self, k):
         return k[1:-1].replace("-", "_")
 
@@ -177,10 +165,12 @@ class CFuzzer(PyCompiledFuzzer):
                 res.append("remaining_len -= subnode_consumed;")
                 res.append("*consumed += subnode_consumed;")
             else:
-                esc_token_chars = [self.esc_char(c) for c in token]
-                esc_token = "".join(esc_token_chars)
-                res.append(f'ftree_leaf(t, node, NODE_TERM__, 0, "{esc_token}", {len(esc_token_chars)});')
-                res.append(f"*consumed += {len(token)};")
+                # The UTF-8 bytes of the terminal, as in the minimal trees and
+                # the tree files. The length and the length budget (*consumed
+                # and the costs) count the bytes.
+                body, length = c_string_body(token)
+                res.append(f'ftree_leaf(t, node, NODE_TERM__, 0, "{body}", {length});')
+                res.append(f"*consumed += {length};")
         return "\n    ".join(res)
 
     def gen_num_candidate_rules(self, k):

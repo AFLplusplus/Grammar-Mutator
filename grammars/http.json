@@ -1,5 +1,5 @@
 {
-	"<A>": [["<START_LINE>", "\r\n", "<HEADERS>", "<BODY>", "\r\n\r\n"]],
+	"<A>": [["<START_LINE>", "\r\n", "<HEADERS>", "<BODY>", "\r\n", "\r\n"]],
 	
 	"<START_LINE>": [["<METHOD>", " ", "<URI>", " ", "<VERSION>"]],
 	

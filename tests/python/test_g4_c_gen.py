@@ -30,7 +30,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, NoReturn
 
-from g4_helpers import DEFAULT_ANTLR_JAR, ROOT
+from g4_helpers import ROOT, find_antlr_jar, require_meta_parser
 
 from grammar_mutator.grammar import g4_c_gen, g4_to_json
 from grammar_mutator.grammar.f1_c_gen import CFuzzer
@@ -134,6 +134,7 @@ def runtime_headers(tmp: Path) -> Path | None:
 
 class TableTest(unittest.TestCase):
     def test_order_matches_f1_c_gen(self) -> None:
+        require_meta_parser()
         for paths in ([JSON_G4], JS_G4):
             grammar, parse_map = convert_with_map(paths)
             keys = read_tables(generate(grammar, parse_map, "t"))
@@ -150,6 +151,7 @@ class TableTest(unittest.TestCase):
 
     def test_f1_order_covers_lexer_keys(self) -> None:
         # The tables carry no lexer keys. So check f1_order for them directly.
+        require_meta_parser()
         for paths in ([JSON_G4], JS_G4):
             grammar, parse_map = convert_with_map(paths)
             order = f1_order(grammar)
@@ -266,6 +268,10 @@ class TableTest(unittest.TestCase):
 
 
 class CheckTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        require_meta_parser()
+
     def test_helpers_are_regular(self) -> None:
         for paths in ([JSON_G4], JS_G4):
             grammar, parse_map = convert_with_map(paths)
@@ -373,10 +379,11 @@ class CommandLineTest(unittest.TestCase):
         self.skipTest(reason)
 
     def test_generated_cpp_compiles(self) -> None:
-        jar = Path(os.environ.get("ANTLR_JAR") or DEFAULT_ANTLR_JAR)
+        jar = find_antlr_jar()
         compiler = shutil.which("c++")
-        if shutil.which("java") is None or not jar.is_file() or compiler is None:
+        if shutil.which("java") is None or jar is None or compiler is None:
             self.skip_or_fail("java, the ANTLR jar, or a C++ compiler is missing")
+        require_meta_parser()
         headers = runtime_headers(self.tmp)
         if headers is None:
             self.skip_or_fail("the ANTLR C++ runtime source is missing")

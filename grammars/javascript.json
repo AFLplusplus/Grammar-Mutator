@@ -221,9 +221,6 @@
             "isGenerator"
         ],
         [
-            "valueOf"
-        ],
-        [
             "for"
         ],
         [
@@ -246,9 +243,6 @@
         ],
         [
             "toFixed"
-        ],
-        [
-            "toLocaleString"
         ],
         [
             "toPrecision"
@@ -491,9 +485,6 @@
             "toLocaleFormat"
         ],
         [
-            "toLocaleString"
-        ],
-        [
             "toLocaleTimeString"
         ],
         [
@@ -684,9 +675,6 @@
         ],
         [
             "unshift"
-        ],
-        [
-            "concat"
         ],
         [
             "join"
@@ -935,9 +923,6 @@
             "fromUint8x16Bits"
         ],
         [
-            "neg"
-        ],
-        [
             "compareExchange"
         ],
         [
@@ -989,9 +974,6 @@
             "send"
         ],
         [
-            "apply"
-        ],
-        [
             "construct"
         ],
         [
@@ -1011,9 +993,6 @@
         ],
         [
             "formatToParts"
-        ],
-        [
-            "resolvedOptions"
         ],
         [
             "instantiate"
@@ -1055,36 +1034,6 @@
             "print"
         ],
         []
-    ],
-    "<METHODPARAMETERLIST>": [
-        [],
-        [
-            "(",
-            "<METHODPARAMETERS>",
-            ")"
-        ]
-    ],
-    "<METHODPARAMETERS>": [
-        [
-            "<EXPR>"
-        ],
-        [
-            "<VAR>",
-            "=",
-            "<EXPR>"
-        ],
-        [
-            "<EXPR>",
-            ",",
-            "<METHODPARAMETERS>"
-        ],
-        [
-            "<VAR>",
-            "=",
-            "<EXPR>",
-            ",",
-            "<METHODPARAMETERS>"
-        ]
     ],
     "<METHODCALL>": [
         [
@@ -1235,10 +1184,6 @@
             "<PROPERTY>"
         ],
         [
-            ".name",
-            "<PROPERTY>"
-        ],
-        [
             ".EPSILON",
             "<PROPERTY>"
         ],
@@ -1371,10 +1316,6 @@
             "<PROPERTY>"
         ],
         [
-            ".caller",
-            "<PROPERTY>"
-        ],
-        [
             ".memory",
             "<PROPERTY>"
         ],
@@ -1415,9 +1356,6 @@
             "<IDENTIFIERLIST>",
             "),",
             "<IDENTIFIERLIST>"
-        ],
-        [
-            "<IDENTIFIER>"
         ],
         [
             "<IDENTIFIER>"
@@ -1892,11 +1830,6 @@
             "<EXPR>",
             "<=>",
             "<EXPR>"
-        ],
-        [
-            "<EXPR>",
-            "===",
-            "<EXPR>"
         ]
     ],
     "<LOGICALOPERATION>": [
@@ -2352,9 +2285,6 @@
             "1000000.00"
         ],
         [
-            "1000.00"
-        ],
-        [
             "100000.000"
         ],
         [
@@ -2803,9 +2733,6 @@
         ],
         [
             "\u3000"
-        ],
-        [
-            "\ufeff"
         ],
         [
             "\u2423"

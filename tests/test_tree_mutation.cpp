@@ -33,6 +33,7 @@
 #include "gtest/gtest.h"
 #include "gtest_ext.h"
 #include "tree_edit_helpers.h"
+#include "grammar_helpers.h"
 
 // The bytes of a tree
 static std::string bytes_of(tree_t *tree) {
@@ -404,7 +405,12 @@ TEST(TreeMutationTest, EditBytesOfGeneratedTrees) {
   }
 
   EXPECT_GE(outputs, 50u * 8);
-  EXPECT_GT(rules_outputs, 50u);
+  // A grammar whose trees have at most one rules pair (for example two trees)
+  // gives that pair for each tree
+  if (grammar_max_rules_pairs() <= 1)
+    EXPECT_EQ(rules_outputs, 50u * grammar_max_rules_pairs());
+  else
+    EXPECT_GT(rules_outputs, 50u);
   chunk_store_clear();
   for (tree_t *tree : trees)
     tree_free(tree);
@@ -508,6 +514,7 @@ TEST_F(TreeMutationUniquenessTest, SplicingMutation) {
 
 TEST(TreeMutationTest, DeepTreeRulesMutationCount) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   // Pick a node type with at least two rules
   uint32_t id = 0;
   for (uint32_t i = 1; i < sizeof(node_num_rules) / sizeof(node_num_rules[0]);
@@ -587,6 +594,7 @@ static void set_unknown_rule_ids(tree_t *tree) {
 
 TEST(TreeMutationTest, RandomMutationAvoidsSameText) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   random_set_seed(0);
   tree_t *tree = gen_init__(1000);
   ASSERT_TRUE(tree_get_size(tree));
@@ -597,6 +605,7 @@ TEST(TreeMutationTest, RandomMutationAvoidsSameText) {
 
 TEST(TreeMutationTest, RandomMutationAvoidsSameTextOfUnknownRuleIds) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   random_set_seed(0);
   tree_t *tree = gen_init__(1000);
   set_unknown_rule_ids(tree);
@@ -606,11 +615,44 @@ TEST(TreeMutationTest, RandomMutationAvoidsSameTextOfUnknownRuleIds) {
 
 }
 
+// The next generated tree with at least `nodes` nonterminal nodes. After 100
+// trees, the largest of them, for a grammar with only small trees.
+static tree_t *next_tree_with(size_t nodes) {
+
+  tree_t *best = nullptr;
+  for (int k = 0; k < 100; ++k) {
+
+    tree_t *tree = gen_init__(1000);
+    if (!tree || !tree_get_non_terminal_nodes(tree)) {
+
+      tree_free(tree);
+      continue;
+
+    }
+
+    if (!best || tree_non_terminals_left(tree) > tree_non_terminals_left(best))
+      std::swap(best, tree);
+    tree_free(tree);
+    if (tree_non_terminals_left(best) >= nodes) break;
+
+  }
+
+  return best;
+
+}
+
 TEST(TreeMutationTest, SplicingAvoidsSameText) {
 
+  if (grammar_tree_count() == 1)
+    GTEST_SKIP() << "the grammar has only one tree, so each chunk has the "
+                    "text of the node";
+  // Small trees (for example JSON "0") have nodes with no chunk of another
+  // text. So take trees with 20 or more nonterminal nodes.
   random_set_seed(0);
-  tree_t *tree = gen_init__(1000);
-  tree_t *other = gen_init__(1000);
+  tree_t *tree = next_tree_with(20);
+  tree_t *other = next_tree_with(20);
+  ASSERT_NE(tree, nullptr);
+  ASSERT_NE(other, nullptr);
   ASSERT_TRUE(tree_get_size(tree));
   chunk_store_init();
   chunk_store_add_tree(tree);
@@ -651,6 +693,7 @@ TEST(TreeMutationTest, SplicingWithOnlyItsOwnChunksGivesTheCopy) {
 // root, the new subtree is the whole tree.
 TEST(TreeMutationTest, RulesMutationReplacesTheNode) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   // A node type with at least two rules
   uint32_t id = 0;
   for (uint32_t i = 1; i < sizeof(node_num_rules) / sizeof(node_num_rules[0]);
@@ -810,6 +853,7 @@ static void check_random_bound(size_t global, size_t factor) {
 
 TEST_F(RegenSizeTest, RandomMutationUsesTheSizedLimit) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   tree_set_regen_factor(1);
   check_random_bound(1000, 1);
 
@@ -818,6 +862,7 @@ TEST_F(RegenSizeTest, RandomMutationUsesTheSizedLimit) {
 // The global limit caps a large factor
 TEST_F(RegenSizeTest, RandomMutationKeepsTheGlobalCap) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   tree_set_max_len(50);
   tree_set_regen_factor(UINT32_MAX);
   check_random_bound(50, UINT32_MAX);
@@ -828,16 +873,18 @@ TEST_F(RegenSizeTest, RandomMutationKeepsTheGlobalCap) {
 // gives the global limit
 TEST_F(RegenSizeTest, LimitOfANode) {
 
-  random_set_seed(3);
-  tree_t *tree = gen_init__(400);
+  // A node with more than 50 bytes, so that the global limit 50 is below its
+  // size. The root is the largest node.
+  if (grammar_max_bytes() <= 50)
+    GTEST_SKIP() << "no test case of the grammar has more than 50 bytes";
+  tree_t *tree = generated_tree(3, 100, 400, [](tree_t *t) {
+
+    return subtree_bytes(&t->ft, 0) > 50;
+
+  });
+
   ASSERT_NE(tree, nullptr);
-  // The largest node
   uint32_t big = 0;
-  for (uint32_t i = 0; i < tree->ft.n; ++i)
-    if (tree->ft.nodes[i].type &&
-        subtree_bytes(&tree->ft, i) > subtree_bytes(&tree->ft, big))
-      big = i;
-  ASSERT_GT(subtree_bytes(&tree->ft, big), 50u);
 
   tree_set_max_len(50);
   tree_set_regen_factor(UINT32_MAX);
@@ -856,6 +903,7 @@ TEST_F(RegenSizeTest, LimitOfANode) {
 // afl_custom_init reads REGEN_SIZE_FACTOR and sets the factor
 TEST_F(RegenSizeTest, InitReadsTheEnvironment) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   setenv("REGEN_SIZE_FACTOR", "1", 1);
   my_mutator_t *data = afl_custom_init(nullptr, 0);
   unsetenv("REGEN_SIZE_FACTOR");
@@ -868,6 +916,8 @@ TEST_F(RegenSizeTest, InitReadsTheEnvironment) {
 // The same trees give a larger output with the factor off
 TEST_F(RegenSizeTest, OffKeepsTheGlobalLimit) {
 
+  if (!grammar_sizes_vary())
+    GTEST_SKIP() << "each node type of the grammar has subtrees of one size";
   tree_edit_t e;
   tree_edit_init(&e);
   bool larger = false;
@@ -903,11 +953,15 @@ TEST_F(RegenSizeTest, OffKeepsTheGlobalLimit) {
 // so the check compares the trees, not the sizes.
 TEST_F(RegenSizeTest, RulesMutationUsesTheSizedLimit) {
 
+  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
   tree_set_regen_factor(2);
   tree_edit_t e;
   tree_edit_init(&e);
+  // At least 20 trees. A grammar with small trees has few rules per tree, so
+  // it needs more trees for the counts.
   int checked = 0, below_global = 0;
-  for (int k = 0; k < 20; ++k) {
+  for (int k = 0;
+       k < 20 || ((checked <= 200 || below_global <= 100) && k < 2000); ++k) {
 
     random_set_seed(900 + k);
     tree_t *tree = gen_init__(400);
@@ -987,6 +1041,30 @@ static uint32_t first_non_terminal_child(const ftree_t *t, uint32_t i) {
   return FT_NONE;
 
 }
+
+// Return true if a node type with at least two rules has a rule with a
+// nonterminal symbol. find_parent_rule then finds a rule.
+static bool has_parent_rule() {
+
+  for (uint32_t type = 1; type < kNodeTypes; ++type) {
+
+    if (node_num_rules[type] < 2) continue;
+    for (uint32_t rule = 0; rule < node_num_rules[type]; ++rule) {
+
+      bool ok;
+      for (const rule_symbol &s : rule_symbols(type, rule, &ok))
+        if (s.type) return true;
+
+    }
+
+  }
+
+  return false;
+
+}
+
+static const char *const kNoParentRule =
+    "no node type with two or more rules has a rule with a nonterminal";
 
 // Find a node type with at least two rules, and a rule of it whose subtree
 // has a non-terminal child. Set `child` to the type of the first such child.
@@ -1183,6 +1261,7 @@ TEST_F(PoolFirstTest, PercentAbove100Gives100) {
 TEST_F(PoolFirstTest, OffKeepsTheGeneratorOutput) {
 
   uint32_t type, rule, child;
+  if (!has_parent_rule()) GTEST_SKIP() << kNoParentRule;
   ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
   std::vector<tree_t *> donors;
   for (int k = 0; k < 5; ++k) {
@@ -1267,6 +1346,7 @@ TEST_F(PoolFirstTest, GeneratorOutsideTheMutationsIgnoresTheSetting) {
 TEST_F(PoolFirstTest, FittingChunkIsTheChild) {
 
   uint32_t type, rule, child;
+  if (!has_parent_rule()) GTEST_SKIP() << kNoParentRule;
   ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
   // The shortest text of the child type always fits in the limit of the child
   tree_t *donor =
@@ -1301,6 +1381,7 @@ TEST_F(PoolFirstTest, FittingChunkIsTheChild) {
 TEST_F(PoolFirstTest, ChunkAboveTheLimitIsNotUsed) {
 
   uint32_t type, rule, child;
+  if (!has_parent_rule()) GTEST_SKIP() << kNoParentRule;
   ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
   tree_t *donor = one_leaf_tree(child, 0, std::string(1001, 'z'));
   tree_t *tree = one_leaf_tree(type, rule ? 0 : 1, "v");
@@ -1326,6 +1407,44 @@ TEST_F(PoolFirstTest, ChunkAboveTheLimitIsNotUsed) {
 
   tree_free(tree);
   tree_free(donor);
+
+}
+
+// Return true if a node type with at least two rules has a rule whose first
+// nonterminal symbol has a rule with another first nonterminal symbol.
+// find_grandchild needs such rules.
+static bool has_grandchild_rule() {
+
+  bool ok;
+  for (uint32_t type = 1; type < kNodeTypes; ++type) {
+
+    if (node_num_rules[type] < 2) continue;
+    for (uint32_t rule = 0; rule < node_num_rules[type]; ++rule) {
+
+      for (const rule_symbol &c : rule_symbols(type, rule, &ok)) {
+
+        if (!c.type) continue;
+        for (uint32_t r = 0; r < node_num_rules[c.type]; ++r) {
+
+          for (const rule_symbol &g : rule_symbols(c.type, r, &ok)) {
+
+            if (!g.type) continue;
+            if (g.type != c.type) return true;
+            break;
+
+          }
+
+        }
+
+        break;
+
+      }
+
+    }
+
+  }
+
+  return false;
 
 }
 
@@ -1381,6 +1500,9 @@ TEST_F(PoolFirstTest, ChunkBelowAGeneratedChild) {
 
   uint32_t type, rule, child, grandchild;
   uint64_t seed;
+  if (!has_grandchild_rule())
+    GTEST_SKIP() << "no node type with two or more rules has a rule whose "
+                    "first nonterminal has a rule with another nonterminal";
   ASSERT_TRUE(find_grandchild(&type, &rule, &seed, &child, &grandchild));
   // The shortest text of the type always fits in the limit of the node
   tree_t *donor =
@@ -1414,23 +1536,29 @@ TEST_F(PoolFirstTest, ChunkBelowAGeneratedChild) {
 TEST_F(PoolFirstTest, RandomMutationUsesTheStore) {
 
   uint32_t type, rule, child;
+  if (!has_parent_rule()) GTEST_SKIP() << kNoParentRule;
   ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
   const std::string text(node_min_lens[child] + 7, 'q');
   tree_t           *donor = one_leaf_tree(child, 0, text);
   ASSERT_NE(donor, nullptr);
   chunk_store_add_tree(donor);
 
+  // The setting 100 first. A grammar with few nodes of the child type in the
+  // new subtrees needs more than 300 mutations. The setting 0 then runs as
+  // many mutations.
   tree_edit_t e;
   tree_edit_init(&e);
   int found[2] = {0, 0};
-  for (int k = 0; k < 2; ++k) {
+  int steps = 0;
+  for (int k = 1; k >= 0; --k) {
 
     tree_set_pool_first_percent(k ? 100 : 0);
     random_set_seed(11);
     tree_t *tree = gen_init__(1000);
     ASSERT_NE(tree, nullptr);
     ASSERT_TRUE(tree_get_size(tree));
-    for (int i = 0; i < 300; ++i) {
+    int i = 0;
+    for (; k ? i < 300 || (found[1] <= 10 && i < 5000) : i < steps; ++i) {
 
       ASSERT_TRUE(random_mutation(tree, &e));
       if (e.count != 1 || e.repl[0].donor != TREE_DONOR_SCRATCH) continue;
@@ -1440,6 +1568,7 @@ TEST_F(PoolFirstTest, RandomMutationUsesTheStore) {
 
     }
 
+    if (k) steps = i;
     tree_free(tree);
 
   }
@@ -1455,6 +1584,7 @@ TEST_F(PoolFirstTest, RandomMutationUsesTheStore) {
 TEST_F(PoolFirstTest, InitReadsTheEnvironment) {
 
   uint32_t type, rule, child;
+  if (!has_parent_rule()) GTEST_SKIP() << kNoParentRule;
   ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
   setenv("POOL_FIRST_PERCENT", "100", 1);
   my_mutator_t *data = afl_custom_init(nullptr, 0);

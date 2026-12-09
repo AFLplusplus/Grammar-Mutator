@@ -30,13 +30,13 @@ import time
 import unittest
 from pathlib import Path
 
-from g4_helpers import DEFAULT_ANTLR_JAR, ROOT
+from g4_helpers import ROOT, find_antlr_jar
 
-JAR = Path(os.environ.get("ANTLR_JAR") or DEFAULT_ANTLR_JAR)
+JAR = find_antlr_jar()
 MAKE = shutil.which("gmake") or shutil.which("make")
 
 
-@unittest.skipIf(MAKE is None or shutil.which("java") is None or not JAR.is_file(), "make, java, or the jar is missing")
+@unittest.skipIf(MAKE is None or shutil.which("java") is None or JAR is None, "make, java, or the jar is missing")
 class MakePythonTest(unittest.TestCase):
     def make_n(self, uv: str, grammar: str, target: str) -> subprocess.CompletedProcess:
         """Print the commands of TARGET with "make -n" and UV=uv.

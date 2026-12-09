@@ -242,6 +242,12 @@ class MainTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertTrue(out.endswith("0 errors, 1 warning\n"), out)
 
+    def test_strict_option_gives_exit_code_1_for_a_warning(self) -> None:
+        status, out, _ = self.run_main(["--strict", self.write({"<A>": [["a"], ["a"]]})])
+        self.assertEqual(status, 1)
+        self.assertTrue(out.endswith("0 errors, 1 warning\n"), out)
+        self.assertEqual(self.run_main(["--strict", self.write({"<A>": [["a"]]})])[:2], (0, "0 errors, 0 warnings\n"))
+
     def test_clean_grammar(self) -> None:
         status, out, _ = self.run_main([self.write({"<A>": [["a"]]})])
         self.assertEqual((status, out), (0, "0 errors, 0 warnings\n"))
@@ -263,22 +269,21 @@ class MainTest(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("missing.json", err)
 
-    def test_clean_sample_grammars(self) -> None:
-        # These sample grammars have no finding
-        for name in ["json.json", "json_no_ws.json", "http.json", "ruby.json", "sql_grammar.json"]:
-            with self.subTest(name=name):
-                result = self.run_main([str(ROOT / "grammars" / name)])
-                self.assertEqual(result[:2], (0, "0 errors, 0 warnings\n"))
-
-    def test_no_sample_grammar_has_an_error(self) -> None:
-        # The CI checks the same files. javascript.json still has warnings
-        # (unreachable rules and duplicate alternatives).
-        # A .g4 build writes g4_grammar.json and g4_parse_map.json, which git
-        # ignores
+    def test_sample_grammars_have_no_finding(self) -> None:
+        # The CI checks the same files with --strict. A .g4 build writes
+        # g4_grammar.json and g4_parse_map.json, which git ignores.
         generated = {"g4_grammar.json", "g4_parse_map.json"}
         paths = [p for p in sorted((ROOT / "grammars").glob("*.json")) if p.name not in generated]
-        paths += sorted((ROOT / "tests" / "json").glob("*.json"))
-        self.assertGreater(len(paths), 5)
+        self.assertGreaterEqual(len(paths), 9)
+        for path in paths:
+            with self.subTest(path=path.name):
+                result = self.run_main(["--strict", str(path)])
+                self.assertEqual(result[:2], (0, "0 errors, 0 warnings\n"))
+
+    def test_no_test_grammar_has_an_error(self) -> None:
+        # The CI checks the same files without --strict
+        paths = sorted((ROOT / "tests" / "json").glob("*.json"))
+        self.assertGreater(len(paths), 0)
         for path in paths:
             with self.subTest(path=path.name):
                 status, out, _ = self.run_main([str(path)])
@@ -323,6 +328,28 @@ class WorkflowStepTest(unittest.TestCase):
             with self.subTest(path=path):
                 load_grammar(ROOT / path)
 
+    def test_step_fails_on_a_warning_only_for_the_sample_grammars(self) -> None:
+        # The grammars in tests/json are test inputs. They can have a warning.
+        step = WORKFLOW.read_text(encoding="utf-8").split("- name: Check the JSON grammars", 1)[1]
+        self.assertRegex(step, r'case "\$grammar" in grammars/\*\) strict=--strict ;; esac')
+        self.assertRegex(step, r'grammar\.check \$strict "\$grammar"')
 
-if __name__ == "__main__":
-    unittest.main()
+
+class UnitTestJobTest(unittest.TestCase):
+    """The CI job grammar-tests of .github/workflows/main.yml."""
+
+    def test_job_runs_the_unit_tests_with_each_sample_grammar(self) -> None:
+        # The make and CMake jobs run the unit tests with the Ruby grammar.
+        # The matrix of grammar-tests has each other sample grammar, so that
+        # the tests keep passing with each of them.
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("GRAMMAR_FILE=grammars/ruby.json", text.split("\n  make-build:\n", 1)[1])
+        job = text.split("\n  grammar-tests:\n", 1)[1]
+        match = re.search(r"^ +grammar: \[([^\]]*)\]$", job, re.M)
+        assert match, "the job has no grammar matrix"
+        listed = sorted(name.strip() for name in match.group(1).split(","))
+        generated = {"g4_grammar.json", "g4_parse_map.json"}
+        samples = [p.stem for p in sorted((ROOT / "grammars").glob("*.json")) if p.name not in generated]
+        self.assertEqual(listed, [name for name in samples if name != "ruby"])
+        self.assertIn("GRAMMAR_FILE=grammars/${{ matrix.grammar }}.json", job)
+        self.assertIn("make -f GNUmakefile test\n", job)

@@ -18,6 +18,13 @@ The mutator then writes the tree file of the entry and adds its subtrees to the 
 When AFL++ picks the entry later, the mutator reads the tree file again.
 If the tree file is not there, the mutator parses the entry again, and `pick_parses` counts it.
 
+## Rule Ids of a Parse
+
+A JSON grammar build translates the grammar into an ANTLR grammar.
+The rule id of a parsed node is the ANTLR alternative number of the node minus 1.
+ANTLR makes a rule with one terminal in each alternative into one set of tokens, and then gives the first alternative for each token.
+So the build puts each alternative of such a rule in parentheses, and the parse gives the correct rule id.
+
 ## Failed Parses
 
 With a JSON grammar, the parser keeps a part that the grammar does not cover as a terminal node.
