@@ -125,14 +125,19 @@ llvm-cov show -instr-profile=/out/js.profdata /opt/coverage/jerryscript/jerry-st
 For mruby, the command is `/opt/coverage/mruby/mruby-status @@`, and the seed folder is `/work/seeds/ruby`.
 For QuickJS, the command is `/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@`, and the seed folder is `/work/seeds/qjs`.
 
-The campaign runs use `afl-fuzz -t 1000`, so a queue entry ran in less than 1 s in the campaign build.
-The default time limit of the module is 5000 ms, so that a slower coverage run does not stop at the limit.
+A campaign run uses the `afl-fuzz -t` of `--afl-timeout` (default: 1000 ms).
+So a queue entry ran in less than this time in the campaign build.
+A coverage run can be slower.
+So the campaign replay gives the module `--timeout-ms` with 5 times this time, but not less than 5000 ms.
+It reads the time from the `afl_timeout_ms` line of `versions.txt` (see [campaigns/README.md](campaigns/README.md#replay-the-queues)).
+Without `--timeout-ms`, the module uses 5000 ms.
 
 ## Replay and Coverage Reports
 
 Coverage is measured outside the fuzzers.
 The same replay measures the corpus of each tool.
-Each test case runs once in the coverage build, with the command line of the campaign target.
+Each test case runs once in the coverage build of its target.
+The command line is that of the status run for JerryScript and mruby, and that of the campaign `qjs` for QuickJS.
 The module `grammar_mutator.coverage.replay` replays a corpus and writes the reports:
 
 ```bash
