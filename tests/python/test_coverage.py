@@ -32,6 +32,7 @@ from typing import ClassVar, NoReturn
 from unittest import mock
 
 from grammar_mutator.coverage import profile as p
+from grammar_mutator.coverage import proofs as pf
 from grammar_mutator.coverage import replay
 from grammar_mutator.coverage import report as r
 
@@ -1070,6 +1071,335 @@ class ReplayTest(CompiledTargetTest):
         self.assertEqual(diff["functions"], {"both": 2, "only_a": 0, "only_b": 1})
         self.assertEqual([short(f["name"]) for f in diff["functions_only_b"]], ["on_b"])
         self.assertIn("on_b", stdout)
+
+
+# A header with a dead macro (CHECK: the body is "if (false)") and a live
+# macro (LIVE). The proof "macro CHECK check.h 5-8" names the lines of the
+# "if (false)" statement.
+CHECK_HEADER = """#include <stdbool.h>
+#define CHECK(x) \\
+  do             \\
+  {              \\
+    if (false)   \\
+    {            \\
+      (void)(x); \\
+    }            \\
+  } while (0)
+#define LIVE(x) \\
+  do            \\
+  {             \\
+    if (x)      \\
+    {           \\
+      (void)0;  \\
+    }           \\
+  } while (0)
+"""
+
+# The proof file of the fixtures: one line of each kind
+PROOFS = """# The proofs of the fixture target
+
+# The feature is off in the build
+option -DNO_FEATURE=1
+
+# The asserts are off: the body of CHECK is "if (false)"
+macro CHECK check.h 5-8
+
+# Only a run-time switch calls it
+trap real_fn
+"""
+
+
+def blank_lines(text: str, first: int, last: int) -> str:
+    """Return TEXT with the lines FIRST to LAST (from 1) changed to a lone backslash."""
+    lines = text.split("\n")
+    for index in range(first - 1, last):
+        lines[index] = "\\"
+    return "\n".join(lines)
+
+
+def region(line: int, end: int | None = None, kind: int = 0) -> list:
+    """Return a region of a coverage export: start, end, count, file, expanded file, kind."""
+    return [line, 1, end or line, 2, 0, 0, 0, kind]
+
+
+def export_of(path: str, regions: list) -> dict:
+    """Return a coverage export with one function whose regions are in PATH."""
+    return {"data": [{"functions": [{"name": "f", "filenames": [path], "regions": regions}]}]}
+
+
+class ProofsTest(unittest.TestCase):
+    """The proof file and each check of grammar_mutator.coverage.proofs."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.original = self.tmp / "original"
+        self.source = self.tmp / "source"
+        for folder in (self.original, self.source):
+            folder.mkdir()
+        (self.original / "check.h").write_text(CHECK_HEADER, encoding="utf-8")
+        (self.source / "check.h").write_text(blank_lines(CHECK_HEADER, 5, 8), encoding="utf-8")
+        self.proofs_file = self.tmp / "proofs.txt"
+        self.proofs_file.write_text(PROOFS, encoding="utf-8")
+
+    def proof(self, line: str) -> pf.Proof:
+        path = self.tmp / "one.txt"
+        path.write_text(f"# a reason\n{line}\n", encoding="utf-8")
+        return pf.read_proofs(path)[0]
+
+    def test_read_proofs_gives_each_line_and_its_reason(self) -> None:
+        proofs = pf.read_proofs(self.proofs_file)
+        self.assertEqual(
+            [(proof.kind, proof.words) for proof in proofs],
+            [
+                ("option", ("-DNO_FEATURE=1",)),
+                ("macro", ("CHECK", "check.h", "5-8")),
+                ("trap", ("real_fn",)),
+            ],
+        )
+        self.assertEqual(proofs[1].reason, 'The asserts are off: the body of CHECK is "if (false)"')
+        self.assertEqual(proofs[2].line, 10)
+
+    def test_read_proofs_rejects_a_bad_line(self) -> None:
+        cases = {
+            "no reason": "option -DX=1\n",
+            "unknown kind": "# r\nfeature x\n",
+            "two words for a trap": "# r\ntrap a b\n",
+            "no line range": "# r\nmacro CHECK check.h 5\n",
+            "a range from a later line": "# r\nmacro CHECK check.h 8-5\n",
+            "a path out of the source": "# r\nmacro CHECK ../check.h 5-8\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                path = self.tmp / "bad.txt"
+                path.write_text(text, encoding="utf-8")
+                with self.assertRaises(p.CoverageError):
+                    pf.read_proofs(path)
+
+    def test_option_must_be_in_the_build_log(self) -> None:
+        proof = self.proof("option -DNO_FEATURE=1")
+        self.assertIsNone(pf.check_option(proof, "cc -DNO_FEATURE=1 -c a.c\n"))
+        self.assertIn("not in the build log", pf.check_option(proof, "cc -c a.c\n") or "")
+
+    def test_macro_source_accepts_the_blanked_dead_statement(self) -> None:
+        proof = self.proof("macro CHECK check.h 5-8")
+        self.assertIsNone(pf.check_macro_source(proof, self.original, self.source))
+
+    def test_macro_source_rejects_a_change_of_another_line(self) -> None:
+        proof = self.proof("macro CHECK check.h 5-8")
+        moved = blank_lines(CHECK_HEADER, 5, 8).replace("#include <stdbool.h>\n", "#include <stdbool.h>\n\n", 1)
+        (self.source / "check.h").write_text(moved, encoding="utf-8")
+        self.assertIn("line", pf.check_macro_source(proof, self.original, self.source) or "")
+        changed = blank_lines(CHECK_HEADER, 5, 8).replace("(void)0;", "(void)1;")
+        (self.source / "check.h").write_text(changed, encoding="utf-8")
+        self.assertIn("line 15", pf.check_macro_source(proof, self.original, self.source) or "")
+
+    def test_macro_source_rejects_lines_that_are_not_blank(self) -> None:
+        proof = self.proof("macro CHECK check.h 5-8")
+        (self.source / "check.h").write_text(CHECK_HEADER, encoding="utf-8")
+        self.assertIn("not blank", pf.check_macro_source(proof, self.original, self.source) or "")
+
+    def test_macro_source_rejects_a_live_statement(self) -> None:
+        # LIVE runs its "if (x)" statement: it is not dead
+        (self.source / "check.h").write_text(blank_lines(CHECK_HEADER, 13, 16), encoding="utf-8")
+        proof = self.proof("macro LIVE check.h 13-16")
+        self.assertIn("if (false)", pf.check_macro_source(proof, self.original, self.source) or "")
+
+    def test_macro_source_rejects_lines_of_another_macro(self) -> None:
+        (self.source / "check.h").write_text(blank_lines(CHECK_HEADER, 5, 8), encoding="utf-8")
+        for line, message in [
+            ("macro LIVE check.h 5-8", "no definition of LIVE"),
+            ("macro CHECK check.h 5-7", "if (false)"),
+            ("macro MISSING check.h 5-8", "no definition of MISSING"),
+        ]:
+            with self.subTest(line):
+                self.assertIn(message, pf.check_macro_source(self.proof(line), self.original, self.source) or "")
+
+    def test_macro_regions_need_the_wrapper_and_no_region_in_the_lines(self) -> None:
+        proof = self.proof("macro CHECK check.h 5-8")
+        path = str(self.source / "check.h")
+        # The "do" body and "while (0)" of CHECK: the build uses this definition
+        used = export_of(path, [region(3, 9), region(4, 9), region(9)])
+        self.assertIsNone(pf.check_macro_regions(proof, self.source, pf.region_lines(used)))
+        # A region in the blanked lines: the change did not reach the build
+        for kind in (0, 1):
+            with self.subTest(kind=kind):
+                dead = export_of(path, [region(3, 9), region(6, 8, kind)])
+                self.assertIn("lines 5-8", pf.check_macro_regions(proof, self.source, pf.region_lines(dead)) or "")
+        # No region in the other lines: the build does not use this definition
+        unused = export_of(path, [region(13, 16)])
+        self.assertIn("does not use", pf.check_macro_regions(proof, self.source, pf.region_lines(unused)) or "")
+        # A region of another file at the same lines does not count
+        other = export_of(str(self.tmp / "other.h"), [region(3, 9), region(6)])
+        self.assertIn("does not use", pf.check_macro_regions(proof, self.source, pf.region_lines(other)) or "")
+
+    def test_trap_replaces_the_real_function(self) -> None:
+        proof = self.proof("trap real_fn")
+        self.assertIsNone(pf.check_trap(proof, {"main", "__wrap_real_fn"}))
+        self.assertIn("holds the function real_fn", pf.check_trap(proof, {"real_fn", "__wrap_real_fn"}) or "")
+        self.assertIn("no trap __wrap_real_fn", pf.check_trap(proof, {"main"}) or "")
+
+    def test_defined_symbols_reads_nm(self) -> None:
+        nm = self.tmp / "nm"
+        nm.write_text(
+            "#!/bin/sh\nprintf '0000000000001000 T main\\n0000000000002000 t helper\\n                 U puts\\n'\n",
+            encoding="utf-8",
+        )
+        nm.chmod(0o755)
+        self.assertEqual(pf.defined_symbols(Path("binary"), str(nm)), {"main", "helper"})
+
+    def test_check_gives_one_error_for_each_failed_proof(self) -> None:
+        path = str(self.source / "check.h")
+        regions = pf.region_lines(export_of(path, [region(3, 9), region(9)]))
+        proofs = pf.read_proofs(self.proofs_file)
+        errors = pf.check(
+            proofs,
+            log="-DNO_FEATURE=1",
+            source=self.source,
+            original=self.original,
+            regions=regions,
+            symbols={"__wrap_real_fn"},
+        )
+        self.assertEqual(errors, [])
+        errors = pf.check(
+            proofs,
+            log="",
+            source=self.source,
+            original=self.original,
+            regions=regions,
+            symbols={"real_fn", "__wrap_real_fn"},
+        )
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(errors[0].startswith(f"{self.proofs_file}:4: "), errors[0])
+        self.assertTrue(errors[1].startswith(f"{self.proofs_file}:10: "), errors[1])
+
+
+# The fixture target of the proofs: CHECK of check.h in main, and a call of
+# real_fn (in an archive) that only an option of the command line makes
+PROOF_MAIN = r"""
+#include <stdio.h>
+#include "check.h"
+void real_fn(int);
+int main(int argc, char **argv) {
+  CHECK(argc > 0);
+  if (argc > 2) real_fn(argc);
+  (void)argv;
+  return 0;
+}
+"""
+
+PROOF_REAL = r"""
+#include <stdio.h>
+void real_fn(int a) { printf("%d\n", a); }
+"""
+
+PROOF_TRAP = r"""
+#include <stdlib.h>
+void __wrap_real_fn(void) { abort(); }
+"""
+
+
+class CovCheckProofsTest(CompiledTargetTest):
+    """cov-check --proofs on a coverage build of the fixture target."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.original = self.tmp / "original"
+        self.source = self.tmp / "source"
+        for folder in (self.original, self.source):
+            folder.mkdir()
+        (self.original / "check.h").write_text(CHECK_HEADER, encoding="utf-8")
+        (self.source / "check.h").write_text(blank_lines(CHECK_HEADER, 5, 8), encoding="utf-8")
+        for name, text in (("main.c", PROOF_MAIN), ("real.c", PROOF_REAL), ("trap.c", PROOF_TRAP)):
+            (self.tmp / name).write_text(text, encoding="utf-8")
+        self.proofs = self.tmp / "proofs.txt"
+        self.proofs.write_text(PROOFS, encoding="utf-8")
+        self.log = self.tmp / "build.log"
+        self.log.write_text("cov-clang -DNO_FEATURE=1 -c main.c\n", encoding="utf-8")
+        self.env = {**os.environ, "COV_LLVM_BINDIR": str(self.bindir)}
+        subprocess.run(
+            [str(COV_CLANG), "-c", "-o", str(self.tmp / "real.o"), str(self.tmp / "real.c")], env=self.env, check=True
+        )
+        subprocess.run(["ar", "rcs", str(self.tmp / "libreal.a"), str(self.tmp / "real.o")], check=True)
+
+    def build(self, include: Path, *, wrap: bool = True) -> Path:
+        """Link the fixture target with the check.h of INCLUDE, and with the trap if WRAP."""
+        target = self.tmp / "proof-target"
+        args = [str(COV_CLANG), "-I", str(include), "-o", str(target), str(self.tmp / "main.c")]
+        if wrap:
+            args += [str(self.tmp / "trap.c"), "-Wl,--wrap=real_fn"]
+        subprocess.run([*args, str(self.tmp / "libreal.a")], env=self.env, check=True)
+        return target
+
+    def cov_check(self, target: Path) -> subprocess.CompletedProcess:
+        env = {
+            **self.env,
+            "PATH": f"{self.bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "COV_CHECK_PYTHON": sys.executable,
+        }
+        args = ["--proofs", str(self.proofs), "--source", str(self.source), "--original", str(self.original)]
+        args += ["--build-log", str(self.log), str(target)]
+        return subprocess.run([str(COV_CHECK), *args], env=env, capture_output=True, text=True, check=False)
+
+    def test_cov_check_passes_the_proofs_of_a_correct_build(self) -> None:
+        result = self.cov_check(self.build(self.source))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^TOTAL\s+\d+")
+        self.assertIn("proof ok: macro CHECK check.h 5-8", result.stdout)
+        self.assertIn("proof ok: trap real_fn", result.stdout)
+
+    def test_cov_check_fails_if_the_build_keeps_the_dead_statement(self) -> None:
+        # The build reads the original header: the patch did not reach it
+        (self.tmp / "unpatched").mkdir()
+        (self.tmp / "unpatched" / "check.h").write_text(CHECK_HEADER, encoding="utf-8")
+        shutil.copy(self.tmp / "unpatched" / "check.h", self.source / "check.h")
+        result = self.cov_check(self.build(self.source))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("macro CHECK", result.stderr)
+
+    def test_cov_check_fails_if_the_real_function_is_linked(self) -> None:
+        result = self.cov_check(self.build(self.source, wrap=False))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("holds the function real_fn", result.stderr)
+
+
+class GcClangTest(CompiledTargetTest):
+    """gc-clang: one section for each function, and no inlining."""
+
+    def test_the_linker_removes_only_the_functions_that_no_code_calls(self) -> None:
+        source = self.tmp / "gc.c"
+        source.write_text(
+            "int used(int a) { return a + 1; }\nint unused(int a) { return a * 2; }\n"
+            "int main(int argc, char **argv) { (void)argv; return used(argc); }\n",
+            encoding="utf-8",
+        )
+        gc_clang = self.tmp / "gc-clang"
+        gc_clang.symlink_to(COV_CLANG)
+        env = {**os.environ, "COV_LLVM_BINDIR": str(self.bindir)}
+        result = subprocess.run(
+            [
+                str(gc_clang),
+                "-O2",
+                "-o",
+                str(self.tmp / "gc"),
+                str(source),
+                "-Wl,--gc-sections",
+                "-Wl,--print-gc-sections",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(".text.unused", result.stderr)
+        # With inlining, "used" would be a part of main, and its own copy would go
+        self.assertNotIn(".text.used", result.stderr)
+        self.assertNotIn(
+            "__llvm_prf",
+            subprocess.run(["nm", str(self.tmp / "gc")], capture_output=True, text=True, check=True).stdout,
+        )
 
 
 def short(name: str) -> str:
