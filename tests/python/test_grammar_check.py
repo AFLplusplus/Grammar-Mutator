@@ -340,16 +340,23 @@ class UnitTestJobTest(unittest.TestCase):
 
     def test_job_runs_the_unit_tests_with_each_sample_grammar(self) -> None:
         # The make and CMake jobs run the unit tests with the Ruby grammar.
-        # The matrix of grammar-tests has each other sample grammar, so that
-        # the tests keep passing with each of them.
+        # The groups of grammar-tests have each other sample grammar once, so
+        # that the tests keep passing with each of them. A job builds the
+        # grammars of its group one after the other in one tree.
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("GRAMMAR_FILE=grammars/ruby.json", text.split("\n  make-build:\n", 1)[1])
-        job = text.split("\n  grammar-tests:\n", 1)[1]
-        match = re.search(r"^ +grammar: \[([^\]]*)\]$", job, re.M)
-        assert match, "the job has no grammar matrix"
-        listed = sorted(name.strip() for name in match.group(1).split(","))
+        # The job ends at the next job (a line with two spaces and a name or a
+        # comment after an empty line)
+        job = re.split(r"\n\n  (?=[#a-z])", text.split("\n  grammar-tests:\n", 1)[1], maxsplit=1)[0]
+        groups = re.findall(r"^ +grammars: ([a-z0-9_ ]+)$", job, re.M)
+        self.assertGreater(len(groups), 1, "the job has no groups of grammars")
+        names = [name for group in groups for name in group.split()]
+        self.assertEqual(len(names), len(set(names)), "a grammar is in two groups")
         generated = {"g4_grammar.json", "g4_parse_map.json"}
         samples = [p.stem for p in sorted((ROOT / "grammars").glob("*.json")) if p.name not in generated]
-        self.assertEqual(listed, [name for name in samples if name != "ruby"])
-        self.assertIn("GRAMMAR_FILE=grammars/${{ matrix.grammar }}.json", job)
-        self.assertIn("make -f GNUmakefile test\n", job)
+        self.assertEqual(sorted(names), [name for name in samples if name != "ruby"])
+        self.assertIn("GRAMMAR_FILE=grammars/$grammar.json", job)
+        self.assertIn("make -f GNUmakefile test", job)
+        # After a grammar change, the objects with defines from the grammar
+        # must be newer than the grammar stamp (tests/Makefile)
+        self.assertIn("test tests/test_grammar_generator.o -nt .grammar", job)
