@@ -585,7 +585,7 @@ TEST(HarnessStatusStats, FuzzOutputResultsReachStageColumns) {
   ASSERT_GT(runs, 10u);
 
   vector<string> fields = last_stats_fields(out_dir + "/grammar_mutator_stats");
-  ASSERT_EQ(fields.size(), 51u);
+  ASSERT_EQ(fields.size(), 53u);
   EXPECT_EQ(fields[12], to_string(total));  // fuzz_outputs
   uint64_t sums[GM_RESULT_COUNT] = {};
   size_t   stages_with_runs = 0;

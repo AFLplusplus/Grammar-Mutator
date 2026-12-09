@@ -386,10 +386,11 @@ static size_t growth(uint32_t cap, size_t need, size_t elem) {
 }
 
 // Add a tree. `entry` is true for a new queue entry: then a stop at the bound
-// counts as a full add.
-static void add_tree(tree_t *tree, bool entry) {
+// counts as a full add. Return false if the bound stopped the add or if
+// memory ran out; then the store did not change.
+static bool add_tree(tree_t *tree, bool entry) {
 
-  if (!tree || !tree->ft.n) return;
+  if (!tree || !tree->ft.n) return true;
   const ftree_t *t = &tree->ft;
   uint32_t       n = t->n;
 
@@ -398,6 +399,7 @@ static void add_tree(tree_t *tree, bool entry) {
   uint32_t *ids = malloc((size_t)n * sizeof(uint32_t));
   uint32_t *need = NULL;   // the nodes of each type, at most new
   uint32_t *fresh = NULL;  // the records of the new chunks
+  bool      added = false;
   if (!hashes || !text || !ids) goto oom;
   hash_subtree(t, 0, hashes, text);
 
@@ -406,6 +408,7 @@ static void add_tree(tree_t *tree, bool entry) {
   if (known != CHUNK_NONE) {
 
     if (entry && seens[known] < UINT32_MAX) ++seens[known];
+    added = true;
     goto done;
 
   }
@@ -597,6 +600,7 @@ static void add_tree(tree_t *tree, bool entry) {
 
   }
 
+  added = true;
   goto done;
 
 oom:
@@ -608,6 +612,7 @@ done:
   free(ids);
   free(need);
   free(fresh);
+  return added;
 
 }
 
@@ -617,9 +622,9 @@ void chunk_store_add_tree(tree_t *tree) {
 
 }
 
-void chunk_store_keep_tree(tree_t *tree) {
+bool chunk_store_keep_tree(tree_t *tree) {
 
-  add_tree(tree, false);
+  return add_tree(tree, false);
 
 }
 

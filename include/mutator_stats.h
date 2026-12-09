@@ -21,9 +21,9 @@ extern "C" {
 // The statistics file of one mutator: the parse counts, the prediction states
 // of the parse cache, the heap in use, the new entries that got a tree from
 // the mutator, the clears of the parse cache, the fuzz outputs and their
-// harness results, in total and for each stage, and the stage weights. All
-// functions accept NULL and then do nothing. The functions draw no random
-// numbers and change no cache.
+// harness results, in total and for each stage, the stage weights, and the
+// donor files. All functions accept NULL and then do nothing. The functions
+// draw no random numbers and change no cache.
 typedef struct mutator_stats mutator_stats_t;
 
 // Return the interval in seconds from GRAMMAR_MUTATOR_STATS_SECONDS, or 0 for
@@ -106,6 +106,11 @@ void mutator_stats_set_status(
 // for the next lines (STAGE_WEIGHTS)
 void mutator_stats_set_weights(mutator_stats_t *stats,
                                const uint64_t   weights[STAGE_WEIGHTS_COUNT]);
+
+// Set the donor files of DONOR_DIR for the next lines: the files that gave
+// a tree, and the files that failed
+void mutator_stats_set_donors(mutator_stats_t *stats, uint64_t files,
+                              uint64_t failed);
 
 // Open the file in the folder "instance_dir", write the header if the file is
 // empty, and write the first line. "now_ns" is the monotonic time in ns. Only

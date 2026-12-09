@@ -82,6 +82,11 @@ typedef struct my_mutator {
   // it on, or if the allocation failed.
   mutator_stats_t *stats;
 
+  // The donor files of DONOR_DIR that gave a tree to the chunk store, and the
+  // donor files that did not (see grammar_mutator_load_donors)
+  size_t donor_files;
+  size_t donor_failed;
+
   // The status channel of the harness (grammar_mutator_status.h). `status` is
   // the attached segment, or NULL if the mutator could not make it.
   gm_status_t *status;
@@ -215,6 +220,21 @@ size_t regen_size_factor_from_env(void);
 // Read POOL_FIRST_PERCENT: a whole number from 0 to 100 (0 for off). Unset or
 // empty gives 0. Any other value gives a warning and 0.
 uint32_t pool_first_percent_from_env(void);
+
+// The largest donor file: 1 MiB, the largest test case of AFL++ (MAX_FILE)
+#define DONOR_MAX_BYTES ((size_t)1 << 20)
+
+// Read DONOR_DIR: the folder of the donor files. Unset or empty gives NULL
+// (no donor files).
+const char *donor_dir_from_env(void);
+
+// Add the subtrees of each regular file of the folder `dir` to the chunk
+// store, in the order of the file names. A donor file is not a queue entry.
+// Add to `donor_files` the files that gave a tree. Add to `donor_failed` the
+// files that are empty, above DONOR_MAX_BYTES, unreadable, or that give no
+// tree. When the store is full, the rest of the files counts as failed. If
+// the folder cannot be read, print a message and exit the process.
+void grammar_mutator_load_donors(my_mutator_t *data, const char *dir);
 
 my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed);
 void          afl_custom_deinit(my_mutator_t *data);

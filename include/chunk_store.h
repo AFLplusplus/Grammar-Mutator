@@ -37,9 +37,11 @@ void chunk_store_init(void);
 void chunk_store_add_tree(tree_t *tree);
 
 // Add the subtrees of an entry that the store took before (a picked entry,
-// or an entry after a trim), as chunk_store_add_tree does. A stop at the
-// bound does not count as a full add.
-void chunk_store_keep_tree(tree_t *tree);
+// or an entry after a trim), or of a donor file, as chunk_store_add_tree
+// does. It does not change the seen counts. A stop at the bound does not
+// count as a full add. Return false if the bound stopped the add or if memory
+// ran out; the store then did not change.
+bool chunk_store_keep_tree(tree_t *tree);
 
 // The largest number of chunks (the hash table holds twice as many slots)
 #define CHUNK_STORE_MAX_CHUNKS (UINT32_C(1) << 30)
