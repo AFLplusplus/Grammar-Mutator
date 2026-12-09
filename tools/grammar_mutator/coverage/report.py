@@ -308,6 +308,31 @@ def unused_entries(exclusion: Exclusion, coverage: Coverage) -> list:
     return unused
 
 
+def covered_excluded(exclusion: Exclusion, *coverages: Coverage) -> list:
+    """Return (file, function name, covered regions) of each excluded code that a coverage covers.
+
+    A function gives one row, with the largest count of the coverages. A
+    file of a path entry that has no function record gives one row with the
+    name None.
+    """
+    found: dict = {}
+    for coverage in coverages:
+        kept = exclusion.kept_functions(coverage)
+        covered = Counter(region[:3] for region in coverage.regions)
+        for key, function in coverage.functions.items():
+            if key not in kept and covered[key]:
+                name = (key[0], plain_name(function.name))
+                found[name] = max(found.get(name, 0), covered[key])
+        with_functions = {key[0] for key in coverage.functions}
+        for file, summary in coverage.files.items():
+            if not exclusion.keeps_file(file) and file not in with_functions and summary["regions"][0]:
+                found[(file, None)] = max(found.get((file, None), 0), summary["regions"][0])
+    return [
+        (file, name, count)
+        for (file, name), count in sorted(found.items(), key=lambda row: (row[0][0], row[0][1] or ""))
+    ]
+
+
 def regions_of(coverage: Coverage, exclusion: Exclusion) -> set:
     """Return the covered regions of the kept functions."""
     if exclusion is ALL:

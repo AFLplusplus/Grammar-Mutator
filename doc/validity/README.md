@@ -26,8 +26,9 @@ For each target, the check:
    so each trim output is the seed with one change. The seeds themselves are
    the `seed` row, as a reference;
 3. runs each output in the target with a time limit of 1 s (the `-t 1000`
-   of the campaign runs) and names its result class. It runs one output for
-   each CPU of the container at the same time.
+   of the campaign runs; `--afl-timeout` changes both) and names its result
+   class. It runs one output for each CPU of the container at the same
+   time.
 
 The targets are the targets of the smoke campaign:
 
@@ -53,10 +54,37 @@ campaign/run-campaign.sh --validity
 
 The check takes a few minutes. Most of the time goes to the image build and
 to the JavaScript seeds. The options `--ref`, `--volume`, `--out`,
-`--build-only`, `--ruby-seeds`, `--ruby-grammar`, and `--allow-network`
-work as for a campaign. As the runs of a campaign, the check runs with no
-network. Do not do other heavy work on the computer during the check,
-because the timeouts depend on the speed.
+`--build-only`, `--ruby-seeds`, `--ruby-grammar`, `--allow-network`, and
+`--aflpp-commit` work as for a campaign. These options change the check:
+
+- `--env NAME=VALUE` gives a mutator setting to the benchmark program that
+  writes the outputs, for example `--env STAGE_WEIGHTS=adaptive`.
+  `versions.txt` and `settings.txt` hold the settings (`env_<NAME>` lines),
+  and the settings table of the README shows them.
+- `--afl-timeout MS` sets the time limit of one output in ms (default:
+  1000). The line `timeout_ms` of `settings.txt` holds it.
+- `--validity-targets LIST` checks only these targets, separated by commas,
+  for example `js,ruby`. By default, the check checks all targets of the
+  table below. An unknown name stops the check before any work.
+- `--seed-count N` takes the sample from the seed subset of
+  [../campaigns/README.md](../campaigns/README.md#seed-subsets). The sample
+  size stays 50. A subset smaller than 50 gives the whole subset. The
+  `Seeds` count of each target in the README gives the number of seeds,
+  and `versions.txt` holds `seed_count`.
+- `--seed-max-bytes N` leaves out the seeds of more than `N` bytes before the
+  sample (and before `--seed-count`), by the same rule (see
+  [../campaigns/README.md](../campaigns/README.md#size-limit-of-a-seed)).
+  `versions.txt` holds `seed_max_bytes` and `seed_left_out`, and the result
+  folder holds `seeds-left-out.txt`.
+
+```bash
+campaign/run-campaign.sh --validity --validity-targets js,ruby \
+  --env STAGE_WEIGHTS=adaptive
+```
+
+As the runs of a campaign, the check runs with no network. Do not do other
+heavy work on the computer during the check, because the timeouts depend on
+the speed.
 
 ## The result classes
 
@@ -66,7 +94,7 @@ because the timeouts depend on the speed.
 | an error name | The target stopped with an error (exit code 1). JerryScript names it in "Unhandled exception: <Name>", where the name starts with a capital letter (a thrown value of another kind, such as `42`, is `error-other`). mruby names it in "(<Name>)" at the end of a line, or alone after the position (`file:line: RuntimeError`) for an error with no message. For mruby, a parse error of the file (`file:line:column: message`, for example "syntax error" or "duplicated argument name") is `SyntaxError`, as in Ruby. QuickJS prints an error object as "<Name>: <message>", followed by its stack trace (lines that start with `at`). The name is on the last line with a name before the first stack line. The parser of QuickJS throws some syntax errors with an empty stack trace. Then the error is the first line that is not empty, with an empty line after it. Only the name of an error class of QuickJS (for example `SyntaxError:`) counts there. A thrown value of another kind is `error-other`. |
 | `error-other` | Exit code 1, but no error name in the output. |
 | `exit<E>` | Another exit code, for example `exit10` (JerryScript out of memory). |
-| `timeout` | The output ran for more than 1 s. The check stops the target and the processes that it started. |
+| `timeout` | The output ran for longer than the time limit (1 s by default). The check stops the target and the processes that it started. |
 | `signal<N>` | The target stopped with signal N. This is a crash of the target. |
 
 The check runs each target in the folder of the outputs, with the relative

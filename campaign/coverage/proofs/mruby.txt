@@ -1,0 +1,30 @@
+# The proofs of the excluded code of the mruby 4.0.0 coverage build
+# (/opt/coverage/mruby/mruby-status). This build links the status harness,
+# so the code of the mruby command line tool is not in it. Each line below
+# changes the build, and cov-check checks the change when the image is
+# built (see doc/coverage.md). The comment above a line gives the reason.
+# The review of this file is the review of the count.
+#
+# option --without-gem=NAME PATH: the build leaves out the gem NAME
+# (campaign/coverage/mruby.rb). PATH is the folder of the gem. The check:
+# the original source holds PATH, and the coverage build holds no region
+# of PATH.
+# trap NAME: the link replaces the function NAME with a function that
+# stops the program (cov-traps, cov-trap.h). The binary must not hold NAME.
+# A trap line is exactly "trap NAME": no space before it, one space, and a
+# C identifier with nothing after it. Another form is an error. The file is
+# ASCII text with LF line ends, with no other control character.
+
+# The socket gem. The campaign does not fuzz the network code. Note: a
+# script can use the socket classes in the status build. In this build, the
+# classes are not defined, so the replay of such a script stops with an
+# error at the first use. The build also leaves out the gem mruby-error,
+# because only the socket gem needs it. The start code of these gems also
+# leaves the count: the status build runs it for each test case. One run
+# of a short script covers 487 of the 1,299 regions of these gems, most of
+# them (473) in mrb_mruby_socket_gem_init.
+option --without-gem=mruby-socket mrbgems/mruby-socket/
+
+# The code dump of "mruby -v" and of mrbc. Only a compile context with the
+# flag dump_result calls it, and the harness never sets this flag.
+trap mrb_codedump_all
