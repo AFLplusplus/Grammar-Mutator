@@ -5,13 +5,15 @@
    Usage: mruby-status FILE...
 
    Built with an AFL++ compiler (afl-clang-fast, afl-clang-lto, or
-   afl-gcc-fast), the fork server starts after the engine start and the run of
-   all files but the last. Each run then reads and runs only the last file, in
-   a copy of that state. An error of an earlier file stops the harness with
-   its exit code and no report, before the fork server starts, so afl-fuzz
-   stops at its start. In a build with no deferred start (for example gcc in
-   QEMU mode), the same failure happens in each run: its exit code, no report,
-   and the statistics file shows only "no report".
+   afl-gcc-fast), the fork server starts late. It starts after the engine
+   start and after the run of all files but the last. Each run then reads and
+   runs only the last file, in a copy of that state.
+
+   An error of an earlier file gives its exit code and no report. It happens
+   before the fork server starts, so afl-fuzz stops at its start. In a build
+   with no deferred start (for example gcc in QEMU mode), the error happens
+   in each run. The statistics file then counts each run in `status_none` and
+   `<stage>_none`.
 
    The harness runs one file as the `mruby` command runs its program file:
    ARGV is empty, $0 is the file name, and $DEBUG is false. A compiled mruby

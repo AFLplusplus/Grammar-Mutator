@@ -62,7 +62,8 @@ The record has these fields:
 
 A harness that is built with an AFL++ compiler (`afl-clang-fast`, `afl-clang-lto`, or `afl-gcc-fast`) can start the fork server late.
 AFL++ calls this the deferred fork server.
-Each run is then a copy of the process at the call of `__AFL_INIT()`, so the work before the call runs once, not once for each run.
+Each run is then a copy of the process at the call of `__AFL_INIT()`.
+So the work before the call runs once, not once for each run.
 The JerryScript and mruby harnesses call `harness_start()` of [harness-common.h](../campaign/harness/harness-common.h).
 It writes the output that waits in a buffer, and then calls `__AFL_INIT()`.
 The AFL++ compilers set the macro `__AFL_HAVE_MANUAL_CONTROL`.
@@ -77,16 +78,20 @@ The harness attaches the status segment before the call, because the mutator mak
 Each run still writes its own report.
 
 The common work never gives a report.
-If an earlier file fails, the harness prints the error and stops with an exit code of 1 (for mruby, the status of `exit`).
+If an earlier file fails, the harness prints the error and stops.
+Its exit code is 1, or for mruby the status of a call of `exit`.
 It stops before the fork server starts, so no run exists to report on.
-`afl-fuzz` then stops at the start with "Fork server handshake failed" and "the fuzzing target binary terminated before we could complete a handshake".
+`afl-fuzz` then stops at the start with "Fork server handshake failed".
+It says that the target terminated before the handshake.
 Set `AFL_DEBUG_CHILD=1` to see the error of the harness above this message.
 
-A build with no deferred start (for example gcc in QEMU mode, or a fork server that starts at `main`) does not stop at the start.
-The same failure then happens in each run: the harness stops with an exit code of 1 and writes no report.
+Some builds have no deferred start, for example gcc in QEMU mode, or a fork server at `main`.
+There, `afl-fuzz` does not stop at the start.
+The same failure then happens in each run.
+The harness stops with the same exit code and writes no report.
 Before the deferred start, these runs reported `GM_RESULT_OTHER`.
-Now the [statistics file](statistics-file.md) shows only "no report" for all results.
-Run alone, the harness prints the error and exits with 1.
+Now the [statistics file](statistics-file.md) counts all these runs in `status_none` and `<stage>_none`.
+Run alone, the harness prints the error and exits with the same code.
 
 The state of the engine is the same at the start of each run.
 So the random seed of the engine (for example `Math.random` in JerryScript, or `Random` in mruby) is the same in each run.

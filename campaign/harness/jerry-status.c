@@ -5,14 +5,16 @@
    Usage: jerry-status FILE...
 
    Built with an AFL++ compiler (afl-clang-fast, afl-clang-lto, or
-   afl-gcc-fast), the fork server starts after the engine start and the run of
-   all files but the last (the helper script shims.js). Each run then reads
-   and runs only the last file, in a copy of that state. A failure of an
-   earlier file stops the harness with exit code 1 and no report, before the
-   fork server starts, so afl-fuzz stops at its start. In a build with no
-   deferred start (for example gcc in QEMU mode), the same failure happens in
-   each run: exit code 1, no report, and the statistics file shows only "no
-   report".
+   afl-gcc-fast), the fork server starts late. It starts after the engine
+   start and after the run of all files but the last (the helper script
+   shims.js). Each run then reads and runs only the last file, in a copy of
+   that state.
+
+   A failure of an earlier file gives exit code 1 and no report. It happens
+   before the fork server starts, so afl-fuzz stops at its start. In a build
+   with no deferred start (for example gcc in QEMU mode), the failure happens
+   in each run. The statistics file then counts each run in `status_none` and
+   `<stage>_none`.
 
    The harness runs the files in order, as the `jerry` shell does, with the
    same global functions (assert, gc, print, sourceName, createRealm) and the
