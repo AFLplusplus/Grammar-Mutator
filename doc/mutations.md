@@ -2,7 +2,7 @@ Mutations and Trimming
 ===
 
 The mutator changes the tree of a test case, not its bytes.
-This document explains the fuzz steps, the edits that give the outputs, the four mutations, the dropped outputs, and trimming.
+This document explains the fuzz steps, the edits that give the outputs, the four mutations, the token stage, the dropped outputs, and trimming.
 The examples use the tree of `[1,22]` in [flat-tree.md](flat-tree.md#node-records).
 The [Configuration](../README.md#configuration) section of the README lists the settings.
 
@@ -18,6 +18,7 @@ The other steps pick the random, random recursive, or splicing mutation.
 The three step variables are their weights, so equal values give equal shares.
 In a tree with no recursion, the random recursive mutation has the weight 0.
 With `STAGE_WEIGHTS=adaptive`, the weights change during the run (see [Adaptive Weights](#adaptive-weights)).
+With `TOKEN_MUTATION_STEPS`, some steps of each pick are token steps (see [Token Stage](#token-stage)).
 
 AFL++ can double the steps of a pick at each new find in the pick, up to a limit.
 So a pick can have thousands of steps.
@@ -50,7 +51,7 @@ A slow entry then takes about `FUZZ_PICK_MS` ms of fuzz time, plus the run of it
 
 To give each pick the old fixed number of steps, build with `FIXED_FUZZ_COUNT=1` (CMake: `-DFIXED_FUZZ_COUNT=ON`).
 The library then exports `afl_custom_fuzz_count`.
-A pick then has the rules steps of the pick, plus the step variables of the other mutations.
+A pick then has the rules steps of the pick, plus the step variables of the other mutations, plus `TOKEN_MUTATION_STEPS`.
 The random recursive mutation counts only for a tree with a recursion.
 The steps still mix the mutations.
 `FUZZ_STEPS_MAX` also limits this number.
@@ -226,6 +227,67 @@ The picks follow `SPLICE_RARE_DONORS`, and `SPLICE_MAX_NODES` limits the chunks,
 The default 0 turns the setting off.
 With the setting off, the generator does not call the hook, so the random draws and the outputs do not change.
 A bad value gives a warning and 0.
+
+### Token Stage
+
+A `.g4` grammar has token types: the keys of its lexer rules, for example `<Identifier>` or `<NUMBER>`.
+A parsed token is a node of its token type with an unknown rule (`RULE_ID_UNKNOWN`) and one leaf with the text of the token.
+A generated token is a subtree of single characters.
+A JSON grammar has no token types, so the settings of this section do nothing with a JSON grammar.
+If one of them is set, the mutator prints one warning.
+
+**Token steps.** With `TOKEN_MUTATION_STEPS=N`, each pick gets N steps of the stage `token` (`op:gm-token`).
+A token step replaces the text of one token node of the tree.
+The new subtree has the shape of a parsed token, so the tree of a kept output is the tree that the parser gives, and the chunk store and the trim use it as they use a parsed token.
+The candidate texts of a token node come from three sources:
+
+- The dictionary texts of its type (`TOKEN_DICT`).
+- The texts of the other token nodes of its type in the tree.
+- The boundary numbers 0, 1, 127, 128, 255, 256, 32767, 32768, 65535, 65536, 2147483647, 2147483648, 4294967295, 4294967296, 9007199254740991, 9007199254740992, and 18446744073709551615, if the text of the node has only decimal digits.
+
+A text equal to the text of the node is not a candidate.
+A step picks a token node with a candidate, with an even chance for each node.
+Then it picks a source with an even chance among the sources that have a candidate, and then a text of the source.
+So a type with many dictionary texts does not hide the other sources.
+A tree with no candidate gives no output for the step, and AFL++ does no run.
+
+The first token step of a pick finds the token nodes and their candidates once, and the other token steps of the pick use this list.
+The token steps are spread evenly over the steps of the pick, and the first step of a pick is a token step.
+For example, with 700 steps and `TOKEN_MUTATION_STEPS=100`, every seventh step is a token step.
+The steps of a pick include the token steps, and `FUZZ_STEPS_MAX` limits the sum.
+If the other mutations have no step, the token steps take all steps.
+The order of the token steps makes no random draw, so the token stage does not change the draws of the other mutations.
+[Adaptive weights](#adaptive-weights) do not change the share of the token stage.
+
+**Dictionary.** `TOKEN_DICT=<file>` gives texts for the token types.
+The file is a JSON object from a token type to a list of texts:
+
+```json
+{
+  "<Identifier>": ["Math", "clz32", "Symbol"],
+  "<DecimalLiteral>": ["-0", "1e308"]
+}
+```
+
+The key of a token type is its key in the JSON grammar of the build (`grammars/g4_grammar.json`, or `f1/grammar.json` in a CMake build folder).
+A text is a JSON string of 1 to 256 bytes (UTF-8).
+The mutator removes repeated texts, and it reads each object of a repeated key.
+The mutator stops at the start with a message if it cannot read the file, if the file is not a JSON object of lists of strings, if a text has 0 or more than 256 bytes, or if a key is not a token type of the grammar.
+To find these problems before a run, check the file against the parse map of the build:
+
+```bash
+uv run python -m grammar_mutator.grammar.token_dict grammars/g4_parse_map.json --check names.json
+```
+
+A CMake build writes the parse map to `f1/parse_map.json` in the build folder.
+
+**Generator.** When the random or the rules mutation generates a node of a token type with dictionary texts, it writes a token node with one dictionary text in `TOKEN_DICT_PERCENT` percent (default 50) of the cases.
+The node has the shape of a parsed token.
+The text can be longer than the length limit of the node.
+If the limit of a node is below its shortest text, the generator copies a minimal tree that the build made, and the token nodes in that copy keep their texts.
+The root of a rules step keeps its rule, so the generator does not replace it.
+`grammar_generator-<name>` and the trim do not use the dictionary.
+With `TOKEN_DICT_PERCENT=0`, or with no dictionary, the generator makes the same random draws as without the settings.
 
 ## Dropped Outputs
 

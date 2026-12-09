@@ -284,6 +284,9 @@ All of them are optional.
 | `SPLICE_MAX_NODES` | 0 (no limit) | The largest subtree, in nodes, that the splicing mutation or `POOL_FIRST_PERCENT` inserts. | [Limits](doc/chunk-store.md#limits) |
 | `POOL_FIRST_PERCENT` | 0 (off) | In this percent (0 to 100) of the nonterminal children that the generator adds below the root, it first tries a chunk of the store. Only the random and rules mutations use it. A try fails if no chunk of the type fits in the limit of the child. | [Children from the Chunk Store](doc/mutations.md#children-from-the-chunk-store) |
 | `DONOR_DIR` | no folder | The path of a folder of donor files. At the start, the mutator adds the subtrees of each file to the chunk store. The files are not queue entries. A folder that does not exist stops AFL++. | [Donor Files](doc/chunk-store.md#donor-files) |
+| `TOKEN_MUTATION_STEPS` | 0 (off) | The number of token steps in each pick. A token step replaces the text of one token. Only a `.g4` grammar has tokens. | [Token Stage](doc/mutations.md#token-stage) |
+| `TOKEN_DICT` | no file | The path of a JSON file with texts for the token types of a `.g4` grammar. The token stage and the generator use them. A bad file stops the mutator at the start. | [Token Stage](doc/mutations.md#token-stage) |
+| `TOKEN_DICT_PERCENT` | 50 | In this percent (0 to 100) of the generated nodes of a token type with dictionary texts, the generator writes a dictionary text. | [Token Stage](doc/mutations.md#token-stage) |
 | `CHUNK_STORE_MAX_MB` | 1024 | The largest memory of the chunk store in MiB. `0` removes the limit. | [Limits](doc/chunk-store.md#limits) |
 | `PARSE_TIME_BUDGET_MS` | 50 | The smallest time limit in ms for the parse of a test case. `0` removes the limit. | [Parse Time Limit](doc/parsing.md#parse-time-limit) |
 | `PARSE_CACHE_STATES` | 25000 | The largest number of states in the parse cache. `0` removes the limit. | [Parse Cache](doc/parsing.md#parse-cache) |
