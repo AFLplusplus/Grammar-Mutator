@@ -189,7 +189,10 @@ starts with `campaign/baselines/old-forkserver.sh`, which sets
 
 An AFL++ or Nautilus run uses the target command of the campaign runs of
 its language. The commands are `jerry shims.js @@`,
-`qjs --script -I shims.js @@`, and `mruby @@`.
+`qjs --script -I shims.js @@`, and `mruby @@`. With `--harness status`, an
+AFL++ run with a dictionary uses the status harness of its target, as the
+mixed runs do. So both runs fuzz the same program. The Nautilus runs do not
+change.
 
 ### AFL++ with a dictionary
 
@@ -217,7 +220,7 @@ token above 128 bytes, so the module leaves it out and counts it.
 
 At the pinned AFL++ commit, the deterministic stage is on by default, and
 these runs keep it. AFL++ uses the tokens in three stages
-(`src/afl-fuzz-one.c` of commit 2b0c164f):
+(`src/afl-fuzz-one.c` of commit 3385f711):
 
 - "user extras (over)" writes a token over the input at each position.
   With more than 256 tokens (`MAX_DET_EXTRAS`), it uses each token with a
@@ -236,10 +239,11 @@ The run is plain AFL++, with no custom mutator, on the target build of the
 campaign:
 
 ```
-afl-fuzz -i SEEDS -o OUT -V SECONDS -t 1000 -x grammar.dict -- TARGET
+afl-fuzz -i SEEDS -o OUT -V SECONDS -t MS -x grammar.dict -- TARGET
 ```
 
-The options are those of the campaign runs, plus `-x`. The result folder of
+The options are those of the campaign runs, plus `-x`. `MS` is the value of
+`--afl-timeout` (default: 1000). The result folder of
 the run holds `grammar.dict`, and `run.txt` holds the token count
 (`dictionary_tokens`) and the grammars (`dictionary_grammars`).
 

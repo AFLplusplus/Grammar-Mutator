@@ -86,12 +86,15 @@ Before the time starts, the campaign parses the JavaScript seeds into trees
 once, and AFL++ runs each seed a few times (the dry run). For the JavaScript
 seeds, each step takes about 5 minutes on an Apple M4. On a Ryzen 5 3600X,
 the parse takes about 8 minutes and the dry run about 11 minutes. Each run
-uses `-t 1000` and `GRAMMAR_MUTATOR_STATS_SECONDS=60` (see
+uses `-t 1000` (`--afl-timeout`) and `GRAMMAR_MUTATOR_STATS_SECONDS=60` (see
 [../statistics-file.md](../statistics-file.md)). AFL++ and the mutator use their
 defaults for all other settings. At the pinned AFL++ commit, the defaults
 include the deterministic stage of AFL++, so the mixed runs also have the
 `flip`, `arith`, and `int` stages. `AFL_CUSTOM_MUTATOR_ONLY` turns this
-stage off in the custom runs.
+stage off in the custom runs. `--mixed-no-det` turns it off in the mixed
+runs (`afl-fuzz -z`). `--mixed-dict` gives the mixed runs the dictionary of
+the AFL++ runs with a dictionary (`-x`, see
+[../baselines.md](../baselines.md#afl-with-a-dictionary)).
 The default of `TRIMMING_STEPS` changed from no limit to 100 with the
 results of [2026-12-02](2026-12-02/README.md). The baseline 2026-12-01 had
 no limit. So a campaign of a later commit also has this difference from the
@@ -102,14 +105,17 @@ The targets are `jerry shims.js @@` (see
 [javascript-seeds.md](../javascript-seeds.md)), `mruby @@` (see
 [sample-fuzzing-targets.md](../sample-fuzzing-targets.md) and
 [ruby-seeds.md](../ruby-seeds.md)), and for the qjs runs,
-`qjs --script -I shims.js @@`.
+`qjs --script -I shims.js @@`. With `--harness status`, the mixed runs and
+the AFL++ runs with a dictionary use the status harness of the target, as
+the status runs do. So these runs fuzz the same program.
 
 ## How it works
 
 `campaign/run-campaign.sh` does these steps:
 
 1. It builds the Docker image of `campaign/Dockerfile`. The image holds
-   AFL++ at a fixed commit, the three targets with AFL++ instrumentation,
+   AFL++ at a fixed commit (the build argument `AFLPP_COMMIT`, which
+   `--aflpp-commit` sets), the three targets with AFL++ instrumentation,
    their source coverage builds (see [Coverage builds](#coverage-builds)),
    uv, and three builds of the mutator (JavaScript, and two Ruby grammars:
    see [The Ruby grammar](#the-ruby-grammar)). The mutator comes from one
@@ -409,6 +415,11 @@ Options:
 | `--repeat N` | 1 | Run each selected run N times. See [Repeat the runs](#repeat-the-runs). |
 | `--only LIST` | all | Run only these runs of the selection, separated by commas. Give the names of their result folders, for example `js-status-2,ruby-status-1` with `--repeat`. |
 | `--ref REF` | `HEAD` | The git commit of the mutator. |
+| `--aflpp-commit SHA` | the `AFLPP_COMMIT` of `campaign/Dockerfile` | The AFL++ commit of the image: a full commit hash of 40 hex characters. It goes to the image build as the build argument `AFLPP_COMMIT`. The line `afl_commit` of `versions.txt` gives the commit of the image. Without the option, the build does not set the argument and keeps its layer cache. |
+| `--harness H` | `shell` | The target of the mixed runs and of the AFL++ runs with a dictionary: `shell` (the shell of the engine) or `status` (the status harness of the target, as in the status runs). The custom, status, Nautilus, and Fuzzilli runs do not change. |
+| `--afl-timeout MS` | 1000 | The time limit of one run of the target in ms, from 5 to 10000: the `afl-fuzz -t` of each AFL++ run, and the time limit of the validity check. The Nautilus and Fuzzilli runs do not change. |
+| `--mixed-dict` | off | Give each mixed run also `afl-fuzz -x` with the dictionary of the grammar (the dictionary of the AFL++ runs with a dictionary). The result folder of the run holds `grammar.dict`. |
+| `--mixed-no-det` | off | Give each mixed run also `afl-fuzz -z`: no deterministic stage. |
 | `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, `ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`, `js-afl-dict`, `js-nautilus`, `js-fuzzilli`, `js-fuzzilli-seeded`, `ruby-afl-dict`, `ruby-nautilus`, `qjs-afl-dict`, `qjs-nautilus`, `qjs-fuzzilli`, `qjs-fuzzilli-seeded`, separated by commas. With `--repeat`, give one CPU for each repeat. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
 | `--cpuset-cpus LIST` | all CPUs | The CPUs that the container can use (`docker run --cpuset-cpus`), for example `0-3` or `2,3,8,9`. The CPUs of `--parallel` must be in this list. |
 | `--new-seed-sets` | off | Make new seed sets (see above). |
@@ -419,8 +430,9 @@ Options:
 | `--jobs N` | the number of CPUs | The number of parallel make jobs of the builds in the images: the coverage builds, the mutator builds, and the other fuzzers. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. With `--replay DIR`, the default is `DIR/coverage`. |
-| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, or `--new-seed-sets`. |
-| `--replay DIR` | off | Replay the queues of the campaign result `DIR` on the coverage builds, in place of the fuzzing runs. The campaign must have used the seed sets of `campaign/seeds`. See [Replay the queues](#replay-the-queues). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, or `--validity`. |
+| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). The settings of `--env` reach the benchmark program of the check, and `--afl-timeout` sets its time limit. It cannot go with `--runs`, `--seconds`, `--parallel`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--mixed-dict`, or `--mixed-no-det`. |
+| `--validity-targets LIST` | all targets | Check only these targets of the validity check, separated by commas, for example `js,ruby`. Only with `--validity`. |
+| `--replay DIR` | off | Replay the queues of the campaign result `DIR` on the coverage builds, in place of the fuzzing runs. The campaign must have used the seed sets of `campaign/seeds`. See [Replay the queues](#replay-the-queues). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, or `--validity`. |
 | `--resume` | off | Continue a stopped campaign in the result folder of `--out`. See [Resume a stopped campaign](#resume-a-stopped-campaign). It cannot go with `--new-seed-sets`. |
 | `--fuzzilli-seed-sample N` | all seeds | Import only the programs of a fixed sample of `N` seeds for the seeded Fuzzilli runs. See [../baselines.md](../baselines.md#seeded-runs). |
 | `--fuzzilli-max-instructions N` | 10000 | Leave out the seed programs with more than `N` FuzzIL instructions from the seed import (`0`: no limit). See [../baselines.md](../baselines.md#seeded-runs). |
@@ -531,8 +543,9 @@ campaign/run-campaign.sh --runs ruby-custom --seconds 3600 \
 
 The script compares the mutator commit, `--seconds`, `--runs`, `--repeat`,
 `--volume`, `--ruby-grammar`, `--ruby-seeds`, `--fuzzilli-import-mode`,
-`--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, and the `--env`
-settings with `versions.txt`. An option that is not in the command of
+`--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--aflpp-commit`,
+`--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, and the
+`--env` settings with `versions.txt`. An option that is not in the command of
 `versions.txt` has its default there. The script stops if one of them is
 different. `--only`, `--parallel`, and `--cpuset-cpus` can be
 different. The container also stops if the volume does not have the work
@@ -635,6 +648,8 @@ already, and the script does not change them.
   - the run mode: `run_mode: sequential`, or `run_mode: parallel` and the
     CPU of each run, for example `js-custom@1`;
   - the mutator settings of `--env` (`env_<NAME>` lines);
+  - the afl-fuzz options of the runs: `harness`, `afl_timeout_ms`,
+    `mixed_dict`, and `mixed_no_det`;
   - the SHA-256 of each seed set;
   - the work folder of the output folders of the runs in the volume
     (`work_folder`), and a `resume` line for each resume;
@@ -657,7 +672,12 @@ already, and the script does not change them.
     keeps its corpus files there;
   - `grammar_mutator_stats` of the mutator;
   - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed;
-  - `grammar.dict`: the dictionary of an AFL++ run with a dictionary;
+  - `grammar.dict`: the dictionary of an AFL++ run with a dictionary, or of
+    a mixed run with `--mixed-dict`;
+  - `crashes.tar.gz`: the crash files of an AFL++ run (`crashes/<name>`,
+    and `crashes/crashes.<time>/<name>` for the old files of a resumed
+    run), without `README.txt`, only if the run has crash files. Git
+    ignores the file, so the crash files stay private;
   - for a Nautilus or Fuzzilli run, in place of the AFL++ files:
     `stats.txt` (the last statistics of the tool) and `tool-end.txt` (the
     end of the output of the tool, only if the run failed). See
