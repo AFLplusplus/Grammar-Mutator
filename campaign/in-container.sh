@@ -12,7 +12,7 @@
 #                        [--fuzzilli-seed-sample N]
 #                        [--fuzzilli-max-instructions N] [--harness H]
 #                        [--afl-timeout MS] [--mixed-dict] [--mixed-no-det]
-#                        [--seed-count N]
+#                        [--seed-count N] [--token-dict]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
 #                        [--ruby-grammar GRAMMAR] [--afl-timeout MS]
 #                        [--env NAME=VALUE]... [--validity-targets LIST]
@@ -96,6 +96,13 @@
 # seeds of its set, in the order of the SHA-256 of their content. The cut
 # comes after the hash check of the full sets. Every later step that reads
 # the seeds gets the subset.
+#
+# With --token-dict, the script makes a dictionary of names for each target
+# of the runs from the strings of the status harness of the target (see
+# make_token_dict). Each mutator run gets the file as its setting TOKEN_DICT
+# (not a Ruby run with --ruby-grammar json: its grammar has no token key).
+# Each mixed run and each AFL++ run with a dictionary also gets the names as
+# a second afl-fuzz dictionary (-x), after the dictionary of the grammar.
 set -eu
 
 # The folder of the mutator builds of the image, and the folder of the
@@ -320,6 +327,8 @@ validity_targets=
 # The size of the seed subset of each target (empty: all seeds).
 # run-campaign.sh checks it.
 seed_count=
+# yes: the runs get the dictionary of names of their target (--token-dict)
+token_dict=no
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -352,6 +361,7 @@ while [ $# -gt 0 ]; do
     --mixed-no-det) mixed_no_det=yes ;;
     --validity-targets) validity_targets=$2; shift ;;
     --seed-count) seed_count=$2; shift ;;
+    --token-dict) token_dict=yes ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -368,6 +378,14 @@ case "$harness" in
   shell|status) ;;
   *) die "unknown harness $harness" ;;
 esac
+# The campaign sets TOKEN_DICT of each run itself
+if [ "$token_dict" = yes ]; then
+  for pair in "${envs[@]}"; do
+    case "$pair" in
+      TOKEN_DICT=*) die "--env TOKEN_DICT cannot go with --token-dict (the campaign sets TOKEN_DICT for each run)" ;;
+    esac
+  done
+fi
 
 # Run a module of the Python package of the campaign tools (the package
 # grammar_mutator of the working tree, in $TOOLS/python). uv passes SIGINT
@@ -394,12 +412,12 @@ fi
 JERRY=/opt/jerryscript-3.0.0/build/bin/jerry
 # The sample harnesses that report the run status (js-status and
 # ruby-status), from the campaign files of the working tree
-JERRY_STATUS=/opt/harness/jerry-status
-MRUBY_STATUS=/opt/harness/mruby-status
+JERRY_STATUS=$OPT/harness/jerry-status
+MRUBY_STATUS=$OPT/harness/mruby-status
 # QuickJS and its sample harness (qjs-status). qjs runs the -I file first.
 # --script turns off its module detection, as in the harness.
 QJS=/opt/quickjs-2788d71e/qjs
-QJS_STATUS=/opt/harness/qjs-status
+QJS_STATUS=$OPT/harness/qjs-status
 MRUBY=/opt/mruby-4.0.0/bin/mruby
 # The mruby source of the image. The Ruby seed recipe reads its tests and
 # benchmarks.
@@ -641,6 +659,64 @@ fi
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 RUNS_DIR=$WORK/runs/$stamp
 
+# The folder of the dictionary of names (--token-dict) of the target of the
+# run $1, in the work folder of the campaign (see make_token_dict). It holds
+# token-dict.json (the setting TOKEN_DICT), names.dict (the AFL++ dictionary),
+# and make.txt (the counts of the texts).
+token_dict_folder() {
+  echo "$RUNS_DIR/token-dict/${1%%-*}"
+}
+
+# The token keys and the patterns of the names of a target ($1: js, qjs, or
+# ruby), as the arguments --token of the token_dict tool in TOKEN_ARGS, its
+# status harness in TOKEN_PROGRAM, and the grammar of its mutator in
+# TOKEN_GRAMMAR. The pattern of a key matches the whole text of a name, and
+# the keys are the token keys of the grammar of the target. The JavaScript
+# runs have one key. The Ruby .g4 grammar has one key for the names of
+# methods and variables and one for the names of constants. The terminals of
+# the grammar of the mutator are no names. Only this grammar counts: the
+# Ruby json grammar has the names of many methods as terminals, and the Ruby
+# .g4 grammar must get them as names.
+token_target() {
+  case "$1" in
+    js|qjs)
+      TOKEN_ARGS=(--token '<Identifier>=[A-Za-z_$][A-Za-z0-9_$]*')
+      TOKEN_GRAMMAR=$OPT/gm-js/grammars/g4_grammar.json
+      TOKEN_PROGRAM=$JERRY_STATUS
+      if [ "$1" = qjs ]; then
+        TOKEN_PROGRAM=$QJS_STATUS
+      fi
+      ;;
+    ruby)
+      TOKEN_ARGS=(--token '<IDENTIFIER__type>=[a-z_][A-Za-z0-9_]*[?!]?'
+                  --token '<CONSTANT__type>=[A-Z][A-Za-z0-9_]*')
+      TOKEN_PROGRAM=$MRUBY_STATUS
+      TOKEN_GRAMMAR=$RUBY_GM/grammars/g4_grammar.json
+      if [ "$ruby_grammar" = json ]; then
+        TOKEN_GRAMMAR=$RUBY_GM/grammars/ruby.json
+      fi
+      ;;
+  esac
+}
+
+# Make the dictionary of names of the target of the run $1 (once for each
+# campaign: a resume keeps it). The names are the strings of the status
+# harness of the target, because it holds the engine. The files do not depend
+# on a seed, on coverage, or on a result of a run.
+make_token_dict() {
+  local folder
+  folder=$(token_dict_folder "$1")
+  [ ! -f "$folder/make.txt" ] || return 0
+  token_target "${1%%-*}"
+  mkdir -p "$folder"
+  log "${1%%-*}: make the dictionary of names from the strings of $TOKEN_PROGRAM"
+  "${PY[@]}" -m grammar_mutator.grammar.token_dict strings "$TOKEN_PROGRAM" "${TOKEN_ARGS[@]}" \
+    --grammar "$TOKEN_GRAMMAR" --out "$folder/token-dict.json" --afl-dict "$folder/names.dict" \
+    > "$folder/make.tmp" 2>&1 \
+    || { cat "$folder/make.tmp"; die "${1%%-*}: the dictionary of names failed"; }
+  mv "$folder/make.tmp" "$folder/make.txt"
+}
+
 # Set the plan of one run. RUN is the name of a repeat (see instances). The
 # function sets RUN_BASE (the run), RUN_KIND (see run_kind), RUN_SEEDS (or
 # "none"), RUN_LIBRARY, and RUN_TARGET (the command of the target). It also
@@ -667,6 +743,8 @@ plan_run() {
   RUN_FUZZILLI_TARGET=
   RUN_AFL_DICT=no
   RUN_AFL_ARGS=()
+  RUN_TOKEN_DICT=
+  RUN_NAMES_DICT=
   case "$RUN_BASE" in
     js-*)
       RUN_SEEDS=$SEEDS/js
@@ -732,6 +810,18 @@ plan_run() {
       fi
       ;;
   esac
+  # The dictionary of names of the target (--token-dict, see
+  # make_token_dict). A mutator run gets it as TOKEN_DICT, if its grammar has
+  # the token keys (not the Ruby json grammar). A mixed run and an AFL++ run
+  # with a dictionary get its AFL++ dictionary.
+  if [ "$token_dict" = yes ]; then
+    case "$RUN_KIND" in
+      mutator) [ "$ruby_grammar:${RUN_BASE%%-*}" = json:ruby ] || RUN_TOKEN_DICT=$(token_dict_folder "$RUN_BASE")/token-dict.json ;;
+    esac
+    case "${RUN_BASE#*-}" in
+      mixed|afl-dict) RUN_NAMES_DICT=$(token_dict_folder "$RUN_BASE")/names.dict ;;
+    esac
+  fi
   # Nautilus and the seedless Fuzzilli runs take no seeds
   case "$RUN_KIND" in
     mutator|afl-dict) RUN_CORPUS=${RUN_DIR#"$WORK"/}/default/queue ;;
@@ -751,7 +841,8 @@ plan_run() {
 # Set AFL_CMD to the afl-fuzz command of the run of plan_run. CPU ($1) is a
 # CPU number, or "any" to let AFL++ pick the CPU. INPUT ($2) is the seed
 # folder, or - to continue the run. TIME ($3) is the run time in seconds.
-# The dictionary is the file grammar.dict of the output folder.
+# The dictionary of the grammar is the file grammar.dict of the output
+# folder. The dictionary of names comes after it.
 afl_command() {
   AFL_CMD=(afl-fuzz)
   if [ "$1" != any ]; then
@@ -760,6 +851,9 @@ afl_command() {
   AFL_CMD+=(-i "$2" -o "$RUN_DIR" -V "$3" -t "$afl_timeout")
   if [ "$RUN_AFL_DICT" = yes ]; then
     AFL_CMD+=(-x "$RUN_DIR/grammar.dict")
+  fi
+  if [ -n "$RUN_NAMES_DICT" ]; then
+    AFL_CMD+=(-x "$RUN_NAMES_DICT")
   fi
   AFL_CMD+=("${RUN_AFL_ARGS[@]}" -- "${RUN_TARGET[@]}")
 }
@@ -913,22 +1007,28 @@ resume_step() {
 # their time limits. With $1 = print, print the checks (for the dry run).
 # With $1 = run, do them.
 start_checks() {
-  local mode=$1 run base program image=no cpus=no checked=" "
+  local mode=$1 run base program need image=no cpus=no checked=" "
   shift
   for run in "$@"; do
     # The runs of the status harness (see plan_run). Each harness is
     # checked once.
     base=${INSTANCE_RUN[$run]:-$run}
     program=
+    # The strings of the status harness make the dictionary of names
+    need=no
     case "$harness:${base#*-}" in
-      *:status|status:mixed|status:afl-dict)
-        case "${base%%-*}" in
-          js) program=$JERRY_STATUS ;;
-          ruby) program=$MRUBY_STATUS ;;
-          qjs) program=$QJS_STATUS ;;
-        esac
-        ;;
+      *:status|status:mixed|status:afl-dict) need=yes ;;
     esac
+    case "$token_dict:$(run_kind "$run")" in
+      yes:mutator|yes:afl-dict) need=yes ;;
+    esac
+    if [ "$need" = yes ]; then
+      case "${base%%-*}" in
+        js) program=$JERRY_STATUS ;;
+        ruby) program=$MRUBY_STATUS ;;
+        qjs) program=$QJS_STATUS ;;
+      esac
+    fi
     case "$checked" in
       *" $program "*) program= ;;
     esac
@@ -982,6 +1082,12 @@ if [ "$dry_run" = yes ]; then
     echo "kind: $RUN_KIND"
     if [ "$RUN_AFL_DICT" = yes ]; then
       echo "dictionary: ${RUN_DICT[*]}"
+    fi
+    if [ -n "$RUN_TOKEN_DICT" ]; then
+      echo "token_dict: $RUN_TOKEN_DICT"
+    fi
+    if [ -n "$RUN_NAMES_DICT" ]; then
+      echo "names_dictionary: $RUN_NAMES_DICT"
     fi
     case "$RUN_KIND" in
       mutator|afl-dict)
@@ -1362,6 +1468,22 @@ else
 fi
 mkdir -p "$RUNS_DIR"
 
+# --token-dict: the dictionary of names of each target that has a mutator run
+# or an AFL++ run with a dictionary in this start. The status harness of the
+# target exists (start_checks).
+if [ "$token_dict" = yes ]; then
+  made=" "
+  for run in "${instances[@]}"; do
+    case "$(run_kind "$run"):$made" in
+      mutator:*" ${run%%-*} "*|afl-dict:*" ${run%%-*} "*) ;;
+      mutator:*|afl-dict:*)
+        make_token_dict "$run"
+        made="$made${run%%-*} "
+        ;;
+    esac
+  done
+fi
+
 # The runs of the repeats of this start (--only), each once
 kept_runs=" "
 for run in "${instances[@]}"; do
@@ -1432,7 +1554,7 @@ done
 # continue a stopped run, LEFT is its time left in seconds and COUNT is the
 # number of this resume ("collect resume" gives them and writes run.txt).
 start_run() {
-  local run=$1 cpu=$2 left=${3:-} count=${4:-} out dest time log what trees=0 seed_count input
+  local run=$1 cpu=$2 left=${3:-} count=${4:-} out dest time log what trees=0 seed_count input token_folder
   local -a pin=() tool=() import=() run_env=()
   plan_run "$run"
   out=$RUN_DIR
@@ -1536,6 +1658,9 @@ start_run() {
         fi
       else
         run_env=(AFL_CUSTOM_MUTATOR_LIBRARY="$RUN_LIBRARY")
+        if [ -n "$RUN_TOKEN_DICT" ]; then
+          run_env+=(TOKEN_DICT="$RUN_TOKEN_DICT")
+        fi
       fi
       # The dictionary of the grammar of the target (see plan_run). A run
       # that continues keeps its dictionary.
@@ -1547,6 +1672,20 @@ start_run() {
         {
           echo "dictionary_tokens: $(cut -d' ' -f1 "$out/dict.txt")"
           echo "dictionary_grammars: ${RUN_DICT[*]#"$OPT"/}"
+        } >> "$dest/run.txt"
+      fi
+      # The dictionary of names of the target (see plan_run). A run that
+      # continues keeps its files in the result folder.
+      if [ -n "$RUN_TOKEN_DICT$RUN_NAMES_DICT" ] && [ -z "$left" ]; then
+        token_folder=$(token_dict_folder "$run")
+        cp "$token_folder/token-dict.json" "$token_folder/names.dict" "$dest/"
+        {
+          if [ -n "$RUN_TOKEN_DICT" ]; then
+            echo "token_dict_texts: $(grep -v '^names=' "$token_folder/make.txt" | tr '\n' ' ' | sed 's/ $//')"
+          fi
+          if [ -n "$RUN_NAMES_DICT" ]; then
+            echo "names_dictionary_texts: $(sed -n 's/^names=//p' "$token_folder/make.txt")"
+          fi
         } >> "$dest/run.txt"
       fi
       afl_command "$cpu" "$input" "$time"

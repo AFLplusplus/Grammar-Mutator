@@ -95,14 +95,25 @@ Options:
                    seeds). All runs, the validity check, and the replay
                    get this subset. --resume and --replay take the value
                    of the result folder
+  --token-dict     give each mutator run a dictionary of names of its target
+                   (the setting TOKEN_DICT), and each mixed run and each
+                   AFL++ run with a dictionary the same names as a second
+                   afl-fuzz dictionary (-x, after the dictionary of
+                   --mixed-dict). The container makes the dictionary for
+                   each target from the strings of its status harness. It
+                   uses no seed, no coverage, and no result of a run. A Ruby
+                   mutator run with --ruby-grammar json gets no TOKEN_DICT.
+                   --resume and --replay take the value of the result
+                   folder; not with --validity or --env TOKEN_DICT
   --validity       run the validity check: write the outputs of each stage
                    for a fixed sample of seeds, run them in JerryScript,
                    mruby, and QuickJS, and count the results (not with
                    --runs, --seconds, --parallel, --repeat, --only,
                    --resume, --fuzzilli-import-mode, --fuzzilli-seed-sample,
                    --fuzzilli-max-instructions, --new-seed-sets, --harness,
-                   --mixed-dict, or --mixed-no-det). The mutator settings of
-                   --env reach the benchmark program of the check
+                   --mixed-dict, --mixed-no-det, or --token-dict). The
+                   mutator settings of --env reach the benchmark program of
+                   the check
   --validity-targets LIST
                    check only these targets of the validity check,
                    separated by commas, for example js,ruby (default: all
@@ -243,6 +254,9 @@ validity_targets_set=no
 # The size of the seed subset of each target, or "all"
 seed_count=all
 seed_count_set=no
+# yes: the dictionary of names of each target (--token-dict)
+token_dict=no
+token_dict_set=no
 # The options that --validity and --replay cannot go with, as they were given
 run_options=
 # The options that only --replay cannot go with
@@ -280,6 +294,7 @@ while [ $# -gt 0 ]; do
     --mixed-dict) mixed_dict=yes; run_options="$run_options --mixed-dict" ;;
     --mixed-no-det) mixed_no_det=yes; run_options="$run_options --mixed-no-det" ;;
     --seed-count) [ $# -ge 2 ] || die "--seed-count needs a value"; seed_count=$2; seed_count_set=yes; shift ;;
+    --token-dict) token_dict=yes; token_dict_set=yes ;;
     --validity-targets)
       [ $# -ge 2 ] || die "--validity-targets needs a value"
       validity_targets=$2
@@ -324,6 +339,13 @@ if [ "$validity" = yes ]; then
   for option in $run_options; do
     die "--validity cannot go with $option"
   done
+  [ "$token_dict_set" = no ] || die "--validity cannot go with --token-dict"
+fi
+# The container sets TOKEN_DICT of each run from the dictionary of names
+if [ "$token_dict_set" = yes ]; then
+  case " $envs " in
+    *" TOKEN_DICT="*) die "--env TOKEN_DICT cannot go with --token-dict (the campaign sets TOKEN_DICT for each run)" ;;
+  esac
 fi
 # The campaign result of --replay: a folder with versions.txt and at least
 # one run folder with the queue archive. The path becomes absolute, because
@@ -567,6 +589,32 @@ if [ "$resume" = yes ]; then
     die "--resume: --seed-count $seed_count is not the seed count of the stopped campaign ($campaign_count)"
   fi
   seed_count=$campaign_count
+fi
+
+# --resume and --replay use the dictionary choice of the campaign: the
+# token_dict line of its versions.txt (a campaign older than --token-dict has
+# no line and used no dictionary). The option cannot add a dictionary to a
+# campaign that had none.
+campaign_token_dict() {
+  value=$(sed -n 's/^token_dict: //p' "$1" | head -n 1)
+  case "${value:-no}" in
+    yes|no) echo "${value:-no}" ;;
+    *) die "the token_dict line of $1 is not yes or no ($value)" ;;
+  esac
+}
+if [ -n "$replay" ]; then
+  campaign_token=$(campaign_token_dict "$replay/versions.txt") || exit 1
+  if [ "$token_dict_set" = yes ] && [ "$campaign_token" = no ]; then
+    die "--replay: the campaign in $replay used no dictionary of names, so --token-dict is wrong"
+  fi
+  token_dict=$campaign_token
+fi
+if [ "$resume" = yes ]; then
+  campaign_token=$(campaign_token_dict "$out/versions.txt") || exit 1
+  if [ "$token_dict_set" = yes ] && [ "$campaign_token" = no ]; then
+    die "--resume: --token-dict is not an option of the stopped campaign"
+  fi
+  token_dict=$campaign_token
 fi
 
 commit=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref $ref"
@@ -821,6 +869,9 @@ fi
 if [ "$seed_count_set" = yes ]; then
   command_line="$command_line --seed-count $seed_count"
 fi
+if [ "$token_dict_set" = yes ]; then
+  command_line="$command_line --token-dict"
+fi
 
 image_id=$(docker image inspect -f '{{.Id}}' "$image")
 # A resume keeps versions.txt of the stopped campaign. The image of a resume
@@ -859,6 +910,7 @@ else
     echo "command: $command_line"
     echo "run_mode: $run_mode"
     echo "seed_count: $seed_count"
+    echo "token_dict: $token_dict"
     for pair in $envs; do
       echo "env_${pair%%=*}: ${pair#*=}"
     done
@@ -902,6 +954,9 @@ if [ "$mixed_dict" = yes ]; then
 fi
 if [ "$mixed_no_det" = yes ]; then
   set -- "$@" --mixed-no-det
+fi
+if [ "$token_dict" = yes ]; then
+  set -- "$@" --token-dict
 fi
 # The validity check takes the time limit, the mutator settings, and the
 # targets
