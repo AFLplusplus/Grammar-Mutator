@@ -71,6 +71,13 @@ bool chunk_store_text_equal(uint32_t id, const ftree_t *t, uint32_t i);
 // memory runs out; `out` is then empty.
 bool chunk_store_to_ftree(uint32_t id, ftree_t *out);
 
+// Append the records of a chunk to the end of `t`, under `parent`, as
+// ftree_append does. `parent` is FT_NONE only if `t` is empty. Do not change
+// the size of `parent`; the caller calls ftree_close later. Return the index
+// of the copy. Return FT_NONE if `id` is not a chunk, if `oom` is set, if
+// `parent` is not valid, or if memory runs out. The last two cases set `oom`.
+uint32_t chunk_store_append(uint32_t id, ftree_t *t, uint32_t parent);
+
 // Set the memory bound of the store in bytes; 0 means no bound
 void chunk_store_set_max_bytes(size_t bytes);
 

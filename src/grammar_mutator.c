@@ -137,6 +137,31 @@ size_t regen_size_factor_from_env(void) {
 
 }
 
+uint32_t pool_first_percent_from_env(void) {
+
+  const char *ptr = getenv("POOL_FIRST_PERCENT");
+  if (!ptr || !*ptr) return 0;
+
+  uint32_t percent = 0;
+  for (const char *p = ptr; *p; ++p) {
+
+    if (*p < '0' || *p > '9' || percent * 10 + (uint32_t)(*p - '0') > 100) {
+
+      fprintf(stderr,
+              "[grammar mutator] warning: POOL_FIRST_PERCENT must be a whole "
+              "number from 0 to 100. The mutator uses 0.\n");
+      return 0;
+
+    }
+
+    percent = percent * 10 + (uint32_t)(*p - '0');
+
+  }
+
+  return percent;
+
+}
+
 /* The segments of the status channel that are still open. An exit handler
   removes them if AFL++ exits without afl_custom_deinit. */
 #define STATUS_SEGMENTS_MAX 16
@@ -246,6 +271,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   chunk_store_set_rare_donors(splice_rare_donors_from_env());
   chunk_store_set_max_nodes(splice_max_nodes_from_env());
   tree_set_regen_factor(regen_size_factor_from_env());
+  tree_set_pool_first_percent(pool_first_percent_from_env());
 
   my_mutator_t *data = (my_mutator_t *)calloc(1, sizeof(my_mutator_t));
   if (!data) {

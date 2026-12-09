@@ -256,6 +256,51 @@ TEST_F(ChunkStoreTest, EmptyTextChunk) {
 
 }
 
+// chunk_store_append adds the records of a chunk under a parent in another
+// tree. The size of the parent changes only when the caller closes it.
+TEST_F(ChunkStoreTest, AppendUnderAParent) {
+
+  tree_t *src = make_abc();
+  chunk_store_add_tree(src);
+  uint32_t abc = chunk_store_find(&src->ft, 0);  // A(B(x), C(y))
+  uint32_t y = chunk_store_find(&src->ft, 4);    // the leaf "y"
+  ASSERT_NE(abc, CHUNK_NONE);
+  ASSERT_NE(y, CHUNK_NONE);
+
+  // Records: 0 E, 1 "<", 2 A, 3 B, 4 x, 5 C, 6 y, 7 y, 8 ">"
+  TreeBuilder b;
+  uint32_t    root = b.open(FT_NONE, 5);
+  b.leaf(root, "<");
+  EXPECT_EQ(chunk_store_append(abc, &b.tree->ft, root), 2u);
+  EXPECT_EQ(b.tree->ft.nodes[root].size, 1u);
+  EXPECT_EQ(chunk_store_append(y, &b.tree->ft, root), 7u);
+  b.leaf(root, ">");
+  b.close(root);
+  ASSERT_FALSE(b.tree->ft.oom);
+  EXPECT_TRUE(ftree_check(&b.tree->ft));
+  EXPECT_EQ(b.tree->ft.nodes[2].parent, root);
+  EXPECT_EQ(b.tree->ft.nodes[7].parent, root);
+  EXPECT_TRUE(ftree_equal(&b.tree->ft, 2, &src->ft, 0));
+  EXPECT_TRUE(ftree_equal(&b.tree->ft, 7, &src->ft, 4));
+  EXPECT_EQ(subtree_text(b.tree, 0), "<xyy>");
+
+  // An id that is not a chunk adds nothing and does not set `oom`
+  uint32_t n = b.tree->ft.n;
+  EXPECT_EQ(chunk_store_append(CHUNK_NONE, &b.tree->ft, root), FT_NONE);
+  EXPECT_EQ(b.tree->ft.n, n);
+  EXPECT_FALSE(b.tree->ft.oom);
+
+  // A parent that is not valid sets `oom`. Then no call adds records.
+  EXPECT_EQ(chunk_store_append(abc, &b.tree->ft, n), FT_NONE);
+  EXPECT_TRUE(b.tree->ft.oom);
+  EXPECT_EQ(chunk_store_append(y, &b.tree->ft, root), FT_NONE);
+  EXPECT_EQ(b.tree->ft.n, n);
+
+  tree_free(b.tree);
+  tree_free(src);
+
+}
+
 TEST_F(ChunkStoreTest, KnownRootAddsNothing) {
 
   tree_t *t = make_abc();

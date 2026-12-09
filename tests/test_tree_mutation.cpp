@@ -947,3 +947,536 @@ TEST_F(RegenSizeTest, RulesMutationUsesTheSizedLimit) {
   EXPECT_GT(below_global, 100);
 
 }
+
+// The tests of POOL_FIRST_PERCENT: the hook of the generator takes child
+// subtrees from the chunk store
+class PoolFirstTest : public testing::Test {
+
+ protected:
+  void SetUp() override {
+
+    chunk_store_init();
+
+  }
+
+  void TearDown() override {
+
+    tree_set_pool_first_percent(0);
+    chunk_store_clear();
+
+  }
+
+};
+
+// A tree of a node of the type `type` and the rule `rule`, with one leaf
+static tree_t *one_leaf_tree(uint32_t type, uint32_t rule,
+                             const std::string &text) {
+
+  node_t *root = node_create_with_rule_id(type, rule);
+  node_init_subnodes(root, 1);
+  node_set_subnode(root, 0, node_create_with_val(0, text.data(), text.size()));
+  return tree_from_nodes(root);
+
+}
+
+// The first non-terminal child of node `i`, or FT_NONE
+static uint32_t first_non_terminal_child(const ftree_t *t, uint32_t i) {
+
+  for (uint32_t c = i + 1; c < i + t->nodes[i].size; c += t->nodes[c].size)
+    if (t->nodes[c].type) return c;
+  return FT_NONE;
+
+}
+
+// Find a node type with at least two rules, and a rule of it whose subtree
+// has a non-terminal child. Set `child` to the type of the first such child.
+static bool find_parent_rule(uint32_t *type, uint32_t *rule, uint32_t *child) {
+
+  ftree_t t;
+  ftree_init(&t);
+  size_t n_types = sizeof(node_num_rules) / sizeof(node_num_rules[0]);
+  for (uint32_t ty = 1; ty < n_types; ++ty) {
+
+    if (node_num_rules[ty] < 2) continue;
+    for (uint32_t r = 0; r < node_num_rules[ty]; ++r) {
+
+      ftree_clear(&t);
+      int consumed = 0;
+      random_set_seed(1);
+      if (gen_funcs[ty](&t, FT_NONE, 1000, &consumed, (int)r) == FT_NONE)
+        continue;
+      uint32_t c = first_non_terminal_child(&t, 0);
+      if (c == FT_NONE) continue;
+      *type = ty;
+      *rule = r;
+      *child = t.nodes[c].type;
+      ftree_free(&t);
+      return true;
+
+    }
+
+  }
+
+  ftree_free(&t);
+  return false;
+
+}
+
+// The hook adds a chunk of the type under the parent if its text fits in the
+// limit. It sets the length of the text.
+TEST_F(PoolFirstTest, HookAddsAChunkThatFits) {
+
+  tree_t *donor = one_leaf_tree(1, 0, "abc");
+  ASSERT_NE(donor, nullptr);
+  chunk_store_add_tree(donor);
+  tree_set_pool_first_percent(100);
+
+  ftree_t t;
+  ftree_init(&t);
+  uint32_t root = ftree_open(&t, FT_NONE, 2, 0);
+  int      consumed = -1;
+  // The text is longer than the limit
+  EXPECT_FALSE(tree_pool_child(&t, root, 1, 2, &consumed));
+  // The type has no chunk
+  EXPECT_FALSE(tree_pool_child(&t, root, 2, 100, &consumed));
+  EXPECT_EQ(t.n, 1u);
+  EXPECT_EQ(consumed, -1);
+
+  // The text has the length of the limit
+  EXPECT_TRUE(tree_pool_child(&t, root, 1, 3, &consumed));
+  EXPECT_EQ(consumed, 3);
+  EXPECT_EQ(t.nodes[1].parent, root);
+  ftree_close(&t, root);
+  EXPECT_FALSE(t.oom);
+  EXPECT_TRUE(ftree_check(&t));
+  EXPECT_TRUE(ftree_equal(&t, 1, &donor->ft, 0));
+
+  ftree_free(&t);
+  tree_free(donor);
+
+}
+
+// The hook takes a chunk in about POOL_FIRST_PERCENT percent of the calls
+TEST_F(PoolFirstTest, HookFollowsThePercent) {
+
+  tree_t *donor = one_leaf_tree(1, 0, "");
+  ASSERT_NE(donor, nullptr);
+  chunk_store_add_tree(donor);
+
+  ftree_t t;
+  ftree_init(&t);
+  random_set_seed(3);
+  int taken[2] = {0, 0};
+  for (int k = 0; k < 2; ++k) {
+
+    tree_set_pool_first_percent(k ? 100 : 50);
+    for (int i = 0; i < 1000; ++i) {
+
+      ftree_clear(&t);
+      uint32_t root = ftree_open(&t, FT_NONE, 2, 0);
+      int      consumed = 0;
+      if (tree_pool_child(&t, root, 1, 10, &consumed)) ++taken[k];
+
+    }
+
+  }
+
+  EXPECT_GT(taken[0], 400);
+  EXPECT_LT(taken[0], 600);
+  EXPECT_EQ(taken[1], 1000);
+  ftree_free(&t);
+  tree_free(donor);
+
+}
+
+// The hook picks again if a chunk does not fit, up to 8 times
+TEST_F(PoolFirstTest, HookPicksAgain) {
+
+  tree_t *small = one_leaf_tree(1, 0, "a");
+  tree_t *large = one_leaf_tree(1, 0, std::string(2000, 'b'));
+  ASSERT_NE(small, nullptr);
+  ASSERT_NE(large, nullptr);
+  chunk_store_add_tree(small);
+  chunk_store_add_tree(large);
+  tree_set_pool_first_percent(100);
+
+  ftree_t t;
+  ftree_init(&t);
+  random_set_seed(4);
+  int taken = 0;
+  for (int i = 0; i < 100; ++i) {
+
+    ftree_clear(&t);
+    uint32_t root = ftree_open(&t, FT_NONE, 2, 0);
+    int      consumed = 0;
+    if (!tree_pool_child(&t, root, 1, 10, &consumed)) continue;
+    EXPECT_EQ(consumed, 1);
+    ++taken;
+
+  }
+
+  // One pick takes the small chunk in about half of the calls; 8 picks miss
+  // it in 1 of 256 calls
+  EXPECT_GE(taken, 95);
+  ftree_free(&t);
+  tree_free(small);
+  tree_free(large);
+
+}
+
+// A limit below 0 admits no chunk. The hook then makes no random draw.
+TEST_F(PoolFirstTest, HookRejectsANegativeLimit) {
+
+  tree_t *donor = one_leaf_tree(1, 0, "");
+  ASSERT_NE(donor, nullptr);
+  chunk_store_add_tree(donor);
+  tree_set_pool_first_percent(50);
+
+  ftree_t t;
+  ftree_init(&t);
+  uint32_t root = ftree_open(&t, FT_NONE, 2, 0);
+  int      consumed = -7;
+  random_set_seed(6);
+  EXPECT_FALSE(tree_pool_child(&t, root, 1, -1, &consumed));
+  uint32_t next = random_below(1000);
+  random_set_seed(6);
+  EXPECT_EQ(next, random_below(1000));
+  EXPECT_EQ(t.n, 1u);
+  EXPECT_EQ(consumed, -7);
+  ftree_free(&t);
+  tree_free(donor);
+
+}
+
+// A value above 100 gives 100: each call takes the chunk, with no percent
+// draw. The type has one chunk, so the pick makes no draw either.
+TEST_F(PoolFirstTest, PercentAbove100Gives100) {
+
+  tree_t *donor = one_leaf_tree(1, 0, "");
+  ASSERT_NE(donor, nullptr);
+  chunk_store_add_tree(donor);
+  tree_set_pool_first_percent(150);
+
+  ftree_t t;
+  ftree_init(&t);
+  random_set_seed(8);
+  for (int i = 0; i < 100; ++i) {
+
+    ftree_clear(&t);
+    uint32_t root = ftree_open(&t, FT_NONE, 2, 0);
+    int      consumed = -1;
+    ASSERT_TRUE(tree_pool_child(&t, root, 1, 10, &consumed)) << i;
+    EXPECT_EQ(consumed, 0);
+
+  }
+
+  uint32_t next = random_below(1000);
+  random_set_seed(8);
+  EXPECT_EQ(next, random_below(1000));
+  ftree_free(&t);
+  tree_free(donor);
+
+}
+
+// The setting 0: the mutation does not use the store. Its new subtree is the
+// one of a generator call with the same draws.
+TEST_F(PoolFirstTest, OffKeepsTheGeneratorOutput) {
+
+  uint32_t type, rule, child;
+  ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
+  std::vector<tree_t *> donors;
+  for (int k = 0; k < 5; ++k) {
+
+    random_set_seed(100 + k);
+    donors.push_back(gen_init__(1000));
+    ASSERT_NE(donors.back(), nullptr);
+    chunk_store_add_tree(donors.back());
+
+  }
+
+  tree_t *tree = one_leaf_tree(type, rule ? 0 : 1, "v");
+  ASSERT_NE(tree, nullptr);
+  tree_set_pool_first_percent(0);
+  for (uint64_t seed = 0; seed < 20; ++seed) {
+
+    random_set_seed(seed);
+    tree_t *out = rules_mutation_tree(tree, 0, rule);
+    ASSERT_NE(out, nullptr);
+    random_set_seed(seed);
+    ftree_t want;
+    ftree_init(&want);
+    int consumed = 0;
+    ASSERT_NE(gen_funcs[type](&want, FT_NONE, 1000, &consumed, (int)rule),
+              FT_NONE);
+    EXPECT_TRUE(ftree_equal(&out->ft, 0, &want, 0)) << seed;
+    ftree_free(&want);
+    tree_free(out);
+
+  }
+
+  tree_free(tree);
+  for (tree_t *d : donors)
+    tree_free(d);
+
+}
+
+// The generator outside the mutations (grammar_generator) does not use the
+// store, also with the setting 100 and after a mutation that used the hook
+TEST_F(PoolFirstTest, GeneratorOutsideTheMutationsIgnoresTheSetting) {
+
+  for (int k = 0; k < 5; ++k) {
+
+    random_set_seed(200 + k);
+    tree_t *donor = gen_init__(1000);
+    ASSERT_NE(donor, nullptr);
+    chunk_store_add_tree(donor);
+    tree_free(donor);
+
+  }
+
+  for (uint64_t seed = 0; seed < 10; ++seed) {
+
+    tree_set_pool_first_percent(100);
+    random_set_seed(300 + seed);
+    tree_t *tree = gen_init__(1000);
+    ASSERT_NE(tree, nullptr);
+    ASSERT_TRUE(tree_get_size(tree));
+    tree_t *mutated = random_mutation_tree(tree);
+    ASSERT_NE(mutated, nullptr);
+    tree_free(mutated);
+    tree_free(tree);
+
+    tree_set_pool_first_percent(100);
+    random_set_seed(seed);
+    tree_t *with = gen_init__(1000);
+    tree_set_pool_first_percent(0);
+    random_set_seed(seed);
+    tree_t *without = gen_init__(1000);
+    ASSERT_NE(with, nullptr);
+    ASSERT_NE(without, nullptr);
+    EXPECT_TRUE(tree_equal(with, without)) << seed;
+    tree_free(with);
+    tree_free(without);
+
+  }
+
+}
+
+// The setting 100 and a chunk of the child type that fits. The rules mutation
+// keeps the forced rule at the root, and the child is the chunk.
+TEST_F(PoolFirstTest, FittingChunkIsTheChild) {
+
+  uint32_t type, rule, child;
+  ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
+  // The shortest text of the child type always fits in the limit of the child
+  tree_t *donor =
+      one_leaf_tree(child, 0, std::string(node_min_lens[child], 'z'));
+  tree_t *tree = one_leaf_tree(type, rule ? 0 : 1, "v");
+  ASSERT_NE(donor, nullptr);
+  ASSERT_NE(tree, nullptr);
+  chunk_store_add_tree(donor);
+  tree_set_pool_first_percent(100);
+
+  for (uint64_t seed = 0; seed < 10; ++seed) {
+
+    random_set_seed(seed);
+    tree_t *out = rules_mutation_tree(tree, 0, rule);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(out->ft.nodes[0].type, type);
+    EXPECT_EQ(out->ft.nodes[0].rule, rule);
+    uint32_t c = first_non_terminal_child(&out->ft, 0);
+    ASSERT_NE(c, FT_NONE);
+    EXPECT_TRUE(ftree_equal(&out->ft, c, &donor->ft, 0)) << seed;
+    tree_free(out);
+
+  }
+
+  tree_free(tree);
+  tree_free(donor);
+
+}
+
+// The setting 100 and a chunk that does not fit: the generator builds the
+// child as with the setting 0, with the same draws
+TEST_F(PoolFirstTest, ChunkAboveTheLimitIsNotUsed) {
+
+  uint32_t type, rule, child;
+  ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
+  tree_t *donor = one_leaf_tree(child, 0, std::string(1001, 'z'));
+  tree_t *tree = one_leaf_tree(type, rule ? 0 : 1, "v");
+  ASSERT_NE(donor, nullptr);
+  ASSERT_NE(tree, nullptr);
+  chunk_store_add_tree(donor);
+
+  for (uint64_t seed = 0; seed < 10; ++seed) {
+
+    tree_set_pool_first_percent(100);
+    random_set_seed(seed);
+    tree_t *with = rules_mutation_tree(tree, 0, rule);
+    tree_set_pool_first_percent(0);
+    random_set_seed(seed);
+    tree_t *without = rules_mutation_tree(tree, 0, rule);
+    ASSERT_NE(with, nullptr);
+    ASSERT_NE(without, nullptr);
+    EXPECT_TRUE(tree_equal(with, without)) << seed;
+    tree_free(with);
+    tree_free(without);
+
+  }
+
+  tree_free(tree);
+  tree_free(donor);
+
+}
+
+// Find a node type with at least two rules, a rule of it, and a seed. The
+// generated subtree of the rule has a first non-terminal child of the type
+// `child`. That child has a first non-terminal child of another type,
+// `grandchild`.
+static bool find_grandchild(uint32_t *type, uint32_t *rule, uint64_t *seed,
+                            uint32_t *child, uint32_t *grandchild) {
+
+  ftree_t t;
+  ftree_init(&t);
+  size_t n_types = sizeof(node_num_rules) / sizeof(node_num_rules[0]);
+  for (uint32_t ty = 1; ty < n_types; ++ty) {
+
+    if (node_num_rules[ty] < 2) continue;
+    for (uint32_t r = 0; r < node_num_rules[ty]; ++r) {
+
+      for (uint64_t s = 0; s < 20; ++s) {
+
+        ftree_clear(&t);
+        int consumed = 0;
+        random_set_seed(s);
+        if (gen_funcs[ty](&t, FT_NONE, 1000, &consumed, (int)r) == FT_NONE)
+          continue;
+        uint32_t c = first_non_terminal_child(&t, 0);
+        if (c == FT_NONE) continue;
+        uint32_t g = first_non_terminal_child(&t, c);
+        if (g == FT_NONE || t.nodes[g].type == t.nodes[c].type) continue;
+        *type = ty;
+        *rule = r;
+        *seed = s;
+        *child = t.nodes[c].type;
+        *grandchild = t.nodes[g].type;
+        ftree_free(&t);
+        return true;
+
+      }
+
+    }
+
+  }
+
+  ftree_free(&t);
+  return false;
+
+}
+
+// The hook works at every depth. The child type has no chunk, so the generator
+// builds the child. The first non-terminal child of that child is the chunk
+// of its type.
+TEST_F(PoolFirstTest, ChunkBelowAGeneratedChild) {
+
+  uint32_t type, rule, child, grandchild;
+  uint64_t seed;
+  ASSERT_TRUE(find_grandchild(&type, &rule, &seed, &child, &grandchild));
+  // The shortest text of the type always fits in the limit of the node
+  tree_t *donor =
+      one_leaf_tree(grandchild, 0, std::string(node_min_lens[grandchild], 'z'));
+  tree_t *tree = one_leaf_tree(type, rule ? 0 : 1, "v");
+  ASSERT_NE(donor, nullptr);
+  ASSERT_NE(tree, nullptr);
+  chunk_store_add_tree(donor);
+  tree_set_pool_first_percent(100);
+
+  // Up to the grandchild, the draws are the same as in find_grandchild: the
+  // root has the forced rule, and the child type has no chunk
+  random_set_seed(seed);
+  tree_t *out = rules_mutation_tree(tree, 0, rule);
+  ASSERT_NE(out, nullptr);
+  uint32_t c = first_non_terminal_child(&out->ft, 0);
+  ASSERT_NE(c, FT_NONE);
+  EXPECT_EQ(out->ft.nodes[c].type, child);
+  uint32_t g = first_non_terminal_child(&out->ft, c);
+  ASSERT_NE(g, FT_NONE);
+  EXPECT_TRUE(ftree_equal(&out->ft, g, &donor->ft, 0));
+
+  tree_free(out);
+  tree_free(tree);
+  tree_free(donor);
+
+}
+
+// The random mutation also uses the hook. With the setting 100, the chunk is
+// in more than 10 of 300 new subtrees. The setting 0 never adds it.
+TEST_F(PoolFirstTest, RandomMutationUsesTheStore) {
+
+  uint32_t type, rule, child;
+  ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
+  const std::string text(node_min_lens[child] + 7, 'q');
+  tree_t           *donor = one_leaf_tree(child, 0, text);
+  ASSERT_NE(donor, nullptr);
+  chunk_store_add_tree(donor);
+
+  tree_edit_t e;
+  tree_edit_init(&e);
+  int found[2] = {0, 0};
+  for (int k = 0; k < 2; ++k) {
+
+    tree_set_pool_first_percent(k ? 100 : 0);
+    random_set_seed(11);
+    tree_t *tree = gen_init__(1000);
+    ASSERT_NE(tree, nullptr);
+    ASSERT_TRUE(tree_get_size(tree));
+    for (int i = 0; i < 300; ++i) {
+
+      ASSERT_TRUE(random_mutation(tree, &e));
+      if (e.count != 1 || e.repl[0].donor != TREE_DONOR_SCRATCH) continue;
+      const ftree_t *s = &e.scratch[0];
+      for (uint32_t j = 1; j < s->n; ++j)
+        if (ftree_equal(s, j, &donor->ft, 0)) ++found[k];
+
+    }
+
+    tree_free(tree);
+
+  }
+
+  EXPECT_EQ(found[0], 0);
+  EXPECT_GT(found[1], 10);
+  tree_edit_free(&e);
+  tree_free(donor);
+
+}
+
+// afl_custom_init reads POOL_FIRST_PERCENT
+TEST_F(PoolFirstTest, InitReadsTheEnvironment) {
+
+  uint32_t type, rule, child;
+  ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
+  setenv("POOL_FIRST_PERCENT", "100", 1);
+  my_mutator_t *data = afl_custom_init(nullptr, 0);
+  unsetenv("POOL_FIRST_PERCENT");
+  ASSERT_NE(data, nullptr);
+
+  tree_t *donor =
+      one_leaf_tree(child, 0, std::string(node_min_lens[child], 'z'));
+  tree_t *tree = one_leaf_tree(type, rule ? 0 : 1, "v");
+  ASSERT_NE(donor, nullptr);
+  ASSERT_NE(tree, nullptr);
+  chunk_store_add_tree(donor);
+  random_set_seed(0);
+  tree_t *out = rules_mutation_tree(tree, 0, rule);
+  ASSERT_NE(out, nullptr);
+  uint32_t c = first_non_terminal_child(&out->ft, 0);
+  ASSERT_NE(c, FT_NONE);
+  EXPECT_TRUE(ftree_equal(&out->ft, c, &donor->ft, 0));
+
+  tree_free(out);
+  tree_free(tree);
+  tree_free(donor);
+  afl_custom_deinit(data);
+
+}
