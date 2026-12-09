@@ -309,8 +309,8 @@ working tree. The replay does these steps:
    build. The command is `jerry shims.js @@` for the `js-` runs. It is
    `mruby @@` for the `ruby-` runs, and `qjs --script -I shims.js @@` for
    the `qjs-` runs.
-5. It stops each run of the replay after 5 times the `afl-fuzz -t` of the
-   campaign, but not before 5000 ms. The `afl_timeout_ms` line of
+5. It stops each run after 5 times the `afl-fuzz -t` of the campaign, but
+   not before 5000 ms. The `afl_timeout_ms` line of
    `versions.txt` holds `-t` (1000 for an older campaign).
 6. It writes the reports and a summary table.
 
