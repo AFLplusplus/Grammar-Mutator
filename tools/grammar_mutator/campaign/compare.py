@@ -65,6 +65,10 @@ SUBJECT_TOOL = "mixed"
 FILES = 20
 FUNCTIONS = 3
 
+# The folder of the seed set of a target in a replay result (the replay step
+# of campaign/in-container.sh names it seeds-<target>)
+SEEDS_PREFIX = "seeds-"
+
 # A function: (name, file, line)
 Key = tuple
 
@@ -218,31 +222,39 @@ def replay_folder(result: Path) -> Path:
     return max(found, key=number) if found else result
 
 
-def read_runs(folder: Path) -> dict:
-    """Return {target: {tool: [RunData, ...]}} for the reports in FOLDER/<run>/.
+def read_runs(folder: Path) -> tuple:
+    """Return ({target: {tool: [RunData, ...]}}, {target: RunData}) for FOLDER/<run>/.
 
-    The runs of a tool are in the order of their repeat numbers. The
-    reachable regions of the reports of a target must be the same.
+    The second value holds the seed sets (the folders seeds-<target>) of the
+    targets that have runs. The runs of a tool are in the order of their
+    repeat numbers. The reachable regions of the reports of a target must
+    be the same.
     """
     found: dict = {}
-    reachable: dict = {}
+    seeds: dict = {}
     for path, report in read_reports(folder):
-        _, repeat, target, tool = split_name(path.parent.name)
-        if not tool:
+        name = path.parent.name
+        if name.startswith(SEEDS_PREFIX):
+            seeds[name.removeprefix(SEEDS_PREFIX)] = read_run(path, report)
             continue
-        data = read_run(path, report)
-        if reachable.setdefault(target, data.reachable) != data.reachable:
-            raise CoverageError(
-                f"the reports of {target} do not agree on the reachable regions "
-                f"({reachable[target]:,} and {data.reachable:,} in {path.parent.name})"
-            )
-        found.setdefault(target, {}).setdefault(tool, []).append((repeat, data))
+        _, repeat, target, tool = split_name(name)
+        if tool:
+            found.setdefault(target, {}).setdefault(tool, []).append((repeat, read_run(path, report), name))
     if not found:
         raise CoverageError(f"no coverage.json in {folder}/*/")
-    return {
-        target: {tool: [data for _, data in sorted(runs, key=lambda run: run[0])] for tool, runs in tools.items()}
+    for target, tools in found.items():
+        reachable = next(iter(tools.values()))[0][1].reachable
+        for _, data, name in [run for runs in tools.values() for run in runs]:
+            if data.reachable != reachable:
+                raise CoverageError(
+                    f"the reports of {target} do not agree on the reachable regions "
+                    f"({reachable:,} and {data.reachable:,} in {name})"
+                )
+    targets = {
+        target: {tool: [data for _, data, _ in sorted(runs, key=lambda run: run[0])] for tool, runs in tools.items()}
         for target, tools in found.items()
     }
+    return targets, {target: data for target, data in seeds.items() if target in targets}
 
 
 def count(value: float) -> str:
@@ -250,7 +262,14 @@ def count(value: float) -> str:
     return f"{value:,.0f}" if value == int(value) else f"{value:,.1f}"
 
 
-def compare_target(tools: Mapping[str, Sequence[RunData]], subject: str, margin: float, *, files: int = FILES) -> dict:
+def compare_target(
+    tools: Mapping[str, Sequence[RunData]],
+    subject: str,
+    margin: float,
+    seeds: RunData | None = None,
+    *,
+    files: int = FILES,
+) -> dict:
     """Return the comparison of one target as a JSON-ready object."""
     reachable = next(iter(tools.values()))[0].reachable
     mine = tools.get(subject, [])
@@ -275,7 +294,14 @@ def compare_target(tools: Mapping[str, Sequence[RunData]], subject: str, margin:
             if max(len(mine), len(runs)) <= EXACT_LIMIT:
                 row["p"] = mann_whitney_p([run.regions for run in mine], regions)
         rows[tool] = row
-    result: dict = {"subject": subject, "reachable": reachable, "runs": rows, "verdict": None, "no_verdict": []}
+    result: dict = {
+        "subject": subject,
+        "reachable": reachable,
+        "runs": rows,
+        "seeds": seeds.regions if seeds else None,
+        "verdict": None,
+        "no_verdict": [],
+    }
     others = {tool: [run.regions for run in runs] for tool, runs in tools.items() if tool != subject}
     for tool in [subject, *sorted(others)]:
         if len(tools.get(tool, [])) < MIN_RUNS:
@@ -319,6 +345,8 @@ def format_target(target: str, data: Mapping, margin: float) -> str:
                 NA if row["p"] is None else f"{row['p']:.3f}",
             ]
         )
+    if data["seeds"] is not None:
+        rows.append(["seeds", f"{data['seeds']:,}", *[NA] * 6])
     lines = [f"## {target}", "", table(header, rows), "", f"Reachable regions: {data['reachable']:,}.", ""]
     if data["no_verdict"]:
         lines += [f"no verdict: fewer than {MIN_RUNS} runs of {tool}" for tool in data["no_verdict"]]
@@ -364,7 +392,7 @@ def main(argv: list) -> int:
     args = parser_for().parse_args(argv)
     try:
         folder = replay_folder(args.result)
-        targets = read_runs(folder)
+        targets, seeds = read_runs(folder)
         subjects = {}
         for run in args.subject.split(",") if args.subject else []:
             _, _, target, tool = split_name(run)
@@ -378,7 +406,7 @@ def main(argv: list) -> int:
                 )
             subjects[target] = tool
         results = {
-            target: compare_target(tools, subjects.get(target, SUBJECT_TOOL), args.margin)
+            target: compare_target(tools, subjects.get(target, SUBJECT_TOOL), args.margin, seeds.get(target))
             for target, tools in sorted(targets.items())
         }
     except (CoverageError, OSError, json.JSONDecodeError) as error:

@@ -177,6 +177,28 @@ class ReportTest(unittest.TestCase):
             self.assertEqual((status, out), (1, ""))
             self.assertIn("ruby", err)
 
+    def test_a_seed_folder_is_a_row_and_not_a_tool(self) -> None:
+        def report(with_seeds: bool) -> str:
+            with tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp) / "coverage"
+                for i in (1, 2, 3):
+                    write_report(folder, f"js-mixed-{i}", 200 + i, [])
+                    write_report(folder, f"js-afl-dict-{i}", 100 + i, [])
+                if with_seeds:
+                    write_report(folder, "seeds-js", 80, [])
+                    write_report(folder, "seeds-ruby", 70, [], reachable=500)
+                status, out, err = run_main([tmp])
+            self.assertEqual((status, err), (0, ""))
+            return out
+
+        out = report(True)
+        self.assertIn("| seeds | 80 | n/a | n/a | n/a | n/a | n/a | n/a |", out)
+        self.assertNotIn("## seeds", out)
+        self.assertNotIn("## ruby", out)
+        verdict = [line for line in out.splitlines() if line.startswith("Verdict:")]
+        self.assertEqual(verdict, [line for line in report(False).splitlines() if line.startswith("Verdict:")])
+        self.assertNotIn("Files where seeds", out)
+
     def test_default_subject_and_option(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "coverage"
