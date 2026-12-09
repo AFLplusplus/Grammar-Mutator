@@ -15,7 +15,7 @@ Usage: python -m grammar_mutator.campaign.validity sample SEED_DIR COUNT RNG_SEE
            [--timeout-ms N] [--jobs N] [--jerry PATH] [--shims PATH]
            [--mruby PATH] [--qjs PATH]
        python -m grammar_mutator.campaign.validity report RESULT_DIR [--check]
-       python -m grammar_mutator.campaign.validity targets
+       python -m grammar_mutator.campaign.validity targets [--only LIST]
        python -m grammar_mutator.campaign.validity -h | --help
 
 sample    Copy COUNT seeds of SEED_DIR to DEST. The choice depends only on
@@ -31,7 +31,8 @@ report    Write the generated part of RESULT_DIR/README.md from the
           --check, write nothing, and exit with 1 if the README is missing
           or not up to date.
 targets   Print the name, the grammar, and the mutator build of each
-          target, one line each.
+          target, one line each. --only keeps the targets of LIST (names
+          separated by commas), in the order of the table.
 
 The result classes: ok, the name of the error (for example SyntaxError),
 error-other (an error without a name), exit<E> (another exit code),
@@ -568,6 +569,18 @@ def update_readme(folder: Path, check: bool) -> int:
     return 0
 
 
+def target_list(text: str) -> set:
+    """Return the target names of TEXT (separated by commas). Each name must
+    be a target of TARGETS, once."""
+    names = text.split(",")
+    for name in names:
+        if name not in TARGETS:
+            raise argparse.ArgumentTypeError(f"unknown target {name!r} (targets: {', '.join(TARGETS)})")
+    if len(set(names)) != len(names):
+        raise argparse.ArgumentTypeError(f"a target is in {text!r} more than once")
+    return set(names)
+
+
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m grammar_mutator.campaign.validity", description="The validity check of the mutator outputs."
@@ -589,7 +602,8 @@ def main(argv: list) -> int:
     for name, path in DEFAULT_PATHS.items():
         run.add_argument(f"--{name}", default=path)
 
-    commands.add_parser("targets", help="print the name, grammar, and build of each target")
+    targets = commands.add_parser("targets", help="print the name, grammar, and build of each target")
+    targets.add_argument("--only", type=target_list, help="the targets, separated by commas (default: all)")
 
     report = commands.add_parser("report", help="write the README of a result")
     report.add_argument("result_dir", type=Path)
@@ -598,7 +612,8 @@ def main(argv: list) -> int:
     args = parser.parse_args(argv)
     if args.command == "targets":
         for name, spec in TARGETS.items():
-            print(f"{name} {spec.grammar} {spec.build or name}")
+            if args.only is None or name in args.only:
+                print(f"{name} {spec.grammar} {spec.build or name}")
         return 0
     if args.command == "report":
         return update_readme(args.result_dir, args.check)

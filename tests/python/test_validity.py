@@ -485,6 +485,22 @@ class TargetTableTest(TempDirTest):
         # The third word is the mutator build: /opt/gm-<build>
         self.assertEqual(out, "js javascript js\nruby ruby ruby\nqjs javascript js\n")
 
+    def test_targets_filter(self) -> None:
+        # --only keeps the named targets, in the order of the table
+        for names in ("js,ruby", "ruby,js"):
+            with self.subTest(names=names):
+                status, out, err = run_cli(["targets", "--only", names])
+                self.assertEqual(status, 0, err)
+                self.assertEqual(out, "js javascript js\nruby ruby ruby\n")
+        status, out, err = run_cli(["targets", "--only", "ruby"])
+        self.assertEqual((status, out), (0, "ruby ruby ruby\n"), err)
+        for names in ("js,lua", "", "js,,ruby", "js,js"):
+            with self.subTest(names=names):
+                status, out, err = run_cli(["targets", "--only", names])
+                self.assertEqual(status, 2)
+                self.assertEqual(out, "")
+                self.assertIn("--only", err)
+
     def test_a_new_target_needs_only_a_table_entry(self) -> None:
         extra = v.Target(
             command=lambda file, _paths: ["lua", file],
