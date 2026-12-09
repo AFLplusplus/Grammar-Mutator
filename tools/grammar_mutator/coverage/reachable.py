@@ -108,15 +108,31 @@ def source_index(root: Path) -> dict:
     return index
 
 
+def source_folders(folders: tuple) -> tuple:
+    """Return the folders of the source that a CMake object path gives, or ().
+
+    A CMake object path is ".../<target>.dir/<source folders>/<name>.o".
+    """
+    for index in range(len(folders) - 1, -1, -1):
+        if folders[index].endswith(".dir"):
+            return folders[index + 1 :]
+    return ()
+
+
 def source_of(path: str, root: Path, index: dict) -> Path:
     """Return the source file of an object.
 
-    The file is the one file below ROOT with the name of the object. If two
-    files have this name, the folders of the object path choose the one whose
-    folders end the object folders, as in a CMake object path.
+    The file is the one file below ROOT with the name of the object. If the
+    object path gives the folders of the source (a CMake object path), the
+    path of the file must end with them: another package can have a file
+    with the same name. If two files still have this name, the folders of the
+    object path choose the one whose folders end the object folders.
     """
     folders, name = object_parts(path)
     found = [candidate for source in source_names(name) for candidate in index.get(source, [])]
+    wanted = source_folders(folders)
+    if wanted:
+        found = [candidate for candidate in found if candidate.parts[-len(wanted) - 1 : -1] == wanted]
     if len(found) > 1:
         scored = []
         for candidate in found:
@@ -145,7 +161,7 @@ def below(path: str, link_dir: Path, build_roots: list) -> bool:
 def not_linked(log: str, root: Path, known: set | None, build_roots: list, link_dir: Path) -> tuple:
     """Return the entries of the exclude list, and two counts.
 
-    An entry is (file, function). KNOWN is the set of (file, function) pairs
+    An entry is (file, function, objects). KNOWN is the set of (file, function) pairs
     of the coverage build, or None for no filter. The first count is the
     entries that KNOWN leaves out. The second is (sections, objects) of the
     objects that are not below a build root.
@@ -154,7 +170,7 @@ def not_linked(log: str, root: Path, known: set | None, build_roots: list, link_
     link_dir = link_dir.absolute()
     roots = [Path(os.path.normpath(path.absolute())) for path in build_roots]
     index = source_index(root)
-    entries = set()
+    objects: dict = {}
     skipped = []
     for object_path, section in removed_sections(log):
         if not below(object_path, link_dir, roots):
@@ -162,30 +178,43 @@ def not_linked(log: str, root: Path, known: set | None, build_roots: list, link_
             continue
         function = function_of(section)
         if function is not None:
-            entries.add((str(source_of(object_path, root, index)), function))
+            objects.setdefault((str(source_of(object_path, root, index)), function), set()).add(object_path)
     left_out = 0
     if known is not None:
-        left_out = len(entries - known)
-        entries &= known
-    return sorted(entries), left_out, (len(skipped), len(set(skipped)))
+        left_out = len(set(objects) - known)
+        objects = {key: value for key, value in objects.items() if key in known}
+    entries = [(file, function, tuple(sorted(found))) for (file, function), found in sorted(objects.items())]
+    return entries, left_out, (len(skipped), len(set(skipped)))
 
 
 def format_list(entries: list) -> str:
-    """Return the text of an exclude list: a reason line above each file group."""
+    """Return the text of an exclude list.
+
+    Each file group has one reason line above it, if all its entries come
+    from the same objects. Else each entry has a reason line.
+    """
+    groups: dict = {}
+    for entry in entries:
+        groups.setdefault(entry[0], []).append(entry)
     lines = []
-    previous = None
-    for file, function in entries:
-        if file != previous:
-            lines.append(f"# {REASON}")
-            previous = file
-        lines.append(f"{file} {function}")
+
+    def reason(objects: tuple) -> str:
+        return f"# {REASON} ({', '.join(objects)})"
+
+    for group in groups.values():
+        if len({entry[2] for entry in group}) == 1:
+            lines.append(reason(group[0][2]))
+            lines += [f"{file} {function}" for file, function, _objects in group]
+        else:
+            for file, function, objects in group:
+                lines += [reason(objects), f"{file} {function}"]
     return "\n".join(lines) + "\n" if lines else ""
 
 
 def read_coverage_json(path: Path) -> dict:
     try:
         report = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise CoverageError(f"{path} is not JSON: {error}") from error
     if not isinstance(report, dict):
         raise CoverageError(f"{path} is not a coverage report")
@@ -206,7 +235,11 @@ def read_reasons(path: Path) -> tuple:
     reasons = []
     reason = ""
     entries = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise CoverageError(f"{path} is not text: {error}") from error
+    for raw in text.splitlines():
         line = raw.strip()
         if line.startswith("#"):
             reason = line.lstrip("#").strip()

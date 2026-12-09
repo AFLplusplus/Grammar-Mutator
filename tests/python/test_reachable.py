@@ -93,21 +93,37 @@ class ReachableTest(unittest.TestCase):
         )
 
     def test_not_linked_groups_by_file_with_the_reason(self) -> None:
-        reason = "# not linked: the linker removed this function"
+        def reason(obj: str) -> str:
+            return f"# not linked: the linker removed this function ({obj})"
+
         lines = self.not_linked(gnu(".text.f", "a.o"), gnu(".text.g", "a.o"), gnu(".text.h", "libmruby.a(b.o)"))
         self.assertEqual(
             lines,
             [
-                reason,
+                reason("a.o"),
                 self.entry("a.c", "f"),
                 self.entry("a.c", "g"),
-                reason,
+                reason("libmruby.a(b.o)"),
                 self.entry("mrbgems/g/src/b.c", "h"),
             ],
         )
         # The reader of the report module takes the list
         exclusion = r.read_exclude(self.tmp / "exclude.txt")
         self.assertEqual(len(exclusion.functions), 3)
+        _exclusion, reasons = rc.read_reasons(self.tmp / "exclude.txt")
+        self.assertEqual(reasons[0], "not linked: the linker removed this function (a.o)")
+
+    def test_a_file_group_from_two_objects_has_a_comment_for_each_entry(self) -> None:
+        lines = self.not_linked(gnu(".text.f", "a.o"), gnu(".text.g", "x/a.o"))
+        self.assertEqual(
+            lines,
+            [
+                "# not linked: the linker removed this function (a.o)",
+                self.entry("a.c", "f"),
+                "# not linked: the linker removed this function (x/a.o)",
+                self.entry("a.c", "g"),
+            ],
+        )
 
     def test_the_four_function_sections_count(self) -> None:
         lines = self.not_linked(
@@ -132,6 +148,7 @@ class ReachableTest(unittest.TestCase):
         self.assertIn("removing unused section somewhere else", self.stderr)
 
     def test_not_linked_maps_the_object_to_its_source(self) -> None:
+        self.source("src/a.c")
         lines = self.not_linked(
             gnu(".text.f", "build/CMakeFiles/x.dir/src/a.c.obj"),
             lld(".text.g", "build/lib/libmruby.a(b.o)"),
@@ -139,8 +156,8 @@ class ReachableTest(unittest.TestCase):
         self.assertEqual(
             [line for line in lines if not line.startswith("#")],
             [
-                self.entry("a.c", "f"),
                 self.entry("mrbgems/g/src/b.c", "g"),
+                self.entry("src/a.c", "f"),
             ],
         )
 
@@ -175,6 +192,46 @@ class ReachableTest(unittest.TestCase):
         self.source("other/a.c")
         lines = self.not_linked(gnu(".text.f", "build/CMakeFiles/x.dir/other/a.c.obj"))
         self.assertEqual([line for line in lines if not line.startswith("#")], [self.entry("other/a.c", "f")])
+
+    def test_an_object_of_another_package_has_no_source(self) -> None:
+        # The project holds src/inflate.c, but the object is of zlib
+        self.source("src/inflate.c")
+        self.not_linked(gnu(".text.f", "_deps/z-build/CMakeFiles/z.dir/zlib/inflate.c.o"))
+        self.assertEqual(self.status, 1)
+        self.assertIn("no source file", self.stderr)
+
+    def test_a_cmake_object_path_ends_the_source_path(self) -> None:
+        self.source("jerry-core/ecma/base/ecma-gc.c")
+        obj = "build/lib/CMakeFiles/jerry-core.dir/jerry-core/ecma/base/ecma-gc.c.obj"
+        lines = self.not_linked(gnu(".text.f", obj))
+        self.assertEqual(self.status, 0, self.stderr)
+        self.assertEqual(
+            [line for line in lines if not line.startswith("#")], [self.entry("jerry-core/ecma/base/ecma-gc.c", "f")]
+        )
+
+    def test_an_archive_member_without_folders_uses_the_one_candidate(self) -> None:
+        self.source("deep/dir/c.c")
+        lines = self.not_linked(gnu(".text.f", "liba.a(c.o)"))
+        self.assertEqual([line for line in lines if not line.startswith("#")], [self.entry("deep/dir/c.c", "f")])
+
+    def test_a_binary_file_is_an_error(self) -> None:
+        (self.tmp / "bin.json").write_bytes(b"\xff\xfe")
+        (self.tmp / "list.txt").write_bytes(b"\xff\xfe")
+        (self.tmp / "log").write_text("", encoding="utf-8")
+        (self.tmp / "ok.txt").write_text("", encoding="utf-8")
+        (self.tmp / "ok.json").write_text("{}", encoding="utf-8")
+        cases = [
+            ["report", str(self.tmp / "ok.txt"), str(self.tmp / "bin.json")],
+            ["report", str(self.tmp / "list.txt"), str(self.tmp / "ok.json")],
+            [
+                *["not-linked", str(self.tmp / "log"), str(self.root), str(self.tmp / "o")],
+                *["--build-root", "/", "--functions", str(self.tmp / "bin.json")],
+            ],
+        ]
+        for argv in cases:
+            status, _out, err = run_cli(argv)
+            self.assertEqual(status, 1, argv)
+            self.assertIn("coverage.reachable:", err)
 
     def test_functions_filter_leaves_out_unknown_functions(self) -> None:
         known = [
