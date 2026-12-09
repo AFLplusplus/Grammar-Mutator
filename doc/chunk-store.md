@@ -60,7 +60,9 @@ So two runs with the same folder give the same store.
 It reads only regular files.
 It leaves out sub-folders, links, and other kinds of files, and it does not count them.
 It opens each file one time, with no block and with no link, and it checks the type and the size on the open file.
-So a file that changes during the start cannot stop the start or pass the size limit.
+So a file that changes during the start cannot block the start, and it cannot pass the size limit.
+A file that becomes a folder, a FIFO, or a link after the folder read counts as failed.
+Limit: if a file gets shorter after the size check, the read past its new end stops AFL++ (SIGBUS), as for a queue entry.
 It parses each file with the parser of the build, with the [time limit](parsing.md#parse-time-limit) and the [parse cache](parsing.md#parse-cache) of the queue entries.
 A donor file adds its subtrees as a picked entry does (`chunk_store_keep_tree`).
 So the seen count of a new chunk is 1, and a donor file does not increase the seen count of a known chunk.
