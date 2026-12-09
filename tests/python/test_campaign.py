@@ -3633,6 +3633,12 @@ class InContainerSeedsTest(TempDirTest):
 
     def container(self, *args: str) -> list:
         """Run in-container.sh with ARGS. Return the calls of the fake Python."""
+        result = self.run_container(*args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return (self.dir / "python.log").read_text().splitlines()
+
+    def run_container(self, *args: str) -> subprocess.CompletedProcess:
+        """Run in-container.sh with ARGS, and return the result."""
         log = self.dir / "python.log"
         env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
         env.update(
@@ -3646,7 +3652,7 @@ class InContainerSeedsTest(TempDirTest):
             GM_AFL_TMP=str(self.dir / "afl-tmp"),
             PATH=f"{self.dir / 'tool-bin'}{os.pathsep}{os.environ['PATH']}",
         )
-        result = subprocess.run(
+        return subprocess.run(
             ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--result", str(self.result), *args],
             cwd=self.dir,
             env=env,
@@ -3655,8 +3661,6 @@ class InContainerSeedsTest(TempDirTest):
             timeout=120,
             check=False,
         )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return log.read_text().splitlines()
 
     def names(self, folder: Path) -> list:
         return sorted(p.name for p in folder.iterdir())
@@ -3742,6 +3746,26 @@ class InContainerSeedsTest(TempDirTest):
         self.assertEqual(self.names(runs / "js-custom" / "default" / "trees"), ["b.js", "d.js"])
         run_txt = (self.result / "js-custom" / "run.txt").read_text()
         self.assertIn("seeds: 2\nseed_trees: 2\n", run_txt)
+
+    @unittest.skipIf(os.getuid() == 0, "root can read a file with no read permission")
+    def test_failed_tree_copy_stops_the_campaign(self) -> None:
+        # The parse writes a tree that cannot be read, so the copy of the
+        # trees into the run folder fails
+        parser = self.dir / "opt" / "gm-js" / "grammar_parser-javascript"
+        write(
+            parser,
+            '#!/bin/sh\nmkdir -p "$2"\nfor f in "$1"/*; do echo tree > "$2/${f##*/}"; done\nchmod 000 "$2/b.js"\n',
+        )
+        try:
+            result = self.run_container(
+                "--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--seed-count", "2"
+            )
+        finally:
+            for tree in self.work.glob("runs/*/js-trees/b.js"):
+                tree.chmod(0o644)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("in-container.sh: js-custom: the copy of the tree files failed", result.stderr)
+        self.assertFalse((self.result / "js-custom" / "run.txt").exists())
 
     @unittest.skipIf(os.getuid() == 0, "root can write to a read-only folder")
     def test_failed_tree_copy_stops(self) -> None:

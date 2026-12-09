@@ -51,10 +51,21 @@
 # the input and time of afl-fuzz. With --replay, it prints the replay plan
 # of each run folder. The plan has the target, the exclude list, the
 # command, and the time limit of one replay run. A dry run changes no file
-# and needs no container. The tests use it with three variables.
-# GM_WORK_DIR is the work folder (default /work). GM_PYTHON is the Python of
-# the campaign tools (default: uv in the image). GM_OPT is the folder of the
-# mutator builds (default /opt).
+# and needs no container.
+#
+# The tests set these variables, for a dry run and for a run outside the
+# image:
+# - GM_WORK_DIR: the work folder (default /work).
+# - GM_PYTHON: the Python of the campaign tools (default: uv in the image).
+# - GM_OPT: the folder of the mutator builds (default /opt).
+# - GM_TOOLS: the folder of the campaign tools and the committed seed sets
+#   (default /opt/campaign).
+# - GM_AFL_TMP: the parent of the temporary folder of each run (default
+#   /afl-tmp).
+# - GM_FUNCTIONS_ONLY: with the value 1, a source of this file only defines
+#   the functions and stops (default: not set).
+# run-campaign.sh sets the other GM_ variables: the facts of the host and of
+# Docker, the mutator commit, and the image ID.
 #
 # With --replay, the script makes and checks the seeds as for a campaign.
 # Then it replays the seed sets and the queues of the campaign result folder
