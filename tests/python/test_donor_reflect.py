@@ -1,0 +1,405 @@
+#
+# american fuzzy lop++ - grammar mutator
+# --------------------------------------
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+"""Unit tests for grammar_mutator.donors.reflect.
+
+Run them with `make test-python`. The tests of the reflection scripts run
+them in node and in ruby, and skip if the program is not on the PATH.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from grammar_mutator.donors import reflect
+
+# A fake engine. It reads the prelude lines of the driver from the script
+# file, and answers with the output lines of a reflection script. The JSON
+# file of FAKE_SPEC gives the probes and the candidates, each with what the
+# engine does: "ok", "keep", "throw", "noise" (prints text with no newline
+# and keeps the candidate), "crash" (SIGSEGV), "abort" (SIGABRT), "hang", or
+# "exit" (exit code 3), or "late" (keeps the candidate, and exits with code 3
+# after the end line). With "buffered", the engine writes its output at the
+# end, and a stop loses the last 3 lines, as a full stdio buffer does.
+FAKE_ENGINE = r"""
+import json
+import os
+import re
+import resource
+import signal
+import sys
+import time
+
+spec = json.load(open(os.environ["FAKE_SPEC"]))
+text = open(sys.argv[1]).read()
+values = dict(re.findall(r"^var (REFLECT_\w+) = (.*);$", text, re.M))
+start = json.loads(values["REFLECT_FROM"])
+end = json.loads(values["REFLECT_TO"])
+skip = json.loads(values["REFLECT_SKIP"])
+buffered = spec.get("buffered", False)
+lines = []
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+with open(os.environ["FAKE_STARTS"], "a") as log:
+    log.write(f"{start} {end}\n")
+
+
+def out(line, end="\n"):
+    if buffered:
+        lines.append(line + end)
+    else:
+        sys.stdout.write(line + end)
+        sys.stdout.flush()
+
+
+def stop(kind):
+    if buffered:
+        sys.stdout.write("".join(lines[:-3]))
+        sys.stdout.flush()
+    if kind == "crash":
+        os.kill(os.getpid(), signal.SIGSEGV)
+    if kind == "abort":
+        os.abort()
+    if kind == "hang":
+        time.sleep(60)
+    sys.exit(3)
+
+
+for label, kind in spec.get("probes", []):
+    if label in skip:
+        continue
+    out("@@PROBE " + json.dumps(label))
+    if kind != "ok":
+        stop(kind)
+out("@@POOL []")
+candidates = spec["candidates"]
+late = False
+for i, (code, key, kind) in enumerate(candidates):
+    if i >= end:
+        break
+    if i < start:
+        continue
+    out(f"@@TRY {i} {json.dumps(code)} {json.dumps(key)}")
+    if kind == "noise":
+        out("abc", end="")
+    late = late or kind == "late"
+    if kind in ("keep", "noise", "late"):
+        out(f"@@KEEP {i}")
+    elif kind == "throw":
+        out(f"@@THROW {i}")
+    else:
+        stop(kind)
+else:
+    out(f"@@CANDIDATES {len(candidates)}")
+out("@@DONE")
+sys.stdout.write("".join(lines))
+sys.exit(3 if late else 0)
+"""
+
+
+def run_cli(argv: list) -> tuple:
+    """Run main() and return the status, stdout, and stderr."""
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        status = reflect.main(argv)
+    return status, out.getvalue(), err.getvalue()
+
+
+def snippet_files(folder: Path) -> dict:
+    """The snippet files of an output folder: name to text."""
+    return {p.name: p.read_text() for p in sorted(folder.iterdir()) if p.name != reflect.SUMMARY}
+
+
+class FakeEngineTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        (self.dir / "engine.py").write_text(FAKE_ENGINE)
+        self.starts = self.dir / "starts.txt"
+
+    def make(self, spec: dict, out: str = "out", **options) -> dict:
+        """Run the driver with the fake engine and SPEC, and return the summary."""
+        (self.dir / "spec.json").write_text(json.dumps(spec))
+        self.starts.write_text("")
+        template = ["env", f"FAKE_SPEC={self.dir / 'spec.json'}", f"FAKE_STARTS={self.starts}"]
+        template += [sys.executable, str(self.dir / "engine.py"), "{script}"]
+        options.setdefault("step", 3)
+        return reflect.make_snippets("javascript", self.dir / out, template, **options)
+
+    def test_collects_the_snippets_in_steps(self) -> None:
+        candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(7)]
+        candidates[2][2] = "throw"
+        candidates[4][2] = "noise"
+        summary = self.make({"candidates": candidates})
+        self.assertEqual(
+            snippet_files(self.dir / "out"),
+            {f"{n:05d}.js": f"a.f({i});\n" for n, i in enumerate([0, 1, 3, 4, 5, 6])},
+        )
+        self.assertEqual(summary["candidates"], 7)
+        self.assertEqual(summary["snippets"], 6)
+        # Steps of 3: the last step finds the end of the candidates
+        self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "3 6", "6 9"])
+        self.assertFalse((self.dir / "out" / reflect.WORK_FOLDER).exists())
+
+    def test_a_candidate_that_stops_the_engine_is_left_out(self) -> None:
+        for kind in ("crash", "abort", "exit"):
+            with self.subTest(kind=kind):
+                candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(6)]
+                candidates[1][2] = kind
+                summary = self.make({"candidates": candidates}, out=kind)
+                self.assertEqual(
+                    list(snippet_files(self.dir / kind).values()), [f"a.f({i});\n" for i in (0, 2, 3, 4, 5)]
+                )
+                self.assertEqual(summary["left_out"][kind], 1)
+                # The step stops at candidate 1, which runs again alone and
+                # stops again. The run goes on after it.
+                self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "1 2", "2 5", "5 8"])
+
+    def test_a_stop_after_the_last_result_blames_the_last_candidate(self) -> None:
+        # Each candidate of the step has a result, but the engine fails at
+        # its end. The last candidate runs alone, fails again, and is left
+        # out.
+        candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(5)]
+        candidates[2][2] = "late"
+        summary = self.make({"candidates": candidates})
+        self.assertEqual(list(snippet_files(self.dir / "out").values()), [f"a.f({i});\n" for i in (0, 1, 3, 4)])
+        self.assertEqual(summary["left_out"]["exit"], 1)
+        self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "2 3", "3 6"])
+
+    def test_a_candidate_that_hangs_ends_at_the_time_limit(self) -> None:
+        candidates = [["a.f(0);", "a | f", "keep"], ["a.g();", "a | g", "hang"], ["a.f(1);", "a | f", "keep"]]
+        summary = self.make({"candidates": candidates}, timeout=1)
+        self.assertEqual(list(snippet_files(self.dir / "out").values()), ["a.f(0);\n", "a.f(1);\n"])
+        self.assertEqual(summary["left_out"]["timeout"], 1)
+
+    def test_lost_output_lines_do_not_change_the_result(self) -> None:
+        # The engine loses the last lines before a stop, so the step does not
+        # show the candidate that stopped it. The candidates run alone until
+        # the one that stops the engine.
+        candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(8)]
+        candidates[5][2] = "crash"
+        candidates[6][2] = "throw"
+        summary = self.make({"candidates": candidates, "buffered": True}, step=8)
+        self.assertEqual(list(snippet_files(self.dir / "out").values()), [f"a.f({i});\n" for i in (0, 1, 2, 3, 4, 7)])
+        self.assertEqual(summary["left_out"]["crash"], 1)
+        self.assertEqual(summary["left_out"]["error"], 1)
+
+    def test_a_probe_that_stops_the_engine_is_skipped(self) -> None:
+        spec = {"probes": [["new A(8)", "ok"], ["new B(8)", "crash"]], "candidates": [["a.f();", "a | f", "keep"]]}
+        summary = self.make(spec)
+        self.assertEqual(list(snippet_files(self.dir / "out").values()), ["a.f();\n"])
+        self.assertEqual(summary["probes_left_out"], {"crash": 1, "abort": 0, "timeout": 0, "exit": 0})
+        # The driver gives the probe to the next start in REFLECT_SKIP
+        self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "0 3"])
+
+    def test_a_probe_that_hangs_is_skipped_at_its_second_time_out(self) -> None:
+        # A slow step can end just after a probe line, so the first time-out
+        # at a probe only starts the step again
+        spec = {"probes": [["new A(8)", "hang"]], "candidates": [["a.f();", "a | f", "keep"]]}
+        summary = self.make(spec, timeout=1)
+        self.assertEqual(list(snippet_files(self.dir / "out").values()), ["a.f();\n"])
+        self.assertEqual(summary["probes_left_out"]["timeout"], 1)
+        self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "0 3", "0 3"])
+
+    def test_an_engine_that_never_answers_is_an_error(self) -> None:
+        (self.dir / "silent.py").write_text("import sys\nprint('hello')\nsys.exit(1)\n")
+        with self.assertRaises(reflect.ReflectError) as caught:
+            reflect.make_snippets(
+                "javascript", self.dir / "out", [sys.executable, str(self.dir / "silent.py"), "{script}"]
+            )
+        self.assertIn("gave no result", str(caught.exception))
+        self.assertIn("hello", str(caught.exception))
+
+    def test_two_runs_give_the_same_files(self) -> None:
+        candidates = [[f"a.f({i % 4});", f"k{i % 3}", "keep"] for i in range(12)]
+        candidates[3][2] = "crash"
+        candidates[7][2] = "throw"
+        first = self.make({"candidates": candidates}, out="one", limit=5)
+        second = self.make({"candidates": candidates}, out="two", limit=5)
+        self.assertEqual(snippet_files(self.dir / "one"), snippet_files(self.dir / "two"))
+        self.assertEqual(len(snippet_files(self.dir / "one")), 4)
+        first.pop("seconds")
+        second.pop("seconds")
+        self.assertEqual(first, second)
+
+    def test_summary_counts(self) -> None:
+        spec = {
+            "probes": [["p1", "abort"]],
+            "candidates": [
+                ["a.f(1);", "a | f", "keep"],
+                ["a.f(1);", "a | f", "keep"],  # the same text again
+                ["a.f(2);", "a | f", "keep"],
+                ["a.f(3);", "a | f", "keep"],
+                ["a.f(4);", "a | f", "throw"],
+                ["a.g();", "a | g", "crash"],
+                ["a.h();", "a | h", "abort"],
+                ["a.i();", "a | i", "exit"],
+                ["a.j();", "a | j", "hang"],
+                ["b.f();", "b | f", "keep"],
+            ],
+        }
+        summary = self.make(spec, limit=3, timeout=1)
+        self.assertEqual(summary["language"], "javascript")
+        self.assertEqual(summary["candidates"], 10)
+        self.assertEqual(summary["snippets"], 3)
+        self.assertEqual(
+            summary["left_out"],
+            {"error": 1, "crash": 1, "abort": 1, "timeout": 1, "exit": 1, "duplicate": 1, "cut": 1},
+        )
+        self.assertEqual(summary["probes_left_out"], {"crash": 0, "abort": 1, "timeout": 0, "exit": 0})
+        self.assertEqual(summary["cut"], {"limit": 3, "per_group": 2, "groups": 2})
+        self.assertEqual(summary["pool"], [])
+        self.assertGreater(summary["target_starts"], 1)
+        self.assertIsInstance(summary["seconds"], float)
+        written = json.loads((self.dir / "out" / reflect.SUMMARY).read_text())
+        self.assertEqual(written, summary)
+        self.assertEqual(list(snippet_files(self.dir / "out").values()), ["a.f(1);\n", "a.f(2);\n", "b.f();\n"])
+
+
+class CutTest(unittest.TestCase):
+    def test_groups_of_unequal_size(self) -> None:
+        snippets = [(f"a{i}", "a") for i in range(5)] + [(f"b{i}", "b") for i in range(3)] + [("c0", "c")]
+        kept, per_group = reflect.cut(snippets, 6)
+        # 2 for each group gives 5; 3 for each group would give 7
+        self.assertEqual(per_group, 2)
+        self.assertEqual(kept, ["a0", "a2", "b0", "b1", "c0"])
+
+    def test_no_cut_under_the_limit(self) -> None:
+        snippets = [("a0", "a"), ("b0", "b")]
+        self.assertEqual(reflect.cut(snippets, 2), (["a0", "b0"], None))
+
+    def test_more_groups_than_the_limit(self) -> None:
+        snippets = [(f"x{i}", f"g{i}") for i in range(5)]
+        self.assertEqual(reflect.cut(snippets, 3), (["x0", "x1", "x2"], 1))
+
+    def test_the_order_is_the_candidate_order(self) -> None:
+        snippets = [("a0", "a"), ("b0", "b"), ("a1", "a"), ("b1", "b"), ("a2", "a")]
+        self.assertEqual(reflect.cut(snippets, 4), (["a0", "b0", "a1", "b1"], 2))
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_errors(self) -> None:
+        full = self.dir / "full"
+        full.mkdir()
+        (full / "x").write_text("x")
+        cases = [
+            (["javascript", str(self.dir / "o"), "--cmd", f"{sys.executable} x.py"], "--cmd has no {script}"),
+            (["javascript", str(full), "--cmd", f"{sys.executable} {{script}}"], "is not an empty folder"),
+            (["javascript", str(self.dir / "o"), "--cmd", f"{sys.executable} {{script}}", "--limit", "0"], "--limit"),
+            (
+                ["javascript", str(self.dir / "o"), "--cmd", f"{sys.executable} {{script}}", "--timeout", "0"],
+                "--timeout",
+            ),
+            (["c", str(self.dir / "o"), "--cmd", f"{sys.executable} {{script}}"], "invalid choice"),
+        ]
+        for argv, message in cases:
+            with self.subTest(argv=argv):
+                status, _out, err = run_cli(argv)
+                self.assertEqual(status, 2)
+                self.assertIn(message, err)
+        self.assertFalse((self.dir / "o").exists())
+
+
+# The wrapper of node: it runs the script in a new context that has only the
+# builtins of the language and `print`. So the script cannot reach the
+# process or the file system of node.
+NODE_WRAPPER = r"""
+const fs = require("fs");
+const vm = require("vm");
+process.on("unhandledRejection", () => {});
+const context = vm.createContext({ print: (s) => { fs.writeSync(1, String(s) + "\n"); } });
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), context);
+"""
+
+# The prelude of ruby: it removes the classes of threads and processes. In
+# CRuby, a call of these classes can block a step until the time limit, or
+# reach the processes of the machine.
+RUBY_PRELUDE = """
+%i[Thread Queue SizedQueue ConditionVariable Mutex Ractor Process Signal].each do |name|
+  Object.send(:remove_const, name) if Object.const_defined?(name)
+end
+"""
+
+# A declaration of a variable, or an assignment to a name
+JS_VARIABLE = re.compile(r"(?:^|[;{]\s*)(?:var|let|const)\s|^[A-Za-z_$][\w$]*\s*=[^=]")
+RUBY_VARIABLE = re.compile(r"^[a-z_]\w*\s*=[^=~]")
+
+
+class EngineTest(unittest.TestCase):
+    """The reflection scripts in a real engine of the machine."""
+
+    SAMPLE = 20
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def check(self, language: str, template: list, array: str, string: str, variable: re.Pattern) -> None:
+        summary = reflect.make_snippets(language, self.dir / "out", template, limit=3000)
+        files = snippet_files(self.dir / "out")
+        self.assertEqual(summary["snippets"], len(files))
+        self.assertGreater(len(files), 500, summary)
+        texts = [text.rstrip("\n") for text in files.values()]
+        self.assertTrue(any(t.startswith(array) for t in texts), "no call of an array method")
+        self.assertTrue(any(t.startswith(string) for t in texts), "no call of a string method")
+        for text in texts:
+            self.assertEqual(text.count("\n"), 0, text)
+            self.assertIsNone(variable.search(text), text)
+        # Each sampled snippet runs alone with no error
+        names = list(files)
+        picks = {names[(i * len(names)) // self.SAMPLE] for i in range(self.SAMPLE)}
+        picks.add(next(n for n in names if files[n].startswith(array)))
+        picks.add(next(n for n in names if files[n].startswith(string)))
+        for name in sorted(picks):
+            command = [arg.replace("{script}", str(self.dir / "out" / name)) for arg in template]
+            result = subprocess.run(
+                command, cwd=self.dir, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False
+            )
+            self.assertEqual(result.returncode, 0, f"{files[name]}{result.stderr.decode(errors='replace')}")
+
+    @unittest.skipIf(shutil.which("node") is None, "node is not on the PATH")
+    def test_javascript_in_node(self) -> None:
+        (self.dir / "wrapper.js").write_text(NODE_WRAPPER)
+        template = ["node", str(self.dir / "wrapper.js"), "{script}"]
+        self.check("javascript", template, "[1, 2, 3].", '"abc".', JS_VARIABLE)
+        texts = [p.read_text() for p in (self.dir / "out").glob("*.js")]
+        self.assertTrue(all(t.endswith(";\n") for t in texts))
+        # The script does not call its own output function
+        self.assertFalse(any(t.startswith("print") for t in texts))
+
+    @unittest.skipIf(shutil.which("ruby") is None, "ruby is not on the PATH")
+    def test_ruby_in_ruby(self) -> None:
+        (self.dir / "prelude.rb").write_text(RUBY_PRELUDE)
+        template = ["ruby", "--disable-gems", f"-r{self.dir / 'prelude.rb'}", "{script}"]
+        self.check("ruby", template, "[1, 2, 3].", '"abc".', RUBY_VARIABLE)
+        texts = [p.read_text() for p in (self.dir / "out").glob("*.rb")]
+        # No call through send with an operator symbol: the grammar of the
+        # mutator cannot parse it
+        self.assertFalse(any(re.search(r"send\(:[^A-Za-z_]", t) for t in texts))
+
+
+if __name__ == "__main__":
+    unittest.main()
