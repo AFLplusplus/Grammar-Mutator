@@ -349,10 +349,10 @@ The command reads `DIR/coverage/<run>-<i>/coverage.json` and prints
 Markdown. A campaign with no repeats has the folders `<run>`. If `DIR` holds
 more than one replay folder (`coverage`, `coverage-2`, and so on), the
 command reads the newest. If `DIR` holds none, it reads `DIR/<run>/` itself.
-The first line of the output names the folder that it read. The target of a run is the part of its name before the first `-`.
-The tool is the rest of the name, for example `mixed` or `afl-dict`. The
-subject is the `mixed` run of each target, unless `--subject` names other
-runs. The command exits with 1 if a `--subject` run has no reports, or if
+The first line of the output names the folder that it read. The target of a
+run is the part of its name before the first `-`. The tool is the rest of the
+name, for example `mixed` or `afl-dict`. The subject is the `mixed` run of
+each target, unless `--subject` names other runs. The command exits with 1 if a `--subject` run has no reports, or if
 two reports of one target do not give the same number of included regions.
 
 For each target, the report has:
