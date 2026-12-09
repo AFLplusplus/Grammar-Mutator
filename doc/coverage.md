@@ -314,27 +314,35 @@ In the exit check of the replay, the queues cover no region of the excluded code
 
 Each entry of a list needs a proof that a tool can check. A proof is one of these:
 
-- Not in the target: the file is not part of the build. The coverage report has no function of it.
+- Not in the target: the file is not part of the build. The coverage report has no function of it, so this proof needs no list entry.
 - Not linked: a second build with one section for each function lets the linker remove the functions that nothing can reach. The linker prints each removed section.
-- Dead by a macro: the build turns the feature off, so the compiler removes the code.
+- Dead by a macro: the build turns the feature off, so the compiler removes the code. The coverage build holds no such code, so this proof needs no list entry.
 - Trap: the code stops the process, so no test case can continue after it.
 
+A list entry for code that the coverage build does not hold matches nothing, and a strict replay rejects it.
 The lists of the not linked proof are generated. Link the second build with `--gc-sections --print-gc-sections`, and keep the output. Then run:
 
 ```bash
-python -m grammar_mutator.coverage.reachable not-linked LINKER_LOG SOURCE_ROOT OUT [--functions COVERAGE_JSON]
+python -m grammar_mutator.coverage.reachable not-linked LINKER_LOG SOURCE_ROOT OUT \
+    --build-root DIR [--build-root DIR ...] [--link-dir DIR] [--functions COVERAGE_JSON]
 ```
 
-The command reads the lines of GNU ld (`removing unused section '.text.f' in file 'a.o'`) and of lld (`removing unused section a.o:(.text.f)`). The object is a file, or `ARCHIVE(MEMBER)`.
+The command reads the lines of GNU ld (`removing unused section '.text.f' in file 'a.o'`) and of lld (`removing unused section a.o:(.text.f)`).
+A line can start with a prefix that ends with `: `, for example `/usr/bin/ld: ` or `ld.lld: `.
+The object is a file, or `ARCHIVE(MEMBER)`.
+The command reads only the objects below a `--build-root` (give the option more than one time).
+A relative object or archive path of the log is relative to `--link-dir` (default: the current folder).
+For an archive member, the path of the archive counts.
+The command skips each other object, for example one of the C library, and prints how many sections of how many objects it skipped.
 A line with the words "removing unused section" in another form is an error. A line without these words is other output, and the command skips it.
 The command keeps only the sections of functions: `.text.NAME`, `.text.unlikely.NAME`, `.text.hot.NAME`, and `.text.startup.NAME`.
-It finds the source of each object: the file below `SOURCE_ROOT` that has the name of the object without `.o` or `.obj` (`a.c.obj` and `a.o` both mean `a.c`; the suffixes `.c`, `.cc`, and `.cpp` count).
+It finds the source of each object. The source is the file below `SOURCE_ROOT` with the name of the object without `.o` or `.obj`. For example, `a.c.obj` and `a.o` both mean `a.c`. The suffixes `.c`, `.cc`, and `.cpp` count.
 If two files have this name, the folders of the object path choose one, as in a CMake object path. An object with no source, or with a source that stays ambiguous, is an error.
 The list has one `FILE FUNCTION` entry for each removed function, sorted, with the comment `# not linked: the linker removed this function` above each file group.
 `--functions` reads the `coverage.json` of the coverage build. The command then leaves out each function that the coverage build does not hold, and prints how many.
 
-The count of the reachable code of a target is the regions of the coverage build that the generated list does not name.
-This command prints the excluded functions by file (functions, regions, and the reason), and the counts of all, excluded, and reachable regions:
+The reachable code of a target is the regions of the coverage build that the generated list does not name.
+The next command prints the excluded functions by file (functions, regions, and the reason). It also prints the counts of all, excluded, and reachable regions. It counts each file one time, also when two path entries name it.
 
 ```bash
 python -m grammar_mutator.coverage.reachable report EXCLUDE COVERAGE_JSON
@@ -345,8 +353,8 @@ python -m grammar_mutator.coverage.reachable report EXCLUDE COVERAGE_JSON
 `replay.py run ... --exclude FILE --exclude-strict` checks the list against the corpus.
 After the replay and the reports, the run fails with exit code 3 in these cases:
 
-- The corpus or the seeds cover a region of an excluded function or of an excluded path. The message is `excluded code is covered: FILE FUNCTION (N regions)`.
-- An entry matches no file or function of the coverage build. This is a warning without the option.
+- The corpus or the seeds cover a region of an excluded function or of an excluded path. The message is `excluded code is covered: FILE FUNCTION (N regions)`. A file of a path entry that has no function record gives the message with only `FILE`.
+- An entry matches no file or function of the coverage build. This is a warning without the option. It also gives exit code 3.
 
 Without `--exclude-strict`, the behavior does not change.
 
