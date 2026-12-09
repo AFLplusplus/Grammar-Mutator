@@ -226,8 +226,9 @@ The module follows the dictionary reader of AFL++. It writes one
 token above 128 bytes, so the module leaves it out and counts it.
 
 At the pinned AFL++ commit, the deterministic stage is on by default, and
-these runs keep it. AFL++ uses the tokens in three stages
-(`src/afl-fuzz-one.c` of commit 3385f711):
+these runs keep it. With `--afl-dict-no-det`, these runs get `afl-fuzz -z`,
+and the first two stages below do not run. AFL++ uses the tokens in three
+stages (`src/afl-fuzz-one.c` of commit 3385f711):
 
 - "user extras (over)" writes a token over the input at each position.
   With more than 256 tokens (`MAX_DET_EXTRAS`), it uses each token with a

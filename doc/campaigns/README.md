@@ -92,7 +92,8 @@ defaults for all other settings. At the pinned AFL++ commit, the defaults
 include the deterministic stage of AFL++, so the mixed runs also have the
 `flip`, `arith`, and `int` stages. `AFL_CUSTOM_MUTATOR_ONLY` turns this
 stage off in the custom runs. `--mixed-no-det` turns it off in the mixed
-runs (`afl-fuzz -z`). `--mixed-dict` gives the mixed runs the dictionary of
+runs (`afl-fuzz -z`), and `--afl-dict-no-det` turns it off in the AFL++
+runs with a dictionary. `--mixed-dict` gives the mixed runs the dictionary of
 the AFL++ runs with a dictionary (`-x`, see
 [../baselines.md](../baselines.md#afl-with-a-dictionary)).
 The default of `TRIMMING_STEPS` changed from no limit to 100 with the
@@ -599,6 +600,7 @@ Options:
 | `--afl-timeout MS` | 1000 | The time limit of one run of the target in ms, from 5 to 10000: the `afl-fuzz -t` of each AFL++ run, and the time limit of the validity check. The Nautilus and Fuzzilli runs do not change. |
 | `--mixed-dict` | off | Give each mixed run also `afl-fuzz -x` with the dictionary of the grammar (the dictionary of the AFL++ runs with a dictionary). The result folder of the run holds `grammar.dict`. |
 | `--mixed-no-det` | off | Give each mixed run also `afl-fuzz -z`: no deterministic stage. |
+| `--afl-dict-no-det` | off | Give each AFL++ run with a dictionary (`js-afl-dict`, `ruby-afl-dict`, `qjs-afl-dict`) also `afl-fuzz -z`: no deterministic stage. |
 | `--parallel CPUS` | off | Run the runs at the same time, each on its own CPU. `CPUS` has one CPU number for each run, in the run order `js-custom`, `js-mixed`, `js-status`, `ruby-custom`, `ruby-mixed`, `ruby-status`, `qjs-custom`, `qjs-mixed`, `qjs-status`, `js-afl-dict`, `js-nautilus`, `js-fuzzilli`, `js-fuzzilli-seeded`, `ruby-afl-dict`, `ruby-nautilus`, `qjs-afl-dict`, `qjs-nautilus`, `qjs-fuzzilli`, `qjs-fuzzilli-seeded`, separated by commas. With `--repeat`, give one CPU for each repeat. See [Run the runs at the same time](#run-the-runs-at-the-same-time). |
 | `--cpuset-cpus LIST` | all CPUs | The CPUs that the container can use (`docker run --cpuset-cpus`), for example `0-3` or `2,3,8,9`. The CPUs of `--parallel` must be in this list. |
 | `--new-seed-sets` | off | Make new seed sets (see above). |
@@ -612,9 +614,9 @@ Options:
 | `--seed-count N` | all seeds | Use only the first `N` seeds of each seed set, in the order of the SHA-256 of their content. All runs, the validity check, and the replay get this subset. `--resume` and `--replay` take the value of the result folder. It cannot go with `--fuzzilli-seed-sample`. See [Seed subsets](#seed-subsets). |
 | `--seed-max-bytes N` | no limit | Leave out the seeds of more than `N` bytes (1 to 1073741824). The limit applies before `--seed-count`. All runs, the validity check, and the replay get the same seeds. `--resume` and `--replay` take the value of the result folder. It cannot go with `--fuzzilli-seed-sample`. See [Size limit of a seed](#size-limit-of-a-seed). |
 | `--token-dict` | off | Make a dictionary of names from the strings of the status harness of each target. Each mutator run gets it as `TOKEN_DICT`, and each mixed run and each AFL++ run with a dictionary gets it as a second `afl-fuzz -x` dictionary. `--resume` and `--replay` take the value of the result folder. It cannot go with `--validity` or with `--env TOKEN_DICT`. See [Name dictionary](#name-dictionary). |
-| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). The settings of `--env` reach the benchmark program of the check, and `--afl-timeout` sets its time limit. It cannot go with `--runs`, `--seconds`, `--parallel`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--mixed-dict`, `--mixed-no-det`, or `--token-dict`. |
+| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). The settings of `--env` reach the benchmark program of the check, and `--afl-timeout` sets its time limit. It cannot go with `--runs`, `--seconds`, `--parallel`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--mixed-dict`, `--mixed-no-det`, `--afl-dict-no-det`, or `--token-dict`. |
 | `--validity-targets LIST` | all targets | Check only these targets of the validity check, separated by commas, for example `js,ruby`. Only with `--validity`. |
-| `--replay DIR` | off | Replay the queues of the campaign result `DIR` on the coverage builds, in place of the fuzzing runs. The campaign must have used the seed sets of `campaign/seeds`. See [Replay the queues](#replay-the-queues). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, or `--validity`. |
+| `--replay DIR` | off | Replay the queues of the campaign result `DIR` on the coverage builds, in place of the fuzzing runs. The campaign must have used the seed sets of `campaign/seeds`. See [Replay the queues](#replay-the-queues). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, `--afl-dict-no-det`, or `--validity`. |
 | `--resume` | off | Continue a stopped campaign in the result folder of `--out`. See [Resume a stopped campaign](#resume-a-stopped-campaign). It cannot go with `--new-seed-sets`. |
 | `--fuzzilli-seed-sample N` | all seeds | Import only the programs of a fixed sample of `N` seeds for the seeded Fuzzilli runs. It cannot go with `--seed-count` or `--seed-max-bytes`. See [../baselines.md](../baselines.md#seeded-runs). |
 | `--fuzzilli-max-instructions N` | 10000 | Leave out the seed programs with more than `N` FuzzIL instructions from the seed import (`0`: no limit). See [../baselines.md](../baselines.md#seeded-runs). |
@@ -727,9 +729,10 @@ The script compares these values with `versions.txt`: the mutator commit,
 `--seconds`, `--runs`, `--repeat`, and `--volume`. It also compares
 `--ruby-grammar`, `--ruby-seeds`, `--fuzzilli-import-mode`,
 `--fuzzilli-seed-sample`, and `--fuzzilli-max-instructions`. It also
-compares `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, and
-the `--env` settings. An option that is not in the command of `versions.txt`
-has its default there. The script stops if one of them is different. The
+compares `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`,
+`--afl-dict-no-det`, and the `--env` settings. An option that is not in the
+command of `versions.txt` has its default there. The script stops if one of
+them is different. The
 resume takes the seed count from the `seed_count` line of `versions.txt`,
 and stops if `--seed-count` gives another value. It does the same for the
 `seed_max_bytes` line and `--seed-max-bytes`. It takes the dictionary choice
@@ -839,7 +842,7 @@ already, and the script does not change them.
     CPU of each run, for example `js-custom@1`;
   - the mutator settings of `--env` (`env_<NAME>` lines);
   - the afl-fuzz options of the runs: `harness`, `afl_timeout_ms`,
-    `mixed_dict`, and `mixed_no_det`;
+    `mixed_dict`, `mixed_no_det`, and `afl_dict_no_det`;
   - the SHA-256 of each seed set (the full sets), the size of the seed
     subset (`seed_count`, see [Seed subsets](#seed-subsets)), and the size
     limit of a seed (`seed_max_bytes`, and `seed_left_out` with a limit);
