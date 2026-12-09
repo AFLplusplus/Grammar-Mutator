@@ -951,6 +951,60 @@ class ReplayTest(CompiledTargetTest):
         self.assertEqual(report["scopes"]["included"]["above_seeds"]["functions"], 1)
         self.assertEqual([short(f["name"]) for f in report["functions"] if f["excluded"]], ["on_c"])
 
+    def strict_replay(self, entries: str, *args: str) -> tuple:
+        """Replay the queue with an exclude list and return the status and stderr."""
+        exclude = self.tmp / "exclude.txt"
+        exclude.write_text(entries, encoding="utf-8")
+        argv = ["run", str(self.queue()), str(self.tmp / "out"), "--exclude", str(exclude), *args]
+        argv += ["--llvm-profdata", self.profdata_tool, "--llvm-cov", self.cov_tool, "--", str(self.target), "@@"]
+        status, _stdout, err = run_replay_cli(argv)
+        return status, err
+
+    def test_strict_replay_fails_when_excluded_code_is_covered(self) -> None:
+        target = self.tmp / "target.c"
+        # on_a runs for the seed, and the folder holds target.c
+        status, err = self.strict_replay(f"{target} on_a\n{self.tmp}/\n", "--exclude-strict")
+        self.assertEqual(status, 3)
+        self.assertRegex(err, rf"excluded code is covered: {target} on_a \(\d+ regions\)")
+        self.assertRegex(err, rf"excluded code is covered: {target} main \(\d+ regions\)")
+        # The reports are still there
+        self.assertTrue((self.tmp / "out" / "coverage.json").is_file())
+
+    def test_strict_replay_fails_when_the_seeds_cover_excluded_code(self) -> None:
+        # No test case of the queue runs on_a without the seed "a", so use a queue of the input b
+        queue = self.tmp / "queue-b"
+        queue.mkdir()
+        (queue / "id:000000,time:0,execs:0,orig:s1").write_text("b", encoding="utf-8")
+        exclude = self.tmp / "exclude.txt"
+        exclude.write_text(f"{self.tmp / 'target.c'} on_a\n", encoding="utf-8")
+        status, _stdout, err = run_replay_cli(
+            ["run", str(queue), str(self.tmp / "out"), "--exclude", str(exclude), "--exclude-strict"]
+            + ["--seeds", str(self.seeds()), "--llvm-profdata", self.profdata_tool, "--llvm-cov", self.cov_tool]
+            + ["--", str(self.target), "@@"]
+        )
+        self.assertEqual(status, 3)
+        self.assertIn("excluded code is covered:", err)
+        self.assertIn("on_a", err)
+
+    def test_strict_replay_fails_for_an_unused_entry(self) -> None:
+        target = self.tmp / "target.c"
+        status, err = self.strict_replay(f"{target} no_such_function\n", "--exclude-strict")
+        self.assertEqual(status, 3)
+        self.assertIn("matches no file or function", err)
+        self.assertIn("no_such_function", err)
+
+    def test_replay_without_strict_does_not_change(self) -> None:
+        target = self.tmp / "target.c"
+        status, err = self.strict_replay(f"{target} on_a\n{target} no_such_function\n")
+        self.assertEqual(status, 0, err)
+        self.assertIn("warning: the exclude entry", err)
+        self.assertNotIn("excluded code is covered", err)
+
+    def test_exclude_strict_needs_an_exclude_list(self) -> None:
+        status, _stdout, err = run_replay_cli(["run", str(self.queue()), str(self.tmp / "out"), "--exclude-strict"])
+        self.assertEqual(status, 2)
+        self.assertIn("--exclude-strict", err)
+
     def test_the_temporary_folder_does_not_change_the_coverage(self) -> None:
         # The copies have one path on each machine, so TMPDIR (one character
         # longer here) does not change the path length
