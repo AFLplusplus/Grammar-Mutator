@@ -44,7 +44,7 @@ GRAMMARS_V4 = "https://github.com/antlr/grammars-v4"
 @dataclass(frozen=True)
 class Change:
     """A change of a fetched file: replace `old` with `new`. `old` is one
-    line or a part of one line, and the file has it exactly one time."""
+    line or a part of one line, and the fetched file has it exactly one time."""
 
     file: str
     old: str
@@ -146,8 +146,13 @@ def has_pinned_files(name: str, folder: Path, changes: bool = True) -> bool:
 
 def apply_changes(grammar: Grammar, data: dict[str, bytes]) -> None:
     """Apply the changes of `grammar` to the file contents in `data`, then
-    check the SHA-256 of each changed file. Stop with a message if an old
-    text is not one line or is not in its file exactly one time."""
+    check the SHA-256 of each changed file.
+
+    The module finds each old text in the fetched file, not in a changed
+    file, so the order of the changes has no effect. Stop with a message if
+    an old text is not one line, is not in the fetched file exactly one
+    time, or overlaps the old text of another change."""
+    places: dict[str, list[tuple[int, int, Change]]] = {}
     for change in grammar.changes:
         where = f"{grammar.folder}/{change.file}"
         if "\n" in change.old:
@@ -156,8 +161,23 @@ def apply_changes(grammar: Grammar, data: dict[str, bytes]) -> None:
         count = text.count(change.old)
         if count != 1:
             raise SystemExit(f"[-] {where}: the old text {change.old!r} is there {count} times, not 1 time")
-        data[change.file] = text.replace(change.old, change.new).encode()
-    for file in sorted({change.file for change in grammar.changes}):
+        start = text.index(change.old)
+        places.setdefault(change.file, []).append((start, start + len(change.old), change))
+    for file, found in sorted(places.items()):
+        text = data[file].decode()
+        found.sort(key=lambda place: place[0])
+        parts: list[str] = []
+        end = 0
+        before: Change | None = None
+        for start, stop, change in found:
+            if before is not None and start < end:
+                raise SystemExit(
+                    f"[-] {grammar.folder}/{file}: the old texts {before.old!r} and {change.old!r} overlap"
+                )
+            parts += [text[end:start], change.new]
+            end, before = stop, change
+        parts.append(text[end:])
+        data[file] = "".join(parts).encode()
         actual = hashlib.sha256(data[file]).hexdigest()
         digest = grammar.changed.get(file)
         if actual != digest:

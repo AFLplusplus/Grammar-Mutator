@@ -108,13 +108,17 @@ class FetchTest(unittest.TestCase):
         self.assertEqual((self.dest / "TLexer.g4").read_bytes(), LEXER)
 
     def with_change(self, old: str, new: str = "s: A+;") -> None:
+        self.with_changes([(old, new)], PARSER.replace(old.encode(), new.encode()))
+
+    def with_changes(self, changes: list[tuple[str, str]], result: bytes) -> None:
+        # The parser file gets `changes`, and `result` gives its pinned hash
         grammar = Grammar(
             commit=TEST_GRAMMAR.commit,
             folder="t",
             files=TEST_GRAMMAR.files,
             dest="grammars/g4/t",
-            changes=(Change("TParser.g4", old, new),),
-            changed={"TParser.g4": sha(PARSER.replace(old.encode(), new.encode()))},
+            changes=tuple(Change("TParser.g4", old, new) for old, new in changes),
+            changed={"TParser.g4": sha(result)},
         )
         fetch_g4.GRAMMARS["c"] = grammar
 
@@ -143,6 +147,33 @@ class FetchTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx:
             fetch_g4.fetch("c", self.dest)
         self.assertIn("2 times", str(ctx.exception))
+        self.assertFalse((self.dest / "TParser.g4").exists())
+
+    def test_an_old_text_is_counted_in_the_fetched_file(self) -> None:
+        # "s: B;" is only in the new text of the first change
+        self.with_changes([("s: A;", "s: B;"), ("s: B;", "s: C;")], PARSER.replace(b"s: A;", b"s: C;"))
+        with self.assertRaises(SystemExit) as ctx:
+            fetch_g4.fetch("c", self.dest)
+        self.assertIn("'s: B;' is there 0 times", str(ctx.exception))
+        self.assertFalse((self.dest / "TParser.g4").exists())
+
+    def test_the_order_of_the_changes_has_no_effect(self) -> None:
+        # The new text of the first change has the old text of the second
+        changes = [("TLexer", "TLexer2"), ("grammar TParser", "grammar TLexer")]
+        result = b"parser grammar TLexer;\noptions { tokenVocab = TLexer2; }\ns: A;\n"
+        for order in [changes, changes[::-1]]:
+            with self.subTest(order=order):
+                self.with_changes(order, result)
+                dest = Path(self.tmp.name) / str(len(self.calls))
+                fetch_g4.fetch("c", dest)
+                self.assertEqual((dest / "TParser.g4").read_bytes(), result)
+
+    def test_two_changes_of_one_place_fail(self) -> None:
+        self.with_changes([("s: A;", "s: B;"), ("A;", "C;")], PARSER)
+        with self.assertRaises(SystemExit) as ctx:
+            fetch_g4.fetch("c", self.dest)
+        self.assertIn("'A;'", str(ctx.exception))
+        self.assertIn("'s: A;'", str(ctx.exception))
         self.assertFalse((self.dest / "TParser.g4").exists())
 
     def test_an_old_text_with_a_line_break_fails(self) -> None:
