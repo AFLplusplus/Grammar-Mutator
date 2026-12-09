@@ -294,17 +294,16 @@ def main(argv: list) -> int:
     except (CoverageError, OSError) as error:
         print(f"coverage.proofs: {error}", file=sys.stderr)
         return 1
-    status = 0
+    errors = check(
+        proofs, log=log, source=args.source.absolute(), original=args.original, regions=regions, symbols=symbols
+    )
+    failed = {error.split(": ", 1)[0] for error in errors}
     for proof in proofs:
-        error = failure(
-            proof, log=log, source=args.source.absolute(), original=args.original, regions=regions, symbols=symbols
-        )
-        if error:
-            print(f"{proof.where}: {proof}: {error}", file=sys.stderr)
-            status = 1
-        else:
+        if proof.where not in failed:
             print(f"proof ok: {proof}")
-    return status
+    for error in errors:
+        print(error, file=sys.stderr)
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
