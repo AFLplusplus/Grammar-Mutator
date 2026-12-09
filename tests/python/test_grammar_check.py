@@ -360,3 +360,22 @@ class UnitTestJobTest(unittest.TestCase):
         # After a grammar change, the objects with defines from the grammar
         # must be newer than the grammar stamp (tests/Makefile)
         self.assertIn("test tests/test_grammar_generator.o -nt .grammar", job)
+
+
+class RequiredJobTest(unittest.TestCase):
+    """The job ci-passed of .github/workflows/main.yml."""
+
+    def test_ci_passed_needs_each_other_job(self) -> None:
+        # The stable rules require only ci-passed (and the PR title check). A
+        # job that ci-passed does not need can fail and not block a merge.
+        text = WORKFLOW.read_text(encoding="utf-8")
+        jobs = re.findall(r"^  ([a-z0-9-]+):$", text.split("\njobs:\n", 1)[1], re.M)
+        self.assertIn("ci-passed", jobs)
+        job = re.split(r"\n\n  (?=[#a-z])", text.split("\n  ci-passed:\n", 1)[1], maxsplit=1)[0]
+        match = re.search(r"^    needs: \[([^\]]*)\]$", job, re.M)
+        assert match, "ci-passed has no needs list"
+        needs = sorted(name.strip() for name in match.group(1).split(","))
+        self.assertEqual(needs, sorted(name for name in jobs if name != "ci-passed"))
+        # It must run also after a failed or cancelled job, and fail then
+        self.assertIn("    if: always()\n", job)
+        self.assertIn("success|skipped) ;;", job)

@@ -391,3 +391,26 @@ jobs:
           fi
         done
         exit "$status"
+
+  # The result of the run. The stable rules require this job (and the PR title
+  # check), not each job, so a change of the jobs needs no change of the rules.
+  # It fails if a job failed or was cancelled. It passes if each job passed or
+  # was skipped (a pull request of only documentation skips the build jobs).
+  # A new job must be in the needs list (a Python test checks it).
+  ci-passed:
+    if: always()
+    needs: [quick-checks, changes, make-build, cmake-build, grammar-tests, g4-build]
+    runs-on: ubuntu-24.04
+
+    steps:
+    - name: Check the results of the other jobs
+      env:
+        RESULTS: ${{ join(needs.*.result, ' ') }}
+      run: |
+        echo "Results: $RESULTS"
+        for result in $RESULTS; do
+          case "$result" in
+            success|skipped) ;;
+            *) exit 1 ;;
+          esac
+        done
