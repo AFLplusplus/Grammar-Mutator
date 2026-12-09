@@ -3130,11 +3130,16 @@ TEST_F(PickTimeLimit, TrimCallsHaveNoLimit) {
 
   ASSERT_NO_FATAL_FAILURE(restart_with("100"));
   ASSERT_TRUE(get());
-  test_clock_step_ns = 1000ull * 1000000ull;
-  size_t  reads = test_clock_ns;
-  int32_t steps = afl_custom_init_trim(mutator->data, nullptr, 0);
-  EXPECT_GE(steps, 0);
-  EXPECT_EQ(test_clock_ns, reads);  // the trim calls do not read the clock
+  EXPECT_GT(fuzz_once(), 0u);
+  EXPECT_GT(fuzz_once(), 0u);
+  EXPECT_EQ(fuzz_once(), 0u);  // the time limit ended the pick
+
+  // The trim calls of the same entry still give outputs, and read no clock
+  uint64_t before = test_clock_ns;
+  ASSERT_GT(afl_custom_init_trim(mutator->data, nullptr, 0), 0);
+  uint8_t *buf = nullptr;
+  EXPECT_GT(afl_custom_trim(mutator->data, &buf), 0u);
+  EXPECT_EQ(test_clock_ns, before);
 
 }
 
