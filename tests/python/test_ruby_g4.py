@@ -117,6 +117,7 @@ class RubyGrammarTest(unittest.TestCase):
             "x.class\n",
             "x.end\n",
             "x&.class\n",
+            "Foo::end\n",
             "obj.then { |v| v }\n",
             "puts x\n",
             "assert_equal 1, y\n",
