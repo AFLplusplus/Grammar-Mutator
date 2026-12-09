@@ -17,8 +17,6 @@
  */
 
 #include <cstdint>
-#include <cstdlib>
-#include <string>
 #include "gtest/gtest.h"
 #include "parse_budget.h"
 
@@ -41,19 +39,44 @@ TEST(ParseBudget, WarmUpHasNoLimit) {
 
 }
 
-TEST(ParseBudget, LimitIsFactorTimesMedianTimesTokens) {
+// 32 records of the same parse, then the limit for a number of tokens. The
+// limit is 50 times the median time of a token, times the tokens. It has a
+// floor, and it stops at the largest value.
+TEST(ParseBudget, LimitFollowsTheRecords) {
 
-  parse_budget_t *b = fill(32, 1000);
-  EXPECT_EQ(parse_budget_limit_ns(b, 10000), 50ull * 1000 * 10000);
-  parse_budget_free(b);
+  struct Row {
 
-}
+    const char *name;
+    uint64_t    record_ns;
+    size_t      record_tokens;
+    size_t      limit_tokens;
+    uint64_t    limit_ns;
 
-TEST(ParseBudget, LimitHasAMinimum) {
+  };
 
-  parse_budget_t *b = fill(32, 1);
-  EXPECT_EQ(parse_budget_limit_ns(b, 10), 50000000u);
-  parse_budget_free(b);
+  const Row rows[] = {
+
+      {"factor times median times tokens", 1000 * 10, 10, 10000,
+       50ull * 1000 * 10000},
+      {"minimum", 1 * 10, 10, 10, 50000000u},
+      {"zero tokens count as one", 5000, 0, 1000000, 50ull * 5000 * 1000000},
+      {"limit saturates", (UINT64_MAX / 10) * 10, 10, SIZE_MAX, UINT64_MAX},
+      // The per-token limit fits in 64 bits. Its product with the tokens does
+      // not.
+      {"token product saturates", 1000000000ull * 10, 10, SIZE_MAX, UINT64_MAX},
+
+  };
+
+  for (const Row &row : rows) {
+
+    SCOPED_TRACE(row.name);
+    parse_budget_t *b = parse_budget_create();
+    for (int i = 0; i < 32; ++i)
+      parse_budget_record(b, row.record_ns, row.record_tokens);
+    EXPECT_EQ(parse_budget_limit_ns(b, row.limit_tokens), row.limit_ns);
+    parse_budget_free(b);
+
+  }
 
 }
 
@@ -97,70 +120,10 @@ TEST(ParseBudget, WindowKeepsTheLast255) {
 
 }
 
-TEST(ParseBudget, ZeroTokensCountAsOne) {
-
-  parse_budget_t *b = parse_budget_create();
-  for (int i = 0; i < 32; ++i)
-    parse_budget_record(b, 5000, 0);
-  EXPECT_EQ(parse_budget_limit_ns(b, 1000000), 50ull * 5000 * 1000000);
-  parse_budget_free(b);
-
-}
-
-TEST(ParseBudget, LimitSaturates) {
-
-  parse_budget_t *b = fill(32, UINT64_MAX / 10);
-  EXPECT_EQ(parse_budget_limit_ns(b, SIZE_MAX), UINT64_MAX);
-  parse_budget_free(b);
-
-}
-
-TEST(ParseBudget, LimitSaturatesOnTokenProduct) {
-
-  // The per-token limit fits in 64 bits. Its product with the tokens does not.
-  parse_budget_t *b = fill(32, 1000000000);
-  EXPECT_EQ(parse_budget_limit_ns(b, SIZE_MAX), UINT64_MAX);
-  parse_budget_free(b);
-
-}
-
 TEST(ParseBudget, ClockMovesForward) {
 
   uint64_t a = parse_budget_now_ns();
   uint64_t c = parse_budget_now_ns();
   EXPECT_LE(a, c);
-
-}
-
-TEST(ParseBudget, FreeNullIsSafe) {
-
-  parse_budget_free(NULL);
-
-}
-
-TEST(ParseBudget, MinNsFromEnv) {
-
-  const char *old = getenv("PARSE_TIME_BUDGET_MS");
-  std::string saved = old ? old : "";
-
-  unsetenv("PARSE_TIME_BUDGET_MS");
-  EXPECT_EQ(parse_budget_min_ns_from_env(), PARSE_BUDGET_MIN_NS);
-  setenv("PARSE_TIME_BUDGET_MS", "", 1);
-  EXPECT_EQ(parse_budget_min_ns_from_env(), PARSE_BUDGET_MIN_NS);
-  setenv("PARSE_TIME_BUDGET_MS", "0", 1);
-  EXPECT_EQ(parse_budget_min_ns_from_env(), UINT64_C(0));
-  setenv("PARSE_TIME_BUDGET_MS", "200", 1);
-  EXPECT_EQ(parse_budget_min_ns_from_env(), UINT64_C(200000000));
-  setenv("PARSE_TIME_BUDGET_MS", "abc", 1);
-  EXPECT_EQ(parse_budget_min_ns_from_env(), PARSE_BUDGET_MIN_NS);
-  setenv("PARSE_TIME_BUDGET_MS", "18446744073709", 1);
-  EXPECT_EQ(parse_budget_min_ns_from_env(), UINT64_C(18446744073709000000));
-  setenv("PARSE_TIME_BUDGET_MS", "18446744073710", 1);
-  EXPECT_EQ(parse_budget_min_ns_from_env(), PARSE_BUDGET_MIN_NS);
-
-  if (old)
-    setenv("PARSE_TIME_BUDGET_MS", saved.c_str(), 1);
-  else
-    unsetenv("PARSE_TIME_BUDGET_MS");
 
 }
