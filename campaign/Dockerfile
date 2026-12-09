@@ -336,11 +336,12 @@ RUN cov=/opt/coverage/jerryscript \
 # mruby: the harness uses the flags of the build (mruby-config). cov-traps
 # writes traps.c with one function for each trap of the proof file, and
 # prints the link options that send the calls of the function to it (--wrap).
+# cov-traps gets the trap names from grammar_mutator.coverage.proofs.
 RUN cov=/opt/coverage/mruby \
  && bin=/opt/campaign/coverage \
  && proofs=$bin/proofs/mruby.txt \
  && py=/opt/campaign/python/.venv/bin/python \
- && wraps=$("$bin/cov-traps" "$proofs" "$cov/traps.c") \
+ && wraps=$(COV_CHECK_PYTHON=$py "$bin/cov-traps" "$proofs" "$cov/traps.c") \
  && config=$cov/src/build/host/bin/mruby-config \
  && /opt/coverage/bin/cov-clang $("$config" --cflags) -I /opt/campaign/harness \
       -I "$bin" -o "$cov/mruby-status" /opt/campaign/harness/mruby-status.c \

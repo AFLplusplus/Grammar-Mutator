@@ -12,8 +12,11 @@
 
 Usage: python -m grammar_mutator.coverage.proofs check PROOFS --export EXPORT_JSON
            --binary BINARY --source DIR --original DIR [--nm PATH]
+       python -m grammar_mutator.coverage.proofs traps PROOFS
 
-A proof file has one proof on each line, with a comment line (the reason)
+A proof file is ASCII text with LF line ends. A carriage return, another
+control character (also a tab), or a byte outside ASCII is an error. A
+proof file has one proof on each line, with a comment line (the reason)
 above it:
 
 option TEXT PATH         A build option that turns a feature off. PATH is
@@ -36,6 +39,10 @@ check   Check each proof against the build: the original and the changed
         (option and macro), and the symbols of the binary (trap).
         Print one line for each proof that holds. Exit with 1 if a proof
         does not hold.
+traps   Check the form of each line, and print the name of each trap, one
+        on each line. Exit with 1 if a line has a wrong form. cov-traps
+        uses this command, so this module is the only reader of a proof
+        file.
 """
 
 from __future__ import annotations
@@ -55,7 +62,7 @@ from grammar_mutator.coverage.profile import CoverageError
 WORDS = {"option": 2, "macro": 3, "trap": 1}
 # The region kinds of "llvm-cov export" that hold code: a code region and an expansion region
 CODE_KINDS = (0, 1)
-# A trap line: no space before it, one space, a C identifier, nothing after it (as cov-traps reads it)
+# A trap line: no space before it, one space, a C identifier, nothing after it
 TRAP_LINE = re.compile(r"trap [A-Za-z_][A-Za-z0-9_]*")
 DEAD_STATEMENT = re.compile(r"^if \((?:false|0)\) \{.*\}$")
 
@@ -77,12 +84,18 @@ class Proof:
 def read_proofs(path: Path) -> list:
     """Return the proofs of the proof file PATH. A line with a wrong form is an error."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_bytes().decode("ascii")
     except UnicodeDecodeError as error:
-        raise CoverageError(f"{path} is not text: {error}") from error
+        raise CoverageError(f"{path} is not ASCII text: {error}") from error
     proofs = []
     reason: list = []
-    for number, raw in enumerate(text.splitlines(), start=1):
+    # Split only at LF: splitlines() also splits at other characters, such as CR and 0x0c
+    for number, raw in enumerate(text.split("\n"), start=1):
+        other = next((char for char in raw if not " " <= char <= "~"), None)
+        if other is not None:
+            raise CoverageError(
+                f"{path}:{number}: the control character {other!r} is not allowed (ASCII text, LF ends)"
+            )
         line = raw.strip()
         if not line:
             reason = []
@@ -296,6 +309,8 @@ def parser_for() -> argparse.ArgumentParser:
     run.add_argument("--source", type=Path, required=True, help="the source folder of the build (changed)")
     run.add_argument("--original", type=Path, required=True, help="the source folder before the change")
     run.add_argument("--nm", default="nm", help="the nm program (default: nm)")
+    traps = commands.add_parser("traps")
+    traps.add_argument("proofs", type=Path, help="the proof file of the target")
     return parser
 
 
@@ -303,6 +318,11 @@ def main(argv: list) -> int:
     args = parser_for().parse_args(argv)
     try:
         proofs = read_proofs(args.proofs)
+        if args.command == "traps":
+            for proof in proofs:
+                if proof.kind == "trap":
+                    print(proof.words[0])
+            return 0
         try:
             export = json.loads(args.export.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as error:

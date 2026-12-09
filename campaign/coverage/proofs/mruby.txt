@@ -12,7 +12,8 @@
 # trap NAME: the link replaces the function NAME with a function that
 # stops the program (cov-traps, cov-trap.h). The binary must not hold NAME.
 # A trap line is exactly "trap NAME": no space before it, one space, and a
-# C identifier with nothing after it. Both readers stop on another form.
+# C identifier with nothing after it. Another form is an error. The file is
+# ASCII text with LF line ends, with no other control character.
 
 # The socket gem. The campaign does not fuzz the network code. Note: a
 # script can use the socket classes in the status build. In this build, the

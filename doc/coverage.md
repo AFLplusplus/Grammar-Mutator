@@ -326,8 +326,13 @@ Also, the start code of the feature leaves the count, and the status build runs 
 In two local queues of the status harnesses (1,271 JavaScript and 1,053 Ruby test cases), no test case used `import(` or a socket class.
 To keep a feature in the count, remove its option line from the proof file.
 
+A proof file is ASCII text with LF line ends.
+A carriage return, another control character (also a tab), or a byte outside ASCII is an error.
 A trap line is exactly `trap NAME`: no space before it, one space, and a C identifier with nothing after it.
-`cov-traps` and `grammar_mutator.coverage.proofs` both read a trap line with this rule, and both stop on another form.
+Another form of a trap line is an error.
+`grammar_mutator.coverage.proofs` is the only reader of a proof file.
+`cov-traps` does not read the lines: it gets the trap names from `python -m grammar_mutator.coverage.proofs traps PROOFS`.
+If the reader stops with an error, `cov-traps` writes no `traps.c` and prints no option.
 
 The checks of a macro line prove that the change did what the line says:
 

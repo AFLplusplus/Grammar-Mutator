@@ -22,6 +22,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +41,13 @@ ROOT = Path(__file__).resolve().parents[2]
 COV_CLANG = ROOT / "campaign" / "coverage" / "cov-clang"
 COV_CHECK = ROOT / "campaign" / "coverage" / "cov-check"
 COV_TRAPS = ROOT / "campaign" / "coverage" / "cov-traps"
+
+
+def run_cov_traps(proofs: Path, out: Path, *, python: str = sys.executable, cwd=None) -> subprocess.CompletedProcess:
+    """Run cov-traps PROOFS OUT with PYTHON as the Python of the proof reader."""
+    env = {**os.environ, "COV_CHECK_PYTHON": python}
+    args = [str(COV_TRAPS), str(proofs), str(out)]
+    return subprocess.run(args, env=env, capture_output=True, text=True, check=False, cwd=cwd)
 
 
 def run_cli(argv: list) -> tuple:
@@ -1335,9 +1343,8 @@ class CovCheckProofsTest(CompiledTargetTest):
         self.proofs = self.tmp / "proofs.txt"
         self.proofs.write_text(PROOFS, encoding="utf-8")
         # The traps of the proof file, as the image build makes them
-        traps = subprocess.run(
-            [str(COV_TRAPS), str(self.proofs), str(self.tmp / "traps.c")], capture_output=True, text=True, check=True
-        )
+        traps = run_cov_traps(self.proofs, self.tmp / "traps.c")
+        self.assertEqual(traps.returncode, 0, traps.stderr)
         self.wraps = traps.stdout.split()
         self.env = {**os.environ, "COV_LLVM_BINDIR": str(self.bindir)}
         subprocess.run(
@@ -1408,7 +1415,8 @@ class CovCheckProofsTest(CompiledTargetTest):
         proofs = self.tmp / "two.txt"
         proofs.write_text("# a\ntrap one\n\n# b\noption -DX=1 x.c\n\n# c\ntrap two\n", encoding="utf-8")
         traps = self.tmp / "two.c"
-        result = subprocess.run([str(COV_TRAPS), str(proofs), str(traps)], capture_output=True, text=True, check=True)
+        result = run_cov_traps(proofs, traps)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.split(), ["-Wl,--wrap=one", "-Wl,--wrap=two"])
         lines = traps.read_text(encoding="utf-8").splitlines()
         self.assertIn('#include "cov-trap.h"', lines)
@@ -1416,7 +1424,8 @@ class CovCheckProofsTest(CompiledTargetTest):
         self.assertIn('void __wrap_two(void) { cov_trap("two"); }', lines)
         # No trap: no wrapper and no flag
         proofs.write_text("# b\noption -DX=1 x.c\n", encoding="utf-8")
-        result = subprocess.run([str(COV_TRAPS), str(proofs), str(traps)], capture_output=True, text=True, check=True)
+        result = run_cov_traps(proofs, traps)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
         self.assertNotIn("__wrap_", traps.read_text(encoding="utf-8"))
 
@@ -1430,22 +1439,16 @@ class CovCheckProofsTest(CompiledTargetTest):
             with self.subTest(name=name):
                 proofs.write_text(f"# r\ntrap {name}\n", encoding="utf-8")
                 traps.unlink(missing_ok=True)
-                result = subprocess.run(
-                    [str(COV_TRAPS), str(proofs), str(traps)],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    cwd=self.tmp,
-                )
+                result = run_cov_traps(proofs, traps, cwd=self.tmp)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn(f"cov-traps: the trap line 'trap {name}' is not 'trap NAME'", result.stderr)
+                self.assertIn("a trap line is exactly 'trap NAME'", result.stderr)
                 self.assertEqual(result.stdout, "")
                 self.assertFalse(traps.exists())
 
     def test_proofs_and_cov_traps_read_a_trap_line_in_one_way(self) -> None:
         # The rule: a line whose first word is "trap" is exactly "trap NAME",
-        # with one space and a C identifier. Both readers accept the same
-        # name, or both stop with an error.
+        # with one space and a C identifier. cov-traps gets the names from
+        # the Python reader, so both give the same names or both stop.
         cases = {
             "trap a": ["a"],
             "  trap a": None,
@@ -1457,6 +1460,11 @@ class CovCheckProofsTest(CompiledTargetTest):
             "trap 1a": None,
             "# a comment": [],
             "": [],
+            # A proof file is ASCII text with LF line ends: no CR (a CRLF
+            # file), no other control character, and no byte outside ASCII
+            "trap a\r": None,
+            **{f"trap a{char}": None for char in "\x0b\x0c\x1c\x1d\x1e\u0085\u2028"},
+            **{f"trap{char}a": None for char in "\u00a0\x1c\x1d\x1e\x1f\u0085"},
         }
         proofs = self.tmp / "one.txt"
         traps = self.tmp / "one.c"
@@ -1467,13 +1475,47 @@ class CovCheckProofsTest(CompiledTargetTest):
                     python = [proof.words[0] for proof in pf.read_proofs(proofs) if proof.kind == "trap"]
                 except p.CoverageError:
                     python = None
-                result = subprocess.run(
-                    [str(COV_TRAPS), str(proofs), str(traps)], capture_output=True, text=True, check=False, cwd=self.tmp
-                )
+                traps.unlink(missing_ok=True)
+                result = run_cov_traps(proofs, traps, cwd=self.tmp)
                 shell = (
                     None if result.returncode else [word.removeprefix("-Wl,--wrap=") for word in result.stdout.split()]
                 )
                 self.assertEqual((python, shell), (expected, expected))
+                # A failed run writes no part of OUT
+                self.assertEqual(traps.exists(), expected is not None)
+
+    def test_cov_traps_takes_the_names_from_the_proof_reader(self) -> None:
+        # cov-traps has no reader of its own: it writes the names that the
+        # Python reader prints, and it stops when the reader stops.
+        proofs = self.tmp / "named.txt"
+        proofs.write_text("# r\ntrap a\n", encoding="utf-8")
+        traps = self.tmp / "named.c"
+        calls = self.tmp / "calls.txt"
+        fake = self.tmp / "fake-python"
+        fake.write_text(f'#!/bin/sh\necho "$*" > {calls}\nprintf "x\\ny\\n"\n', encoding="utf-8")
+        fake.chmod(0o755)
+        result = run_cov_traps(proofs, traps, python=str(fake))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["-Wl,--wrap=x", "-Wl,--wrap=y"])
+        self.assertEqual(calls.read_text(encoding="utf-8"), f"-m grammar_mutator.coverage.proofs traps {proofs}\n")
+        self.assertNotIn("__wrap_a", traps.read_text(encoding="utf-8"))
+        # The reader refuses the file: cov-traps fails and writes nothing
+        fake.write_text("#!/bin/sh\necho 'coverage.proofs: bad' >&2\nexit 1\n", encoding="utf-8")
+        traps.unlink()
+        result = run_cov_traps(proofs, traps, python=str(fake))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout, "")
+        self.assertFalse(traps.exists())
+        # The real proof files: the wrappers are exactly the names of the reader
+        for target in ("jerryscript", "mruby"):
+            with self.subTest(target=target):
+                real = ROOT / "campaign" / "coverage" / "proofs" / f"{target}.txt"
+                names = [proof.words[0] for proof in pf.read_proofs(real) if proof.kind == "trap"]
+                result = run_cov_traps(real, traps)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.split(), [f"-Wl,--wrap={name}" for name in names])
+                wrappers = re.findall(r"void __wrap_(\w+)\(void\)", traps.read_text(encoding="utf-8"))
+                self.assertEqual(wrappers, names)
 
     def test_cov_check_fails_if_the_real_function_is_linked(self) -> None:
         result = self.cov_check(self.build(self.source, wrap=False))

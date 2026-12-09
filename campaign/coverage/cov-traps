@@ -6,35 +6,19 @@
 # the printed options. A proof file with no trap gives a file with no
 # function and prints nothing.
 #
-# A line whose first word is "trap" must be exactly "trap NAME": no space
-# before it, one space, and a C identifier with nothing after it.
-# grammar_mutator.coverage.proofs reads the line with the same rule. Any
-# other trap line is an error. Then the script writes no OUT and prints no
-# option.
+# The script does not read the proof lines. The Python module
+# grammar_mutator.coverage.proofs reads them and prints the trap names.
+# It stops on a line with a wrong form. Then the script writes no OUT and
+# prints no option. COV_CHECK_PYTHON is the Python that has the module
+# (default: python3), as for cov-check.
 #
 # Usage: cov-traps PROOFS OUT
 set -eu
-# No pathname expansion: a name such as "*" stays a name
+# No pathname expansion of the names
 set -f
 proofs=$1 out=$2
-names=
-while IFS= read -r line || [ -n "$line" ]; do
-  # The first word of the line, after the white space in front of it
-  first=$(printf '%s\n' "$line" | sed 's/^[[:space:]]*//; s/[[:space:]].*//')
-  [ "$first" = trap ] || continue
-  name=${line#trap }
-  case "$line" in
-    'trap '*) ;;
-    *) name= ;;
-  esac
-  case "$name" in
-    '' | [!A-Za-z_]* | *[!A-Za-z0-9_]*)
-      echo "cov-traps: the trap line '$line' is not 'trap NAME' with a C identifier" >&2
-      exit 1
-      ;;
-  esac
-  names="$names $name"
-done < "$proofs"
+names=$("${COV_CHECK_PYTHON:-python3}" -m grammar_mutator.coverage.proofs \
+  traps "$proofs")
 {
   echo "/* The traps of $proofs, made by cov-traps */"
   echo '#include "cov-trap.h"'
