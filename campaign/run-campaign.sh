@@ -114,14 +114,22 @@ Options:
                    mutator run with --ruby-grammar json gets no TOKEN_DICT.
                    --resume and --replay take the value of the result
                    folder; not with --validity or --env TOKEN_DICT
+  --donor-snippets give each mutator run donor snippets of its target (the
+                   setting DONOR_DIR): one small call for each builtin
+                   function that the status harness of the target finds by
+                   reflection (doc/donor-snippets.md). The container makes
+                   them for each target of a mutator run before the runs.
+                   The other fuzzers get nothing. --resume and --replay
+                   take the value of the result folder; not with
+                   --validity or --env DONOR_DIR
   --validity       run the validity check: write the outputs of each stage
                    for a fixed sample of seeds, run them in JerryScript,
                    mruby, and QuickJS, and count the results (not with
                    --runs, --seconds, --parallel, --repeat, --only,
                    --resume, --fuzzilli-import-mode, --fuzzilli-seed-sample,
                    --fuzzilli-max-instructions, --new-seed-sets, --harness,
-                   --mixed-dict, --mixed-no-det, --afl-dict-no-det, or
-                   --token-dict). The mutator settings of --env reach the
+                   --mixed-dict, --mixed-no-det, --afl-dict-no-det,
+                   --token-dict, or --donor-snippets). The mutator settings of --env reach the
                    benchmark program of the check
   --validity-targets LIST
                    check only these targets of the validity check,
@@ -270,6 +278,9 @@ seed_max_bytes_set=no
 # yes: the dictionary of names of each target (--token-dict)
 token_dict=no
 token_dict_set=no
+# yes: the donor snippets of each target (--donor-snippets)
+donor_snippets=no
+donor_snippets_set=no
 # The options that --validity and --replay cannot go with, as they were given
 run_options=
 # The options that only --replay cannot go with
@@ -310,6 +321,7 @@ while [ $# -gt 0 ]; do
     --seed-count) [ $# -ge 2 ] || die "--seed-count needs a value"; seed_count=$2; seed_count_set=yes; shift ;;
     --seed-max-bytes) [ $# -ge 2 ] || die "--seed-max-bytes needs a value"; seed_max_bytes=$2; seed_max_bytes_set=yes; shift ;;
     --token-dict) token_dict=yes; token_dict_set=yes ;;
+    --donor-snippets) donor_snippets=yes; donor_snippets_set=yes ;;
     --validity-targets)
       [ $# -ge 2 ] || die "--validity-targets needs a value"
       validity_targets=$2
@@ -355,11 +367,18 @@ if [ "$validity" = yes ]; then
     die "--validity cannot go with $option"
   done
   [ "$token_dict_set" = no ] || die "--validity cannot go with --token-dict"
+  [ "$donor_snippets_set" = no ] || die "--validity cannot go with --donor-snippets"
 fi
 # The container sets TOKEN_DICT of each run from the dictionary of names
 if [ "$token_dict_set" = yes ]; then
   case " $envs " in
     *" TOKEN_DICT="*) die "--env TOKEN_DICT cannot go with --token-dict (the campaign sets TOKEN_DICT for each run)" ;;
+  esac
+fi
+# The container sets DONOR_DIR of each mutator run from the donor snippets
+if [ "$donor_snippets_set" = yes ]; then
+  case " $envs " in
+    *" DONOR_DIR="*) die "--env DONOR_DIR cannot go with --donor-snippets (the campaign sets DONOR_DIR for each run)" ;;
   esac
 fi
 # The campaign result of --replay: a folder with versions.txt and at least
@@ -643,30 +662,41 @@ if [ "$resume" = yes ]; then
   seed_max_bytes=$campaign_limit
 fi
 
-# --resume and --replay use the dictionary choice of the campaign: the
-# token_dict line of its versions.txt (a campaign older than --token-dict has
-# no line and used no dictionary). The option cannot add a dictionary to a
-# campaign that had none.
-campaign_token_dict() {
-  value=$(sed -n 's/^token_dict: //p' "$1" | head -n 1)
+# --resume and --replay use the dictionary choice and the donor choice of
+# the campaign: the token_dict and donor_snippets lines of its versions.txt
+# (a campaign older than an option has no line and did not use it). An
+# option cannot add a dictionary or donors to a campaign that had none.
+# Print the yes or no value of the line $2 of the file $1.
+campaign_choice() {
+  value=$(sed -n "s/^$2: //p" "$1" | head -n 1)
   case "${value:-no}" in
     yes|no) echo "${value:-no}" ;;
-    *) die "the token_dict line of $1 is not yes or no ($value)" ;;
+    *) die "the $2 line of $1 is not yes or no ($value)" ;;
   esac
 }
 if [ -n "$replay" ]; then
-  campaign_token=$(campaign_token_dict "$replay/versions.txt") || exit 1
+  campaign_token=$(campaign_choice "$replay/versions.txt" token_dict) || exit 1
   if [ "$token_dict_set" = yes ] && [ "$campaign_token" = no ]; then
     die "--replay: the campaign in $replay used no dictionary of names, so --token-dict is wrong"
   fi
   token_dict=$campaign_token
+  campaign_donors=$(campaign_choice "$replay/versions.txt" donor_snippets) || exit 1
+  if [ "$donor_snippets_set" = yes ] && [ "$campaign_donors" = no ]; then
+    die "--replay: the campaign in $replay used no donor snippets, so --donor-snippets is wrong"
+  fi
+  donor_snippets=$campaign_donors
 fi
 if [ "$resume" = yes ]; then
-  campaign_token=$(campaign_token_dict "$out/versions.txt") || exit 1
+  campaign_token=$(campaign_choice "$out/versions.txt" token_dict) || exit 1
   if [ "$token_dict_set" = yes ] && [ "$campaign_token" = no ]; then
     die "--resume: --token-dict is not an option of the stopped campaign"
   fi
   token_dict=$campaign_token
+  campaign_donors=$(campaign_choice "$out/versions.txt" donor_snippets) || exit 1
+  if [ "$donor_snippets_set" = yes ] && [ "$campaign_donors" = no ]; then
+    die "--resume: --donor-snippets is not an option of the stopped campaign"
+  fi
+  donor_snippets=$campaign_donors
 fi
 
 commit=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref $ref"
@@ -941,6 +971,9 @@ fi
 if [ "$token_dict_set" = yes ]; then
   command_line="$command_line --token-dict"
 fi
+if [ "$donor_snippets_set" = yes ]; then
+  command_line="$command_line --donor-snippets"
+fi
 
 image_id=$(docker image inspect -f '{{.Id}}' "$image")
 # A resume keeps versions.txt of the stopped campaign. The image of a resume
@@ -981,6 +1014,7 @@ else
     echo "seed_count: $seed_count"
     echo "seed_max_bytes: $seed_max_bytes"
     echo "token_dict: $token_dict"
+    echo "donor_snippets: $donor_snippets"
     for pair in $envs; do
       echo "env_${pair%%=*}: ${pair#*=}"
     done
@@ -1030,6 +1064,9 @@ if [ "$afl_dict_no_det" = yes ]; then
 fi
 if [ "$token_dict" = yes ]; then
   set -- "$@" --token-dict
+fi
+if [ "$donor_snippets" = yes ]; then
+  set -- "$@" --donor-snippets
 fi
 # The validity check takes the time limit, the mutator settings, and the
 # targets

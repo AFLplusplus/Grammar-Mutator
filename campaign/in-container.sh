@@ -14,6 +14,7 @@
 #                        [--afl-timeout MS] [--mixed-dict] [--mixed-no-det]
 #                        [--afl-dict-no-det]
 #                        [--seed-count N] [--seed-max-bytes N] [--token-dict]
+#                        [--donor-snippets]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
 #                        [--ruby-grammar GRAMMAR] [--afl-timeout MS]
 #                        [--env NAME=VALUE]... [--validity-targets LIST]
@@ -111,6 +112,11 @@
 # (not a Ruby run with --ruby-grammar json: its grammar has no token key).
 # Each mixed run and each AFL++ run with a dictionary also gets the names as
 # a second afl-fuzz dictionary (-x), after the dictionary of the grammar.
+#
+# With --donor-snippets, the script makes donor snippets for each target of
+# the mutator runs: one small call for each builtin function that the status
+# harness of the target finds by reflection (see make_donor_snippets). Each
+# mutator run gets the folder as its setting DONOR_DIR.
 set -eu
 
 # The folder of the mutator builds of the image, and the folder of the
@@ -341,6 +347,9 @@ seed_count=
 seed_max_bytes=
 # yes: the runs get the dictionary of names of their target (--token-dict)
 token_dict=no
+# yes: the mutator runs get the donor snippets of their target
+# (--donor-snippets)
+donor_snippets=no
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -376,6 +385,7 @@ while [ $# -gt 0 ]; do
     --seed-count) seed_count=$2; shift ;;
     --seed-max-bytes) seed_max_bytes=$2; shift ;;
     --token-dict) token_dict=yes ;;
+    --donor-snippets) donor_snippets=yes ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -397,6 +407,14 @@ if [ "$token_dict" = yes ]; then
   for pair in "${envs[@]}"; do
     case "$pair" in
       TOKEN_DICT=*) die "--env TOKEN_DICT cannot go with --token-dict (the campaign sets TOKEN_DICT for each run)" ;;
+    esac
+  done
+fi
+# The campaign sets DONOR_DIR of each mutator run itself
+if [ "$donor_snippets" = yes ]; then
+  for pair in "${envs[@]}"; do
+    case "$pair" in
+      DONOR_DIR=*) die "--env DONOR_DIR cannot go with --donor-snippets (the campaign sets DONOR_DIR for each run)" ;;
     esac
   done
 fi
@@ -731,6 +749,56 @@ make_token_dict() {
   mv "$folder/make.tmp" "$folder/make.txt"
 }
 
+# The folder of the donor snippets (--donor-snippets) of the target of the
+# run $1, in the work folder of the campaign (see make_donor_snippets). It
+# holds snippets/ (the setting DONOR_DIR), summary.json, and make.txt (the
+# counts).
+donor_folder() {
+  echo "$RUNS_DIR/donor-snippets/${1%%-*}"
+}
+
+# Make the donor snippets of the target of the run $1 (once for each
+# campaign: a resume keeps them). The tool runs its reflection script in the
+# status harness of the target, with the arguments of a fuzzing run of the
+# harness (RUN_STATUS_TARGET of plan_run). stdbuf makes the harness write
+# each line at once, so that the tool sees the probe that stopped it. The
+# snippets do not depend on a seed, on coverage, or on a result of a run.
+# The result folder gets the snippets as one archive and the summary, and
+# versions.txt gets the number of snippets.
+make_donor_snippets() {
+  local folder target language cmd count arg
+  folder=$(donor_folder "$1")
+  [ ! -f "$folder/make.txt" ] || return 0
+  target=${1%%-*}
+  plan_run "$1"
+  language=javascript
+  if [ "$target" = ruby ]; then
+    language=ruby
+  fi
+  cmd="stdbuf -oL"
+  for arg in "${RUN_STATUS_TARGET[@]}"; do
+    if [ "$arg" = @@ ]; then
+      arg="{script}"
+    fi
+    cmd="$cmd $(printf '%q' "$arg")"
+  done
+  rm -rf "${folder:?}"
+  mkdir -p "$folder"
+  log "$target: make the donor snippets by reflection in ${RUN_STATUS_TARGET[0]}"
+  step "${PY[@]}" -m grammar_mutator.donors.reflect "$language" "$folder/snippets" --cmd "$cmd" \
+    > "$folder/make.tmp" 2>&1 \
+    || { cat "$folder/make.tmp"; die "$target: the donor snippets failed"; }
+  # DONOR_DIR reads each file of its folder, so the summary goes next to it
+  mv "$folder/snippets/summary.json" "$folder/summary.json"
+  tar -czf "$RESULT/.donor-snippets-$target.tar.gz.partial" -C "$folder" snippets
+  mv "$RESULT/.donor-snippets-$target.tar.gz.partial" "$RESULT/donor-snippets-$target.tar.gz"
+  cp "$folder/summary.json" "$RESULT/donor-snippets-$target.json"
+  count=$(sed -n 's/^snippets=//p' "$folder/make.tmp")
+  echo "donor_snippets_$target: $count" >> "$RESULT/versions.txt"
+  mv "$folder/make.tmp" "$folder/make.txt"
+  log "$target: $count donor snippets"
+}
+
 # Set the plan of one run. RUN is the name of a repeat (see instances). The
 # function sets RUN_BASE (the run), RUN_KIND (see run_kind), RUN_SEEDS (or
 # "none"), RUN_LIBRARY, and RUN_TARGET (the command of the target). It also
@@ -746,6 +814,9 @@ make_token_dict() {
 # grammar, and RUN_AFL_ARGS holds the other afl-fuzz options of the run (see
 # afl_command). Some seeds and outputs write files to the current folder
 # (see doc/ruby-seeds.md), so each run has its own working folder.
+# RUN_STATUS_TARGET is the command of the status harness of the target, and
+# RUN_DONOR_DIR is the folder of the donor snippets of a mutator run with
+# --donor-snippets (or empty).
 plan_run() {
   local -a status_target=()
   RUN_BASE=${INSTANCE_RUN[$1]}
@@ -759,6 +830,7 @@ plan_run() {
   RUN_AFL_ARGS=()
   RUN_TOKEN_DICT=
   RUN_NAMES_DICT=
+  RUN_DONOR_DIR=
   case "$RUN_BASE" in
     js-*)
       RUN_SEEDS=$SEEDS/js
@@ -809,6 +881,7 @@ plan_run() {
   case "${RUN_BASE#*-}" in
     custom|status) RUN_MODE=(AFL_CUSTOM_MUTATOR_ONLY=1) ;;
   esac
+  RUN_STATUS_TARGET=("${status_target[@]}")
   case "$harness:${RUN_BASE#*-}" in
     *:status|status:mixed|status:afl-dict) RUN_TARGET=("${status_target[@]}") ;;
   esac
@@ -840,6 +913,11 @@ plan_run() {
     case "${RUN_BASE#*-}" in
       mixed|afl-dict) RUN_NAMES_DICT=$(token_dict_folder "$RUN_BASE")/names.dict ;;
     esac
+  fi
+  # The donor snippets of the target (--donor-snippets, see
+  # make_donor_snippets): each mutator run gets them as DONOR_DIR
+  if [ "$donor_snippets" = yes ] && [ "$RUN_KIND" = mutator ]; then
+    RUN_DONOR_DIR=$(donor_folder "$RUN_BASE")/snippets
   fi
   # Nautilus and the seedless Fuzzilli runs take no seeds
   case "$RUN_KIND" in
@@ -1053,6 +1131,11 @@ start_checks() {
         need=yes
       fi
     fi
+    # A mutator run with the donor snippets: the reflection runs in the
+    # status harness
+    if [ "$donor_snippets" = yes ] && [ "$(run_kind "$run")" = mutator ]; then
+      need=yes
+    fi
     if [ "$need" = yes ]; then
       case "${base%%-*}" in
         js) program=$JERRY_STATUS ;;
@@ -1119,6 +1202,9 @@ if [ "$dry_run" = yes ]; then
     fi
     if [ -n "$RUN_NAMES_DICT" ]; then
       echo "names_dictionary: $RUN_NAMES_DICT"
+    fi
+    if [ -n "$RUN_DONOR_DIR" ]; then
+      echo "donor_dir: $RUN_DONOR_DIR"
     fi
     case "$RUN_KIND" in
       mutator|afl-dict)
@@ -1549,6 +1635,16 @@ if [ "$token_dict" = yes ]; then
   done
 fi
 
+# --donor-snippets: the donor snippets of each target that has a mutator run
+# in this start. The status harness of the target exists (start_checks).
+if [ "$donor_snippets" = yes ]; then
+  for run in "${instances[@]}"; do
+    if [ "$(run_kind "$run")" = mutator ]; then
+      make_donor_snippets "$run"
+    fi
+  done
+fi
+
 # The runs of the repeats of this start (--only), each once
 kept_runs=" "
 for run in "${instances[@]}"; do
@@ -1725,6 +1821,12 @@ start_run() {
         run_env=(AFL_CUSTOM_MUTATOR_LIBRARY="$RUN_LIBRARY")
         if [ -n "$RUN_TOKEN_DICT" ]; then
           run_env+=(TOKEN_DICT="$RUN_TOKEN_DICT")
+        fi
+        if [ -n "$RUN_DONOR_DIR" ]; then
+          run_env+=(DONOR_DIR="$RUN_DONOR_DIR")
+          if [ -z "$left" ]; then
+            echo "donor_snippets: $(sed -n 's/^snippets=//p' "$(donor_folder "$run")/make.txt")" >> "$dest/run.txt"
+          fi
         fi
       fi
       # The dictionary of the grammar of the target (see plan_run). A run

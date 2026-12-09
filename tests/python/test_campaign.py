@@ -1719,6 +1719,7 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--mixed-no-det"], "--mixed-no-det"),
             (["--afl-dict-no-det"], "--afl-dict-no-det"),
             (["--token-dict"], "--token-dict"),
+            (["--donor-snippets"], "--donor-snippets"),
             (["--repeat", "2"], "--repeat"),
             (["--fuzzilli-import-mode", "full"], "--fuzzilli-import-mode"),
             (["--fuzzilli-seed-sample", "300"], "--fuzzilli-seed-sample"),
@@ -1749,6 +1750,11 @@ class RunCampaignOptionsTest(TempDirTest):
                 (["--env", "POOL_FIRST_PERCENT=101x"], "the value of POOL_FIRST_PERCENT must be a whole number"),
                 (["--env", "REGEN_SIZE_FACTOR=1.5"], "the value of REGEN_SIZE_FACTOR must be a whole number"),
                 (["--env", "FUZZ_PICK_MS=1s"], "the value of FUZZ_PICK_MS must be a whole number"),
+                # The campaign sets DONOR_DIR of each run itself
+                (
+                    ["--donor-snippets", "--env", "DONOR_DIR=/x"],
+                    "--env DONOR_DIR cannot go with --donor-snippets",
+                ),
             ],
             "validity": [
                 (argv, f"--validity cannot go with {name}")
@@ -2005,6 +2011,7 @@ class RunCampaignOptionsTest(TempDirTest):
                 ["--runs", "js-custom,js-mixed", "--repeat", "2", "--only", "js-mixed-2", "--mixed-no-det"],
                 ["--runs", "js-afl-dict,js-custom", "--only", "js-afl-dict", "--afl-dict-no-det"],
                 ["--token-dict", "--runs", "js-mixed,ruby-afl-dict"],
+                ["--donor-snippets", "--runs", "js-status,js-afl-dict"],
                 ["--aflpp-commit", "3385f711ee104ac58c416397901e81b6898860c8"],
             ],
             # The validity check takes the mutator settings, the time limit,
@@ -2751,6 +2758,18 @@ class RunCampaignEnvTest(TempDirTest):
         self.assertNotIn("--token-dict", versions)
         self.assertIn("token_dict: no\n", versions)
 
+    def test_donor_snippets_option_reaches_the_container(self) -> None:
+        call, versions = self.run_campaign("--donor-snippets")
+        self.assertIn(" --donor-snippets ", call)
+        self.assertIn("--runs ruby-custom --ref HEAD --donor-snippets\n", versions)
+        self.assertIn("donor_snippets: yes\n", versions)
+        # Without the option, the container gets nothing and the campaign
+        # records that it used no donor snippets
+        call, versions = self.run_campaign()
+        self.assertNotIn("--donor-snippets", call)
+        self.assertNotIn("--donor-snippets", versions)
+        self.assertIn("donor_snippets: no\n", versions)
+
     def test_defaults_and_no_network(self) -> None:
         # The container gets the default seeds and grammar; the command stays
         # as before
@@ -3376,6 +3395,34 @@ class RunCampaignRepeatTest(TempDirTest):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("the token_dict line of", result.stderr)
 
+    def test_resume_keeps_the_donor_snippets_choice(self) -> None:
+        same = ["--seconds", "60", "--runs", "js-status"]
+
+        def container_call() -> str:
+            calls = [c for c in (self.dir / "docker.log").read_text().splitlines() if "in-container.sh --result" in c]
+            return calls[-1]
+
+        # The value comes from versions.txt, also without the option
+        for args in (same, [*same, "--donor-snippets"]):
+            with self.subTest(args=args):
+                result = self.resume_result(self.stopped_versions(donor_snippets="yes"), *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(" --donor-snippets ", container_call())
+        # A campaign without the snippets, or older than the option, gets
+        # none, and the option cannot add them
+        for versions in (self.stopped_versions(donor_snippets="no"), self.stopped_versions()):
+            result = self.resume_result(versions, *same)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("--donor-snippets", container_call())
+            (self.dir / "docker.log").unlink()
+            result = self.resume_result(versions, *same, "--donor-snippets")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("--resume: --donor-snippets is not an option of the stopped campaign", result.stderr)
+            self.assertFalse((self.dir / "docker.log").exists())
+        result = self.resume_result(self.stopped_versions(donor_snippets="maybe"), *same)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("the donor_snippets line of", result.stderr)
+
     def test_resume_keeps_versions_and_reaches_the_container(self) -> None:
         out = self.dir / "result"
         versions = self.stopped_versions()
@@ -3972,6 +4019,45 @@ class InContainerPlanTest(TempDirTest):
         result = self.plan("--runs", "js-custom", "--env", "TOKEN_DICT=/x.json")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_donor_snippets_plan_follows_the_run_kind(self) -> None:
+        # Each mutator run (custom, mixed, status) gets the snippets of its
+        # target as DONOR_DIR. The other fuzzers get nothing.
+        result = self.plan(
+            "--runs", "js-custom,js-mixed,js-afl-dict,js-nautilus,js-fuzzilli,ruby-status,qjs-custom",
+            "--donor-snippets",
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        for name in ("js-custom", "js-mixed", "ruby-status", "qjs-custom"):
+            self.assertRegex(
+                runs[name]["donor_dir"], rf"^/work/runs/[0-9TZ]+/donor-snippets/{name.split('-')[0]}/snippets$"
+            )
+        for name in ("js-afl-dict", "js-nautilus", "js-fuzzilli"):
+            self.assertNotIn("donor_dir", runs[name])
+        # Without the option, no run has donor snippets
+        result = self.plan("--runs", "js-custom,js-mixed")
+        self.assertNotIn("donor_dir", result.stdout)
+
+    def test_donor_snippets_need_the_status_harness_of_each_target(self) -> None:
+        def checks(*args: str) -> list:
+            result = self.plan(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return [line for line in result.stdout.splitlines() if line.startswith("check: harness")]
+
+        self.assertEqual(
+            checks("--runs", "js-mixed,ruby-custom,qjs-afl-dict", "--donor-snippets"),
+            ["check: harness /opt/harness/jerry-status", "check: harness /opt/harness/mruby-status"],
+        )
+        self.assertEqual(checks("--runs", "js-afl-dict,js-nautilus", "--donor-snippets"), [])
+        self.assertEqual(checks("--runs", "js-mixed"), [])
+
+    def test_donor_snippets_and_env_donor_dir_stop(self) -> None:
+        result = self.plan("--runs", "js-custom", "--donor-snippets", "--env", "DONOR_DIR=/x")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("--env DONOR_DIR cannot go with --donor-snippets", result.stderr)
+        result = self.plan("--runs", "js-custom", "--env", "DONOR_DIR=/x")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_qjs_runs(self) -> None:
         result = self.plan("--runs", "qjs-status,qjs-mixed,qjs-custom")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -4329,6 +4415,98 @@ class InContainerSeedsTest(TempDirTest):
         self.assertEqual(self.afl_calls()["ruby-custom"][0], "TOKEN_DICT=")
         self.assertNotIn("token_dict_texts", (self.result / "ruby-custom" / "run.txt").read_text())
 
+    def donor_files(self) -> None:
+        """Add fake status harnesses that answer as the reflection script
+        does (one snippet that runs, one that throws), and a fake afl-fuzz
+        that writes its DONOR_DIR and its command to afl-fuzz.log. Each
+        harness writes its arguments to harness.log."""
+        for name, code in (("jerry-status", "Math.abs(1);"), ("mruby-status", "[1].max")):
+            lines = [
+                "@@POOL []",
+                f'@@TRY 0 {json.dumps(code)} "k"',
+                "@@KEEP 0",
+                f'@@TRY 1 {json.dumps(code + "x")} "k"',
+                "@@THROW 1",
+                "@@CANDIDATES 2",
+                "@@DONE",
+            ]
+            body = "".join(f"echo '{line}'\n" for line in lines)
+            path = self.dir / "opt" / "harness" / name
+            write(path, f'#!/bin/sh\necho "{name} $*" >> "$FAKE_HARNESS_LOG"\n{body}')
+            path.chmod(0o755)
+        # The grammars of the dictionaries of the AFL++ runs
+        grammar = json.dumps({"<start>": [["def", "<x>"]], "<x>": [["x"]]})
+        write(self.dir / "opt" / "gm-js" / "grammars" / "g4_grammar.json", grammar)
+        write(self.dir / "opt" / "gm-ruby" / "grammars" / "ruby.json", grammar)
+        afl = self.dir / "tool-bin" / "afl-fuzz"
+        write(afl, '#!/bin/sh\necho "DONOR_DIR=${DONOR_DIR:-} $*" >> "$FAKE_AFL_LOG"\nexit 0\n')
+        afl.chmod(0o755)
+        for name, file in (("FAKE_AFL_LOG", "afl-fuzz.log"), ("FAKE_HARNESS_LOG", "harness.log")):
+            os.environ[name] = str(self.dir / file)
+            self.addCleanup(os.environ.pop, name, None)
+
+    def test_donor_snippets_are_made_for_the_mutator_runs(self) -> None:
+        self.donor_files()
+        self.container(
+            "--runs", "js-custom,js-mixed,js-afl-dict", "--seconds", "1", "--ruby-grammar", "json",
+            "--donor-snippets",
+        )  # fmt: skip
+        (runs,) = (self.work / "runs").iterdir()
+        folder = runs / "donor-snippets" / "js"
+        # One target, made once by the reflection tool in the status harness,
+        # with the prelude file of a fuzzing run
+        self.assertEqual(self.names(runs / "donor-snippets"), ["js"])
+        self.assertEqual((folder / "snippets" / "00000.js").read_text(), "Math.abs(1);\n")
+        self.assertEqual(self.names(folder / "snippets"), ["00000.js"])
+        harness = (self.dir / "harness.log").read_text().splitlines()
+        self.assertEqual(len(harness), 1, harness)
+        words = harness[0].split()
+        self.assertEqual(words[:2], ["jerry-status", f"{self.work}/seeds/shims.js"])
+        self.assertTrue(words[2].endswith("/step.js"), words)
+        steps = [c for c in (self.dir / "python.log").read_text().splitlines() if "donors.reflect" in c]
+        self.assertEqual(len(steps), 1, steps)
+        summary = json.loads((folder / "summary.json").read_text())
+        self.assertEqual((summary["candidates"], summary["snippets"]), (2, 1))
+        # Each mutator run gets the folder, the AFL++ run does not
+        calls = self.afl_calls()
+        self.assertEqual(calls["js-custom"][0], f"DONOR_DIR={folder}/snippets")
+        self.assertEqual(calls["js-mixed"][0], f"DONOR_DIR={folder}/snippets")
+        self.assertEqual(calls["js-afl-dict"][0], "DONOR_DIR=")
+        # The result folder keeps the snippets, the summary, and the counts
+        with tarfile.open(self.result / "donor-snippets-js.tar.gz") as archive:
+            self.assertEqual(sorted(archive.getnames()), ["snippets", "snippets/00000.js"])
+        self.assertEqual(json.loads((self.result / "donor-snippets-js.json").read_text()), summary)
+        self.assertIn("donor_snippets_js: 1\n", (self.result / "versions.txt").read_text())
+        self.assertIn("donor_snippets: 1\n", (self.result / "js-custom" / "run.txt").read_text())
+        self.assertNotIn("donor_snippets", (self.result / "js-afl-dict" / "run.txt").read_text())
+
+    def test_donor_snippets_only_for_the_targets_of_mutator_runs(self) -> None:
+        # A Ruby AFL++ run uses no snippets, so only the JavaScript target
+        # gets them
+        self.donor_files()
+        self.container("--runs", "js-status,ruby-afl-dict", "--seconds", "1", "--donor-snippets")
+        (runs,) = (self.work / "runs").iterdir()
+        self.assertEqual(self.names(runs / "donor-snippets"), ["js"])
+        self.assertEqual(self.afl_calls()["ruby-afl-dict"][0], "DONOR_DIR=")
+        self.assertFalse((self.result / "donor-snippets-ruby.tar.gz").exists())
+
+    def test_resume_uses_the_donor_snippets_of_the_stopped_campaign(self) -> None:
+        self.donor_files()
+        args = ("--runs", "ruby-custom", "--seconds", "1", "--donor-snippets")
+        self.container(*args)
+        (runs,) = (self.work / "runs").iterdir()
+        folder = runs / "donor-snippets" / "ruby"
+        self.assertEqual((folder / "snippets" / "00000.rb").read_text(), "[1].max\n")
+        # The run did not end: it starts again in the resume
+        (runs / "ruby-custom" / "finished").unlink()
+        run_txt = self.result / "ruby-custom" / "run.txt"
+        run_txt.write_text(run_txt.read_text().replace("finished: yes\n", ""))
+        (self.dir / "afl-fuzz.log").unlink()
+        self.container(*args, "--resume")
+        self.assertEqual(len((self.dir / "harness.log").read_text().splitlines()), 1)
+        self.assertEqual(self.afl_calls()["ruby-custom"][0], f"DONOR_DIR={folder}/snippets")
+        self.assertEqual((self.result / "versions.txt").read_text().count("donor_snippets_ruby: 1\n"), 1)
+
     def test_token_dict_without_a_status_harness_stops(self) -> None:
         self.token_dict_files()
         (self.dir / "opt" / "harness" / "jerry-status").unlink()
@@ -4647,6 +4825,7 @@ class RunCampaignReplayTest(TempDirTest):
         seed_count: str | None = None,
         seed_max_bytes: str | None = None,
         token_dict: str | None = None,
+        donor_snippets: str | None = None,
         afl_timeout_ms: str | None = None,
     ) -> tuple:
         """Run --replay on a campaign result. Return the result, the docker calls, and the campaign folder.
@@ -4670,6 +4849,7 @@ class RunCampaignReplayTest(TempDirTest):
             + (f"seed_count: {seed_count}\n" if seed_count is not None else "")
             + (f"seed_max_bytes: {seed_max_bytes}\n" if seed_max_bytes is not None else "")
             + (f"token_dict: {token_dict}\n" if token_dict is not None else "")
+            + (f"donor_snippets: {donor_snippets}\n" if donor_snippets is not None else "")
             + (f"afl_timeout_ms: {afl_timeout_ms}\n" if afl_timeout_ms is not None else ""),
         )
         write(campaign / "ruby-custom" / "queue.tar.gz", b"")
@@ -4850,6 +5030,26 @@ class RunCampaignReplayTest(TempDirTest):
             result, calls, campaign = self.replay("--token-dict", token_dict=token_dict)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn(f"--replay: the campaign in {campaign} used no dictionary of names", result.stderr)
+            self.assertEqual([c for c in calls if c.startswith("build ")], [])
+
+    def test_replay_follows_the_donor_snippets_choice_of_the_campaign(self) -> None:
+        # The replay runs no mutator, so the container gets no option. The
+        # option cannot name snippets that the campaign did not use.
+        for donor_snippets in ("yes", "no", None):
+            with self.subTest(donor_snippets=donor_snippets):
+                result, calls, campaign = self.replay(result_file="README.md", donor_snippets=donor_snippets)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = [c for c in calls if "in-container.sh --result" in c]
+                self.assertNotIn("--donor-snippets", runs[0])
+                versions = (campaign / "coverage" / "versions.txt").read_text()
+                self.assertIn(f"donor_snippets: {donor_snippets or 'no'}\n", versions)
+                shutil.rmtree(campaign / "coverage")
+        result, calls, _campaign = self.replay("--donor-snippets", donor_snippets="yes", result_file="README.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for donor_snippets in ("no", None):
+            result, calls, campaign = self.replay("--donor-snippets", donor_snippets=donor_snippets)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(f"--replay: the campaign in {campaign} used no donor snippets", result.stderr)
             self.assertEqual([c for c in calls if c.startswith("build ")], [])
 
     def test_replay_without_result_leaves_no_folder(self) -> None:
