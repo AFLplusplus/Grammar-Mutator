@@ -3101,6 +3101,7 @@ class InContainerPlanTest(TempDirTest):
                 "target": "js",
                 "exclude": "/opt/campaign/coverage-exclude/jerryscript.txt",
                 "command": "/opt/coverage/jerryscript/jerry /work/seeds/shims.js @@",
+                "timeout_ms": "5000",
             },
         )
         # qjs runs only its first file argument, so shims.js comes with -I
@@ -3110,6 +3111,7 @@ class InContainerPlanTest(TempDirTest):
                 "target": "qjs",
                 "exclude": "/opt/campaign/coverage-exclude/quickjs.txt",
                 "command": "/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@",
+                "timeout_ms": "5000",
             },
         )
         self.assertEqual(runs["ruby-mixed"]["command"], "/opt/coverage/mruby/mruby @@")
@@ -3119,6 +3121,29 @@ class InContainerPlanTest(TempDirTest):
             with self.subTest(run=name):
                 list_name = Path(runs[name]["exclude"]).name
                 self.assertTrue((CAMPAIGN_DIR / "coverage" / "exclude" / list_name).is_file())
+
+    def test_replay_time_limit_follows_the_afl_timeout_of_the_campaign(self) -> None:
+        # The replay gives each queue entry 5 times the afl-fuzz -t of the
+        # campaign, and at least 5000 ms. An older campaign has no
+        # afl_timeout_ms line; its runs used -t 1000.
+        campaign = self.dir / "campaign"
+        write_queue_archive(campaign / "js-mixed" / "queue.tar.gz")
+        for line, expected in (
+            ("", "5000"),
+            ("afl_timeout_ms: 200\n", "5000"),
+            ("afl_timeout_ms: 1000\n", "5000"),
+            ("afl_timeout_ms: 1001\n", "5005"),
+            ("afl_timeout_ms: 8000\n", "40000"),
+        ):
+            with self.subTest(line=line):
+                write(campaign / "versions.txt", f"ruby_seeds: mruby\n{line}")
+                result = self.plan("--replay", str(campaign))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.runs(result.stdout)["js-mixed"]["timeout_ms"], expected)
+        write(campaign / "versions.txt", "afl_timeout_ms: 1e3\n")
+        result = self.plan("--replay", str(campaign))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("afl_timeout_ms", result.stderr)
 
     def test_ruby_runs_use_the_mutator_of_the_ruby_grammar(self) -> None:
         opt = self.dir / "opt"

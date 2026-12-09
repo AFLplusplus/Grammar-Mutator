@@ -44,12 +44,13 @@
 # first lines of its run.txt, the target, the mutator library, the seeds, the
 # mode, the working folder of the target, and the kind of the run. For an
 # AFL++ run, it also prints the dictionary (if any) and the afl-fuzz command
-# of the first start. With --resume, also the resume step of each run and the input and time of
-# afl-fuzz. With --replay, it prints the replay plan of each run folder: the
-# target, the exclude list, and the command. A dry run changes no file and
-# needs no container. The tests use it, with GM_WORK_DIR (the work folder,
-# default /work), GM_PYTHON (the Python of the campaign tools, default uv in
-# the image), and GM_OPT (the folder of the mutator builds, default /opt).
+# of the first start. With --resume, also the resume step of each run and
+# the input and time of afl-fuzz. With --replay, it prints the replay plan
+# of each run folder: the target, the exclude list, the command, and the
+# time limit of one replay run. A dry run changes no file and needs no
+# container. The tests use it, with GM_WORK_DIR (the work folder, default
+# /work), GM_PYTHON (the Python of the campaign tools, default uv in the
+# image), and GM_OPT (the folder of the mutator builds, default /opt).
 #
 # With --replay, the script makes and checks the seeds as for a campaign.
 # Then it replays the seed sets and the queues of the campaign result folder
@@ -769,19 +770,44 @@ run_header() {
   fi
 }
 
+# Set REPLAY_TIMEOUT_MS, the time limit of one run of the coverage replay in
+# ms. A queue entry ran in less than the afl-fuzz -t of the campaign (the
+# afl_timeout_ms line of its versions.txt; 1000 for an older campaign). A
+# coverage build can be slower, so the limit is 5 times that time, and at
+# least 5000 ms.
+replay_timeout() {
+  local ms
+  ms=$(sed -n 's/^afl_timeout_ms: //p' "$replay/versions.txt" | head -n 1)
+  ms=${ms:-1000}
+  case "$ms" in
+    ''|*[!0-9]*|0*) die "the afl_timeout_ms line of $replay/versions.txt is not a whole number ($ms)" ;;
+  esac
+  [ "${#ms}" -le 5 ] || die "the afl_timeout_ms line of $replay/versions.txt is too large ($ms)"
+  REPLAY_TIMEOUT_MS=$((ms * 5))
+  if [ "$REPLAY_TIMEOUT_MS" -lt 5000 ]; then
+    REPLAY_TIMEOUT_MS=5000
+  fi
+}
+
 if [ "$dry_run" = yes ] && [ -n "$replay" ]; then
   replay_runs
+  replay_timeout
   for run in "${REPLAY_RUNS[@]}"; do
     echo "== $run"
     if replay_plan "$run"; then
       echo "target: $REPLAY_TARGET"
       echo "exclude: $REPLAY_LIST"
       echo "command: ${REPLAY_CMD[*]}"
+      echo "timeout_ms: $REPLAY_TIMEOUT_MS"
     else
       echo "target: none"
     fi
   done
   exit 0
+fi
+# A bad afl_timeout_ms line stops the replay before the long steps
+if [ -n "$replay" ]; then
+  replay_timeout
 fi
 
 # With --resume: set RUNS_DIR to the work folder of the stopped campaign
@@ -1147,10 +1173,6 @@ validity_check() {
   log "the validity check is done"
 }
 
-# The time limit of one run of the coverage replay in ms. A queue entry ran
-# in less than 1 s (-t 1000) in the campaign build, and a coverage build can
-# be slower.
-REPLAY_TIMEOUT_MS=5000
 
 # Replay one corpus with the coverage module. The output folder gets the
 # output of the module in replay.log. The module runs in the empty folder
@@ -1180,6 +1202,7 @@ replay_queues() {
     "$SEEDS/ruby-generated" "$SEEDS/shims.js" "$SEEDS/qjs" \
     || die "the seeds are not the seeds of the campaign in $replay"
   replay_runs
+  log "the time limit of one replay run is $REPLAY_TIMEOUT_MS ms"
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
   dir=$WORK/replay/$stamp
   REPLAY_CWD=$dir/cwd
