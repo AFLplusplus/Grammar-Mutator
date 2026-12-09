@@ -29,8 +29,10 @@ You need:
 - For the filter, an mruby 4.0.0 build (see
   [sample-fuzzing-targets.md](sample-fuzzing-targets.md#mruby)).
 
-Start in the root of a repository with a `ruby.json` build. `DEST` is the
-absolute path of a work folder outside the repository.
+Start in the root of a repository with a Ruby build. Use the Ruby `.g4`
+grammar (`grammars/g4/ruby/`, see
+[Validity of the Outputs](#validity-of-the-outputs)). `DEST` is the absolute
+path of a work folder outside the repository.
 
 ```bash
 REPO=$PWD
@@ -62,7 +64,8 @@ uv run python -m grammar_mutator.campaign.collect select \
 ```
 
 With `grammars/ruby.json`, the grammar stages cannot use the text of these
-seeds. See [Validity of the Outputs](#validity-of-the-outputs).
+seeds. With the Ruby `.g4` grammar, they can use the seeds that parse. See
+[Validity of the Outputs](#validity-of-the-outputs).
 
 ## How It Works
 
@@ -128,6 +131,11 @@ The definitions are different from mruby in these points:
 - `assert_match` and `assert_raise_with_message_pattern` know the patterns
   `*` and `?`. They do not know `[...]`, `{a,b}`, and `\`.
 - `assert_float` uses the tolerance of a build with double floats (1e-10).
+- `assert_raise` rescues `Exception` and then compares the error with the
+  classes (`c === e`, the check of a `rescue` clause). mruby writes
+  `rescue *exc => e`. The result is the same, but the Ruby `.g4` grammar
+  cannot parse a splat in `rescue`. Each helper must parse with this
+  grammar, because a seed with a parse error gets no tree.
 
 ### Names
 
@@ -199,7 +207,7 @@ jobs on 4 CPUs. A second filter run kept the same seeds.
 | benchmark | 7 | | 7 | 1 |
 | total | 113 | 39 | 1,513 | 1,191 (78.7%) |
 
-The kept seeds have 113 to 5,569 bytes, and half of them have less than
+The kept seeds have 113 to 5,587 bytes, and half of them have less than
 350 bytes. 3 of the 11 `process` drops are backticks in a string or a
 comment; none of these 3 seeds passes the filter.
 
@@ -226,6 +234,10 @@ and `--ruby-seeds generated`), with the mutator of `grammars/ruby.json`:
 | mruby tests (`ruby.txt`) | 1,191 | 13,426 (40.0%) | 1.6% of 3,926 |
 | generated (`ruby-generated/`) | 100 | 2,684 (8.0%) | 9.4% of 4,026 |
 
+The mruby row comes from the seed set with the older `assert_raise` helper
+(`rescue *exc => e`). The same seeds pass the filter with the current
+helper.
+
 The mruby seeds reach five times the edges, but their outputs have fewer
 runs with no error. `grammars/ruby.json` is a small grammar: four variable
 names (`a` to `d`), ten statement forms, and a fixed list of method names.
@@ -238,7 +250,12 @@ text.
 
 The mruby seeds give the AFL++ stages (the `ruby-mixed` run) real code, and
 the runs start with more coverage. To use the seeds in the grammar stages,
-the mutator needs a grammar of the full language.
+the mutator needs a grammar of more of the language. The Ruby `.g4` grammar
+(`grammars/g4/ruby/`) parses 853 of the 1,191 seeds, and its trees hold all
+of their text. With this grammar, the validity check gave 21.8% of 4,471
+outputs with no error (37 of the 50 sample seeds have a tree). The smoke
+campaign uses it for its Ruby runs. See
+[customizing-grammars.md](customizing-grammars.md#the-ruby-g4-grammar).
 
 ### Time
 

@@ -25,9 +25,10 @@ on:
 
 jobs:
   # Always run. The unit tests of the benchmark report module, of the
-  # JavaScript and Ruby seed recipes, of the smoke campaign modules, and of
-  # the validity check module run here. They also check that the committed
-  # benchmark, campaign, and validity results match the modules.
+  # JavaScript and Ruby seed recipes, of the smoke campaign modules, of the
+  # validity check module, and of the grammar check module run here. They
+  # also check that the committed benchmark, campaign, and validity results
+  # match the modules, and the grammar check checks the JSON grammars.
   # A pull request of only results skips the build jobs.
   benchmark-report:
     runs-on: ubuntu-24.04
@@ -47,6 +48,18 @@ jobs:
       run: uv run --frozen python -m unittest discover -s tests/python -p 'test_campaign.py' -v
     - name: Test the validity check module
       run: uv run --frozen python -m unittest discover -s tests/python -p 'test_validity.py' -v
+    - name: Test the grammar check module
+      run: uv run --frozen python -m unittest discover -s tests/python -p 'test_grammar_check.py' -v
+    # A grammar with an error (for example left recursion) fails the job.
+    # A warning does not.
+    - name: Check the JSON grammars
+      run: |
+        status=0
+        for grammar in $(git ls-files 'grammars/*.json' 'tests/json/*.json'); do
+          echo "== $grammar"
+          uv run --frozen python -m grammar_mutator.grammar.check "$grammar" || status=1
+        done
+        exit "$status"
 
   # Always run. Check the format, the lint rules, and the types of the Python
   # package (the settings are in pyproject.toml).
@@ -124,11 +137,12 @@ jobs:
       fail-fast: false
       matrix:
         build: [make, cmake]
-        grammar: [json, javascript]
+        grammar: [json, javascript, ruby]
     env:
       JSON_G4: grammars/g4/JSON.g4
       JS_G4: grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascript/JavaScriptParser.g4
       JS_SUPPORT: grammars/g4/javascript/Cpp
+      RUBY_G4: grammars/g4/ruby/RubyLexer.g4 grammars/g4/ruby/RubyParser.g4
 
     steps:
     - uses: actions/checkout@v4
@@ -140,12 +154,19 @@ jobs:
         bash .github/workflows/setup-deps.sh
     - name: Select the grammar files
       run: |
-        if [ "${{ matrix.grammar }}" = json ]; then
-          echo "G4_FILES=$JSON_G4" >> "$GITHUB_ENV"
-        else
-          echo "G4_FILES=$JS_G4" >> "$GITHUB_ENV"
-          echo "G4_SUPPORT_DIR=$JS_SUPPORT" >> "$GITHUB_ENV"
-        fi
+        case "${{ matrix.grammar }}" in
+          json) echo "G4_FILES=$JSON_G4" >> "$GITHUB_ENV" ;;
+          javascript)
+            echo "G4_FILES=$JS_G4" >> "$GITHUB_ENV"
+            echo "G4_SUPPORT_DIR=$JS_SUPPORT" >> "$GITHUB_ENV"
+            ;;
+          ruby) echo "G4_FILES=$RUBY_G4" >> "$GITHUB_ENV" ;;
+        esac
+    # The repository does not hold the Ruby grammar (upstream gives no
+    # license). The fetch module checks the SHA-256 of each file.
+    - name: Fetch the Ruby grammar
+      if: matrix.grammar == 'ruby'
+      run: uv run --frozen python -m grammar_mutator.grammar.fetch_g4 ruby
     - name: Compile with make
       if: matrix.build == 'make'
       run: |
@@ -208,9 +229,13 @@ jobs:
         EOF
     - name: Check that the parsed trees give the generated test cases again
       # Generation ignores the predicates of the JavaScript grammar, so ANTLR
-      # rejects some generated test cases. Allow these skips for JavaScript.
+      # rejects some generated test cases. The Ruby lexer reads two `/` on
+      # one line as a regular expression literal (`a / b / c`, see
+      # grammars/g4/ruby/README.md), so some generated Ruby test cases do not
+      # parse. Allow these skips for JavaScript and Ruby. The seed of the
+      # generator changes with the time, so the skips change from run to run.
       env:
-        ALLOW_SKIPS: ${{ matrix.grammar == 'javascript' && '1' || '' }}
+        ALLOW_SKIPS: ${{ (matrix.grammar == 'javascript' || matrix.grammar == 'ruby') && '1' || '' }}
       run: tests/g4/roundtrip.sh "${{ matrix.grammar }}" seeds
     - name: Check that the parsed trees give the corpus files again
       run: tests/g4/roundtrip.sh "${{ matrix.grammar }}" "tests/g4/corpus/${{ matrix.grammar }}"

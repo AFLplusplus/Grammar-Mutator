@@ -104,7 +104,7 @@ Set the grammar with `GRAMMAR_FILE`.
 The grammar can be one of two kinds:
 
 - **A JSON grammar file.** There are several in the `grammars` folder, such as `json.json`, `ruby.json`, and `http.json`.
-- **An ANTLR 4 grammar (`.g4` files).** You can use a grammar from [grammars-v4](https://github.com/antlr/grammars-v4) directly. Give all its `.g4` files, for example the lexer grammar and the parser grammar. Samples are in `grammars/g4`.
+- **An ANTLR 4 grammar (`.g4` files).** You can use a grammar from [grammars-v4](https://github.com/antlr/grammars-v4) directly. Give all its `.g4` files, for example the lexer grammar and the parser grammar. Samples are in `grammars/g4`: JSON, JavaScript, and Ruby.
 
 ```bash
 # A JSON grammar
@@ -117,7 +117,14 @@ make GRAMMAR_FILE=grammars/g4/JSON.g4
 # so it also needs its C++ base classes (G4_SUPPORT_DIR).
 make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascript/JavaScriptParser.g4" \
      G4_SUPPORT_DIR=grammars/g4/javascript/Cpp
+
+# The Ruby grammar has no action code. Upstream gives no license for its
+# files, so fetch them first (grammars/g4/ruby/README.md).
+uv run python -m grammar_mutator.grammar.fetch_g4 ruby
+make GRAMMAR_FILE="grammars/g4/ruby/RubyLexer.g4 grammars/g4/ruby/RubyParser.g4"
 ```
+
+To check a JSON grammar for problems before a build, run `uv run python -m grammar_mutator.grammar.check grammars/ruby.json` (see [Check a JSON Grammar](doc/customizing-grammars.md#check-a-json-grammar)).
 
 Refer to [customizing-grammars.md](doc/customizing-grammars.md) for both kinds of grammar.
 Its [ANTLR 4 section](doc/customizing-grammars.md#antlr-4-grammars-g4) gives the limits of `.g4` grammars.
@@ -168,7 +175,7 @@ They do not have to match the grammar.
 The mutator parses each seed when AFL++ loads it.
 What happens with a seed that the grammar does not cover depends on the kind of grammar:
 
-- **A JSON grammar:** the parser keeps a bad part as a terminal node in the tree. But the lexer drops the text that no token of the grammar matches. For example, `grammars/ruby.json` is a small Ruby grammar, so the tree of a real Ruby file loses most of its text (see [ruby-seeds.md](doc/ruby-seeds.md#validity-of-the-outputs)).
+- **A JSON grammar:** the parser keeps a bad part as a terminal node in the tree. But the lexer drops the text that no token of the grammar matches. For example, `grammars/ruby.json` is a small Ruby grammar, so the tree of a real Ruby file loses most of its text (see [ruby-seeds.md](doc/ruby-seeds.md#validity-of-the-outputs)). For real Ruby files, use the Ruby `.g4` grammar in `grammars/g4/ruby`.
 - **A `.g4` grammar:** a seed with a syntax error gets no tree, and the grammar mutator does not change it. The other AFL++ stages change it, unless `AFL_CUSTOM_MUTATOR_ONLY` is set. With `AFL_CUSTOM_MUTATOR_ONLY=1`, AFL++ does not fuzz this seed at all.
 
 For Ruby, [ruby-seeds.md](doc/ruby-seeds.md) gives a recipe that makes seeds from the tests and benchmarks of mruby 4.0.0.

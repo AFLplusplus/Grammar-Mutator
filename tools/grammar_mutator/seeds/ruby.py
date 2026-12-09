@@ -315,10 +315,9 @@ HELPERS: tuple[Helper, ...] = (
           exc = [StandardError] if exc.empty?
           begin
             yield
-          rescue *exc => e
+          rescue Exception => e
+            raise "assert_raise failed" unless exc.any? { |c| c === e }
             return e
-          rescue Exception
-            raise "assert_raise failed"
           end
           raise "assert_raise failed"
         end

@@ -47,9 +47,12 @@
         []
     ],
     "<EXPR>": [
+        ["<EXPR_TERM>"],
+        ["<EXPR_TERM>", "<LOGICAL_OP>", "<EXPR>"]
+    ],
+    "<EXPR_TERM>": [
         ["<CONDITION>"],
-        ["(", "<EXPR>", ")"],
-        ["<EXPR>", "<LOGICAL_OP>", "<EXPR>"]
+        ["(", "<EXPR>", ")"]
     ],
     "<CONDITION>": [
         ["<COLUMN>", "<COMPARISON_OP>", "<VALUE>"]
@@ -118,6 +121,12 @@
     "<CONSTRAINTS_1>": [
         ["<CONSTRAINT>", "<CONSTRAINTS_1>"],
         []
+    ],
+    "<CONSTRAINT>": [
+        [" PRIMARY KEY "],
+        [" NOT NULL "],
+        [" UNIQUE "],
+        [" DEFAULT ", "<VALUE>"]
     ],
     "<NUMBER>": [
         ["<DIGITS>"]

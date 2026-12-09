@@ -7,8 +7,9 @@
 # Usage: in-container.sh [--seconds N] [--runs LIST] [--new-seed-sets]
 #                        [--result DIR] [--env NAME=VALUE]...
 #                        [--repeat N] [--parallel MAP] [--dry-run]
-#                        [--ruby-seeds SET]
+#                        [--ruby-seeds SET] [--ruby-grammar GRAMMAR]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
+#                        [--ruby-grammar GRAMMAR]
 #        in-container.sh --replay CAMPAIGN [--result DIR] [--ruby-seeds SET]
 #        in-container.sh --fetch-only
 #
@@ -39,7 +40,54 @@
 #
 # SET is the Ruby seed set of the Ruby runs and of the validity check:
 # mruby (the default) or generated.
+#
+# GRAMMAR is the grammar of the Ruby mutator of the Ruby runs and of the
+# validity check: g4 (the default, the Ruby .g4 grammar in /opt/gm-ruby-g4)
+# or json (grammars/ruby.json in /opt/gm-ruby). The image has no g4 build for
+# a mutator commit without the .g4 grammar. Then the script uses json.
 set -eu
+
+# The folder of the mutator builds of the image. A test sets GM_OPT to its
+# own folder.
+OPT=${GM_OPT:-/opt}
+
+log() {
+  echo "[*] $(date -u +%H:%M:%S) $*"
+}
+
+# Select the Ruby mutator build of the grammar $1 (g4 or json): set RUBY_GM
+# and ruby_grammar. Both builds make libgrammarmutator-ruby.so. The image has
+# no g4 build for a mutator commit without the Ruby .g4 grammar. Then use
+# json. The generated Ruby seed set always comes from the ruby.json build.
+select_ruby_mutator() {
+  ruby_grammar=$1
+  RUBY_GM=$OPT/gm-ruby
+  if [ "$ruby_grammar" = g4 ]; then
+    if [ -f "$OPT/gm-ruby-g4/libgrammarmutator-ruby.so" ]; then
+      RUBY_GM=$OPT/gm-ruby-g4
+    else
+      log "the mutator commit has no Ruby .g4 grammar; the Ruby mutator uses grammars/ruby.json"
+      ruby_grammar=json
+    fi
+  fi
+}
+
+# Print the benchmark program of the validity target $1 with the grammar
+# name $2 and the mutator build $3 (default: the target name). Two targets of
+# one language share a build. The Ruby build comes from select_ruby_mutator.
+validity_bench() {
+  local gm=$OPT/gm-${3:-$1}
+  if [ "$1" = ruby ]; then
+    gm=$RUBY_GM
+  fi
+  echo "$gm/src/benchmark/benchmark-$2"
+}
+
+# A test sources this file with GM_FUNCTIONS_ONLY=1 to get the functions
+# above. Then the file stops here.
+if [ "${GM_FUNCTIONS_ONLY:-}" = 1 ]; then
+  return 0
+fi
 
 seconds=14400
 runs=js-custom,js-mixed,ruby-custom,ruby-mixed
@@ -54,6 +102,7 @@ dry_run=no
 ruby_seeds=mruby
 fetch_only=no
 replay=
+ruby_grammar=g4
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -74,6 +123,7 @@ while [ $# -gt 0 ]; do
     --ruby-seeds) ruby_seeds=$2; shift ;;
     --fetch-only) fetch_only=yes ;;
     --replay) replay=$2; shift ;;
+    --ruby-grammar) ruby_grammar=$2; shift ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -81,6 +131,10 @@ done
 case "$ruby_seeds" in
   mruby|generated) ;;
   *) die "unknown Ruby seed set $ruby_seeds" ;;
+esac
+case "$ruby_grammar" in
+  g4|json) ;;
+  *) die "unknown Ruby grammar $ruby_grammar" ;;
 esac
 
 TOOLS=/opt/campaign
@@ -126,9 +180,8 @@ PARSE_LIMIT=3600
 GUARD_SECONDS=3600
 KILL_AFTER=60
 
-log() {
-  echo "[*] $(date -u +%H:%M:%S) $*"
-}
+# The mutator build of the Ruby runs and of the validity check
+select_ruby_mutator "$ruby_grammar"
 
 collect() {
   "${PY[@]}" -m grammar_mutator.campaign.collect "$@"
@@ -287,7 +340,7 @@ plan_run() {
       ;;
     ruby-*)
       RUN_SEEDS=$SEEDS/ruby
-      RUN_LIBRARY=/opt/gm-ruby/libgrammarmutator-ruby.so
+      RUN_LIBRARY=$RUBY_GM/libgrammarmutator-ruby.so
       RUN_TARGET=("$MRUBY" @@)
       if [ "$RUN_BASE" = ruby-status ]; then
         RUN_TARGET=("$MRUBY_STATUS" @@)
@@ -558,6 +611,7 @@ fi
   cat "$WORK/hashes.txt"
   echo "seed_sets: $seed_sets"
   echo "ruby_seeds: $ruby_seeds"
+  echo "ruby_grammar: $ruby_grammar"
 } >> "$RESULT/versions.txt"
 
 # The settings of the validity check: the seeds for each target, the random
@@ -586,7 +640,7 @@ validity_check() {
     read -r target grammar build <<< "$entry"
     # The seed set of a target has its name
     seeds=$SEEDS/$target
-    bench=/opt/gm-$build/src/benchmark/benchmark-$grammar
+    bench=$(validity_bench "$target" "$grammar" "$build")
     [ -d "$seeds" ] || die "$target: no seed set in $seeds"
     [ -x "$bench" ] || die "$target: no benchmark program $bench"
     dir=$WORK/validity/$stamp/$target

@@ -29,4 +29,13 @@ the grammar mutator with a `.g4` grammar.
   their headers. The build uses the `Cpp/` files through `G4_SUPPORT_DIR`:
   `make GRAMMAR_FILE="<lexer> <parser>" G4_SUPPORT_DIR=grammars/g4/javascript/Cpp`.
 
+- `ruby/` has only a README. The Ruby grammar of
+  [grammars-v4](https://github.com/antlr/grammars-v4/tree/master/ruby)
+  (`RubyLexer.g4` and `RubyParser.g4`) has no license statement, so this
+  repository does not distribute it.
+  `uv run python -m grammar_mutator.grammar.fetch_g4 ruby` fetches it at
+  commit `ed7602ed3793c0d64db51c3eec804d0803a0d87a` and checks the SHA-256
+  of each file. See [ruby/README.md](ruby/README.md) for the checksums, the
+  build command, and the forms that the grammar does not have.
+
 Many more grammars are in [grammars-v4](https://github.com/antlr/grammars-v4).

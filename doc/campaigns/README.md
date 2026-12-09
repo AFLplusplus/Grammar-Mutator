@@ -18,8 +18,8 @@ The campaign runs four runs. By default, the runs go one after another. With
 |---|---|---|---|
 | `js-custom` | JerryScript v3.0.0 | JavaScript `.g4` | `AFL_CUSTOM_MUTATOR_ONLY=1` |
 | `js-mixed` | JerryScript v3.0.0 | JavaScript `.g4` | the custom mutator and the AFL++ stages |
-| `ruby-custom` | mruby 4.0.0 | `ruby.json` | `AFL_CUSTOM_MUTATOR_ONLY=1` |
-| `ruby-mixed` | mruby 4.0.0 | `ruby.json` | the custom mutator and the AFL++ stages |
+| `ruby-custom` | mruby 4.0.0 | Ruby `.g4` | `AFL_CUSTOM_MUTATOR_ONLY=1` |
+| `ruby-mixed` | mruby 4.0.0 | Ruby `.g4` | the custom mutator and the AFL++ stages |
 
 `js-status` is an extra run. It is not in the default runs. It is like
 `js-custom`, but its target is the sample harness
@@ -93,8 +93,10 @@ The targets are `jerry shims.js @@` (see
 1. It builds the Docker image of `campaign/Dockerfile`. The image holds
    AFL++ at a fixed commit, the three targets with AFL++ instrumentation,
    their source coverage builds (see [Coverage builds](#coverage-builds)),
-   uv, and two builds of the mutator. The mutator comes from one git commit
-   (`--ref`, default `HEAD`), not from the working tree. The script warns if
+   uv, and three builds of the mutator (JavaScript, and two Ruby grammars:
+   see [The Ruby grammar](#the-ruby-grammar)). The mutator comes from one
+   git commit (`--ref`, default `HEAD`), not from the working tree. The
+   script warns if
    the working tree has changes. The campaign tools come from the working
    tree: the scripts, the Python package (`tools/grammar_mutator`), and the
    sources of the sample harnesses. The image runs the package with uv. It
@@ -312,6 +314,43 @@ git, so a committed result has no queue. Keep the result folders with the
 archives on a local disk, for example outside the repository with `--out`.
 A replay folder is about 4 MB.
 
+## The Ruby grammar
+
+The image builds the Ruby mutator from two grammars: the Ruby `.g4`
+grammar of `grammars/g4/ruby/` (in `/opt/gm-ruby-g4`) and
+`grammars/ruby.json` (in `/opt/gm-ruby`). `--ruby-grammar` selects the build
+of the Ruby runs and of the validity check. The default is `g4`.
+`versions.txt` names the grammar (`ruby_grammar: g4` or
+`ruby_grammar: json`).
+
+The `.g4` grammar became the default on 2026-12-07. With the mruby seed set,
+three 1-hour `ruby-custom` runs for each grammar gave these results:
+
+| Grammar | Edges (mean of 3) | Edges (range) | Corpus (mean of 3) | Outputs with no error (validity check) | Seeds with a tree that has all of their text |
+|---|---:|---:|---:|---:|---:|
+| Ruby `.g4` | 18,640 | 18,526 to 18,708 | 17,517 | 21.5% | 702 of 1,191 |
+| `ruby.json` | 14,474 | 14,471 to 14,480 | 5,774 | 1.6% | 0 of 1,191 |
+
+These runs used an older seed prelude. With the current prelude, 853 seeds
+have a `.g4` tree, and 21.8% of the `.g4` outputs of the validity check ran
+with no error. The runs were not done again, because the edge ranges of
+the two grammars are far apart.
+
+The seeds alone reach 13,426 edges. So the `.g4` runs found about five
+times as many new edges as the `ruby.json` runs.
+[customizing-grammars.md](../customizing-grammars.md#the-ruby-g4-grammar)
+gives the cause. The Ruby runs of the results before 2026-12-07 used
+`ruby.json`. Do not compare them with the Ruby runs of the `.g4` grammar.
+
+The repository does not hold the Ruby `.g4` files (upstream gives no
+license). The image build fetches them with the fetch module of the mutator
+commit (`grammar_mutator.grammar.fetch_g4`). The module checks out the
+pinned grammars-v4 commit and checks the SHA-256 of each file. A mutator commit with neither
+the files nor the module gets no `.g4` build. Its Ruby runs use
+`ruby.json`, also with `--ruby-grammar g4`. To compare such a commit
+with a newer commit, give `--ruby-grammar json` to both campaigns. The
+generated Ruby seed set always comes from the `ruby.json` build.
+
 ## Requirements
 
 - Docker. On macOS, Docker Desktop with 16 GB of memory. On a Linux host,
@@ -353,6 +392,7 @@ Options:
 | `--new-seed-sets` | off | Make new seed sets (see above). |
 | `--allow-network` | off | Give the container of the runs the default Docker network. By default, it has no network (see [How it works](#how-it-works)). |
 | `--ruby-seeds SET` | `mruby` | The Ruby seed set of the Ruby runs and of the validity check: `mruby` (`campaign/seeds/ruby.txt`) or `generated` (`campaign/seeds/ruby-generated/`). See [Seeds](#seeds). |
+| `--ruby-grammar G` | `g4` | The grammar of the Ruby mutator of the Ruby runs and of the validity check: `g4` (the Ruby `.g4` grammar in `grammars/g4/ruby/`) or `json` (`grammars/ruby.json`). See [The Ruby grammar](#the-ruby-grammar). |
 | `--build-only` | off | Build the image and stop. |
 | `--jobs N` | the number of CPUs | The number of parallel make jobs of the coverage builds and the mutator builds in the image. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |

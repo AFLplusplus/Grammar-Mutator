@@ -264,6 +264,9 @@ class HelperBehaviorTest(unittest.TestCase):
                 "assert_raise(ArgumentError) { raise ArgumentError }",
                 "assert_raise(TypeError, ArgumentError, 'msg') { raise ArgumentError }",
                 "e = assert_raise(KeyError) { {}.fetch(:a) }\nraise 'no' unless e.is_a?(KeyError)",
+                # A subclass matches, as in a rescue clause
+                "assert_raise(StandardError) { raise ArgumentError }",
+                "assert_raise(Exception) { raise NotImplementedError }",
                 "assert_nothing_raised { 1 }",
                 "assert_raise_with_message(ArgumentError, 'bad') { raise ArgumentError, 'bad' }",
                 "assert_raise_with_message_pattern(NameError, 'uninit* X') { raise NameError, 'uninit const X' }",
@@ -272,6 +275,7 @@ class HelperBehaviorTest(unittest.TestCase):
             [
                 "assert_raise { 1 }",
                 "assert_raise(TypeError) { raise ArgumentError }",
+                "assert_raise(ArgumentError) { raise StandardError }",
                 "assert_raise { raise NotImplementedError }",
                 "assert_nothing_raised { raise 'x' }",
                 "assert_raise_with_message(ArgumentError, 'bad') { raise ArgumentError, 'other' }",

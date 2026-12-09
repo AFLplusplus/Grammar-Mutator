@@ -4,7 +4,7 @@
 # Usage: tests/g4/test_queue_get.sh <grammar name>
 # Run it from the repository root after a build of a .g4 grammar. Set
 # BUILD_DIR for CMake. The grammar must accept "[1, [2]]" and "[3]", and
-# reject "{". The JSON and the JavaScript grammars do.
+# reject "{". The JSON, JavaScript, and Ruby grammars do.
 set -eu
 
 if [ $# -ne 1 ]; then

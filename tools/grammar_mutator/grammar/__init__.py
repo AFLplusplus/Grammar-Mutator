@@ -10,6 +10,7 @@
 #
 """The grammar tools.
 
-The code generators of a JSON or .g4 grammar, the tree file format, and the
-converter of Nautilus grammars.
+The code generators of a JSON or .g4 grammar, the check of a JSON grammar,
+the fetch of the sample .g4 grammars that the repository does not hold, the
+tree file format, and the converter of Nautilus grammars.
 """
