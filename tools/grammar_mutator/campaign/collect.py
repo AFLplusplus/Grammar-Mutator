@@ -14,6 +14,7 @@ Usage: python -m grammar_mutator.campaign.collect seed-sha DIR
        python -m grammar_mutator.campaign.collect hashes JS_DIR RUBY_DIR GENERATED_DIR SHIMS [QJS_DIR]
        python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR GENERATED_DIR SHIMS [QJS_DIR]
        python -m grammar_mutator.campaign.collect select LIST FETCHED DEST
+       python -m grammar_mutator.campaign.collect subset SRC DEST COUNT
        python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG
        python -m grammar_mutator.campaign.collect resume RUN_DIR DEST PLANNED [--dry-run]
        python -m grammar_mutator.campaign.collect -h | --help
@@ -28,6 +29,10 @@ check-hashes
           name the hashes that differ.
 select    Copy the seeds named in LIST (one name per line) from anywhere
           under FETCHED into DEST, flat. DEST is made again. Print the count.
+subset    Copy the first COUNT files of the folder SRC into DEST, in the
+          ascending order of the SHA-256 of their content as hex text. A
+          tie goes by the file name. A COUNT larger than the set copies the
+          whole set. DEST is made again. Print the number of copied files.
 run       Copy the stats files of the AFL++ instance folder INSTANCE into
           DEST, keep the queue files in DEST/queue.tar.gz, and add the exit
           code, the seeds that timed out (from the afl-fuzz output LOG), and
@@ -63,6 +68,7 @@ USAGE = (
     "       python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR GENERATED_DIR SHIMS"
     " [QJS_DIR]\n"
     "       python -m grammar_mutator.campaign.collect select LIST FETCHED DEST\n"
+    "       python -m grammar_mutator.campaign.collect subset SRC DEST COUNT\n"
     "       python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG\n"
     "       python -m grammar_mutator.campaign.collect resume RUN_DIR DEST PLANNED [--dry-run]\n"
     "       python -m grammar_mutator.campaign.collect -h | --help"
@@ -200,6 +206,25 @@ def select_seeds(names_file: Path, fetched: Path, dest: Path) -> int:
     for name in names:
         shutil.copyfile(found[name], dest / name)
     return len(names)
+
+
+def subset_seeds(src: Path, dest: Path, count: int) -> int:
+    """Copy the first COUNT files of SRC into DEST, in the order of the
+    SHA-256 of their content (see the usage text).
+
+    The order uses no file name (except for a tie), no coverage, and no
+    result. So a larger COUNT gives a set that holds the smaller sets.
+    Return the number of copied files.
+    """
+    files = [p for p in Path(src).iterdir() if p.is_file()]
+    chosen = sorted(files, key=lambda p: (file_sha(p), p.name))[:count]
+    dest = Path(dest)
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    for path in chosen:
+        shutil.copyfile(path, dest / path.name)
+    return len(chosen)
 
 
 def label_of(name: str) -> str:
@@ -435,6 +460,11 @@ def main(argv: list) -> int:
             return 0
         if len(argv) == 4 and argv[0] == "select":
             print(select_seeds(Path(argv[1]), Path(argv[2]), Path(argv[3])))
+            return 0
+        if len(argv) == 4 and argv[0] == "subset":
+            if not argv[3].isdigit() or argv[3].startswith("0"):
+                raise CollectError(f"count {argv[3]!r} is not a whole number greater than 0")
+            print(subset_seeds(Path(argv[1]), Path(argv[2]), int(argv[3])))
             return 0
         if len(argv) == 7 and argv[0] == "run" and argv[3] == "--exit-code" and argv[5] == "--log":
             try:

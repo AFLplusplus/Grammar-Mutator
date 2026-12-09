@@ -143,6 +143,46 @@ class CollectTest(TempDirTest):
             collect.select_seeds(names, fetched, self.dir / "dest")
         self.assertIn("x.js", str(caught.exception))
 
+    def test_subset_takes_the_first_files_in_hash_order(self) -> None:
+        # The SHA-256 of b"c" starts with 2e7d, of b"b" with 3e23, and of
+        # b"a" with ca97. The file with the highest hash has the middle name
+        # and is written first, so an order by name (either way) or by
+        # write time gives another subset.
+        src = self.dir / "src"
+        write(src / "m.js", "a")
+        write(src / "a.js", "c")
+        write(src / "z.js", "b")
+        dest = self.dir / "dest"
+        write(dest / "old.js", "old")
+        status, out, err = run_cli(collect, ["subset", str(src), str(dest), "2"])
+        self.assertEqual((status, out), (0, "2\n"), err)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["a.js", "z.js"])
+        self.assertEqual((dest / "a.js").read_text(), "c")
+        # A larger count holds the smaller subset
+        collect.subset_seeds(src, dest, 1)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["a.js"])
+
+    def test_subset_of_a_larger_count_is_the_whole_set(self) -> None:
+        src = self.dir / "src"
+        for name in ("x.rb", "y.rb", "z.rb"):
+            write(src / name, name)
+        dest = self.dir / "dest"
+        self.assertEqual(collect.subset_seeds(src, dest, 50), 3)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["x.rb", "y.rb", "z.rb"])
+        self.assertEqual(collect.subset_seeds(src, dest, 3), 3)
+
+    def test_subset_breaks_a_tie_by_name(self) -> None:
+        src = self.dir / "src"
+        write(src / "b.js", "same")
+        write(src / "a.js", "same")
+        write(src / "c.js", "other")
+        dest = self.dir / "dest"
+        # b"same" has a lower hash (0967...) than b"other" (d9298a...)
+        self.assertEqual(collect.subset_seeds(src, dest, 1), 1)
+        self.assertEqual([p.name for p in dest.iterdir()], ["a.js"])
+        collect.subset_seeds(src, dest, 2)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["a.js", "b.js"])
+
     def test_label_of_a_seed_from_an_earlier_queue(self) -> None:
         # An AFL++ queue used as seeds: the name of the seed holds the "op:"
         # of the earlier run after "orig:"
@@ -529,6 +569,13 @@ class CollectTest(TempDirTest):
         self.assertTrue(err.startswith("collect.py: "), err)
         self.assertEqual(run_cli(collect, [])[0], 2)
         self.assertEqual(run_cli(collect, ["run", "a", "b"])[0], 2)
+        # The count of a subset is a whole number greater than 0
+        for count in ("0", "x", "-1", "05"):
+            with self.subTest(count=count):
+                status, _, err = run_cli(collect, ["subset", str(self.dir / "fetched"), str(self.dir / "s"), count])
+                self.assertEqual(status, 1, err)
+                self.assertIn("is not a whole number greater than 0", err)
+                self.assertFalse((self.dir / "s").exists())
         # --log is required. The paths are in the temp folder, so that a
         # wrong accept cannot write to the current folder.
         dest = self.dir / "dest-run"
