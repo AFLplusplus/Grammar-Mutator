@@ -1717,6 +1717,7 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--harness", "status"], "--harness"),
             (["--mixed-dict"], "--mixed-dict"),
             (["--mixed-no-det"], "--mixed-no-det"),
+            (["--afl-dict-no-det"], "--afl-dict-no-det"),
             (["--token-dict"], "--token-dict"),
             (["--repeat", "2"], "--repeat"),
             (["--fuzzilli-import-mode", "full"], "--fuzzilli-import-mode"),
@@ -2047,6 +2048,7 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--replay", folder, "--afl-timeout", "200"], "--replay cannot go with --afl-timeout"),
             (["--replay", folder, "--mixed-dict"], "--replay cannot go with --mixed-dict"),
             (["--replay", folder, "--mixed-no-det"], "--replay cannot go with --mixed-no-det"),
+            (["--replay", folder, "--afl-dict-no-det"], "--replay cannot go with --afl-dict-no-det"),
             (["--replay", str(self.dir / "missing")], "no campaign result"),
             (["--replay", str(self.dir)], "no campaign result"),
         ]
@@ -2605,11 +2607,16 @@ class RunCampaignEnvTest(TempDirTest):
             "--harness", "status", "--afl-timeout", "200", "--mixed-dict", "--mixed-no-det", "--aflpp-commit", sha
         )
         self.assertIn(" --harness status --afl-timeout 200 --mixed-dict --mixed-no-det", call)
+        self.assertNotIn("--afl-dict-no-det", call)
         self.assertIn(
             f"--runs ruby-custom --ref HEAD --aflpp-commit {sha} --harness status --afl-timeout 200"
             " --mixed-dict --mixed-no-det\n",
             versions,
         )
+        call, versions = self.run_campaign("--afl-dict-no-det")
+        self.assertIn(" --afl-dict-no-det", call)
+        self.assertNotIn("--mixed-no-det", call)
+        self.assertIn("--runs ruby-custom --ref HEAD --afl-dict-no-det\n", versions)
         # The defaults reach the container, and the command has no option
         call, versions = self.run_campaign()
         self.assertIn(" --harness shell --afl-timeout 1000 ", call)
@@ -3123,13 +3130,15 @@ class RunCampaignRepeatTest(TempDirTest):
             (f"{command} --afl-timeout 200", same, f"--resume: --afl-timeout 1000 {other} (200)"),
             (command, [*same, "--mixed-dict"], "--resume: --mixed-dict is not an option of the stopped campaign"),
             (f"{command} --mixed-no-det", same, "--resume: the stopped campaign has --mixed-no-det"),
+            (command, [*same, "--afl-dict-no-det"], "--resume: --afl-dict-no-det is not an option of the stopped"),
+            (f"{command} --afl-dict-no-det", same, "--resume: the stopped campaign has --afl-dict-no-det"),
         ]
         for old, args, message in cases:
             with self.subTest(old=old, args=args):
                 result = self.resume_result(self.stopped_versions(command=old), *args)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
-        options = ["--harness", "status", "--afl-timeout", "200", "--mixed-dict", "--mixed-no-det"]
+        options = ["--harness", "status", "--afl-timeout", "200", "--mixed-dict", "--mixed-no-det", "--afl-dict-no-det"]
         result = self.resume_result(self.stopped_versions(command=" ".join([command, *options])), *same, *options)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -3646,6 +3655,47 @@ class InContainerPlanTest(TempDirTest):
         words = self.runs(result.stdout)["js-mixed"]["afl_command"].split()
         self.assertNotIn("-x", words)
         self.assertNotIn("-z", words)
+
+    def test_afl_dict_no_det_changes_only_the_dictionary_runs(self) -> None:
+        runs_list = "js-custom,js-mixed,js-afl-dict,ruby-afl-dict,qjs-afl-dict,js-nautilus,js-fuzzilli"
+        result = self.plan("--runs", runs_list, "--afl-dict-no-det")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        for name in ("js-afl-dict", "ruby-afl-dict", "qjs-afl-dict"):
+            self.assertIn("-z", runs[name]["afl_command"].split(), name)
+        for name in ("js-custom", "js-mixed"):
+            self.assertNotIn("-z", runs[name]["afl_command"].split(), name)
+        for name in ("js-nautilus", "js-fuzzilli"):
+            self.assertNotIn("afl_command", runs[name], name)
+        # Without the option, the dictionary runs have no -z
+        result = self.plan("--runs", "js-afl-dict")
+        self.assertNotIn("-z", self.runs(result.stdout)["js-afl-dict"]["afl_command"].split())
+        # Both options: both run kinds get -z, and the other runs stay as they are
+        result = self.plan("--runs", runs_list, "--mixed-no-det", "--afl-dict-no-det")
+        runs = self.runs(result.stdout)
+        for name in ("js-mixed", "js-afl-dict", "ruby-afl-dict", "qjs-afl-dict"):
+            self.assertEqual(runs[name]["afl_command"].split().count("-z"), 1, name)
+        self.assertNotIn("-z", runs["js-custom"]["afl_command"].split())
+
+    def test_afl_dict_no_det_keeps_the_other_options_of_the_dictionary_runs(self) -> None:
+        # -z comes after both -x and the other options, and before --
+        result = self.plan(
+            "--runs", "js-afl-dict", "--token-dict", "--afl-timeout", "200", "--afl-dict-no-det", "--harness", "status"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = self.runs(result.stdout)["js-afl-dict"]
+        words = run["afl_command"].split()
+        folder = run["work_dir"].removesuffix("/work")
+        self.assertEqual(
+            [words[i + 1] for i, word in enumerate(words) if word == "-x"],
+            [f"{folder}/grammar.dict", run["names_dictionary"]],
+        )
+        self.assertEqual(words[words.index("-t") + 1], "200")
+        self.assertEqual(words.count("-z"), 1)
+        separator = words.index("--")
+        self.assertEqual(words[separator - 1], "-z")
+        self.assertGreater(words.index("-z"), max(i for i, word in enumerate(words) if word == "-x"))
+        self.assertTrue(words[separator + 1].endswith("jerry-status"), words[separator + 1 :])
 
     def test_token_dict_plan_follows_the_run_kind(self) -> None:
         # The mutator runs get TOKEN_DICT, the mixed runs and the AFL++ runs

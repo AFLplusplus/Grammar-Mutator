@@ -12,6 +12,7 @@
 #                        [--fuzzilli-seed-sample N]
 #                        [--fuzzilli-max-instructions N] [--harness H]
 #                        [--afl-timeout MS] [--mixed-dict] [--mixed-no-det]
+#                        [--afl-dict-no-det]
 #                        [--seed-count N] [--seed-max-bytes N] [--token-dict]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
 #                        [--ruby-grammar GRAMMAR] [--afl-timeout MS]
@@ -89,6 +90,7 @@
 # of the target). MS is the afl-fuzz -t of each AFL++ run and the time limit
 # of the validity check (default: 1000). --mixed-dict gives each mixed run
 # also the dictionary of the grammar (-x), and --mixed-no-det gives it -z.
+# --afl-dict-no-det gives each AFL++ run with a dictionary -z.
 # With --validity-targets, the validity check checks only the targets of
 # LIST, separated by commas.
 #
@@ -329,6 +331,7 @@ harness=shell
 afl_timeout=1000
 mixed_dict=no
 mixed_no_det=no
+afl_dict_no_det=no
 validity_targets=
 # The size of the seed subset of each target (empty: all seeds).
 # run-campaign.sh checks it.
@@ -368,6 +371,7 @@ while [ $# -gt 0 ]; do
     --afl-timeout) afl_timeout=$2; shift ;;
     --mixed-dict) mixed_dict=yes ;;
     --mixed-no-det) mixed_no_det=yes ;;
+    --afl-dict-no-det) afl_dict_no_det=yes ;;
     --validity-targets) validity_targets=$2; shift ;;
     --seed-count) seed_count=$2; shift ;;
     --seed-max-bytes) seed_max_bytes=$2; shift ;;
@@ -810,7 +814,12 @@ plan_run() {
   esac
   # The afl-fuzz options of the dictionary runs and of the mixed runs
   case "${RUN_BASE#*-}" in
-    afl-dict) RUN_AFL_DICT=yes ;;
+    afl-dict)
+      RUN_AFL_DICT=yes
+      if [ "$afl_dict_no_det" = yes ]; then
+        RUN_AFL_ARGS=(-z)
+      fi
+      ;;
     mixed)
       if [ "$mixed_dict" = yes ]; then
         RUN_AFL_DICT=yes
@@ -1504,6 +1513,7 @@ if [ "$resume" = no ]; then
     echo "afl_timeout_ms: $afl_timeout"
     echo "mixed_dict: $mixed_dict"
     echo "mixed_no_det: $mixed_no_det"
+    echo "afl_dict_no_det: $afl_dict_no_det"
     echo "work_folder: ${RUNS_DIR#"$WORK"/}"
   } >> "$RESULT/versions.txt"
 else

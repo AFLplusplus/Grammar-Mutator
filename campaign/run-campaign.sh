@@ -90,6 +90,9 @@ Options:
                    dictionary)
   --mixed-no-det   give each mixed run also afl-fuzz -z (no deterministic
                    stage)
+  --afl-dict-no-det
+                   give each AFL++ run with a dictionary also afl-fuzz -z
+                   (no deterministic stage)
   --seed-count N   use only the first N seeds of each seed set, in the
                    order of the SHA-256 of their content (default: all
                    seeds). All runs, the validity check, and the replay
@@ -117,9 +120,9 @@ Options:
                    --runs, --seconds, --parallel, --repeat, --only,
                    --resume, --fuzzilli-import-mode, --fuzzilli-seed-sample,
                    --fuzzilli-max-instructions, --new-seed-sets, --harness,
-                   --mixed-dict, --mixed-no-det, or --token-dict). The
-                   mutator settings of --env reach the benchmark program of
-                   the check
+                   --mixed-dict, --mixed-no-det, --afl-dict-no-det, or
+                   --token-dict). The mutator settings of --env reach the
+                   benchmark program of the check
   --validity-targets LIST
                    check only these targets of the validity check,
                    separated by commas, for example js,ruby (default: all
@@ -131,7 +134,7 @@ Options:
                    --repeat, --only, --resume, --fuzzilli-import-mode,
                    --fuzzilli-seed-sample, --fuzzilli-max-instructions,
                    --new-seed-sets, --harness, --afl-timeout, --mixed-dict,
-                   --mixed-no-det, or --validity
+                   --mixed-no-det, --afl-dict-no-det, or --validity
   --resume         continue the campaign in the result folder of --out
                    after a stop: the finished runs stay, a stopped AFL++
                    run continues from its output folder (afl-fuzz -i -)
@@ -255,6 +258,7 @@ harness=shell
 afl_timeout=1000
 mixed_dict=no
 mixed_no_det=no
+afl_dict_no_det=no
 validity_targets=
 validity_targets_set=no
 # The size of the seed subset of each target, or "all"
@@ -301,6 +305,7 @@ while [ $# -gt 0 ]; do
       ;;
     --mixed-dict) mixed_dict=yes; run_options="$run_options --mixed-dict" ;;
     --mixed-no-det) mixed_no_det=yes; run_options="$run_options --mixed-no-det" ;;
+    --afl-dict-no-det) afl_dict_no_det=yes; run_options="$run_options --afl-dict-no-det" ;;
     --seed-count) [ $# -ge 2 ] || die "--seed-count needs a value"; seed_count=$2; seed_count_set=yes; shift ;;
     --seed-max-bytes) [ $# -ge 2 ] || die "--seed-max-bytes needs a value"; seed_max_bytes=$2; seed_max_bytes_set=yes; shift ;;
     --token-dict) token_dict=yes; token_dict_set=yes ;;
@@ -705,6 +710,7 @@ if [ "$resume" = yes ]; then
   }
   same_flag --mixed-dict "$mixed_dict"
   same_flag --mixed-no-det "$mixed_no_det"
+  same_flag --afl-dict-no-det "$afl_dict_no_det"
   old_envs=$(sed -n 's/^env_\([^:]*\): /\1=/p' "$out/versions.txt" | LC_ALL=C sort | tr '\n' ' ')
   # The pairs have no space and no pattern character (see add_env)
   # shellcheck disable=SC2086
@@ -893,6 +899,9 @@ fi
 if [ "$mixed_no_det" = yes ]; then
   command_line="$command_line --mixed-no-det"
 fi
+if [ "$afl_dict_no_det" = yes ]; then
+  command_line="$command_line --afl-dict-no-det"
+fi
 if [ "$validity_targets_set" = yes ]; then
   command_line="$command_line --validity-targets $validity_targets"
 fi
@@ -988,6 +997,9 @@ if [ "$mixed_dict" = yes ]; then
 fi
 if [ "$mixed_no_det" = yes ]; then
   set -- "$@" --mixed-no-det
+fi
+if [ "$afl_dict_no_det" = yes ]; then
+  set -- "$@" --afl-dict-no-det
 fi
 if [ "$token_dict" = yes ]; then
   set -- "$@" --token-dict
