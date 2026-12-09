@@ -17,6 +17,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -499,13 +500,21 @@ TEST(HarnessStatusStats, PostRunCountsReachStatsFile) {
 
 }
 
-// The values of the last line of a statistics file
-static vector<string> last_stats_fields(const string &path) {
+// The values of the last line of a statistics file. With `header`, the names
+// of the header line, without its "# ".
+static vector<string> last_stats_fields(const string &path,
+                                        bool          header = false) {
 
   std::ifstream in(path);
   string        line, last;
-  while (std::getline(in, line))
+  while (std::getline(in, line)) {
+
     last = line;
+    if (header) break;
+
+  }
+
+  if (header) last.erase(0, 2);
   vector<string> fields;
   size_t         pos = 0;
   while (pos <= last.size()) {
@@ -584,8 +593,11 @@ TEST(HarnessStatusStats, FuzzOutputResultsReachStageColumns) {
   afl_custom_deinit(data);  // writes the last line
   ASSERT_GT(runs, 10u);
 
-  vector<string> fields = last_stats_fields(out_dir + "/grammar_mutator_stats");
+  const string   stats_path = out_dir + "/grammar_mutator_stats";
+  vector<string> fields = last_stats_fields(stats_path);
+  vector<string> names = last_stats_fields(stats_path, true);
   ASSERT_EQ(fields.size(), 59u);
+  ASSERT_EQ(names.size(), fields.size());
   EXPECT_EQ(fields[12], to_string(total));  // fuzz_outputs
   uint64_t sums[GM_RESULT_COUNT] = {};
   size_t   stages_with_runs = 0;
@@ -601,9 +613,14 @@ TEST(HarnessStatusStats, FuzzOutputResultsReachStageColumns) {
 
     }
 
-    // The token stage comes after the stage weights, pick_time_limits, and
-    // the two donor values
-    auto begin = fields.begin() + (s == MUTATOR_STAGE_TOKEN ? 53 : 23 + 6 * s);
+    // Find the first column of the stage by its name in the header
+    const char *const prefixes[MUTATOR_STAGE_COUNT] = {
+
+        "rules", "random", "recursive", "splice", "token"};
+    auto column =
+        std::find(names.begin(), names.end(), string(prefixes[s]) + "_outputs");
+    ASSERT_NE(column, names.end()) << s;
+    auto begin = fields.begin() + (column - names.begin());
     EXPECT_EQ(vector<string>(begin, begin + 6), want) << s;
     uint64_t got = 0;
     for (int r = 0; r < GM_RESULT_COUNT; ++r)
