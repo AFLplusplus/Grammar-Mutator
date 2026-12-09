@@ -1,0 +1,21 @@
+# The proofs of the excluded code of the mruby 4.0.0 coverage build
+# (/opt/coverage/mruby/mruby-status). This build links the status harness,
+# so the code of the mruby command line tool is not in it. Each line below
+# changes the build, and cov-check checks the change when the image is
+# built (see doc/coverage.md). The comment above a line gives the reason.
+# The review of this file is the review of the count.
+#
+# option --without-gem=NAME: the build leaves out the gem NAME
+# (campaign/coverage/mruby.rb). The build log must hold the line that
+# mruby.rb writes when it removes the gem.
+# trap NAME: the link replaces the function NAME with a function that
+# stops the program (cov-trap.h). The binary must not hold NAME.
+
+# The socket gem. The campaign does not fuzz the network code. Note: a
+# script can use the socket classes in the status build. In this build, the
+# classes are not defined.
+option --without-gem=mruby-socket
+
+# The code dump of "mruby -v" and of mrbc. Only a compile context with the
+# flag dump_result calls it, and the harness never sets this flag.
+trap mrb_codedump_all

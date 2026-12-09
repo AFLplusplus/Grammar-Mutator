@@ -529,8 +529,9 @@ image="grammar-mutator-campaign:$short"
 # The context folder holds the mutator commit and the tools of the working
 # tree. python/ holds the Python package: the campaign modules, the
 # JavaScript seed recipe, and the harness check. harness/ holds the harness
-# sources and the status header. coverage/ holds the compiler wrapper and the
-# check of the coverage builds.
+# sources and the status header. coverage/ holds the compiler wrapper, the
+# check of the coverage builds, the mruby build configuration, the trap
+# header, and the proof files.
 context=$(mktemp -d "${TMPDIR:-/tmp}/gm-campaign.XXXXXX")
 trap 'rm -rf "${context:?}"' EXIT
 git archive --format=tar -o "$context/mutator.tar" "$commit"
@@ -541,9 +542,11 @@ cp pyproject.toml uv.lock .python-version "$context/tools/python/"
 tar -cf - --exclude=__pycache__ tools | tar -xf - -C "$context/tools/python"
 cp campaign/harness/*.c campaign/harness/*.h include/grammar_mutator_status.h \
   "$context/tools/harness/"
-cp campaign/coverage/cov-clang campaign/coverage/cov-check "$context/tools/coverage/"
-# The exclude lists of the coverage reports go to the late layer of the
-# campaign tools, so a change does not build the coverage builds again
+cp campaign/coverage/cov-clang campaign/coverage/cov-check campaign/coverage/cov-trap.h \
+  campaign/coverage/mruby.rb "$context/tools/coverage/"
+cp -R campaign/coverage/proofs "$context/tools/coverage/proofs"
+# The exclude list of the QuickJS coverage reports goes to the late layer of
+# the campaign tools, so a change does not build the coverage builds again
 cp -R campaign/coverage/exclude "$context/tools/coverage-exclude"
 if [ -d campaign/seeds ]; then
   cp -R campaign/seeds "$context/tools/seeds"

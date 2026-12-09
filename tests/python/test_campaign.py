@@ -1986,9 +1986,13 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/harness/qjs-status.c",
             "tools/harness/grammar_mutator_status.h",
             "tools/seeds/quickjs.txt",
-            "tools/coverage-exclude/jerryscript.txt",
-            "tools/coverage-exclude/mruby.txt",
             "tools/coverage-exclude/quickjs.txt",
+            "tools/coverage/cov-clang",
+            "tools/coverage/cov-check",
+            "tools/coverage/cov-trap.h",
+            "tools/coverage/mruby.rb",
+            "tools/coverage/proofs/jerryscript.txt",
+            "tools/coverage/proofs/mruby.txt",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(path in files, f"{path} is not in the build context")
@@ -2055,6 +2059,24 @@ class CampaignFilesTest(unittest.TestCase):
         for match in re.finditer(r"(https://\S+\.tar\.gz)\s.*?\b([0-9a-f]{64})\b", text, re.S):
             pins[match.group(1)] = match.group(2)
         return pins
+
+    def test_coverage_build_of_jerryscript_uses_the_options_of_the_status_build(self) -> None:
+        # The coverage build links the status harness, so it must build the
+        # engine as the build of the status harness does. It can only add
+        # compile flags (the proof options and the warnings of the blanked
+        # macros), and the folder, job, and log options.
+        text = (CAMPAIGN_DIR / "Dockerfile").read_text(encoding="utf-8").replace("\\\n", " ")
+        calls = [call.split("&&")[0].split() for call in text.split("tools/build.py")[1:]]
+        status = [call for call in calls if "--builddir=build-status" in call]
+        coverage = [call for call in calls if any(word.startswith("--builddir=/opt/coverage/") for word in call)]
+        self.assertEqual((len(status), len(coverage)), (1, 1), calls)
+
+        def options(call: list) -> set:
+            return {word for word in call if word.startswith("--") and not word.startswith("--builddir=")}
+
+        added = options(coverage[0]) - options(status[0])
+        self.assertTrue(options(status[0]) <= options(coverage[0]), options(status[0]) - options(coverage[0]))
+        self.assertEqual({word for word in added if not word.startswith("--compile-flag=")}, {"--verbose"}, added)
 
     def test_baselines_image_fetches_the_targets_of_the_campaign_image(self) -> None:
         main = self.tarball_pins(CAMPAIGN_DIR / "Dockerfile")
@@ -2832,7 +2854,8 @@ class InContainerPlanTest(TempDirTest):
             with self.subTest(run=name):
                 self.assertEqual(run["work_dir"], f"/work/runs/{stamp}/{name}/work")
 
-    def test_replay_plan(self) -> None:
+    def replay_plan(self) -> dict:
+        """Return the dry run replay plan of a campaign with a JerryScript, a QuickJS, and an mruby run."""
         campaign = self.dir / "campaign"
         write(campaign / "versions.txt", "ruby_seeds: mruby\n")
         for run in ("js-status-2", "other-run", "qjs-custom", "ruby-mixed"):
@@ -2843,30 +2866,40 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         runs = self.runs(result.stdout)
         self.assertEqual(list(runs), ["js-status-2", "other-run", "qjs-custom", "ruby-mixed"])
-        self.assertEqual(
-            runs["js-status-2"],
-            {
-                "target": "js",
-                "exclude": "/opt/campaign/coverage-exclude/jerryscript.txt",
-                "command": "/opt/coverage/jerryscript/jerry /work/seeds/shims.js @@",
-            },
-        )
-        # qjs runs only its first file argument, so shims.js comes with -I
-        self.assertEqual(
-            runs["qjs-custom"],
-            {
-                "target": "qjs",
-                "exclude": "/opt/campaign/coverage-exclude/quickjs.txt",
-                "command": "/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@",
-            },
-        )
-        self.assertEqual(runs["ruby-mixed"]["command"], "/opt/coverage/mruby/mruby @@")
+        return runs
+
+    def test_replay_plan_uses_the_harness_and_the_generated_list(self) -> None:
+        runs = self.replay_plan()
+        # JerryScript and mruby: the coverage build of the status harness, with
+        # the command line of the status run and the list that the image build makes
+        js = runs["js-status-2"]
+        self.assertEqual(js["target"], "js")
+        self.assertEqual(js["exclude"], "/opt/coverage/jerryscript/exclude.txt")
+        self.assertEqual(js["command"], "/opt/coverage/jerryscript/jerry-status /work/seeds/shims.js @@")
+        ruby = runs["ruby-mixed"]
+        self.assertEqual(ruby["target"], "ruby")
+        self.assertEqual(ruby["exclude"], "/opt/coverage/mruby/exclude.txt")
+        self.assertEqual(ruby["command"], "/opt/coverage/mruby/mruby-status @@")
+        # QuickJS keeps the shell build and its exclude list. qjs runs only its
+        # first file argument, so shims.js comes with -I.
+        qjs = runs["qjs-custom"]
+        self.assertEqual(qjs["target"], "qjs")
+        self.assertEqual(qjs["exclude"], "/opt/campaign/coverage-exclude/quickjs.txt")
+        self.assertEqual(qjs["command"], "/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@")
+        self.assertTrue((CAMPAIGN_DIR / "coverage" / "exclude" / "quickjs.txt").is_file())
         self.assertEqual(runs["other-run"], {"target": "none"})
-        # Each exclude list is a file of campaign/coverage/exclude
-        for name in ("js-status-2", "qjs-custom", "ruby-mixed"):
+        # The hand-written lists of JerryScript and mruby are gone
+        self.assertFalse((CAMPAIGN_DIR / "coverage" / "exclude" / "jerryscript.txt").exists())
+        self.assertFalse((CAMPAIGN_DIR / "coverage" / "exclude" / "mruby.txt").exists())
+
+    def test_replay_is_strict(self) -> None:
+        # The replay of the proved lists fails if a corpus covers excluded
+        # code. The hand-written QuickJS list keeps the warnings.
+        runs = self.replay_plan()
+        for name in ("js-status-2", "ruby-mixed"):
             with self.subTest(run=name):
-                list_name = Path(runs[name]["exclude"]).name
-                self.assertTrue((CAMPAIGN_DIR / "coverage" / "exclude" / list_name).is_file())
+                self.assertEqual(runs[name]["options"], f"--exclude {runs[name]['exclude']} --exclude-strict")
+        self.assertEqual(runs["qjs-custom"]["options"], f"--exclude {runs['qjs-custom']['exclude']}")
 
     def test_ruby_runs_use_the_mutator_of_the_ruby_grammar(self) -> None:
         opt = self.dir / "opt"
