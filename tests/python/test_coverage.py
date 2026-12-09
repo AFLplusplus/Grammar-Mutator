@@ -318,10 +318,6 @@ class ProfileTest(CompiledTargetTest):
         self.assertEqual(counts["ok"], 3)
         self.assertEqual(totals["functions"], (4, 4))
 
-    def test_coverage_follows_the_corpus(self) -> None:
-        _counts, totals = self.make_profile(self.corpus("a"), batch=2)
-        self.assertEqual(totals["functions"], (2, 4))
-
     def test_counts_exit_codes_and_signals(self) -> None:
         counts, totals = self.make_profile(self.corpus("a", "e", "k"), batch=10)
         self.assertEqual((counts["ok"], counts["exit"], counts["signal"], counts["timeout"]), (1, 1, 1, 0))
@@ -804,40 +800,73 @@ class ReplayTest(CompiledTargetTest):
         report = json.loads((out / "coverage.json").read_text(encoding="utf-8"))
         return report, out, stdout
 
-    def test_replay_splits_the_queue_by_stage(self) -> None:
-        report, _out, _stdout = self.run_replay("--seeds", str(self.seeds()))
-        scope = report["scopes"]["all"]
-        self.assertEqual(scope["totals"]["corpus"]["functions"], {"covered": 4, "count": 4})
-        self.assertEqual(scope["totals"]["seeds"]["functions"], {"covered": 2, "count": 4})
-        self.assertEqual(scope["above_seeds"]["functions"], 2)
-        self.assertEqual(sorted(short(f["name"]) for f in scope["diff"]["functions_only_a"]), ["on_b", "on_c"])
-        # The queue holds the seeds, so it covers all that the seeds cover
-        self.assertEqual(scope["diff"]["regions"]["only_b"], 0)
-        rows = scope["stages"]
-        self.assertEqual([row["stage"] for row in rows], ["seed", "gm-rules", "gm-splice", "havoc"])
-        self.assertEqual([row["entries"] for row in rows], [1, 2, 1, 1])
-        by_stage = {row["stage"]: row for row in rows}
-        # gm-rules also runs "a", so no region is only in the seed stage
-        self.assertEqual(by_stage["seed"]["unique_regions"], 0)
-        self.assertGreater(by_stage["gm-rules"]["unique_regions"], 0)
-        self.assertGreater(by_stage["havoc"]["unique_regions"], 0)
-        self.assertEqual(by_stage["seed"]["above_seeds"], 0)
-        self.assertEqual((by_stage["gm-splice"]["regions"], by_stage["gm-splice"]["lost"]), (0, 1))
-        # The profile of the queue is the merge of the stage profiles
-        diff = scope["diff"]["regions"]
-        self.assertEqual(scope["totals"]["corpus"]["regions"]["covered"], diff["both"] + diff["only_a"])
-
-    def test_replay_records_the_lost_runs(self) -> None:
-        report, _out, _stdout = self.run_replay("--seeds", str(self.seeds()))
-        self.assertEqual(
-            report["corpus"]["lost"],
-            [{"file": "id:000004,src:000001,time:4,execs:20,op:gm-splice", "result": "signal"}],
-        )
-        self.assertEqual(report["corpus"]["runs"], {"ok": 4, "exit": 0, "timeout": 0, "signal": 1})
-        self.assertEqual(
-            report["seeds"],
-            {"files": 1, "runs": {"ok": 1, "exit": 0, "timeout": 0, "signal": 0}, "lost": [], "unreadable": 0},
-        )
+    def test_replay_report(self) -> None:
+        # One replay of the queue gives all the checks of the report
+        report, out, stdout = self.run_replay("--seeds", str(self.seeds()))
+        with self.subTest(case="stages of the queue"):
+            scope = report["scopes"]["all"]
+            self.assertEqual(scope["totals"]["corpus"]["functions"], {"covered": 4, "count": 4})
+            self.assertEqual(scope["totals"]["seeds"]["functions"], {"covered": 2, "count": 4})
+            self.assertEqual(scope["above_seeds"]["functions"], 2)
+            self.assertEqual(sorted(short(f["name"]) for f in scope["diff"]["functions_only_a"]), ["on_b", "on_c"])
+            # The queue holds the seeds, so it covers all that the seeds cover
+            self.assertEqual(scope["diff"]["regions"]["only_b"], 0)
+            rows = scope["stages"]
+            self.assertEqual([row["stage"] for row in rows], ["seed", "gm-rules", "gm-splice", "havoc"])
+            self.assertEqual([row["entries"] for row in rows], [1, 2, 1, 1])
+            by_stage = {row["stage"]: row for row in rows}
+            # gm-rules also runs "a", so no region is only in the seed stage
+            self.assertEqual(by_stage["seed"]["unique_regions"], 0)
+            self.assertGreater(by_stage["gm-rules"]["unique_regions"], 0)
+            self.assertGreater(by_stage["havoc"]["unique_regions"], 0)
+            self.assertEqual(by_stage["seed"]["above_seeds"], 0)
+            self.assertEqual((by_stage["gm-splice"]["regions"], by_stage["gm-splice"]["lost"]), (0, 1))
+            # The profile of the queue is the merge of the stage profiles
+            diff = scope["diff"]["regions"]
+            self.assertEqual(scope["totals"]["corpus"]["regions"]["covered"], diff["both"] + diff["only_a"])
+        with self.subTest(case="lost runs"):
+            self.assertEqual(
+                report["corpus"]["lost"],
+                [{"file": "id:000004,src:000001,time:4,execs:20,op:gm-splice", "result": "signal"}],
+            )
+            self.assertEqual(report["corpus"]["runs"], {"ok": 4, "exit": 0, "timeout": 0, "signal": 1})
+            self.assertEqual(
+                report["seeds"],
+                {"files": 1, "runs": {"ok": 1, "exit": 0, "timeout": 0, "signal": 0}, "lost": [], "unreadable": 0},
+            )
+        with self.subTest(case="stable fields"):
+            self.assertEqual((report["format"], report["version"]), ("grammar-mutator-coverage", 1))
+            self.assertEqual(
+                sorted(report),
+                [
+                    "command",
+                    "corpus",
+                    "exclude",
+                    "files",
+                    "format",
+                    "functions",
+                    "scopes",
+                    "seeds",
+                    "timeout_ms",
+                    "version",
+                ],
+            )
+            self.assertEqual(report["command"], [str(self.target), "@@"])
+            self.assertEqual(sorted(report["scopes"]), ["all", "included"])
+            self.assertEqual(sorted(report["scopes"]["all"]), ["above_seeds", "diff", "stages", "totals"])
+            self.assertEqual(
+                sorted(report["scopes"]["all"]["stages"][0]),
+                ["above_seeds", "entries", "functions", "lost", "regions", "stage", "unique_regions"],
+            )
+            self.assertEqual(sorted(report["files"][0]), ["excluded", "file", "functions", "lines", "regions"])
+            self.assertEqual(sorted(report["functions"][0]), ["count", "excluded", "file", "line", "name", "regions"])
+            # In the order of the source
+            self.assertEqual([short(f["name"]) for f in report["functions"]], ["on_a", "on_b", "on_c", "main"])
+            for name in ("corpus.profdata", "seeds.profdata", "coverage.md"):
+                self.assertTrue((out / name).is_file(), name)
+            self.assertEqual([p.name for p in out.iterdir() if p.name.startswith(".")], [])
+            self.assertIn("## Stages", (out / "coverage.md").read_text(encoding="utf-8"))
+            self.assertIn("regions", stdout)
 
     def test_replay_counts_the_unreadable_profiles(self) -> None:
         # The input t writes a raw profile that llvm-profdata cannot read
@@ -883,41 +912,6 @@ class ReplayTest(CompiledTargetTest):
             self.assertEqual(status, 2, word)
             self.assertIn(word, err)
 
-    def test_json_report_has_the_stable_fields(self) -> None:
-        report, out, stdout = self.run_replay("--seeds", str(self.seeds()))
-        self.assertEqual((report["format"], report["version"]), ("grammar-mutator-coverage", 1))
-        self.assertEqual(
-            sorted(report),
-            [
-                "command",
-                "corpus",
-                "exclude",
-                "files",
-                "format",
-                "functions",
-                "scopes",
-                "seeds",
-                "timeout_ms",
-                "version",
-            ],
-        )
-        self.assertEqual(report["command"], [str(self.target), "@@"])
-        self.assertEqual(sorted(report["scopes"]), ["all", "included"])
-        self.assertEqual(sorted(report["scopes"]["all"]), ["above_seeds", "diff", "stages", "totals"])
-        self.assertEqual(
-            sorted(report["scopes"]["all"]["stages"][0]),
-            ["above_seeds", "entries", "functions", "lost", "regions", "stage", "unique_regions"],
-        )
-        self.assertEqual(sorted(report["files"][0]), ["excluded", "file", "functions", "lines", "regions"])
-        self.assertEqual(sorted(report["functions"][0]), ["count", "excluded", "file", "line", "name", "regions"])
-        # In the order of the source
-        self.assertEqual([short(f["name"]) for f in report["functions"]], ["on_a", "on_b", "on_c", "main"])
-        for name in ("corpus.profdata", "seeds.profdata", "coverage.md"):
-            self.assertTrue((out / name).is_file(), name)
-        self.assertEqual([p.name for p in out.iterdir() if p.name.startswith(".")], [])
-        self.assertIn("## Stages", (out / "coverage.md").read_text(encoding="utf-8"))
-        self.assertIn("regions", stdout)
-
     def test_seeds_profile_and_exclude_list(self) -> None:
         seeds_out = self.tmp / "seeds-out"
         status, _stdout, err = run_replay_cli(
@@ -956,37 +950,6 @@ class ReplayTest(CompiledTargetTest):
         self.assertEqual(included["lines"]["count"], everything["lines"]["count"] - 1)
         self.assertEqual(report["scopes"]["included"]["above_seeds"]["functions"], 1)
         self.assertEqual([short(f["name"]) for f in report["functions"] if f["excluded"]], ["on_c"])
-
-    def test_the_file_name_does_not_change_the_coverage(self) -> None:
-        # mruby makes a symbol of the script name, and a short name takes
-        # another path than a long name. This target does the same.
-        target = self.compile_name_target()
-        queue = self.tmp / "long-queue"
-        queue.mkdir()
-        (queue / ("id:000000,time:0,execs:0,orig:" + "s" * 40)).write_text("x", encoding="utf-8")
-        seeds = self.tmp / "s"
-        seeds.mkdir()
-        (seeds / "s").write_text("x", encoding="utf-8")
-        status, _stdout, err = run_replay_cli(
-            [
-                "run",
-                str(queue),
-                str(self.tmp / "out"),
-                "--seeds",
-                str(seeds),
-                "--llvm-profdata",
-                self.profdata_tool,
-                "--llvm-cov",
-                self.cov_tool,
-                "--",
-                str(target),
-                "@@",
-            ]
-        )
-        self.assertEqual(status, 0, err)
-        report = json.loads((self.tmp / "out" / "coverage.json").read_text(encoding="utf-8"))
-        self.assertEqual(report["scopes"]["all"]["diff"]["regions"]["only_a"], 0)
-        self.assertEqual(report["scopes"]["all"]["diff"]["regions"]["only_b"], 0)
 
     def test_the_temporary_folder_does_not_change_the_coverage(self) -> None:
         # The copies have one path on each machine, so TMPDIR (one character

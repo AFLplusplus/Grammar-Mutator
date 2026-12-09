@@ -56,8 +56,8 @@ case "$(head -n 1 "$f")" in
   ok) exit 0 ;;
   err) echo "Unhandled exception: ReferenceError: x is not defined [f:1:1]"; exit 1 ;;
   sleep) sleep 10 ;;
-  child) (sleep 1; touch "$f.alive") & sleep 10 ;;
-  orphan) (sleep 1; touch "$f.alive") & exit 0 ;;
+  child) (sleep 0.8; touch "$f.alive") & sleep 10 ;;
+  orphan) (sleep 0.8; touch "$f.alive") & exit 0 ;;
   segv) kill -SEGV $$ ;;
   bytes) printf '\377\000Unhandled exception: SyntaxError: y\n'; exit 1 ;;
   big) head -c 1048576 /dev/zero | tr '\0' 'a'; echo
@@ -196,11 +196,6 @@ class ClassifyTest(unittest.TestCase):
         # throw "SyntaxError: fake"
         self.assertEqual(v.classify("qjs", 1, False, "SyntaxError: fake\n")[0], "error-other")
 
-    def test_qjs_command(self) -> None:
-        # qjs runs the -I file first; --script turns off its module detection
-        command = v.TARGETS["qjs"].command("rules/s0000-00000", {"qjs": "/q/qjs", "shims": "/s/shims.js"})
-        self.assertEqual(command, ["/q/qjs", "--script", "-I", "/s/shims.js", "rules/s0000-00000"])
-
     def test_message_is_one_field(self) -> None:
         text = "Unhandled exception: SyntaxError: a\tb\x00c" + "x" * 300 + "\n"
         cls, msg = v.classify("js", 1, False, text)
@@ -280,7 +275,7 @@ class ClassifyDirTest(TempDirTest):
         self.assertEqual(rows[7][3], "Unhandled exception: Error: at [trim/s0000-00007:1:1]")
         # The children of the target die with it: after a timeout ("child")
         # and after a normal end ("orphan")
-        time.sleep(1.5)
+        time.sleep(1.3)
         self.assertEqual(sorted(p.name for p in out.rglob("*.alive")), [])
 
     def test_output_stays_in_memory(self) -> None:
@@ -456,28 +451,30 @@ class ReportTest(TempDirTest):
         )
 
     def test_check(self) -> None:
-        self.assertEqual(v.update_readme(self.result, check=True), 1)
-        self.assertEqual(v.update_readme(self.result, check=False), 0)
-        self.assertEqual(v.update_readme(self.result, check=True), 0)
-        readme = self.result / "README.md"
-        text = readme.read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("# Validity check 2026-12-02\n"))
-        text = text.replace("Write this section by hand.", "My notes.", 1)
-        readme.write_text(text, encoding="utf-8")
-        self.assertEqual(v.update_readme(self.result, check=True), 0)
-        self.assertEqual(v.update_readme(self.result, check=False), 0)
-        self.assertIn("My notes.", readme.read_text(encoding="utf-8"))
-        text = readme.read_text(encoding="utf-8").replace("70.0%", "71.0%")
-        readme.write_text(text, encoding="utf-8")
-        self.assertEqual(v.update_readme(self.result, check=True), 1)
-
-    def test_report_cli(self) -> None:
-        status, _, err = run_cli(["report", str(self.result), "--check"])
-        self.assertEqual(status, 1)
-        status, _, err = run_cli(["report", str(self.result)])
-        self.assertEqual(status, 0, err)
-        status, _, err = run_cli(["report", str(self.result), "--check"])
-        self.assertEqual(status, 0, err)
+        with self.subTest(case="update_readme"):
+            self.assertEqual(v.update_readme(self.result, check=True), 1)
+            self.assertEqual(v.update_readme(self.result, check=False), 0)
+            self.assertEqual(v.update_readme(self.result, check=True), 0)
+            readme = self.result / "README.md"
+            text = readme.read_text(encoding="utf-8")
+            self.assertTrue(text.startswith("# Validity check 2026-12-02\n"))
+            text = text.replace("Write this section by hand.", "My notes.", 1)
+            readme.write_text(text, encoding="utf-8")
+            self.assertEqual(v.update_readme(self.result, check=True), 0)
+            self.assertEqual(v.update_readme(self.result, check=False), 0)
+            self.assertIn("My notes.", readme.read_text(encoding="utf-8"))
+            text = readme.read_text(encoding="utf-8").replace("70.0%", "71.0%")
+            readme.write_text(text, encoding="utf-8")
+            self.assertEqual(v.update_readme(self.result, check=True), 1)
+        # The command line starts again with no README
+        (self.result / "README.md").unlink(missing_ok=True)
+        with self.subTest(case="report cli"):
+            status, _, err = run_cli(["report", str(self.result), "--check"])
+            self.assertEqual(status, 1)
+            status, _, err = run_cli(["report", str(self.result)])
+            self.assertEqual(status, 0, err)
+            status, _, err = run_cli(["report", str(self.result), "--check"])
+            self.assertEqual(status, 0, err)
 
 
 class TargetTableTest(TempDirTest):

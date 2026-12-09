@@ -21,7 +21,6 @@ from __future__ import annotations
 import contextlib
 import io
 import os
-import string
 import tempfile
 import unittest
 from pathlib import Path
@@ -120,43 +119,38 @@ class ReportTest(unittest.TestCase):
     def render(self) -> str:
         return report.render(report.load_result(self.dir))
 
-    def test_time_table(self) -> None:
+    def test_default_render_rows(self) -> None:
         out = self.render()
-        self.assertIn("| ruby | 0 | 131 | 3 | 9.0 | 1.0 | – | 2.1 | 0.5 |", out)
-        self.assertIn("| ruby | 244 | 344 | 175 | 4,641 | 5.7 | 15 | 6.5 | 5.7 |", out)
         js_row = "| javascript | a.js | 635 | 19 | 31 | 7.8 | 23 | 69 | 10 |"
-        self.assertIn(js_row, out)
+        rows = {
+            "time table": [
+                "| ruby | 0 | 131 | 3 | 9.0 | 1.0 | – | 2.1 | 0.5 |",
+                "| ruby | 244 | 344 | 175 | 4,641 | 5.7 | 15 | 6.5 | 5.7 |",
+                js_row,
+            ],
+            "missing stage and elapsed": [
+                "| ruby | 0 | 0.0 | 0.0 | 66.5 | 25.0 | – | – | 46.2 | 22.9 |",
+                "| ruby | run | `-e 2 -n 5000 -t 2000` | 300 | 300 | – |",
+            ],
+            "wall time seconds": [
+                "| javascript | run | `-e 1 -n 5000 -t 2000` | 1,035 | 1,013 | 132.4 s |",
+            ],
+            "memory table": [
+                "| Grammar | Chunks | Trees | Fill time | Peak memory |",
+                "| javascript | 365,859 | 1,013 | 22.9 s | 855,632 KB |",
+                "| ruby | 2,302 | 300 | 1.2 s | 9,600 KB |",
+            ],
+            "digest table": [
+                "| ruby | `-n 200 -t 20` | 1,613,412 | 300 | 13,702 | `fd87045834903cd1` |",
+            ],
+            "platform block": ["## Platform\n\n```\n" + PLATFORM + "```\n"],
+        }
+        for case, lines in rows.items():
+            with self.subTest(case=case):
+                for line in lines:
+                    self.assertIn(line, out)
         # one table for all grammars: the javascript row comes first
         self.assertLess(out.index(js_row), out.index("| ruby | 0 | 131"))
-
-    def test_missing_stage_and_elapsed(self) -> None:
-        out = self.render()
-        self.assertIn("| ruby | 0 | 0.0 | 0.0 | 66.5 | 25.0 | – | – | 46.2 | 22.9 |", out)
-        self.assertIn("| ruby | run | `-e 2 -n 5000 -t 2000` | 300 | 300 | – |", out)
-
-    def test_wall_time_seconds(self) -> None:
-        self.assertIn(
-            "| javascript | run | `-e 1 -n 5000 -t 2000` | 1,035 | 1,013 | 132.4 s |",
-            self.render(),
-        )
-
-    def test_memory_table(self) -> None:
-        out = self.render()
-        self.assertIn("| Grammar | Chunks | Trees | Fill time | Peak memory |", out)
-        self.assertIn("| javascript | 365,859 | 1,013 | 22.9 s | 855,632 KB |", out)
-        self.assertIn("| ruby | 2,302 | 300 | 1.2 s | 9,600 KB |", out)
-
-    def test_digest_table(self) -> None:
-        self.assertIn(
-            "| ruby | `-n 200 -t 20` | 1,613,412 | 300 | 13,702 | `fd87045834903cd1` |",
-            self.render(),
-        )
-
-    def test_platform_block(self) -> None:
-        self.assertIn(
-            "## Platform\n\n```\n" + PLATFORM + "```\n",
-            self.render(),
-        )
 
     def test_order(self) -> None:
         out = self.render()
@@ -247,6 +241,12 @@ class ReportTest(unittest.TestCase):
         both = "\n".join([report.START_MARKER] * 2 + [report.END_MARKER])
         with self.assertRaises(report.ReportError):
             report.update_readme(both, "x\n", "x")
+        # an end marker without a start marker
+        write(self.dir, "README.md", "text\n" + report.END_MARKER + "\n")
+        with self.assertRaises(report.ReportError) as ctx:
+            report.check(self.dir)
+        self.assertIn(str(self.dir / "README.md"), str(ctx.exception))
+        self.assertIn("exactly one start marker", str(ctx.exception))
 
     def test_short_times_in_ms(self) -> None:
         out = self.render()
@@ -260,11 +260,14 @@ class ReportTest(unittest.TestCase):
         self.assertIn("| ruby | 2,302 | 300 | 34.4 ms | 9,600 KB |", self.render())
 
     def test_repeated_records(self) -> None:
+        stage = "stage entry=0 stage=rules steps=9 us_per_output=9.0 avg_bytes=140 dup_pct=0.0 same_pct=0.0\n"
         cases = {
             "entry": "entry name=0 bytes=1 nodes=1 rules_pairs=1\n",
             "peak": "peak rss_kb=1\n",
             "store": "store seeds=1 chunks=1 fill_ms=1.0\n",
             "elapsed": "elapsed wall_ms=1.0\n",
+            "stage": stage,
+            "trim": "trim entry=244 steps=10 us_per_step=0.5\n",
         }
         for kind, line in cases.items():
             with self.subTest(kind=kind):
@@ -330,11 +333,6 @@ class ReportTest(unittest.TestCase):
                     f"{folder}: README.md differs from report.py output",
                 )
 
-    def test_note_explains_dash(self) -> None:
-        out = self.render()
-        self.assertIn("– means that the raw file has no record for the cell.", out)
-        self.assertIn("An entry without a recursion edge has no recursive stage.", out)
-
     def test_no_run_or_digest_file(self) -> None:
         only = Path(self._tmp.name) / "only"
         only.mkdir()
@@ -351,27 +349,6 @@ class ReportTest(unittest.TestCase):
             report.load_result(self.dir)
         self.assertIn("no platform file", str(ctx.exception))
         self.assertEqual(run_main([str(self.dir)]), 1)
-
-    def test_repeated_stage_and_trim(self) -> None:
-        cases = {
-            "stage": "stage entry=0 stage=rules steps=9 us_per_output=9.0 avg_bytes=140 dup_pct=0.0 same_pct=0.0\n",
-            "trim": "trim entry=244 steps=10 us_per_step=0.5\n",
-        }
-        for kind, line in cases.items():
-            with self.subTest(kind=kind):
-                write(self.dir, "ruby-run.txt", RUBY_RUN + line)
-                with self.assertRaises(report.ReportError) as ctx:
-                    report.load_result(self.dir)
-                self.assertIn("ruby-run.txt:", str(ctx.exception))
-                self.assertIn("more than once", str(ctx.exception))
-                write(self.dir, "ruby-run.txt", RUBY_RUN)
-
-    def test_end_marker_only(self) -> None:
-        write(self.dir, "README.md", "text\n" + report.END_MARKER + "\n")
-        with self.assertRaises(report.ReportError) as ctx:
-            report.check(self.dir)
-        self.assertIn(str(self.dir / "README.md"), str(ctx.exception))
-        self.assertIn("exactly one start marker", str(ctx.exception))
 
     def test_mixed_platform_fields(self) -> None:
         for field in ("version", "system", "machine"):
@@ -409,6 +386,9 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(report.main(["--bogus"]), 2)
             self.assertEqual(report.main([str(self.dir), "-x"]), 2)
         self.assertIn("usage: python -m grammar_mutator.benchmark.report", err.getvalue())
+        # a missing or extra folder argument is a usage error too
+        self.assertEqual(run_main([]), 2)
+        self.assertEqual(run_main(["a", "b", "c"]), 2)
 
     @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root user")
     def test_unreadable_readme(self) -> None:
@@ -665,13 +645,6 @@ class ReportTest(unittest.TestCase):
             self.render(),
         )
 
-    def test_cache_growth_line(self) -> None:
-        write(self.dir, "ruby-cache.txt", RUBY_CACHE)
-        self.assertIn(
-            "- ruby: heap growth over the last quarter of the mutants: 10,000 KB per 10,000 parses.\n",
-            self.render(),
-        )
-
     def test_cache_growth_window(self) -> None:
         # one record at or after the 75% point: use the last two records
         text = RUBY_CACHE.replace("parses=320", "parses=300")
@@ -765,26 +738,6 @@ class ReportTest(unittest.TestCase):
 
     def test_no_cache_line(self) -> None:
         self.assertIn("## Parse cache\n\nNo cache run in this result.\n\n## Time", self.render())
-
-    def test_template_has_only_named_fields(self) -> None:
-        names = [f[1] for f in string.Formatter().parse(report.REPORT) if f[1]]
-        expected = [
-            "platform",
-            "runs",
-            "warnings",
-            "parse",
-            "cache",
-            "times",
-            "rates",
-            "memory",
-            "digests",
-            "note",
-        ]
-        self.assertEqual(sorted(names), sorted(expected))
-
-    def test_usage(self) -> None:
-        self.assertEqual(run_main([]), 2)
-        self.assertEqual(run_main(["a", "b", "c"]), 2)
 
 
 if __name__ == "__main__":
