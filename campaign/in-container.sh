@@ -10,9 +10,11 @@
 #                        [--resume] [--dry-run] [--ruby-seeds SET]
 #                        [--ruby-grammar GRAMMAR] [--fuzzilli-import-mode MODE]
 #                        [--fuzzilli-seed-sample N]
-#                        [--fuzzilli-max-instructions N]
+#                        [--fuzzilli-max-instructions N] [--harness H]
+#                        [--afl-timeout MS] [--mixed-dict] [--mixed-no-det]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
-#                        [--ruby-grammar GRAMMAR]
+#                        [--ruby-grammar GRAMMAR] [--afl-timeout MS]
+#                        [--env NAME=VALUE]... [--validity-targets LIST]
 #        in-container.sh --replay CAMPAIGN [--result DIR] [--ruby-seeds SET]
 #        in-container.sh --fetch-only
 #
@@ -40,8 +42,9 @@
 #
 # With --dry-run, the script prints the plan of each run and stops: the
 # first lines of its run.txt, the target, the mutator library, the seeds, the
-# mode, the working folder of the target, and the kind of the run. With
-# --resume, also the resume step of each run and the input and time of
+# mode, the working folder of the target, and the kind of the run. For an
+# AFL++ run, it also prints the dictionary (if any) and the afl-fuzz command
+# of the first start. With --resume, also the resume step of each run and the input and time of
 # afl-fuzz. With --replay, it prints the replay plan of each run folder: the
 # target, the exclude list, and the command. A dry run changes no file and
 # needs no container. The tests use it, with GM_WORK_DIR (the work folder,
@@ -64,6 +67,14 @@
 # validity check: g4 (the default, the Ruby .g4 grammar in /opt/gm-ruby-g4)
 # or json (grammars/ruby.json in /opt/gm-ruby). The image has no g4 build for
 # a mutator commit without the .g4 grammar. Then the script uses json.
+#
+# H is the target of the mixed runs and of the AFL++ runs with a dictionary:
+# shell (the default, the shell of the engine) or status (the status harness
+# of the target). MS is the afl-fuzz -t of each AFL++ run and the time limit
+# of the validity check (default: 1000). --mixed-dict gives each mixed run
+# also the dictionary of the grammar (-x), and --mixed-no-det gives it -z.
+# With --validity-targets, the validity check checks only the targets of
+# LIST, separated by commas.
 set -eu
 
 # The folder of the mutator builds of the image. A test sets GM_OPT to its
@@ -100,6 +111,12 @@ validity_bench() {
     gm=$RUBY_GM
   fi
   echo "$gm/src/benchmark/benchmark-$2"
+}
+
+# Run a command with the mutator settings of --env (the array envs). The
+# validity check runs the benchmark program so.
+with_settings() {
+  env "${envs[@]}" "$@"
 }
 
 # Import the FuzzIL programs of the seeds of the target $1 (js or qjs) into
@@ -226,6 +243,12 @@ fuzzilli_seed_sample=0
 fuzzilli_max_instructions=0
 only=
 resume=no
+# The afl-fuzz options of the runs. run-campaign.sh checks them.
+harness=shell
+afl_timeout=1000
+mixed_dict=no
+mixed_no_det=no
+validity_targets=
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -252,6 +275,11 @@ while [ $# -gt 0 ]; do
     --fuzzilli-import-mode) fuzzilli_import_mode=$2; shift ;;
     --fuzzilli-seed-sample) fuzzilli_seed_sample=$2; shift ;;
     --fuzzilli-max-instructions) fuzzilli_max_instructions=$2; shift ;;
+    --harness) harness=$2; shift ;;
+    --afl-timeout) afl_timeout=$2; shift ;;
+    --mixed-dict) mixed_dict=yes ;;
+    --mixed-no-det) mixed_no_det=yes ;;
+    --validity-targets) validity_targets=$2; shift ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -264,6 +292,10 @@ case "$ruby_grammar" in
   g4|json) ;;
   *) die "unknown Ruby grammar $ruby_grammar" ;;
 esac
+case "$harness" in
+  shell|status) ;;
+  *) die "unknown harness $harness" ;;
+esac
 
 TOOLS=/opt/campaign
 # Run a module of the Python package of the campaign tools (the package
@@ -273,6 +305,21 @@ PY=(uv run --project "$TOOLS/python" --frozen --no-default-groups --quiet python
 if [ -n "${GM_PYTHON:-}" ]; then
   PY=("$GM_PYTHON")
 fi
+
+# The targets of the validity check, one line each: the name, the grammar,
+# and the mutator build. --validity-targets keeps only the named targets.
+# An unknown name stops the check before any work.
+validity_lines=()
+if [ "$validity" = yes ]; then
+  targets_only=()
+  if [ -n "$validity_targets" ]; then
+    targets_only=(--only "$validity_targets")
+  fi
+  lines=$("${PY[@]}" -m grammar_mutator.campaign.validity targets "${targets_only[@]}") \
+    || die "--validity-targets: $validity_targets names a target that the validity check does not have"
+  mapfile -t validity_lines <<< "$lines"
+fi
+
 JERRY=/opt/jerryscript-3.0.0/build/bin/jerry
 # The sample harnesses that report the run status (js-status and
 # ruby-status), from the campaign files of the working tree
@@ -532,9 +579,14 @@ RUNS_DIR=$WORK/runs/$stamp
 # sets RUN_DICT (the grammars of the dictionary), RUN_PROFILE and
 # RUN_FUZZILLI_TARGET (Fuzzilli), and RUN_GRAMMAR (Nautilus). The target of a
 # Nautilus run is the build of the same engine with the classic AFL
-# instrumentation. Some seeds and outputs write files to the current folder
+# instrumentation. A status run, and with --harness status also a mixed run
+# and an AFL++ run with a dictionary, runs the status harness of the
+# target. RUN_AFL_DICT is yes if afl-fuzz gets the dictionary of the
+# grammar, and RUN_AFL_ARGS holds the other afl-fuzz options of the run (see
+# afl_command). Some seeds and outputs write files to the current folder
 # (see doc/ruby-seeds.md), so each run has its own working folder.
 plan_run() {
+  local -a status_target=()
   RUN_BASE=${INSTANCE_RUN[$1]}
   RUN_KIND=$(run_kind "$1")
   RUN_DIR=$RUNS_DIR/$1
@@ -542,14 +594,15 @@ plan_run() {
   RUN_MODE=()
   RUN_PROFILE=
   RUN_FUZZILLI_TARGET=
+  RUN_AFL_DICT=no
+  RUN_AFL_ARGS=()
   case "$RUN_BASE" in
     js-*)
       RUN_SEEDS=$SEEDS/js
       RUN_LIBRARY=/opt/gm-js/libgrammarmutator-javascript.so
       RUN_TARGET=("$JERRY" "$SEEDS/shims.js" @@)
-      if [ "$RUN_BASE" = js-status ]; then
-        RUN_TARGET=("$JERRY_STATUS" "$SEEDS/shims.js" @@)
-      elif [ "$RUN_KIND" = nautilus ]; then
+      status_target=("$JERRY_STATUS" "$SEEDS/shims.js" @@)
+      if [ "$RUN_KIND" = nautilus ]; then
         RUN_TARGET=("$NAUTILUS_JERRY" "$SEEDS/shims.js" @@)
       fi
       RUN_DICT=("$OPT/gm-js/grammars/g4_grammar.json")
@@ -561,9 +614,8 @@ plan_run() {
       RUN_SEEDS=$SEEDS/ruby
       RUN_LIBRARY=$RUBY_GM/libgrammarmutator-ruby.so
       RUN_TARGET=("$MRUBY" @@)
-      if [ "$RUN_BASE" = ruby-status ]; then
-        RUN_TARGET=("$MRUBY_STATUS" @@)
-      elif [ "$RUN_KIND" = nautilus ]; then
+      status_target=("$MRUBY_STATUS" @@)
+      if [ "$RUN_KIND" = nautilus ]; then
         RUN_TARGET=("$NAUTILUS_MRUBY" @@)
       fi
       # The dictionary of a target is fixed: it does not follow
@@ -580,9 +632,8 @@ plan_run() {
       RUN_SEEDS=$SEEDS/qjs
       RUN_LIBRARY=/opt/gm-js/libgrammarmutator-javascript.so
       RUN_TARGET=("$QJS" --script -I "$SEEDS/shims.js" @@)
-      if [ "$RUN_BASE" = qjs-status ]; then
-        RUN_TARGET=("$QJS_STATUS" "$SEEDS/shims.js" @@)
-      elif [ "$RUN_KIND" = nautilus ]; then
+      status_target=("$QJS_STATUS" "$SEEDS/shims.js" @@)
+      if [ "$RUN_KIND" = nautilus ]; then
         RUN_TARGET=("$NAUTILUS_QJS" --script -I "$SEEDS/shims.js" @@)
       fi
       RUN_DICT=("$OPT/gm-js/grammars/g4_grammar.json")
@@ -594,6 +645,21 @@ plan_run() {
   # The status runs are custom-only runs with a harness
   case "${RUN_BASE#*-}" in
     custom|status) RUN_MODE=(AFL_CUSTOM_MUTATOR_ONLY=1) ;;
+  esac
+  case "$harness:${RUN_BASE#*-}" in
+    *:status|status:mixed|status:afl-dict) RUN_TARGET=("${status_target[@]}") ;;
+  esac
+  # The afl-fuzz options of the dictionary runs and of the mixed runs
+  case "${RUN_BASE#*-}" in
+    afl-dict) RUN_AFL_DICT=yes ;;
+    mixed)
+      if [ "$mixed_dict" = yes ]; then
+        RUN_AFL_DICT=yes
+      fi
+      if [ "$mixed_no_det" = yes ]; then
+        RUN_AFL_ARGS=(-z)
+      fi
+      ;;
   esac
   # Nautilus and the seedless Fuzzilli runs take no seeds
   case "$RUN_KIND" in
@@ -609,6 +675,22 @@ plan_run() {
       RUN_CORPUS=${RUN_DIR#"$WORK"/}/corpus
       ;;
   esac
+}
+
+# Set AFL_CMD to the afl-fuzz command of the run of plan_run. CPU ($1) is a
+# CPU number, or "any" to let AFL++ pick the CPU. INPUT ($2) is the seed
+# folder, or - to continue the run. TIME ($3) is the run time in seconds.
+# The dictionary is the file grammar.dict of the output folder.
+afl_command() {
+  AFL_CMD=(afl-fuzz)
+  if [ "$1" != any ]; then
+    AFL_CMD+=(-b "$1")
+  fi
+  AFL_CMD+=(-i "$2" -o "$RUN_DIR" -V "$3" -t "$afl_timeout")
+  if [ "$RUN_AFL_DICT" = yes ]; then
+    AFL_CMD+=(-x "$RUN_DIR/grammar.dict")
+  fi
+  AFL_CMD+=("${RUN_AFL_ARGS[@]}" -- "${RUN_TARGET[@]}")
 }
 
 # Set the replay plan of the run folder RUN. REPLAY_TARGET is the seed set in
@@ -735,21 +817,34 @@ resume_step() {
 # their time limits. With $1 = print, print the checks (for the dry run).
 # With $1 = run, do them.
 start_checks() {
-  local mode=$1 run harness image=no cpus=no
+  local mode=$1 run base program image=no cpus=no checked=" "
   shift
   for run in "$@"; do
-    case "${INSTANCE_RUN[$run]:-$run}" in
-      js-status) harness=$JERRY_STATUS ;;
-      ruby-status) harness=$MRUBY_STATUS ;;
-      qjs-status) harness=$QJS_STATUS ;;
-      *) harness= ;;
+    # The runs of the status harness (see plan_run). Each harness is
+    # checked once.
+    base=${INSTANCE_RUN[$run]:-$run}
+    program=
+    case "$harness:${base#*-}" in
+      *:status|status:mixed|status:afl-dict)
+        case "${base%%-*}" in
+          js) program=$JERRY_STATUS ;;
+          ruby) program=$MRUBY_STATUS ;;
+          qjs) program=$QJS_STATUS ;;
+        esac
+        ;;
     esac
-    if [ -z "$harness" ]; then
+    case "$checked" in
+      *" $program "*) program= ;;
+    esac
+    if [ -z "$program" ]; then
       :
     elif [ "$mode" = print ]; then
-      echo "check: harness $harness"
-    elif [ ! -x "$harness" ]; then
-      die "$run needs the harness $harness (campaign/harness/${harness##*/}.c)"
+      echo "check: harness $program"
+    elif [ ! -x "$program" ]; then
+      die "$run needs the harness $program (campaign/harness/${program##*/}.c)"
+    fi
+    if [ -n "$program" ]; then
+      checked="$checked$program "
     fi
     case "$(run_kind "$run")" in
       nautilus|fuzzilli) image=yes ;;
@@ -789,9 +884,15 @@ if [ "$dry_run" = yes ]; then
     echo "seeds_dir: $RUN_SEEDS"
     echo "work_dir: $RUN_WORK"
     echo "kind: $RUN_KIND"
-    if [ "$RUN_KIND" = afl-dict ]; then
+    if [ "$RUN_AFL_DICT" = yes ]; then
       echo "dictionary: ${RUN_DICT[*]}"
     fi
+    case "$RUN_KIND" in
+      mutator|afl-dict)
+        afl_command "${RUN_CPU[$run]:-any}" "$RUN_SEEDS" "$seconds"
+        echo "afl_command: ${AFL_CMD[*]}"
+        ;;
+    esac
     if [ "${#RUN_MODE[@]}" -gt 0 ]; then
       echo "mode: ${RUN_MODE[*]}"
     else
@@ -976,7 +1077,7 @@ VALIDITY_SAMPLE=50
 VALIDITY_RNG_SEED=1
 VALIDITY_STEPS=25
 VALIDITY_TRIMS=25
-VALIDITY_TIMEOUT_MS=1000
+VALIDITY_TIMEOUT_MS=$afl_timeout
 
 # The validity check: for each target of the validity module, choose the seeds,
 # write the outputs of each stage, run each output in the target, and write
@@ -988,8 +1089,8 @@ validity_check() {
   local -a targets=()
   local -A outputs_line=()
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
-  mapfile -t targets < <("${PY[@]}" -m grammar_mutator.campaign.validity targets)
-  [ "${#targets[@]}" -gt 0 ] || die "the validity module names no target"
+  targets=("${validity_lines[@]}")
+  [ -n "${targets[0]:-}" ] || die "the validity module names no target"
   for entry in "${targets[@]}"; do
     read -r target grammar build <<< "$entry"
     # The seed set of a target has its name
@@ -1004,7 +1105,7 @@ validity_check() {
       "$VALIDITY_RNG_SEED" "$dir/seeds" \
       || die "$target: the seed sample failed"
     log "$target: write the outputs of each stage"
-    step "$bench" outputs -s "$VALIDITY_RNG_SEED" -n "$VALIDITY_STEPS" \
+    step with_settings "$bench" outputs -s "$VALIDITY_RNG_SEED" -n "$VALIDITY_STEPS" \
       -t "$VALIDITY_TRIMS" "$dir/seeds" "$dir/out" > "$dir/outputs.log" 2>&1 \
       || { tail -20 "$dir/outputs.log"; die "$target: the outputs mode failed"; }
     line=$(grep '^outputs ' "$dir/outputs.log") \
@@ -1132,7 +1233,13 @@ done
 # so that a resume finds it. A resume uses the work folder of the first
 # start.
 if [ "$resume" = no ]; then
-  echo "work_folder: ${RUNS_DIR#"$WORK"/}" >> "$RESULT/versions.txt"
+  {
+    echo "harness: $harness"
+    echo "afl_timeout_ms: $afl_timeout"
+    echo "mixed_dict: $mixed_dict"
+    echo "mixed_no_det: $mixed_no_det"
+    echo "work_folder: ${RUNS_DIR#"$WORK"/}"
+  } >> "$RESULT/versions.txt"
 else
   resume_folder
   log "resume the campaign in $work_folder"
@@ -1209,8 +1316,8 @@ done
 # continue a stopped run, LEFT is its time left in seconds and COUNT is the
 # number of this resume ("collect resume" gives them and writes run.txt).
 start_run() {
-  local run=$1 cpu=$2 left=${3:-} count=${4:-} out dest time log what trees=0 path seed_count
-  local -a bind=() input tree_files=() pin=() tool=() import=() dict=() run_env=()
+  local run=$1 cpu=$2 left=${3:-} count=${4:-} out dest time log what trees=0 path seed_count input
+  local -a tree_files=() pin=() tool=() import=() run_env=()
   plan_run "$run"
   out=$RUN_DIR
   dest=$RESULT/$run
@@ -1222,7 +1329,7 @@ start_run() {
     # run_time of fuzzer_stats. Fuzzilli continues from its storage folder,
     # and Nautilus starts a new session (see keep_session). Their time comes
     # from the times files of the run step.
-    input=(-i -)
+    input=-
     time=$left
     log=$out/afl-fuzz-resume-$count.log
     mkdir -p "$RUN_WORK"
@@ -1230,7 +1337,7 @@ start_run() {
       nautilus|fuzzilli) keep_session "$out" "$RUN_KIND" ;;
     esac
   else
-    input=(-i "$RUN_SEEDS")
+    input=$RUN_SEEDS
     time=$seconds
     log=$out/afl-fuzz.log
     rm -rf "${dest:?}" "${out:?}"
@@ -1279,7 +1386,6 @@ start_run() {
   if [ "$cpu" = any ]; then
     log "$run: $what"
   else
-    bind=(-b "$cpu")
     pin=(taskset -c "$cpu")
     log "$run: $what on CPU $cpu"
   fi
@@ -1318,33 +1424,34 @@ start_run() {
         "${import[@]}" -- "${tool[@]}" > "$out/run.log" 2>&1 &
       ;;
     *)
+      # An AFL++ run with a dictionary is plain AFL++ (no custom mutator)
       if [ "$RUN_KIND" = afl-dict ]; then
-        # Plain AFL++ (no custom mutator) with the dictionary of the grammar
-        # of the target (see plan_run). A run that continues keeps its
-        # dictionary.
         if [ -z "$left" ]; then
-          "${PY[@]}" -m grammar_mutator.grammar.afl_dict "${RUN_DICT[@]}" \
-            "$out/grammar.dict" > "$out/dict.txt" 2>&1 \
-            || { cat "$out/dict.txt"; die "$run: the dictionary failed"; }
-          cp "$out/grammar.dict" "$dest/grammar.dict"
-          {
-            echo "tool: afl++"
-            echo "dictionary_tokens: $(cut -d' ' -f1 "$out/dict.txt")"
-            echo "dictionary_grammars: ${RUN_DICT[*]#"$OPT"/}"
-          } >> "$dest/run.txt"
+          echo "tool: afl++" >> "$dest/run.txt"
         fi
-        dict=(-x "$out/grammar.dict")
       else
         run_env=(AFL_CUSTOM_MUTATOR_LIBRARY="$RUN_LIBRARY")
       fi
+      # The dictionary of the grammar of the target (see plan_run). A run
+      # that continues keeps its dictionary.
+      if [ "$RUN_AFL_DICT" = yes ] && [ -z "$left" ]; then
+        "${PY[@]}" -m grammar_mutator.grammar.afl_dict "${RUN_DICT[@]}" \
+          "$out/grammar.dict" > "$out/dict.txt" 2>&1 \
+          || { cat "$out/dict.txt"; die "$run: the dictionary failed"; }
+        cp "$out/grammar.dict" "$dest/grammar.dict"
+        {
+          echo "dictionary_tokens: $(cut -d' ' -f1 "$out/dict.txt")"
+          echo "dictionary_grammars: ${RUN_DICT[*]#"$OPT"/}"
+        } >> "$dest/run.txt"
+      fi
+      afl_command "$cpu" "$input" "$time"
       # A custom mutator that hangs does not give control back to AFL++, so
       # SIGINT alone cannot stop the run. --kill-after sends SIGKILL then.
       env -C "$RUN_WORK" "${run_env[@]}" AFL_TMPDIR="/afl-tmp/$run" \
         "${RUN_MODE[@]}" \
         timeout --signal=INT --kill-after="$KILL_AFTER" \
         $((10#$time + GUARD_SECONDS)) \
-        afl-fuzz "${bind[@]}" "${input[@]}" -o "$out" -V "$time" -t 1000 \
-        "${dict[@]}" -- "${RUN_TARGET[@]}" > "$log" 2>&1 &
+        "${AFL_CMD[@]}" > "$log" 2>&1 &
       ;;
   esac
   RUN_PID[$run]=$!

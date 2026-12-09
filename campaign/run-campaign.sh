@@ -75,19 +75,41 @@ Options:
   --out DIR        the result folder (default: doc/campaigns/<UTC date>,
                    or doc/validity/<UTC date> with --validity, then -2,
                    -3, ... if it exists)
+  --aflpp-commit SHA
+                   the AFL++ commit of the image, 40 hex characters
+                   (default: the AFLPP_COMMIT of campaign/Dockerfile)
+  --harness H      the target of the mixed runs and of the AFL++ runs with a
+                   dictionary: shell (default; the shell of the engine) or
+                   status (the status harness of the target, as in the
+                   status runs)
+  --afl-timeout MS the time limit of one run of the target in ms, from 5 to
+                   10000: the afl-fuzz -t of each AFL++ run, and the time
+                   limit of the validity check (default: 1000)
+  --mixed-dict     give each mixed run also the dictionary of the grammar
+                   (afl-fuzz -x, the dictionary of the AFL++ runs with a
+                   dictionary)
+  --mixed-no-det   give each mixed run also afl-fuzz -z (no deterministic
+                   stage)
   --validity       run the validity check: write the outputs of each stage
                    for a fixed sample of seeds, run them in JerryScript,
                    mruby, and QuickJS, and count the results (not with
-                   --runs, --seconds, --parallel, --env, --repeat, --only,
+                   --runs, --seconds, --parallel, --repeat, --only,
                    --resume, --fuzzilli-import-mode, --fuzzilli-seed-sample,
-                   --fuzzilli-max-instructions, or --new-seed-sets)
+                   --fuzzilli-max-instructions, --new-seed-sets, --harness,
+                   --mixed-dict, or --mixed-no-det). The mutator settings of
+                   --env reach the benchmark program of the check
+  --validity-targets LIST
+                   check only these targets of the validity check,
+                   separated by commas, for example js,ruby (default: all
+                   targets; only with --validity)
   --replay DIR     replay the queues of the campaign result DIR on the
                    source coverage builds, and write the coverage reports
                    to DIR/coverage (then -2, -3, ... if it exists; or to
                    --out); not with --runs, --seconds, --parallel, --env,
                    --repeat, --only, --resume, --fuzzilli-import-mode,
                    --fuzzilli-seed-sample, --fuzzilli-max-instructions,
-                   --new-seed-sets, or --validity
+                   --new-seed-sets, --harness, --afl-timeout, --mixed-dict,
+                   --mixed-no-det, or --validity
   --resume         continue the campaign in the result folder of --out
                    after a stop: the finished runs stay, a stopped AFL++
                    run continues from its output folder (afl-fuzz -i -)
@@ -204,8 +226,18 @@ fuzzilli_max_instructions=10000
 only=
 only_set=no
 resume=no
+aflpp_commit=
+aflpp_commit_set=no
+harness=shell
+afl_timeout=1000
+mixed_dict=no
+mixed_no_det=no
+validity_targets=
+validity_targets_set=no
 # The options that --validity and --replay cannot go with, as they were given
 run_options=
+# The options that only --replay cannot go with
+replay_refused=
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -227,7 +259,23 @@ while [ $# -gt 0 ]; do
     --jobs) [ $# -ge 2 ] || die "--jobs needs a value"; jobs=$2; jobs_set=yes; shift ;;
     --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; shift ;;
     --out) [ $# -ge 2 ] || die "--out needs a value"; out=$2; shift ;;
-    --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; run_options="$run_options --env"; shift ;;
+    --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; replay_refused="$replay_refused --env"; shift ;;
+    --aflpp-commit) [ $# -ge 2 ] || die "--aflpp-commit needs a value"; aflpp_commit=$2; aflpp_commit_set=yes; shift ;;
+    --harness) [ $# -ge 2 ] || die "--harness needs a value"; harness=$2; run_options="$run_options --harness"; shift ;;
+    --afl-timeout)
+      [ $# -ge 2 ] || die "--afl-timeout needs a value"
+      afl_timeout=$2
+      replay_refused="$replay_refused --afl-timeout"
+      shift
+      ;;
+    --mixed-dict) mixed_dict=yes; run_options="$run_options --mixed-dict" ;;
+    --mixed-no-det) mixed_no_det=yes; run_options="$run_options --mixed-no-det" ;;
+    --validity-targets)
+      [ $# -ge 2 ] || die "--validity-targets needs a value"
+      validity_targets=$2
+      validity_targets_set=yes
+      shift
+      ;;
     --fuzzilli-import-mode)
       [ $# -ge 2 ] || die "--fuzzilli-import-mode needs a value"
       case "$2" in
@@ -271,7 +319,7 @@ fi
 # one run folder with the queue archive. The path becomes absolute, because
 # the script changes its folder below.
 if [ -n "$replay" ]; then
-  for option in $run_options; do
+  for option in $run_options $replay_refused; do
     die "--replay cannot go with $option"
   done
   [ "$validity" = no ] || die "--replay cannot go with --validity"
@@ -297,6 +345,40 @@ case "$ruby_grammar" in
   g4|json) ;;
   *) die "--ruby-grammar: unknown Ruby grammar $ruby_grammar (g4 or json)" ;;
 esac
+# The commit goes to the image build: a full commit hash, so that the image
+# does not depend on the branches of the AFL++ repository
+if [ "$aflpp_commit_set" = yes ]; then
+  case "$aflpp_commit" in
+    *[!0-9a-f]*) aflpp_commit_ok=no ;;
+    *) aflpp_commit_ok=yes ;;
+  esac
+  if [ "$aflpp_commit_ok" = no ] || [ "${#aflpp_commit}" -ne 40 ]; then
+    die "--aflpp-commit needs a commit hash of 40 hex characters (0-9, a-f)"
+  fi
+fi
+case "$harness" in
+  shell|status) ;;
+  *) die "--harness: unknown harness $harness (shell or status)" ;;
+esac
+# Only digits, no leading 0, and at most five digits, so that the number
+# test cannot overflow
+case "$afl_timeout" in
+  ''|*[!0-9]*|0*) afl_timeout_ok=no ;;
+  *) afl_timeout_ok=yes ;;
+esac
+if [ "$afl_timeout_ok" = no ] || [ "${#afl_timeout}" -gt 5 ] \
+   || [ "$afl_timeout" -lt 5 ] || [ "$afl_timeout" -gt 10000 ]; then
+  die "--afl-timeout must be a whole number from 5 to 10000"
+fi
+if [ "$validity_targets_set" = yes ]; then
+  [ "$validity" = yes ] || die "--validity-targets needs --validity"
+  # The container checks the names against the targets of the validity
+  # module. A name has only letters and digits.
+  case "$validity_targets" in
+    ''|,*|*,|*,,*|*[!a-z0-9,]*)
+      die "--validity-targets needs target names separated by commas, for example js,ruby" ;;
+  esac
+fi
 if [ "$jobs_set" = yes ]; then
   case "$jobs" in
     ''|*[!0-9]*|0*) die "--jobs must be a whole number greater than 0" ;;
@@ -449,7 +531,7 @@ short=$(git rev-parse --short "$commit")
 
 # A resume continues the runs of the stopped campaign, so it needs the same
 # mutator commit, time, runs, repeats, volume, seeds, Ruby grammar, seed
-# import, and mutator settings.
+# import, mutator settings, and afl-fuzz options.
 # versions.txt holds them: the commit, the command, and the env_ lines.
 if [ "$resume" = yes ]; then
   old_commit=$(sed -n 's/^mutator_commit: //p' "$out/versions.txt" | head -n 1)
@@ -489,6 +571,19 @@ if [ "$resume" = yes ]; then
   same_value --fuzzilli-import-mode default "$fuzzilli_import_mode"
   same_value --fuzzilli-seed-sample 0 "$fuzzilli_seed_sample"
   same_value --fuzzilli-max-instructions 10000 "$fuzzilli_max_instructions"
+  same_value --aflpp-commit "" "$aflpp_commit"
+  same_value --harness shell "$harness"
+  same_value --afl-timeout 1000 "$afl_timeout"
+  # Stop if the option $1 (a flag) is in the command of the stopped campaign
+  # and $2 is no, or the reverse
+  same_flag() {
+    case " $old_command " in
+      *" $1 "*) [ "$2" = yes ] || die "--resume: the stopped campaign has $1; give it again" ;;
+      *) [ "$2" = no ] || die "--resume: $1 is not an option of the stopped campaign" ;;
+    esac
+  }
+  same_flag --mixed-dict "$mixed_dict"
+  same_flag --mixed-no-det "$mixed_no_det"
   old_envs=$(sed -n 's/^env_\([^:]*\): /\1=/p' "$out/versions.txt" | LC_ALL=C sort | tr '\n' ' ')
   # The pairs have no space and no pattern character (see add_env)
   # shellcheck disable=SC2086
@@ -555,7 +650,14 @@ if [ -n "$jobs" ]; then
 else
   set --
 fi
-docker build "$@" -f campaign/Dockerfile -t "$image" "$context"
+# Without --aflpp-commit, the build uses the default of the Dockerfile and
+# keeps the layer cache of the earlier builds
+if [ -n "$aflpp_commit" ]; then
+  docker build "$@" --build-arg "AFLPP_COMMIT=$aflpp_commit" \
+    -f campaign/Dockerfile -t "$image" "$context"
+else
+  docker build "$@" -f campaign/Dockerfile -t "$image" "$context"
+fi
 
 # The image of the other fuzzers starts from the campaign image. Its context
 # is campaign/baselines/ of the working tree.
@@ -605,6 +707,9 @@ elif [ "$validity" = yes ]; then
 else
   command_line="campaign/run-campaign.sh --seconds $seconds --runs $runs --ref $ref"
 fi
+if [ -n "$aflpp_commit" ]; then
+  command_line="$command_line --aflpp-commit $aflpp_commit"
+fi
 if [ "$repeat" -ne 1 ]; then
   command_line="$command_line --repeat $repeat"
 fi
@@ -643,6 +748,21 @@ if [ "$fuzzilli_seed_sample" -gt 0 ]; then
 fi
 if [ "$fuzzilli_max_instructions" != 10000 ]; then
   command_line="$command_line --fuzzilli-max-instructions $fuzzilli_max_instructions"
+fi
+if [ "$harness" != shell ]; then
+  command_line="$command_line --harness $harness"
+fi
+if [ "$afl_timeout" != 1000 ]; then
+  command_line="$command_line --afl-timeout $afl_timeout"
+fi
+if [ "$mixed_dict" = yes ]; then
+  command_line="$command_line --mixed-dict"
+fi
+if [ "$mixed_no_det" = yes ]; then
+  command_line="$command_line --mixed-no-det"
+fi
+if [ "$validity_targets_set" = yes ]; then
+  command_line="$command_line --validity-targets $validity_targets"
 fi
 
 image_id=$(docker image inspect -f '{{.Id}}' "$image")
@@ -718,8 +838,23 @@ if [ "$fuzzilli_seed_sample" -gt 0 ]; then
   set -- "$@" --fuzzilli-seed-sample "$fuzzilli_seed_sample"
 fi
 set -- "$@" --fuzzilli-max-instructions "$fuzzilli_max_instructions"
+set -- "$@" --harness "$harness" --afl-timeout "$afl_timeout"
+if [ "$mixed_dict" = yes ]; then
+  set -- "$@" --mixed-dict
+fi
+if [ "$mixed_no_det" = yes ]; then
+  set -- "$@" --mixed-no-det
+fi
+# The validity check takes the time limit, the mutator settings, and the
+# targets
 if [ "$validity" = yes ]; then
-  set -- --validity
+  set -- --validity --afl-timeout "$afl_timeout"
+  for pair in $envs; do
+    set -- "$@" --env "$pair"
+  done
+  if [ "$validity_targets_set" = yes ]; then
+    set -- "$@" --validity-targets "$validity_targets"
+  fi
 fi
 if [ -n "$replay" ]; then
   set -- --replay /campaign
