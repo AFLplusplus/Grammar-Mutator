@@ -1,4 +1,4 @@
-# The image of the smoke campaign: AFL++, the two targets with AFL++
+# The image of the smoke campaign: AFL++, the three targets with AFL++
 # instrumentation, and the mutator builds of one commit.
 #
 # campaign/run-campaign.sh makes the build context and builds this file. The
@@ -69,7 +69,25 @@ RUN curl -fsSL -o /tmp/mruby.tar.gz \
  && CC=afl-clang-fast CXX=afl-clang-fast++ LD=afl-clang-fast rake -m -j"$(nproc)" \
  && test -x bin/mruby
 
-# Layer 5: the ANTLR 4.13.2 JAR and C++ runtime source. With the zip file in
+# Layer 5: QuickJS at a fixed commit, the revision of the QuickJS target of
+# Fuzzilli. The build uses the default options with two changes.
+# CONFIG_CLANG=y selects the flags for clang. CONFIG_LTO= turns off link time
+# optimization, because afl-clang-fast does not instrument it. The harness
+# of the qjs-status run links libquickjs.a of the same build.
+RUN curl -fsSL -o /tmp/quickjs.tar.gz \
+      https://github.com/bellard/quickjs/archive/2788d71e823b522b178db3b3660ce93689534e6d.tar.gz \
+ && echo "0e1d2eb5545a08f484d17f1770ffa6402a7b8d3f91a5587dcd6b8a4a4488c048  /tmp/quickjs.tar.gz" \
+    | sha256sum -c - \
+ && tar -xzf /tmp/quickjs.tar.gz -C /opt \
+ && rm /tmp/quickjs.tar.gz \
+ && mv /opt/quickjs-2788d71e823b522b178db3b3660ce93689534e6d /opt/quickjs-2788d71e \
+ && cd /opt/quickjs-2788d71e \
+ && make -j"$(nproc)" CC=afl-clang-fast CONFIG_CLANG=y CONFIG_LTO= \
+      qjs libquickjs.a >/tmp/quickjs-build.log 2>&1 \
+    || { tail -40 /tmp/quickjs-build.log; exit 1; } \
+ && test -x qjs && test -f libquickjs.a
+
+# Layer 6: the ANTLR 4.13.2 JAR and C++ runtime source. With the zip file in
 # its folder, the mutator build does not download it again.
 RUN curl -fsSL -o /opt/antlr-4.13.2-complete.jar \
       https://www.antlr.org/download/antlr-4.13.2-complete.jar \
@@ -80,14 +98,14 @@ RUN curl -fsSL -o /opt/antlr-4.13.2-complete.jar \
  && echo "0ed13668906e86dbc0dcddf30fdee68c10203dea4e83852b4edb810821bee3c4  /opt/antlr4-cpp-runtime-4.13.2-source.zip" \
     | sha256sum -c -
 
-# Layer 6: uv, from the official image, pinned by its digest. uv runs the
+# Layer 7: uv, from the official image, pinned by its digest. uv runs the
 # Python package of a mutator commit and the campaign tools with the python3
 # of the image.
 COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f \
      /uv /uvx /usr/local/bin/
 ENV UV_PYTHON_PREFERENCE=only-system
 
-# Layer 7: the mutator of one commit, built for ruby.json and for the
+# Layer 8: the mutator of one commit, built for ruby.json and for the
 # JavaScript .g4 grammar. The JavaScript build reuses the ANTLR C++ runtime of
 # the ruby.json build. A commit with the Python package (pyproject.toml and
 # tools/grammar_mutator) runs its Python tools with uv. An older commit (1.6.0
@@ -142,3 +160,12 @@ RUN mkdir -p /opt/harness \
  && uv run --project /opt/campaign/python --frozen --no-default-groups \
       python -m grammar_mutator.campaign.harness_check mruby \
       /opt/harness/mruby-status /opt/mruby-4.0.0/bin/mruby
+
+# The sample harness of the qjs-status run, from the campaign files of the
+# working tree
+RUN cd /opt/quickjs-2788d71e \
+ && afl-clang-fast -O2 -I . -I /opt/campaign/harness -o /opt/harness/qjs-status \
+      /opt/campaign/harness/qjs-status.c libquickjs.a -lm -ldl -lpthread \
+ && uv run --project /opt/campaign/python --frozen --no-default-groups \
+      python -m grammar_mutator.campaign.harness_check \
+      qjs /opt/harness/qjs-status ./qjs

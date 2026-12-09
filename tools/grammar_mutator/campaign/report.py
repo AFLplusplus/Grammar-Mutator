@@ -41,7 +41,17 @@ USAGE = (
 # The runs of a campaign, in their run order. With --repeat N, the folder of
 # repeat i of a run has the name <run>-<i>. Other run folders follow in name
 # order.
-RUN_ORDER = ("js-custom", "js-mixed", "js-status", "ruby-custom", "ruby-mixed", "ruby-status")
+RUN_ORDER = (
+    "js-custom",
+    "js-mixed",
+    "js-status",
+    "ruby-custom",
+    "ruby-mixed",
+    "ruby-status",
+    "qjs-custom",
+    "qjs-mixed",
+    "qjs-status",
+)
 
 # The name of the folder of one repeat of a run
 REPEAT_NAME = re.compile(r"(?P<run>.+)-(?P<repeat>[1-9][0-9]*)")
@@ -167,8 +177,9 @@ REPEAT_SECTION = """
 {table}
 """
 
-# The grammar of a run, from the prefix of its name
-GRAMMAR_PREFIXES = (("js-", "javascript"), ("ruby-", "ruby"))
+# The grammar of a run, from the prefix of its name. The qjs runs use the
+# JavaScript grammar.
+GRAMMAR_PREFIXES = (("js-", "javascript"), ("qjs-", "javascript"), ("ruby-", "ruby"))
 
 PLACEHOLDER = "Write this section by hand."
 

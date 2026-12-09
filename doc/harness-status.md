@@ -61,8 +61,8 @@ The record has these fields:
 ## Sample Harnesses
 
 The sample harnesses are in [campaign/harness/](../campaign/harness/).
-They share the code that reads an input file ([harness-common.h](../campaign/harness/harness-common.h)).
-The campaign image builds them and checks them with `python -m grammar_mutator.campaign.harness_check jerry|mruby HARNESS TARGET`.
+The JerryScript and mruby harnesses share the code that reads an input file ([harness-common.h](../campaign/harness/harness-common.h)).
+The campaign image builds them and checks them with `python -m grammar_mutator.campaign.harness_check jerry|mruby|qjs HARNESS TARGET`.
 The check runs the harness on small files.
 It compares the record and the exit code with the expected values.
 It also compares the exit code with the exit code of the target.
@@ -102,3 +102,37 @@ For a run error, mruby keeps only the line.
 So in the campaign image, `exit` is an undefined method, and it gives `GM_RESULT_ERROR` with `NoMethodError`.
 The harness compiles with the flags of `mruby-config`, because the flags of the mruby build change its data structures.
 The smoke campaign runs this harness in its `ruby-status` run.
+
+### QuickJS
+
+[campaign/harness/qjs-status.c](../campaign/harness/qjs-status.c) is a sample harness for QuickJS (version 2021-03-27, commit `2788d71e`).
+It runs the files of its command line as `qjs --script -I FILE ... LAST_FILE` does.
+Each file is a script, also if it starts with `import` or `export`.
+An exception of the compile step of the last file is `GM_RESULT_SYNTAX`. An exception of the run is `GM_RESULT_ERROR`, also when it is a `SyntaxError` (for example from `JSON.parse`).
+
+The error class uses the numbers of `jerry_error_t`, so the JerryScript and QuickJS harnesses give the same number for the same class:
+
+| Class | Exception |
+|---:|---|
+| 0 | A thrown value that is not an error object, for example `throw 5` |
+| 1 | `Error`, or an error object with none of the prototypes below in its chain |
+| 2 | `EvalError` |
+| 3 | `RangeError` |
+| 4 | `ReferenceError` |
+| 5 | `SyntaxError` |
+| 6 | `TypeError` |
+| 7 | `URIError` |
+| 8 | `AggregateError` |
+| 9 | `InternalError` (QuickJS only: a full stack or full memory) |
+
+The class comes from the first of these prototypes in the prototype chain of the error object.
+So a subclass gets the class of its base, and a change of the `name` property does not change the class.
+QuickJS gives the line of an error, but not the column.
+So the stop offset of an error is `GM_STOP_NONE`. For `GM_RESULT_OK`, it is the length of the last file.
+
+Each harness follows the shell of its engine for the jobs and the timers after the last file.
+In both JavaScript harnesses, an unhandled rejection of a promise gives `GM_RESULT_OK`.
+In qjs-status, an exception of a job or of a timer also keeps `GM_RESULT_OK`, because `qjs` prints it and keeps the exit code 0.
+In jerry-status, an exception of a job gives `GM_RESULT_ERROR`.
+A job that calls `std.exit()` ends the run before the report, so the run has no report.
+The smoke campaign runs this harness in its `qjs-status` run.

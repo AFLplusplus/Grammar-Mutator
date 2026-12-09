@@ -186,9 +186,17 @@ change a little from one run to the next.
 | V8 | `d8 {shims} {seed}` | `d8 DEST/shims.js @@` |
 | JavaScriptCore | `jsc {shims} {seed}` | `jsc DEST/shims.js @@` |
 | SpiderMonkey | `js -f {shims} -f {seed}` | `js -f DEST/shims.js -f @@` |
+| QuickJS | `qjs --script -I {shims} {seed}` | `qjs --script -I DEST/shims.js @@` |
 
 Each of these shells runs its file arguments in order, in one global context.
+`qjs` runs only its first file argument, so `shims.js` comes with `-I`.
+`--script` turns off the module detection of `qjs`: a seed that starts with
+`import` or `export` is a script, as in the other shells.
 A harness that runs inputs in one process must load `shims.js` itself.
+
+The smoke campaign uses one recipe for JerryScript and QuickJS. Its QuickJS
+seeds are the seeds of its JavaScript set that `qjs` runs with no error
+(see [campaigns/README.md](campaigns/README.md#seeds)).
 
 ### Parse
 

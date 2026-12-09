@@ -232,6 +232,28 @@ class CollectTest(TempDirTest):
             ["seeds_javascript_sha256", "shims_sha256"],
         )
 
+    def test_seed_hashes_with_the_quickjs_set(self) -> None:
+        js, ruby, shims = self.make_sets()
+        qjs = self.dir / "qjs"
+        write(qjs / "a.js", "1")
+        hashes = collect.seed_hashes(js, ruby, shims, qjs)
+        self.assertEqual(hashes["seeds_quickjs_sha256"], collect.seed_sha(qjs))
+        self.assertEqual(list(hashes)[:3], ["seeds_javascript_sha256", "seeds_ruby_sha256", "shims_sha256"])
+        expected = self.dir / "hashes.txt"
+        status, out, _ = run_cli(collect, ["hashes", str(js), str(ruby), str(shims), str(qjs)])
+        self.assertEqual(status, 0)
+        self.assertIn(f"seeds_quickjs_sha256: {collect.seed_sha(qjs)}\n", out)
+        write(expected, out)
+        args = ["check-hashes", str(expected), str(js), str(ruby), str(shims), str(qjs)]
+        self.assertEqual(run_cli(collect, args)[0], 0)
+        write(qjs / "a.js", "2")
+        status, _, err = run_cli(collect, args)
+        self.assertEqual(status, 1)
+        self.assertIn("seeds_quickjs_sha256", err)
+        # A hashes file without the QuickJS line differs
+        write(expected, run_cli(collect, ["hashes", str(js), str(ruby), str(shims)])[1])
+        self.assertEqual(collect.check_seed_hashes(expected, js, ruby, shims, qjs), ["seeds_quickjs_sha256"])
+
     def test_check_hashes_cli(self) -> None:
         js, ruby, shims = self.make_sets()
         expected = self.dir / "hashes.txt"
@@ -556,6 +578,17 @@ class ReportTest(TempDirTest):
         )
         self.assertEqual(self.row(out, "Parse cache", "ruby-mixed", 2)[-2:], ["0", "50 KB"])
 
+    def test_grammar_of_a_run(self) -> None:
+        # The qjs runs use the JavaScript mutator build, so they get the
+        # cache mode reference of the JavaScript grammar
+        for name, want in (("js-status", "javascript"), ("qjs-custom", "javascript"), ("ruby-mixed", "ruby")):
+            with self.subTest(name=name):
+                self.assertEqual(report.grammar(report.Run(name, {}, {}, None)), want)
+        self.assertIsNone(report.grammar(report.Run("zz-extra", {}, {}, None)))
+        stats = STATS_HEADER + stats_line(0, 0, 1, 1) + stats_line(100, 5000, 2, 2)
+        self.make_run("qjs-status", run_text("qjs-status"), stats)
+        self.assertEqual(self.row(self.render(), "Parse cache", "qjs-status", 2)[-2:], ["1,340", "70,588 KB"])
+
     def test_cache_too_few_parses(self) -> None:
         stats = STATS_HEADER + stats_line(0, 0, 1, 1) + stats_line(100, 999, 2, 2)
         self.make_run("js-custom", run_text("js-custom"), stats)
@@ -854,6 +887,12 @@ class ReportTest(TempDirTest):
 
     def test_no_repeats_section_without_repeats(self) -> None:
         self.assertNotIn("## Repeats", self.render())
+
+    def test_run_order_has_the_qjs_runs_after_the_ruby_runs(self) -> None:
+        # The order of run-campaign.sh: a new run comes after the old ones
+        order = list(report.RUN_ORDER)
+        self.assertEqual(order[-3:], ["qjs-custom", "qjs-mixed", "qjs-status"])
+        self.assertLess(order.index("ruby-mixed"), order.index("qjs-custom"))
 
     def test_cache_clears_without_own_columns(self) -> None:
         header = STATS_HEADER.rstrip("\n") + ", cache_clears\n"
@@ -1187,6 +1226,14 @@ class RunCampaignOptionsTest(TempDirTest):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
 
+    def test_qjs_runs_accepted(self) -> None:
+        result = self.run_script("--runs", "qjs-custom,qjs-mixed,qjs-status", "--parallel", "1,2,3")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+        # The default runs have no qjs run, so four CPUs are wrong here
+        result = self.run_script("--runs", "qjs-custom,qjs-mixed,qjs-status", "--parallel", "1,2,3,4")
+        self.assertIn("(runs: 3, CPUs: 4)", result.stderr)
+
     def test_parallel_option_accepted(self) -> None:
         # CPU 0 is valid. The script passes the option checks and stops at
         # the repository check, because the test runs outside the repository.
@@ -1269,7 +1316,9 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/harness/jerry-status.c",
             "tools/harness/mruby-status.c",
             "tools/harness/harness-common.h",
+            "tools/harness/qjs-status.c",
             "tools/harness/grammar_mutator_status.h",
+            "tools/seeds/quickjs.txt",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(path in files, f"{path} is not in the build context")
@@ -1667,6 +1716,22 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(runs["js-custom"]["run_mode"], "sequential")
         self.assertEqual(runs["js-custom"]["target"], "/opt/jerryscript-3.0.0/build/bin/jerry /work/seeds/shims.js @@")
         self.assertEqual(runs["ruby-custom"]["mode"], "AFL_CUSTOM_MUTATOR_ONLY=1")
+
+    def test_qjs_runs(self) -> None:
+        result = self.plan("--runs", "qjs-status,qjs-mixed,qjs-custom")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertEqual(list(runs), ["qjs-custom", "qjs-mixed", "qjs-status"])
+        for name, run in runs.items():
+            with self.subTest(run=name):
+                self.assertEqual(run["library"], "/opt/gm-js/libgrammarmutator-javascript.so")
+                self.assertEqual(run["seeds_dir"], "/work/seeds/qjs")
+        # qjs runs only its first file argument, so shims.js comes with -I
+        self.assertEqual(runs["qjs-custom"]["target"], "/opt/quickjs-2788d71e/qjs --script -I /work/seeds/shims.js @@")
+        self.assertEqual(runs["qjs-custom"]["mode"], "AFL_CUSTOM_MUTATOR_ONLY=1")
+        self.assertEqual(runs["qjs-mixed"]["mode"], "mixed")
+        self.assertEqual(runs["qjs-status"]["target"], "/opt/harness/qjs-status /work/seeds/shims.js @@")
+        self.assertEqual(runs["qjs-status"]["mode"], "AFL_CUSTOM_MUTATOR_ONLY=1")
 
     def test_errors(self) -> None:
         cases = [
