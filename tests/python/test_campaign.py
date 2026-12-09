@@ -4480,27 +4480,33 @@ class InContainerSeedsTest(TempDirTest):
         # before the option
         self.assertFalse((self.work / "seeds" / "js-qjs").exists())
 
-    def test_replay_profiles_the_seed_subset(self) -> None:
+    def replay_seed_subset(self, versions: str = "") -> list:
+        """Replay a campaign with one js-custom queue and --seed-count 2. Return the calls of the fake Python.
+
+        VERSIONS is more lines of the versions.txt of the campaign.
+        """
         campaign = self.dir / "campaign"
-        write(campaign / "versions.txt", "".join(f"{k}: {v}\n" for k, v in self.hashes.items()))
+        write(campaign / "versions.txt", "".join(f"{k}: {v}\n" for k, v in self.hashes.items()) + versions)
         write_queue_archive(campaign / "js-custom" / "queue.tar.gz")
-        self.container("--replay", str(campaign), "--ruby-grammar", "json", "--seed-count", "2")
+        return self.container("--replay", str(campaign), "--ruby-grammar", "json", "--seed-count", "2")
+
+    def test_replay_profiles_the_seed_subset(self) -> None:
+        self.replay_seed_subset()
         # The check of the seeds of the campaign sees the full sets, and the
         # seed profile comes from the subset
         self.assertEqual((self.result / "seeds-js" / "corpus.txt").read_text().split(), ["b.js", "d.js"])
         self.assertEqual((self.result / "js-custom" / "corpus.txt").read_text().split(), ["id:000000"])
 
-    def test_strict_replay_of_a_seed_subset_with_a_longer_time_limit(self) -> None:
-        # The seed subset, the time limit of the campaign, and the proved
-        # exclude list with the strict mode all reach both replay calls
-        campaign = self.dir / "campaign"
-        versions = "".join(f"{k}: {v}\n" for k, v in self.hashes.items())
-        write(campaign / "versions.txt", f"{versions}seed_count: 2\nafl_timeout_ms: 2000\n")
-        write_queue_archive(campaign / "js-custom" / "queue.tar.gz")
-        calls = self.container("--replay", str(campaign), "--ruby-grammar", "json", "--seed-count", "2")
+    def test_container_replay_of_a_seed_subset_is_strict_with_the_campaign_time_limit(self) -> None:
+        # The path from in-container.sh on. run-campaign.sh reads seed_count
+        # of the result folder and gives --seed-count to the container (see
+        # RunCampaignReplayTest). The container reads afl_timeout_ms itself.
+        # Both replay calls (the seed subset and the queue) get the strict
+        # options and 5 times the afl-fuzz -t of the campaign.
+        calls = self.replay_seed_subset("afl_timeout_ms: 2000\n")
         replays = [call.split() for call in calls if call.startswith("-m grammar_mutator.coverage.replay run ")]
+        self.assertEqual([words[3] for words in replays[:1]], [str(self.work / "seeds" / "js")])
         self.assertEqual(len(replays), 2, replays)
-        self.assertEqual(replays[0][3], str(self.work / "seeds" / "js"))
         options = (
             "--exclude /opt/coverage/jerryscript/exclude.txt --exclude-strict -- /opt/coverage/jerryscript/jerry-status"
         )
@@ -4509,7 +4515,6 @@ class InContainerSeedsTest(TempDirTest):
                 call = f" {' '.join(words)} "
                 self.assertIn(" --timeout-ms 10000 ", call)
                 self.assertIn(f" {options} ", call)
-        self.assertEqual((self.result / "seeds-js" / "corpus.txt").read_text().split(), ["b.js", "d.js"])
 
     def test_tree_parse_and_compile_get_the_quickjs_seeds_of_a_subset(self) -> None:
         # The subset of the QuickJS set can hold a seed that the JavaScript
@@ -4639,6 +4644,7 @@ class RunCampaignReplayTest(TempDirTest):
         seed_count: str | None = None,
         seed_max_bytes: str | None = None,
         token_dict: str | None = None,
+        afl_timeout_ms: str | None = None,
     ) -> tuple:
         """Run --replay on a campaign result. Return the result, the docker calls, and the campaign folder.
 
@@ -4660,7 +4666,8 @@ class RunCampaignReplayTest(TempDirTest):
             + f"seed_sets: committed\nruby_seeds: {ruby_seeds}\n"
             + (f"seed_count: {seed_count}\n" if seed_count is not None else "")
             + (f"seed_max_bytes: {seed_max_bytes}\n" if seed_max_bytes is not None else "")
-            + (f"token_dict: {token_dict}\n" if token_dict is not None else ""),
+            + (f"token_dict: {token_dict}\n" if token_dict is not None else "")
+            + (f"afl_timeout_ms: {afl_timeout_ms}\n" if afl_timeout_ms is not None else ""),
         )
         write(campaign / "ruby-custom" / "queue.tar.gz", b"")
         log = self.dir / "docker.log"
@@ -4786,6 +4793,25 @@ class RunCampaignReplayTest(TempDirTest):
         runs = [c for c in calls if "in-container.sh --result" in c]
         self.assertNotIn("--seed-max-bytes", runs[0])
         self.assertIn("seed_max_bytes: none\n", (campaign / "coverage" / "versions.txt").read_text())
+
+    def test_replay_gives_the_container_the_seed_values_and_the_campaign_folder(self) -> None:
+        # The path up to in-container.sh of the strict replay of a seed
+        # subset: run-campaign.sh gives both seed values of the result
+        # folder to the container, with no option. The container reads the
+        # time limit from versions.txt in the read-only /campaign, so
+        # run-campaign.sh gives no --afl-timeout.
+        result, calls, campaign = self.replay(
+            result_file="README.md", seed_count="2", seed_max_bytes="1", afl_timeout_ms="2000"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, calls)
+        self.assertIn(f" -v {campaign}:/campaign:ro ", runs[0])
+        self.assertIn(" --replay /campaign ", runs[0])
+        self.assertIn(" --seed-count 2 ", f"{runs[0]} ")
+        self.assertIn(" --seed-max-bytes 1 ", f"{runs[0]} ")
+        self.assertNotIn("--afl-timeout", runs[0])
+        self.assertIn("afl_timeout_ms: 2000\n", (campaign / "versions.txt").read_text())
 
     def test_replay_with_another_seed_max_bytes_stops(self) -> None:
         for seed_max_bytes, limit, old in ((None, "100", "none"), ("none", "100", "none"), ("5000", "250", "5000")):
