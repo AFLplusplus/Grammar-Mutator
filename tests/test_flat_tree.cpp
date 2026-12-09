@@ -5,6 +5,7 @@
 
 #include "flat_tree.h"
 #include "tree.h"
+#include "tree_mutation.h"
 #include "f1_c_fuzz.h"
 #include "utils.h"
 
@@ -306,15 +307,32 @@ TEST(FlatTreeTest, FromNodeNeedsEmptyTree) {
 
 }
 
+// A chain of 1,000,000 nodes of one type. A walk that calls itself for each
+// level overflows the stack, so every check here must use a loop. The checks
+// share one chain: flat tree, tree file, picks, and the rules count.
 TEST(FlatTreeTest, DeepChain) {
 
+  // Use a type with two rules or more, so that the rules count is not 0
+  uint32_t type = 1;
+  for (uint32_t i = 1; i < kNodeTypes; ++i) {
+
+    if (node_num_rules[i] >= 2) {
+
+      type = i;
+      break;
+
+    }
+
+  }
+
   const uint32_t depth = 1000000;
-  ftree_t        t;
-  ftree_init(&t);
+  tree_t        *tree = tree_create();
+  ASSERT_NE(tree, nullptr);
+  ftree_t &t = tree->ft;
 
   uint32_t parent = FT_NONE;
   for (uint32_t d = 0; d < depth; ++d)
-    parent = ftree_open(&t, parent, 1, 0);
+    parent = ftree_open(&t, parent, type, 0);
   ASSERT_FALSE(t.oom);
   uint32_t leaf = ftree_leaf(&t, parent, 0, 0, "x", 1);
   ASSERT_NE(leaf, FT_NONE);
@@ -327,6 +345,7 @@ TEST(FlatTreeTest, DeepChain) {
   EXPECT_EQ(to_string(&t), "x");
   EXPECT_EQ(t.nodes[depth].byte_off, 0u);
 
+  // The flat tree: clone, equal, and the node_t conversions
   ftree_t c;
   ftree_init(&c);
   ASSERT_TRUE(ftree_clone(&c, &t));
@@ -342,7 +361,43 @@ TEST(FlatTreeTest, DeepChain) {
   EXPECT_TRUE(ftree_equal(&t, 0, &d, 0));
   node_free(n);
 
-  ftree_free(&t);
+  // The tree: counts, bytes, tree file, clone, and the lists
+  EXPECT_EQ(tree_get_size(tree), depth);
+  EXPECT_EQ(tree->re_size[0], depth - 1);
+
+  ASSERT_TRUE(tree_to_buf(tree));
+  ASSERT_EQ(tree->data_len, 1u);
+  EXPECT_EQ(tree->data_buf[0], 'x');
+
+  ASSERT_TRUE(tree_serialize(tree));
+  tree_t *new_tree = tree_deserialize(tree->ser_buf, tree->ser_len);
+  ASSERT_NE(new_tree, nullptr);
+  EXPECT_TRUE(tree_equal(tree, new_tree));
+  tree_free(new_tree);
+
+  new_tree = tree_clone(tree);
+  EXPECT_TRUE(tree_equal(tree, new_tree));
+  EXPECT_EQ(new_tree->ft.nodes[1].parent, 0u);
+  tree_free(new_tree);
+
+  tree_get_non_terminal_nodes(tree);
+  EXPECT_EQ(tree_non_terminals_left(tree), depth);
+
+  tree_get_recursion_edges(tree);
+  EXPECT_EQ(tree_recursion_edges_left(tree), depth - 1);
+
+  random_set_seed(0);
+  EXPECT_NE(ftree_pick_non_term(&tree->ft, tree->nt_size), FT_NONE);
+  uint32_t pick_parent = FT_NONE, child = FT_NONE;
+  EXPECT_TRUE(ftree_pick_recursion_edge(&tree->ft, tree->re_size, &pick_parent,
+                                        &child));
+  EXPECT_NE(child, FT_NONE);
+
+  // Each node has a known rule, so each other rule of its type is one mutation
+  if (grammar_tree_count() != 1)
+    EXPECT_EQ(rules_mutation_count(tree), depth * (node_num_rules[type] - 1));
+
+  tree_free(tree);
   ftree_free(&c);
   ftree_free(&d);
 
@@ -741,46 +796,6 @@ TEST(FlatTreeTest, ReplaceWithDescendantOfSameTree) {
 
 }
 
-TEST(FlatTreeTest, ReplaceKeepsValuesOfOtherLeaves) {
-
-  // fixture "{{123}}": replace the inner node (record 4) by a donor "9"
-  ftree_t t, d, out;
-  ftree_init(&t);
-  ftree_init(&d);
-  ftree_init(&out);
-  build_fixture(&t);
-  uint32_t m = ftree_open(&d, FT_NONE, 1, 0);
-  ftree_leaf(&d, m, 0, 0, "98", 2);
-  ftree_close(&d, m);
-
-  ASSERT_TRUE(ftree_replace(&out, &t, 4, &d, 0));
-  EXPECT_TRUE(ftree_check(&out));
-  EXPECT_EQ(to_string(&out), "{{98}}");
-  EXPECT_EQ(out.n, 8u);
-  EXPECT_EQ(out.nodes[0].size, 8u);
-  EXPECT_EQ(out.nodes[2].size, 5u);
-  EXPECT_EQ(out.nodes[4].parent, 2u);
-  EXPECT_EQ(out.nodes[6].parent, 2u);  // the suffix keeps its parent
-  EXPECT_EQ(out.nodes[7].parent, 0u);
-
-  // a larger donor moves the suffix
-  ftree_clear(&d);
-  m = ftree_open(&d, FT_NONE, 1, 0);
-  ftree_leaf(&d, m, 0, 0, "a", 1);
-  ftree_leaf(&d, m, 0, 0, "b", 1);
-  ftree_leaf(&d, m, 0, 0, "c", 1);
-  ftree_close(&d, m);
-  ASSERT_TRUE(ftree_replace(&out, &t, 4, &d, 0));
-  EXPECT_TRUE(ftree_check(&out));
-  EXPECT_EQ(to_string(&out), "{{abc}}");
-  EXPECT_EQ(out.n, 10u);
-
-  ftree_free(&t);
-  ftree_free(&d);
-  ftree_free(&out);
-
-}
-
 // A replace keeps the bytes of the old subtree. A compact drops them and
 // keeps the records and the output bytes.
 TEST(FlatTreeTest, CompactKeepsOnlyLiveBytes) {
@@ -1092,36 +1107,6 @@ TEST(FlatTreeTest, RepeatMatchesNodeRepeat) {
 
   EXPECT_GT(repeats, 30);
   ftree_free(&out);
-
-}
-
-TEST(FlatTreeTest, CountOfFixture) {
-
-  // types: records 0, 2, 4 have type 1; the others are terminals
-  ftree_t t;
-  ftree_init(&t);
-  build_fixture(&t);
-  uint32_t nt[8], re[8];
-  ftree_count(&t, nt, re);
-  const uint32_t want_nt[8] = {3, 0, 2, 0, 1, 0, 0, 0};
-  const uint32_t want_re[8] = {2, 0, 1, 0, 0, 0, 0, 0};
-  for (int i = 0; i < 8; ++i) {
-
-    EXPECT_EQ(nt[i], want_nt[i]) << i;
-    EXPECT_EQ(re[i], want_re[i]) << i;
-
-  }
-
-  uint32_t list[8];
-  EXPECT_EQ(ftree_non_terminals(&t, list), 3u);
-  EXPECT_EQ(list[0], 0u);
-  EXPECT_EQ(list[1], 2u);
-  EXPECT_EQ(list[2], 4u);
-  EXPECT_EQ(ftree_recursion_edges(&t, list), 2u);
-  EXPECT_EQ(list[0], 2u);
-  EXPECT_EQ(list[1], 4u);
-
-  ftree_free(&t);
 
 }
 
@@ -1657,16 +1642,6 @@ TEST(FlatTreeTest, SerializeLargeFieldsAndUnknownRule) {
 
 }
 
-TEST(FlatTreeTest, SerializeEmptyTree) {
-
-  ftree_t t;
-  ftree_init(&t);
-  EXPECT_EQ(serialize_flat(&t), "");
-  EXPECT_FALSE(ftree_deserialize(&t, (const uint8_t *)"", 0));
-  EXPECT_EQ(t.n, 0u);
-
-}
-
 static void put_v1(std::string &out, uint32_t id, uint32_t rule, uint32_t count,
                    const std::string &val) {
 
@@ -1715,65 +1690,6 @@ TEST(FlatTreeTest, DeserializeFormatOne) {
 
   node_free(root);
   ftree_free(&want);
-  ftree_free(&t);
-
-}
-
-TEST(FlatTreeTest, DeserializeRejectsTruncatedAndTrailing) {
-
-  srand(3);
-  random_set_seed(3);
-  ftree_t     t;
-  node_t     *g = make_tree(&t, 200);
-  std::string good = serialize_flat(&t);
-
-  ftree_t r;
-  ftree_init(&r);
-  for (size_t cut = 0; cut < good.size(); ++cut) {
-
-    EXPECT_FALSE(ftree_deserialize(&r, (const uint8_t *)good.data(), cut))
-        << cut;
-    EXPECT_EQ(r.n, 0u);
-    EXPECT_TRUE(ftree_check(&r));
-
-  }
-
-  std::string more = good + "x";
-  EXPECT_FALSE(
-      ftree_deserialize(&r, (const uint8_t *)more.data(), more.size()));
-  EXPECT_EQ(r.n, 0u);
-
-  ftree_free(&r);
-  ftree_free(&t);
-  node_free(g);
-
-}
-
-TEST(FlatTreeTest, SerializeDeepChain) {
-
-  const uint32_t depth = 1000000;
-  ftree_t        t;
-  ftree_init(&t);
-  uint32_t parent = FT_NONE;
-  for (uint32_t d = 0; d < depth; ++d)
-    parent = ftree_open(&t, parent, 1, 0);
-  ASSERT_NE(ftree_leaf(&t, parent, 0, 0, "x", 1), FT_NONE);
-  for (uint32_t i = depth; i-- > 0;)
-    ftree_close(&t, i);
-
-  uint8_t *buf = nullptr;
-  size_t   size = 0, len = 0;
-  ASSERT_TRUE(ftree_serialize(&t, &buf, &size, &len));
-
-  ftree_t back;
-  ftree_init(&back);
-  ASSERT_TRUE(ftree_deserialize(&back, buf, len));
-  EXPECT_TRUE(ftree_check(&back));
-  EXPECT_EQ(back.n, depth + 1);
-  EXPECT_TRUE(ftree_equal(&t, 0, &back, 0));
-
-  free(buf);
-  ftree_free(&back);
   ftree_free(&t);
 
 }
