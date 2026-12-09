@@ -51,6 +51,9 @@ class CheckTokenDictTest(unittest.TestCase):
 
 
 class CommandTest(unittest.TestCase):
+    """The command reads the dictionary as UTF-8. The mutator also reads
+    other bytes, so the command is stricter in this point only."""
+
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp())
         self.parse_map = self.tmp / "map.json"
@@ -70,7 +73,7 @@ class CommandTest(unittest.TestCase):
 
     def test_check_passes_and_counts_the_texts(self) -> None:
         self.dict.write_text(json.dumps({"<ID>": ["a", "b"], "<NUM>": ["1"]}))
-        status, out, _err = self.run_main("--check", str(self.dict))
+        status, out, _err = self.run_main(str(self.dict))
         self.assertEqual(status, 0)
         self.assertIn("The 3 texts", out)
 
@@ -78,14 +81,21 @@ class CommandTest(unittest.TestCase):
         for text in ("{", '{"<x>": ["a"]}'):
             with self.subTest(text=text):
                 self.dict.write_text(text)
-                status, _out, err = self.run_main("--check", str(self.dict))
+                status, _out, err = self.run_main(str(self.dict))
                 self.assertEqual(status, 1)
                 self.assertIn("[-]", err)
+
+    def test_a_file_that_is_not_utf8_gives_an_error(self) -> None:
+        # The mutator reads these bytes as a text. The check is stricter.
+        self.dict.write_bytes(b'{"<ID>": ["\xff"]}')
+        status, _out, err = self.run_main(str(self.dict))
+        self.assertEqual(status, 1)
+        self.assertIn("[-]", err)
 
     def test_a_bad_parse_map_gives_an_error(self) -> None:
         self.parse_map.write_text('{"version": 1}')
         self.dict.write_text("{}")
-        status, _out, err = self.run_main("--check", str(self.dict))
+        status, _out, err = self.run_main(str(self.dict))
         self.assertEqual(status, 1)
         self.assertIn("parse map", err)
 

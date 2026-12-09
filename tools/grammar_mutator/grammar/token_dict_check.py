@@ -12,8 +12,10 @@
 
 The mutator reads the dictionary of TOKEN_DICT (see doc/mutations.md). The
 file is a JSON object from a token key to a list of texts. A text is a string
-of 1 to 256 bytes. The mutator stops at the start if the file is bad. This
-command finds the same problems before a run.
+of 1 to 256 bytes. The mutator stops at the start if the file is bad. Run this
+command before a run. The mutator is the authority: a file that this command
+accepts is a file that the mutator accepts. The command is stricter in one
+point: the file must be UTF-8. The mutator also reads other bytes in a string.
 
 The token keys are in the parse map of the build (grammars/g4_parse_map.json,
 or f1/parse_map.json in a CMake build folder).
@@ -75,22 +77,22 @@ def check_token_dict(token_keys: Sequence[str], token_dict: Any) -> list[str]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("parse_map", type=Path, help="the parse map of the .g4 build")
-    parser.add_argument("--check", metavar="DICT", type=Path, required=True, help="the dictionary to check")
+    parser.add_argument("dict", type=Path, help="the dictionary to check")
     args = parser.parse_args(argv)
 
     try:
         token_keys = token_keys_of(json.loads(args.parse_map.read_text(encoding="utf-8")))
-        token_dict = parse_weights(args.check.read_text(encoding="utf-8"))
+        token_dict = parse_weights(args.dict.read_text(encoding="utf-8"))
     except (OSError, ValueError, GrammarError) as e:
         print(f"[-] {e}", file=sys.stderr)
         return 1
     problems = check_token_dict(token_keys, token_dict)
     for problem in problems:
-        print(f"[-] {args.check}: {problem}", file=sys.stderr)
+        print(f"[-] {args.dict}: {problem}", file=sys.stderr)
     if problems:
         return 1
     count = sum(len(texts) for _key, texts in object_pairs(token_dict) or [])
-    print(f"[+] The {count} texts of {args.check} match the token keys")
+    print(f"[+] The {count} texts of {args.dict} match the token keys")
     return 0
 
 
