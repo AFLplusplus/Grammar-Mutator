@@ -50,13 +50,16 @@ static const char *kHeader =
     "random_error, random_other, random_none, recursive_outputs, "
     "recursive_ok, recursive_syntax, recursive_error, recursive_other, "
     "recursive_none, splice_outputs, splice_ok, splice_syntax, splice_error, "
-    "splice_other, splice_none";
+    "splice_other, splice_none, random_weight, recursive_weight, "
+    "splice_weight";
 // The number of values in a line
-static const size_t kColumns = 47;
+static const size_t kColumns = 50;
 // The first stage column, and the columns of each stage: outputs, ok,
 // syntax, error, other, none
-static const size_t   kStageColumn = 23;
-static const size_t   kStageWidth = 6;
+static const size_t kStageColumn = 23;
+static const size_t kStageWidth = 6;
+// The first of the three columns of the stage weights
+static const size_t   kWeightColumn = 47;
 static const uint64_t kSecond = 1000000000ull;
 
 // The lines of the file "path", without the line ends
@@ -364,6 +367,34 @@ TEST_F(MutatorStatsFile, StageColumns) {
 
   }
 
+  mutator_stats_free(stats);
+
+}
+
+// The weights of the random, random recursive, and splicing mutations. The
+// first line has the weights of the first call too.
+TEST_F(MutatorStatsFile, WeightColumns) {
+
+  mutator_stats_t *stats = mutator_stats_create(60);
+  ASSERT_NE(stats, nullptr);
+  const uint64_t first[STAGE_WEIGHTS_COUNT] = {1000, 0, 7};
+  mutator_stats_set_weights(stats, first);
+  mutator_stats_open(stats, dir.c_str(), kSecond);
+  const uint64_t last[STAGE_WEIGHTS_COUNT] = {STAGE_WEIGHT_MAX, 1, 250};
+  mutator_stats_set_weights(stats, last);
+  mutator_stats_set_weights(nullptr, first);  // does nothing
+  mutator_stats_tick(stats, 61 * kSecond);
+
+  vector<string> lines = read_lines(stats_file(dir));
+  ASSERT_EQ(lines.size(), 3u);
+  vector<string> a = split_fields(lines[1]);
+  vector<string> b = split_fields(lines[2]);
+  ASSERT_EQ(a.size(), kColumns);
+  ASSERT_EQ(b.size(), kColumns);
+  EXPECT_EQ(vector<string>(a.begin() + kWeightColumn, a.end()),
+            vector<string>({"1000", "0", "7"}));
+  EXPECT_EQ(vector<string>(b.begin() + kWeightColumn, b.end()),
+            vector<string>({std::to_string(STAGE_WEIGHT_MAX), "1", "250"}));
   mutator_stats_free(stats);
 
 }
@@ -736,6 +767,77 @@ TEST_F(MutatorStatsMutator, FuzzCountsTheOutputsByStage) {
   // The outputs of more than one stage, so a count in the wrong stage fails
   EXPECT_GE(stages_with_outputs, 2u)
       << seen[0] << " " << seen[1] << " " << seen[2] << " " << seen[3];
+
+}
+
+// The file shows the weights of the draw in the fixed mode, also a large
+// weight. In the adaptive mode, it shows the current weights after each
+// update.
+TEST_F(MutatorStatsMutator, StageWeightsReachTheFile) {
+
+  // afl_custom_init sets the global weight from RANDOM_MUTATION_STEPS. Set it
+  // back for the other tests.
+  struct Restore {
+
+    size_t saved = default_random_mutation_steps;
+    ~Restore() {
+
+      default_random_mutation_steps = saved;
+
+    }
+
+  } restore;
+
+  for (const char *mode : {"fixed", "adaptive"}) {
+
+    bool     fixed = string(mode) == "fixed";
+    fs::path instance = dir / mode / "default";
+    setenv("RANDOM_MUTATION_STEPS", fixed ? "500000000" : "300", 1);
+    setenv("STAGE_WEIGHTS", mode, 1);
+    ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+    unsetenv("RANDOM_MUTATION_STEPS");
+    unsetenv("STAGE_WEIGHTS");
+    ASSERT_EQ(queue_get(write_entry(instance / "queue", "x", kValid)), 1);
+    // The next output ends the period. All finds come from the splicing
+    // mutation.
+    stage_weights_t &w = data->stage_weights;
+    w.period_outputs = STAGE_WEIGHTS_PERIOD - 1;
+    for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s)
+      w.outputs[s] = 100 * STAGE_WEIGHTS_ONE;
+    w.finds[2] = 10 * STAGE_WEIGHTS_ONE;
+    uint8_t *buf = nullptr;
+    afl_custom_fuzz(data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+    uint64_t shown[STAGE_WEIGHTS_COUNT];
+    stage_weights_shown(&w, shown);
+    vector<uint64_t> want(shown, shown + STAGE_WEIGHTS_COUNT);
+    stop();
+
+    vector<string> lines = read_lines(stats_file(instance));
+    ASSERT_GE(lines.size(), 3u);
+    vector<string> first = split_fields(lines[1]);
+    vector<string> last = split_fields(lines.back());
+    ASSERT_EQ(first.size(), kColumns);
+    ASSERT_EQ(last.size(), kColumns);
+    const string random = fixed ? "500000000" : "300";
+    EXPECT_EQ(vector<string>(first.begin() + kWeightColumn, first.end()),
+              vector<string>({random, "1000", "1000"}))
+        << mode;
+    if (fixed) {
+
+      EXPECT_EQ(want, vector<uint64_t>({500000000, 1000, 1000}));
+      EXPECT_EQ(vector<string>(last.begin() + kWeightColumn, last.end()),
+                vector<string>({random, "1000", "1000"}));
+
+    } else {
+
+      // Floors for the random and the random recursive mutation
+      EXPECT_EQ(want, vector<uint64_t>({30, 100, 3000}));
+      EXPECT_EQ(vector<string>(last.begin() + kWeightColumn, last.end()),
+                vector<string>({"30", "100", "3000"}));
+
+    }
+
+  }
 
 }
 

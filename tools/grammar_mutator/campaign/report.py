@@ -203,6 +203,27 @@ STAGE_SECTION = """
 {sums}
 """
 
+# The weights of the random, random recursive, and splicing mutations (newer
+# than the stage columns). The report shows them only for the runs whose
+# weights changed.
+WEIGHT_STAGES = ("random", "recursive", "splice")
+WEIGHT_COLUMNS = tuple(f"{stage}_weight" for stage in WEIGHT_STAGES)
+WEIGHT_HEADINGS = ["Run", "Stage", "First", "Last", "Lowest", "Highest"]
+WEIGHT_TEXT = (
+    "The weights of the random, random recursive, and splicing mutations "
+    "(`STAGE_WEIGHTS=adaptive`). The columns give the weight at the first and "
+    "the last line of the statistics file, and the lowest and the highest "
+    "weight. A run whose weights never changed has no rows."
+)
+
+WEIGHT_SECTION = """
+## Stage weights
+
+{text}
+
+{table}
+"""
+
 REPEAT_HEADINGS = [
     "Run",
     "Repeats",
@@ -292,7 +313,7 @@ The queue entries of each run by the stage that found them (the `op:` part of
 the file name). `seed` is an initial seed.
 
 {finds}
-{stages}
+{stages}{weights}
 ## Parse cache
 
 The first and the last line of `grammar_mutator_stats`:
@@ -338,6 +359,8 @@ class StatsLine:
     status_none: int | None = None
     # The values of STAGE_COLUMNS, in their order. parse_cache sets them.
     stages: tuple | None = field(default=None, init=False)
+    # The values of WEIGHT_COLUMNS, in their order. parse_cache sets them.
+    weights: tuple | None = field(default=None, init=False)
 
 
 @dataclass
@@ -417,6 +440,9 @@ def parse_cache(path: Path) -> list:
     stages = [names.index(name) for name in STAGE_COLUMNS if name in names]
     if len(stages) != len(STAGE_COLUMNS):
         stages = []
+    weights = [names.index(name) for name in WEIGHT_COLUMNS if name in names]
+    if len(weights) != len(WEIGHT_COLUMNS):
+        weights = []
     lines = []
     for number, line in enumerate(text[1:], 2):
         if not line.strip():
@@ -428,6 +454,8 @@ def parse_cache(path: Path) -> list:
             stats_line = StatsLine(**{name: int(cells[c]) for name, c in pairs})
             if stages:
                 stats_line.stages = tuple(int(cells[c]) for c in stages)
+            if weights:
+                stats_line.weights = tuple(int(cells[c]) for c in weights)
             lines.append(stats_line)
         except ValueError:
             raise ReportError(f"{path}:{number}: bad line") from None
@@ -882,6 +910,27 @@ def render_stages(runs: list) -> str:
     return STAGE_SECTION.format(text=STAGE_TEXT, table=table(STAGE_HEADINGS, rows), sums=sums)
 
 
+def weight_rows(run: Run) -> list:
+    """The rows of the weight table of a run: one row for each mutation. No
+    rows if its file has no weight columns or if the weights never changed."""
+    lines = [line.weights for line in run.cache or () if line.weights is not None]
+    if len(set(lines)) < 2:
+        return []
+    rows = []
+    for i, name in enumerate(WEIGHT_STAGES):
+        values = [weights[i] for weights in lines]
+        rows.append([run.name, name, *(count(v) for v in (values[0], values[-1], min(values), max(values)))])
+    return rows
+
+
+def render_weights(runs: list) -> str:
+    """The section of the stage weights, or "" if no run has one."""
+    rows = [row for run in runs for row in weight_rows(run)]
+    if not rows:
+        return ""
+    return WEIGHT_SECTION.format(text=WEIGHT_TEXT, table=table(WEIGHT_HEADINGS, rows))
+
+
 def median(values: list) -> float | None:
     """The median of the values, or None if a value is None."""
     if not values or any(v is None for v in values):
@@ -1021,6 +1070,7 @@ def render(folder: Path) -> str:
         coverage=render_coverage(runs),
         finds=render_finds(runs),
         stages=render_stages(runs),
+        weights=render_weights(runs),
         cache_lines=cache_lines,
         cache_growth=cache_growth,
         note=NOTE,

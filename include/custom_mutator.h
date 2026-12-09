@@ -21,6 +21,7 @@
 #include "parse_budget.h"
 #include "mutator_stats.h"
 #include "output_hashes.h"
+#include "stage_weights.h"
 #include "map.h"
 #include "grammar_mutator_status.h"
 
@@ -154,6 +155,12 @@ typedef struct my_mutator {
   size_t total_random_mutation_steps;
   size_t total_random_recursive_mutation_steps;
   size_t total_splicing_mutation_steps;
+
+  // STAGE_WEIGHTS. In the adaptive mode, the current weights of
+  // `stage_weights` take the place of the three weights of the pick that are
+  // not 0. The fixed mode counts nothing and uses the weights of the pick.
+  stage_weights_mode_t stage_weights_mode;
+  stage_weights_t      stage_weights;
 
   // Rules mutation: the index of the node in `tree_cur` (FT_NONE for none),
   // and the rule id

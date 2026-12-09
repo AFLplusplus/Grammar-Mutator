@@ -6,6 +6,7 @@
 
 #include "tree.h"
 #include "grammar_mutator_status.h"
+#include "stage_weights.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,9 +20,10 @@ extern "C" {
 
 // The statistics file of one mutator: the parse counts, the prediction states
 // of the parse cache, the heap in use, the new entries that got a tree from
-// the mutator, the clears of the parse cache, and the fuzz outputs and their
-// harness results, in total and for each stage. All functions accept NULL and
-// then do nothing. The functions draw no random numbers and change no cache.
+// the mutator, the clears of the parse cache, the fuzz outputs and their
+// harness results, in total and for each stage, and the stage weights. All
+// functions accept NULL and then do nothing. The functions draw no random
+// numbers and change no cache.
 typedef struct mutator_stats mutator_stats_t;
 
 // Return the interval in seconds from GRAMMAR_MUTATOR_STATS_SECONDS, or 0 for
@@ -96,6 +98,11 @@ void mutator_stats_count_output(mutator_stats_t *stats, uint8_t stage,
 void mutator_stats_set_status(
     mutator_stats_t *stats, const uint64_t counts[GM_RESULT_COUNT],
     const uint64_t stage_counts[MUTATOR_STAGE_COUNT][GM_RESULT_COUNT]);
+
+// Set the weights of the random, random recursive, and splicing mutations
+// for the next lines (STAGE_WEIGHTS)
+void mutator_stats_set_weights(mutator_stats_t *stats,
+                               const uint64_t   weights[STAGE_WEIGHTS_COUNT]);
 
 // Open the file in the folder "instance_dir", write the header if the file is
 // empty, and write the first line. "now_ns" is the monotonic time in ns. Only

@@ -103,6 +103,7 @@ class CustomMutatorTest : public ::testing::Test {
 
     // A value in the shell must not change the tests
     unsetenv("OUTPUT_HASHES");
+    unsetenv("STAGE_WEIGHTS");
     unsetenv("RULES_MUTATION_STEPS");
     unsetenv("RULES_MUTATION_ONCE");
     unsetenv("ALTERNATIVE_WEIGHTS");
@@ -2730,6 +2731,311 @@ TEST_F(RulesStageTest, TrimSetsUpThePickAgain) {
   afl_custom_trim(mutator->data, &buf);
   afl_custom_post_trim(mutator->data, 1);
   EXPECT_FALSE(mutator->data->pick_ready);
+
+}
+
+// The mutator with STAGE_WEIGHTS: the weights of RulesStageTest (1 for each
+// mutation) and no rules steps
+class StageWeightsMutatorTest : public RulesStageTest {
+
+ protected:
+  void SetUp() override {
+
+    RulesStageTest::SetUp();
+    default_rules_mutation_steps = 0;
+
+  }
+
+  // Start the mutator again with STAGE_WEIGHTS=mode, and with OUTPUT_HASHES=0
+  // if "all_run"
+  void restart(const char *mode, bool all_run) {
+
+    afl_custom_deinit(mutator->data);
+    setenv("STAGE_WEIGHTS", mode, 1);
+    if (all_run) setenv("OUTPUT_HASHES", "0", 1);
+    mutator->data = afl_custom_init(afl, 0);
+    unsetenv("STAGE_WEIGHTS");
+    unsetenv("OUTPUT_HASHES");
+    ASSERT_NE(mutator->data, nullptr);
+
+  }
+
+  // Pick a new generated entry "name" with recursion edges
+  void pick(const string &name) {
+
+    size_t pairs = 0;
+    string fn = write_entry(name, &pairs);
+    ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
+              1);
+    // The setup of the pick makes the list of the recursion edges
+    ASSERT_GT(grammar_mutator_fuzz_steps(mutator->data), 0u);
+    ASSERT_GT(tree_recursion_edges_left(mutator->data->tree_cur), 0u);
+
+  }
+
+  // One fuzz call. Return its output, and put its stage into "stage".
+  string fuzz(int *stage) {
+
+    uint8_t *buf = nullptr;
+    mutator->data->described_stage = UINT8_MAX;
+    size_t n =
+        afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+    *stage = mutator->data->described_stage == UINT8_MAX
+                 ? -1
+                 : (int)mutator->data->described_stage;
+    return buf ? string((const char *)buf, n) : string();
+
+  }
+
+  // Find a fuzz output of a mutation (stage 1 to 3) and write it as the new
+  // queue file "name". Return the stage, or -1.
+  int new_entry_of_output(const string &name) {
+
+    for (int i = 0; i < 50; ++i) {
+
+      int    stage = -1;
+      string out = fuzz(&stage);
+      if (stage < 1 || out.empty()) continue;
+      const string fn = queue_dir + "/" + name;
+      write_test_case(fn, (const uint8_t *)out.data(), out.size());
+      afl_custom_queue_new_entry(mutator->data, (const uint8_t *)fn.c_str(),
+                                 nullptr);
+      return stage;
+
+    }
+
+    return -1;
+
+  }
+
+  const stage_weights_t &weights() {
+
+    return mutator->data->stage_weights;
+
+  }
+
+};
+
+// The adaptive mode counts each output for its stage, also a dropped output
+// (each output uses a step). The runs come from afl_custom_post_run.
+TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsTheOutputsOfEachStage) {
+
+  ASSERT_NO_FATAL_FAILURE(restart("adaptive", false));
+  random_set_seed(1234);
+  ASSERT_NO_FATAL_FAILURE(pick("sw_outputs"));
+  uint64_t outputs[STAGE_WEIGHTS_COUNT] = {};
+  size_t   total = 0, dropped = 0;
+  for (int i = 0; i < 300; ++i) {
+
+    int    stage = -1;
+    string out = fuzz(&stage);
+    if (stage < 0) continue;
+    ASSERT_GE(stage, 1);
+    ++total;
+    ++outputs[stage - 1];
+    if (out.empty()) ++dropped;
+
+  }
+
+  ASSERT_LT(total, (size_t)STAGE_WEIGHTS_PERIOD);
+  EXPECT_EQ(weights().period_outputs, total);
+  // Dropped outputs, so a count of only the outputs that AFL++ runs fails
+  EXPECT_GT(dropped, 0u);
+  for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s) {
+
+    EXPECT_GT(outputs[s], 0u) << s;
+    EXPECT_EQ(weights().outputs[s], outputs[s] * STAGE_WEIGHTS_ONE) << s;
+    EXPECT_EQ(weights().runs[s], 0u) << s;
+
+  }
+
+}
+
+// A new queue entry with the bytes of the last fuzz output is a find of its
+// stage. A new entry with other bytes is not.
+TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsAFindOfAFuzzOutput) {
+
+  ASSERT_NO_FATAL_FAILURE(restart("adaptive", true));
+  random_set_seed(1234);
+  ASSERT_NO_FATAL_FAILURE(pick("sw_find"));
+  int stage = new_entry_of_output("sw_find_new");
+  ASSERT_GE(stage, 1);
+  for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s)
+    EXPECT_EQ(weights().finds[s], s == stage - 1 ? STAGE_WEIGHTS_ONE : 0u) << s;
+
+  // A find of another AFL++ stage, after an output of the mutator
+  int    other = -1;
+  string out = fuzz(&other);
+  ASSERT_FALSE(out.empty());
+  const string fn = queue_dir + "/sw_find_other";
+  write_test_case(fn, (const uint8_t *)"x = 1", 5);
+  afl_custom_queue_new_entry(mutator->data, (const uint8_t *)fn.c_str(),
+                             nullptr);
+  uint64_t sum = 0;
+  for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s)
+    sum += weights().finds[s];
+  EXPECT_EQ(sum, STAGE_WEIGHTS_ONE);
+
+}
+
+// A new queue entry from a failed trim step is not a find of the fuzz stage
+TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsNoFindOfATrimOutput) {
+
+  ASSERT_NO_FATAL_FAILURE(restart("adaptive", true));
+  random_set_seed(1234);
+  ASSERT_NO_FATAL_FAILURE(pick("sw_trim"));
+  int stage = -1;
+  ASSERT_FALSE(fuzz(&stage).empty());
+  ASSERT_GE(stage, 1);
+  tree_t *cur = mutator->data->tree_cur;
+  ASSERT_GT(afl_custom_init_trim(mutator->data, cur->data_buf, cur->data_len),
+            0);
+  uint8_t *buf = nullptr;
+  size_t   n = afl_custom_trim(mutator->data, &buf);
+  ASSERT_NE(buf, nullptr);
+  string trimmed((const char *)buf, n);
+  afl_custom_post_trim(mutator->data, 0);
+  const string fn = queue_dir + "/sw_trim_new";
+  write_test_case(fn, (const uint8_t *)trimmed.data(), trimmed.size());
+  afl_custom_queue_new_entry(mutator->data, (const uint8_t *)fn.c_str(),
+                             nullptr);
+  for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s)
+    EXPECT_EQ(weights().finds[s], 0u) << s;
+
+}
+
+// The adaptive mode counts each run of a fuzz output for the stage of the
+// output, and the runs that the harness reported as OK. The fixed mode
+// counts nothing.
+TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsTheRunsOfEachStage) {
+
+  for (const char *mode : {"adaptive", "fixed"}) {
+
+    ASSERT_NO_FATAL_FAILURE(restart(mode, false));
+    my_mutator_t *data = mutator->data;
+    if (!data->status) GTEST_SKIP() << "no shared memory for the status";
+    const struct {
+
+      uint8_t  stage;
+      bool     pending;
+      uint32_t result;
+
+    } runs[] = {
+
+        {3, true, GM_RESULT_OK},        {1, true, GM_RESULT_SYNTAX},
+        {2, false, GM_RESULT_OK},       {0, true, GM_RESULT_OK},
+        {3, true, GM_RESULT_OK},        {1, true, GM_RESULT_ERROR},
+        {2, true, GM_RESULT_OTHER},     {1, true, GM_RESULT_NONE},
+        {UINT8_MAX, true, GM_RESULT_OK}};
+    for (const auto &run : runs) {
+
+      data->described_stage = run.stage;
+      data->status_pending = run.pending;
+      data->status->result = run.result;
+      afl_custom_post_run(data);
+
+    }
+
+    // Runs of a fuzz output: 3 of the random mutation, 1 of the random
+    // recursive mutation, and 2 of the splicing mutation (both OK)
+    uint64_t one = string(mode) == "adaptive" ? STAGE_WEIGHTS_ONE : 0;
+    EXPECT_EQ(weights().runs[0], 3 * one) << mode;
+    EXPECT_EQ(weights().runs[1], one) << mode;
+    EXPECT_EQ(weights().runs[2], 2 * one) << mode;
+    EXPECT_EQ(weights().ok[0], 0u) << mode;
+    EXPECT_EQ(weights().ok[1], 0u) << mode;
+    EXPECT_EQ(weights().ok[2], 2 * one) << mode;
+
+  }
+
+}
+
+// A fuzz call after FUZZ_STEPS_MAX steps of a pick gives no output, so it
+// does not count for the period
+TEST_F(StageWeightsMutatorTest, CallsAfterFuzzStepsMaxDoNotCount) {
+
+  ASSERT_NO_FATAL_FAILURE(restart("adaptive", true));
+  mutator->data->fuzz_steps_max = 5;
+  random_set_seed(1234);
+  ASSERT_NO_FATAL_FAILURE(pick("sw_steps_max"));
+  size_t outputs = 0;
+  for (int i = 0; i < 20; ++i) {
+
+    int stage = -1;
+    fuzz(&stage);
+    if (stage >= 0) ++outputs;
+
+  }
+
+  EXPECT_EQ(outputs, 5u);
+  EXPECT_EQ(weights().period_outputs, 5u);
+
+}
+
+// The stages of "n" fuzz calls of a new pick of the entry "fn"
+static std::vector<int> stages_of_pick(my_mutator_t *data, const string &fn,
+                                       size_t n) {
+
+  EXPECT_EQ(afl_custom_queue_get(data, (const uint8_t *)fn.c_str()), 1);
+  return fuzz_stages(data, n);
+
+}
+
+// The fixed mode uses the configured weights, not the weights of the
+// adaptive mode, and counts nothing
+TEST_F(StageWeightsMutatorTest, FixedModeIgnoresTheAdaptiveWeights) {
+
+  ASSERT_NO_FATAL_FAILURE(restart("fixed", true));
+  random_set_seed(1234);
+  size_t pairs = 0;
+  string fn = write_entry("sw_fixed", &pairs);
+  random_set_seed(99);
+  std::vector<int> want = stages_of_pick(mutator->data, fn, 300);
+  std::set<int>    seen(want.begin(), want.end());
+  EXPECT_EQ(seen, std::set<int>({1, 2, 3}));
+  for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s)
+    EXPECT_EQ(weights().outputs[s], 0u) << s;
+
+  ASSERT_NO_FATAL_FAILURE(restart("fixed", true));
+  stage_weights_t &w = mutator->data->stage_weights;
+  w.current[0] = w.draw[0] = 1;
+  w.current[1] = w.draw[1] = 1;
+  w.current[2] = w.draw[2] = 1000000;
+  random_set_seed(99);
+  EXPECT_EQ(stages_of_pick(mutator->data, fn, 300), want);
+
+}
+
+// The adaptive mode draws the stages with the draw weights of the module. A
+// stage with the weight 0 in the pick stays 0.
+TEST_F(StageWeightsMutatorTest, AdaptiveModeUsesTheDrawWeights) {
+
+  ASSERT_NO_FATAL_FAILURE(restart("adaptive", true));
+  random_set_seed(1234);
+  size_t           pairs = 0;
+  string           fn = write_entry("sw_current", &pairs);
+  stage_weights_t &w = mutator->data->stage_weights;
+  for (int big = 0; big < STAGE_WEIGHTS_COUNT; ++big) {
+
+    for (int s = 0; s < STAGE_WEIGHTS_COUNT; ++s)
+      w.draw[s] = s == big ? 100000 : 1;
+    w.period_outputs = 0;  // no update in this test
+    size_t count = 0;
+    for (int stage : stages_of_pick(mutator->data, fn, 200))
+      if (stage == big + 1) ++count;
+    EXPECT_GE(count, 190u) << big;
+
+  }
+
+  // The splicing mutation has the weight 0 in the next picks
+  default_splicing_mutation_steps = 0;
+  w.draw[0] = 1;
+  w.draw[1] = 1;
+  w.draw[2] = 100000;
+  w.period_outputs = 0;
+  std::vector<int> stages = stages_of_pick(mutator->data, fn, 200);
+  std::set<int>    seen(stages.begin(), stages.end());
+  EXPECT_EQ(seen, std::set<int>({1, 2}));
 
 }
 

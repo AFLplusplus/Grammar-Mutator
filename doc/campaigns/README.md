@@ -422,7 +422,7 @@ Options:
 | `--fuzzilli-seed-sample N` | all seeds | Import only the programs of a fixed sample of `N` seeds for the seeded Fuzzilli runs. See [../baselines.md](../baselines.md#seeded-runs). |
 | `--fuzzilli-max-instructions N` | 10000 | Leave out the seed programs with more than `N` FuzzIL instructions from the seed import (`0`: no limit). See [../baselines.md](../baselines.md#seeded-runs). |
 | `--fuzzilli-import-mode MODE` | `default` | The corpus import mode of Fuzzilli for the seed import of the seeded Fuzzilli runs: `default`, `unminimized`, or `full`. See [../baselines.md](../baselines.md#seeded-runs). |
-| `--env NAME=VALUE` | none | Set a mutator setting for each run, for example `--env RANDOM_MUTATION_STEPS=100`. These names take a whole number: `RULES_MUTATION_STEPS`, `RANDOM_MUTATION_STEPS`, `RANDOM_RECURSIVE_MUTATION_STEPS`, `SPLICING_MUTATION_STEPS`, `TRIMMING_STEPS`, `PARSE_TIME_BUDGET_MS`, `PARSE_CACHE_STATES`, `OUTPUT_HASHES`, `RULES_MUTATION_ONCE`, `FUZZ_STEPS_MAX`, `CHUNK_STORE_MAX_MB`, `SPLICE_RARE_DONORS`, `SPLICE_MAX_NODES`, `REGEN_SIZE_FACTOR`, and `POOL_FIRST_PERCENT` (see the main `README.md`). These names take a word or a path: `ALTERNATIVE_WEIGHTS` and `STAGE_WEIGHTS`. The mutator of this version reads `ALTERNATIVE_WEIGHTS` (a weight file, see [../alternative-weights.md](../alternative-weights.md)), but not `STAGE_WEIGHTS` yet. A mutator that does not read a setting ignores it. A word or a path can hold letters, digits, and `_ . / : + -`. A path is a path in the container, for example a file of the mutator commit under `/opt/gm-js/`. Give the option once for each setting. |
+| `--env NAME=VALUE` | none | Set a mutator setting for each run, for example `--env RANDOM_MUTATION_STEPS=100`. These names take a whole number: `RULES_MUTATION_STEPS`, `RANDOM_MUTATION_STEPS`, `RANDOM_RECURSIVE_MUTATION_STEPS`, `SPLICING_MUTATION_STEPS`, `TRIMMING_STEPS`, `PARSE_TIME_BUDGET_MS`, `PARSE_CACHE_STATES`, `OUTPUT_HASHES`, `RULES_MUTATION_ONCE`, `FUZZ_STEPS_MAX`, `CHUNK_STORE_MAX_MB`, `SPLICE_RARE_DONORS`, `SPLICE_MAX_NODES`, `REGEN_SIZE_FACTOR`, and `POOL_FIRST_PERCENT` (see the main `README.md`). These names take a word or a path: `ALTERNATIVE_WEIGHTS` and `STAGE_WEIGHTS`. The mutator of this version reads both: `ALTERNATIVE_WEIGHTS` (a weight file, see [../alternative-weights.md](../alternative-weights.md)) and `STAGE_WEIGHTS` (`fixed` or `adaptive`, see [../mutations.md](../mutations.md#adaptive-weights)). A mutator that does not read a setting ignores it. A word or a path can hold letters, digits, and `_ . / : + -`. A path is a path in the container, for example a file of the mutator commit under `/opt/gm-js/`. Give the option once for each setting. |
 
 A failed run does not stop the next run. Each run writes its files to the
 result folder when it ends. A run that does not stop at its time (for
@@ -628,6 +628,10 @@ The generated part has these tables:
   harness results of their runs. The table shows only if a harness reported
   and the statistics files have the stage values. A line under the table
   tells if the sums over the stages are equal to the totals.
+- Stage weights (only for runs whose weights changed, for example with
+  `--env STAGE_WEIGHTS=adaptive`): the weights of the random, random
+  recursive, and splicing mutations. The table gives the first, the last,
+  the lowest, and the highest weight in the statistics file.
 - Parse cache: the parse counts, the ANTLR prediction states, and the heap,
   next to the `cache` mode result in
   [../benchmarks/2026-11-27-2/](../benchmarks/2026-11-27-2/README.md). If

@@ -18,7 +18,7 @@ So the harness needs no file, no pipe, and no library of the mutator:
 1. `afl_custom_init` makes the segment before AFL++ starts the target. It puts the id of the segment in the environment variable `GRAMMAR_MUTATOR_STATUS_SHM_ID`. The target gets this variable from `afl-fuzz`.
 2. The harness attaches the segment once, with `gm_status_attach()`.
 3. At the end of each run, the harness writes the record with `gm_status_report()`.
-4. `afl_custom_post_run` reads the record after each run of the target, and counts the result. It counts the result also for the stage of the output (see [Results for Each Stage](statistics-file.md#results-for-each-stage)).
+4. `afl_custom_post_run` reads the record after each run of the target, and counts the result. It counts the result also for the stage of the output (see [Results for Each Stage](statistics-file.md#results-for-each-stage)). With `STAGE_WEIGHTS=adaptive`, the OK results also change the weights of the mutations (see [Adaptive Weights](mutations.md#adaptive-weights)).
 5. The mutator then sets the result to `GM_RESULT_NONE`, so a run with no report reads as no report.
 
 AFL++ calls `afl_custom_post_run` from version 4.09c.

@@ -17,6 +17,7 @@ While the entry has rules pairs left for the pick, every second step is a rules 
 The other steps pick the random, random recursive, or splicing mutation.
 The three step variables are their weights, so equal values give equal shares.
 In a tree with no recursion, the random recursive mutation has the weight 0.
+With `STAGE_WEIGHTS=adaptive`, the weights change during the run (see [Adaptive Weights](#adaptive-weights)).
 
 AFL++ can double the steps of a pick at each new find in the pick, up to a limit.
 So a pick can have thousands of steps.
@@ -40,6 +41,51 @@ The random recursive mutation counts only for a tree with a recursion.
 The steps still mix the mutations.
 `FUZZ_STEPS_MAX` also limits this number.
 Run `make clean` before you change this option on a make build.
+
+### Adaptive Weights
+
+With `STAGE_WEIGHTS=adaptive`, the weights of the random, random recursive, and splicing mutations change during the run.
+A mutation that finds more new queue entries for each output or gives more valid outputs for each run gets a larger weight.
+The default is `fixed`: the three step variables are the weights, and the mutator draws the same random numbers as without the setting.
+In both modes, the rules mutation stays at every second step, and the step variables set the step count of a `FIXED_FUZZ_COUNT` build.
+
+The mutator counts these values for each of the three mutations:
+
+- The outputs: all outputs of the mutation, also the [dropped outputs](#dropped-outputs).
+- The finds: the new queue entries that have the bytes of an output of the mutation.
+- The runs: the outputs that AFL++ ran. A dropped output gives no run.
+- The OK runs: the runs that the [harness](harness-status.md) reported as OK.
+
+A find of another AFL++ stage, of a trim step, or of the rules mutation does not count.
+After each 1,000 outputs of the fuzz stage, the mutator calculates the new weights:
+
+1. The find rate of a mutation is its finds divided by its outputs. The OK rate is its OK runs divided by its runs. A mutation with outputs but no runs has the OK rate 0.
+2. The find share of a mutation is its find rate divided by the sum of the find rates. The OK share is the same for the OK rates.
+3. The score of a mutation is the mean of its two shares. With no finds, the score is the OK share. With no OK runs (for example, with no harness), the score is the find share. With neither, the weights do not change.
+4. The new weight is the configured weight × n × the score. n is the number of mutations with outputs in the counts and a configured weight above 0. So equal scores keep the configured weights.
+5. The new weight is at least a tenth of the configured weight. So each mutation still gets steps, and its rates stay current.
+
+The find rate is for each output, because each output uses a step of the pick, also a dropped output (see `FUZZ_STEPS_MAX`).
+So a mutation that gives many dropped outputs does not get a larger weight for its few runs.
+The OK rate is for each run, because only a run can be valid.
+A mutation with no outputs in the counts has no rates (0 divided by 0), so it keeps its weight.
+This occurs, for example, for the random recursive mutation when the picked trees have no recursion.
+A mutation with the configured weight 0 keeps the weight 0.
+The scores of the other mutations add up to 1.
+After each calculation, each count loses 1/32 of its value.
+So the counts show approximately the last 32,000 outputs, and the weights follow the rates as they change during the run.
+A new weight applies from the next step, also in the middle of a pick.
+
+For example, take the configured weights 1000, 1000, and 1000, the find shares 1/2, 1/4, and 1/4, and the OK shares 1/4, 1/4, and 1/2.
+The scores are 3/8, 1/4, and 3/8, so the new weights are 1125, 750, and 1125.
+
+The calculation uses integers in fixed point, so no value can overflow.
+The new weights keep 16 bits after the binary point, so small configured weights also adapt.
+For example, the configured weights 1, 1, and 1 with the find shares 2/3, 1/6, and 1/6 give 2, 0.5, and 0.5.
+For the draw, the mutator shifts the three weights right by the same number of bits until each is at most 1,073,741,823.
+The shift keeps the ratios.
+As in the fixed mode, a configured weight above 1,073,741,823 counts as 1,073,741,823.
+The [statistics file](statistics-file.md#stage-weights) shows the weights.
 
 ## Edits
 
