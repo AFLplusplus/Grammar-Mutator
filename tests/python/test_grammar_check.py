@@ -18,6 +18,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,6 +28,7 @@ from grammar_mutator.grammar import check
 from grammar_mutator.grammar.check import Finding, GrammarError, check_grammar, load_grammar
 
 ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "main.yml"
 
 
 def kinds(findings: list[Finding]) -> list[tuple[str, str]]:
@@ -280,6 +283,45 @@ class MainTest(unittest.TestCase):
             with self.subTest(path=path.name):
                 status, out, _ = self.run_main([str(path)])
                 self.assertEqual(status, 0, out)
+
+
+class WorkflowStepTest(unittest.TestCase):
+    """The CI step "Check the JSON grammars" of .github/workflows/main.yml."""
+
+    @staticmethod
+    def step_files() -> list[str]:
+        """Run the file list command of the step (the $(...) of its loop) in
+        the repository, and return the files that it lists."""
+        text = WORKFLOW.read_text(encoding="utf-8")
+        step = text.split("- name: Check the JSON grammars", 1)[1]
+        match = re.search(r"for grammar in \$\((git ls-files .*?)\); do$", step, re.M)
+        assert match, "the step has no git ls-files loop"
+        result = subprocess.run(
+            ["sh", "-c", match.group(1)], cwd=ROOT, capture_output=True, text=True, timeout=30, check=True
+        )
+        return result.stdout.split()
+
+    def test_step_lists_only_the_grammar_files(self) -> None:
+        # In a plain git pathspec, "*" also matches "/". So grammars/*.json
+        # would also list the weight file of the JavaScript grammar, which
+        # is not a grammar, and the step would fail.
+        if not (ROOT / ".git").exists():
+            self.skipTest("not a git checkout")
+        files = self.step_files()
+        tracked = subprocess.run(
+            ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, timeout=30, check=True
+        ).stdout.split()
+        expected = sorted(p for p in tracked if re.fullmatch(r"(grammars|tests/json)/[^/]+\.json", p))
+        self.assertEqual(sorted(files), expected)
+        self.assertGreaterEqual(len([f for f in files if f.startswith("grammars/")]), 9)
+        self.assertIn("tests/json/ambiguous_list.json", files)
+        self.assertNotIn("grammars/g4/javascript/alternative-weights.json", files)
+        # The JSON outputs of a .g4 build are not files of git
+        self.assertNotIn("grammars/g4_grammar.json", files)
+        self.assertNotIn("grammars/g4_parse_map.json", files)
+        for path in files:
+            with self.subTest(path=path):
+                load_grammar(ROOT / path)
 
 
 if __name__ == "__main__":

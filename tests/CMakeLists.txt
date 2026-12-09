@@ -56,6 +56,14 @@ include_directories(${CMAKE_BINARY_DIR}/f1/include ${CMAKE_SOURCE_DIR}/include)
 # Test suite 1:
 # run a custom mutator library, which generates test cases for a specific
 # grammar
+add_executable(test_alt_weights test_alt_weights.cpp)
+target_link_libraries(test_alt_weights
+  PRIVATE gtest_main
+  PRIVATE grammarmutator)
+add_test(
+  NAME test_alt_weights
+  COMMAND test_alt_weights)
+
 add_executable(test_custom_mutator test_custom_mutator.cpp)
 target_link_libraries(test_custom_mutator
   PRIVATE gtest_main

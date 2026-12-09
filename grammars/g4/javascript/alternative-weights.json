@@ -1,0 +1,8 @@
+{
+  "<singleExpression>": {
+    "<Super> \" \"": 0.1,
+    "<yieldStatement>": 0.1,
+    "<Await> \" \" <singleExpression>": 0.1,
+    "<Import> \" \" \"(\" \" \" <singleExpression> \")\" \" \"": 0.1
+  }
+}

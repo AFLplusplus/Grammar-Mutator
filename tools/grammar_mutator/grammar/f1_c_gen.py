@@ -27,7 +27,9 @@ import os
 import random
 import sys
 
+from grammar_mutator.grammar.alternatives import alternative_text
 from grammar_mutator.grammar.f1_common import LimitFuzzer
+from grammar_mutator.grammar.g4_c_gen import cpp_string
 from grammar_mutator.grammar.tree_file import FT_NONE, TERM_ID, Node, flat_records
 
 
@@ -236,7 +238,7 @@ uint32_t gen_node_{name}(ftree_t *t, uint32_t parent, int max_len,
     int rules_that_fit = 0;
     {self.gen_num_candidate_rules(k)}
 
-    val = map_rand(rules_that_fit);
+    val = alt_weights_pick({kid}, rules_that_fit);
   }} else {{
     val = rule_index;
   }}
@@ -357,6 +359,22 @@ size_t node_num_rules[%d] = {
         node_num_rules = [f"{len(self.grammar[k])}," for k in self.grammar_keys]
         return result % (len(self.grammar_keys) + 1, "\n  ".join(node_num_rules))
 
+    def alt_key_defs(self):
+        # The keys of the alternative weights (alt_weights.h): the JSON key of
+        # each node type, and the text of each rule (alternative_text) in rule
+        # id order. cpp_string gives a {text, length} initializer, which is
+        # also good C.
+        result = [
+            f"static const alt_text_t node_rule_texts_k{self.k_to_id(k)}[] = {{"
+            f"{', '.join(cpp_string(alternative_text(rule, self.grammar)) for rule in self.grammar[k])}}};"
+            for k in self.grammar_keys
+        ]
+        keys = ", ".join(cpp_string(k) for k in self.grammar_keys)
+        result.append(f"const alt_text_t node_type_keys[{len(self.grammar_keys) + 1}] = {{{{NULL, 0}}, {keys}}};")
+        texts = ", ".join(f"node_rule_texts_k{self.k_to_id(k)}" for k in self.grammar_keys)
+        result.append(f"const alt_text_t *const node_rule_texts[{len(self.grammar_keys) + 1}] = {{NULL, {texts}}};")
+        return "\n".join(result)
+
     def gen_fuzz_hdr(self):
         hdr_content = """
 #ifndef __F1_C_FUZZ_H__
@@ -364,6 +382,7 @@ size_t node_num_rules[%d] = {
 
 #include <stdint.h>
 
+#include "alt_weights.h"
 #include "flat_tree.h"
 #include "tree.h"
 
@@ -394,6 +413,10 @@ typedef bool (*gen_child_hook_t)(ftree_t *t, uint32_t parent, uint32_t type,
 extern gen_child_hook_t gen_child_hook;
 extern size_t node_min_lens[%(num_nodes)d];
 extern size_t node_num_rules[%(num_nodes)d];
+// The keys of the alternative weights: the JSON key of each node type, and the
+// text of each rule (node_rule_texts[type][rule_id])
+extern const alt_text_t node_type_keys[%(num_nodes)d];
+extern const alt_text_t *const node_rule_texts[%(num_nodes)d];
 
 #ifdef __cplusplus
 }
@@ -449,6 +472,7 @@ static inline void gen_child(gen_func_t gen, uint32_t type, ftree_t *t,
 %(fuzz_fn_array_defs)s
 %(node_cost_array_defs)s
 %(node_num_rules_array_defs)s
+%(alt_key_defs)s
 
 tree_t *gen_init__(int max_len) {
   tree_t *tree = tree_create();
@@ -469,6 +493,7 @@ tree_t *gen_init__(int max_len) {
             "node_type_str_defs": self.node_type_str_defs(),
             "node_cost_array_defs": self.node_cost_array_defs(),
             "node_num_rules_array_defs": self.node_num_rules_array_defs(),
+            "alt_key_defs": self.alt_key_defs(),
         }
 
         return src_content % params

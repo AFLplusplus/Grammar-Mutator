@@ -26,6 +26,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -90,6 +91,52 @@ class MakePythonTest(unittest.TestCase):
             r'"/opt/uv/bin/uv" run --project "[^"]+" --frozen --no-default-groups --group g4 python '
             r"-m grammar_mutator\.grammar\.g4_to_json ",
         )
+
+    def test_generated_code_follows_each_module_of_the_grammar_subpackage(self) -> None:
+        # f1_c_gen imports other modules of the subpackage, so a change in one
+        # of them must make the generated code again
+        assert MAKE is not None
+        grammar = ROOT / "grammars" / "json.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("grammars", "tools", "pyproject.toml"):
+                (Path(tmp) / name).symlink_to(ROOT / name)
+            # The generated files of an earlier build, newer than all inputs
+            (Path(tmp) / ".grammar").write_text(f"{grammar}\n")
+            newer = time.time() + 60
+            for name in ("src/f1_c_fuzz.c", "include/f1_c_fuzz.h"):
+                (Path(tmp) / name).parent.mkdir(exist_ok=True)
+                (Path(tmp) / name).write_text("")
+                os.utime(Path(tmp) / name, (newer, newer))
+
+            def make_n(*what_if: str) -> str:
+                assert MAKE is not None
+                options = [f"-W{name}" for name in what_if]
+                result = subprocess.run(
+                    [
+                        MAKE,
+                        "-n",
+                        *options,
+                        "-f",
+                        str(ROOT / "GNUmakefile"),
+                        "-C",
+                        tmp,
+                        "UV=",
+                        f"GRAMMAR_FILE={grammar}",
+                        f"ANTLR_JAR_LOCATION={JAR}",
+                        "src/f1_c_fuzz.c",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout
+
+            self.assertNotIn("f1_c_gen", make_n())
+            for module in ("f1_c_gen.py", "alternatives.py", "g4_c_gen.py", "tree_file.py"):
+                with self.subTest(module=module):
+                    self.assertIn("f1_c_gen", make_n(f"tools/grammar_mutator/grammar/{module}"))
 
     def test_g4_build_without_uv_stops(self) -> None:
         # The rule of the JSON grammar of a .g4 build has the full path

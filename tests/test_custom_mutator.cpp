@@ -35,6 +35,7 @@
 #include "utils.h"
 
 #include "gtest/gtest.h"
+#include "alt_weights_helpers.h"
 #include "tree_edit_helpers.h"
 
 using namespace std;
@@ -104,6 +105,7 @@ class CustomMutatorTest : public ::testing::Test {
     unsetenv("OUTPUT_HASHES");
     unsetenv("RULES_MUTATION_STEPS");
     unsetenv("RULES_MUTATION_ONCE");
+    unsetenv("ALTERNATIVE_WEIGHTS");
     mutator = (struct custom_mutator *)calloc(1, sizeof(struct custom_mutator));
     ASSERT_NE(mutator, nullptr);
 
@@ -2091,6 +2093,40 @@ TEST(CustomMutatorEnv, RulesMutationStepsDefault) {
 
 }
 
+TEST(CustomMutatorEnv, AlternativeWeights) {
+
+  uint32_t type = 1;
+  while (node_num_rules[type] < 2) {
+
+    ++type;
+    ASSERT_LT(type, sizeof(node_num_rules) / sizeof(node_num_rules[0]));
+
+  }
+
+  const char *path = "alt_weights_env.json";
+  ASSERT_TRUE(write_text_file(path, one_weight_file(type, 1, "0.5")));
+  setenv("ALTERNATIVE_WEIGHTS", path, 1);
+  my_mutator_t *data = afl_custom_init(nullptr, 0);
+  ASSERT_NE(data, nullptr);
+  EXPECT_EQ(alt_weights_get(type, 1), 0.5);
+  afl_custom_deinit(data);
+  EXPECT_FALSE(alt_weights_active());
+
+  // A bad file gives a warning and no weights. The mutator still starts.
+  ASSERT_TRUE(write_text_file(path, "{"));
+  testing::internal::CaptureStderr();
+  data = afl_custom_init(nullptr, 0);
+  string err = testing::internal::GetCapturedStderr();
+  ASSERT_NE(data, nullptr);
+  EXPECT_FALSE(alt_weights_active());
+  EXPECT_NE(err.find("ALTERNATIVE_WEIGHTS"), string::npos) << err;
+  afl_custom_deinit(data);
+
+  unsetenv("ALTERNATIVE_WEIGHTS");
+  remove(path);
+
+}
+
 // Set the step counts for a test of the rules stage, and set them back after it
 class RulesStageTest : public CustomMutatorTest {
 
@@ -2308,6 +2344,72 @@ TEST_F(RulesStageTest, RulesDoneAboveThePairsGivesNoRules) {
   ASSERT_NE(done, nullptr);
   *done = pairs + 5;
   EXPECT_TRUE(rules_pick(a.c_str()).empty());
+
+}
+
+// A rule of weight 0 gets no rules pair. The other pairs keep their order, and
+// the pair count of the stage is their number.
+TEST_F(RulesStageTest, RulesStageSkipsTheRulesOfWeightZero) {
+
+  random_set_seed(1234);
+  size_t  pairs = 0;
+  string  a = write_entry("weight_zero", &pairs);
+  pairs_t all = all_pairs(a);
+  ASSERT_EQ(all.size(), pairs);
+
+  // The rule of the first pair gets the weight 0 in its node type
+  std::vector<uint32_t> types;
+  for (const auto &pair : all)
+    types.push_back(mutator->data->tree_cur->ft.nodes[pair.first].type);
+  const char *path = "afl_test_fuzz_out/weights.json";
+  ASSERT_TRUE(
+      write_text_file(path, one_weight_file(types[0], all[0].second, "0")));
+  ASSERT_TRUE(alt_weights_load(path, nullptr));
+
+  pairs_t expected;
+  for (size_t i = 0; i < all.size(); ++i)
+    if (alt_weights_get(types[i], all[i].second) > 0)
+      expected.push_back(all[i]);
+  ASSERT_LT(expected.size(), all.size());
+  EXPECT_EQ(all_pairs(a), expected);
+  EXPECT_EQ(rules_mutation_count(mutator->data->tree_cur), expected.size());
+  alt_weights_clear();
+
+}
+
+// A pick goes on after the last pair of the earlier picks. A rule of weight 0
+// that the walk passes over is not a done pair.
+TEST_F(RulesStageTest, RulesStageWithWeightsSpreadsOverPicks) {
+
+  random_set_seed(1234);
+  size_t  pairs = 0;
+  string  a = write_entry("weight_zero_picks", &pairs);
+  pairs_t unweighted = all_pairs(a);
+  ASSERT_EQ(unweighted.size(), pairs);
+
+  // The rule of the first pair gets the weight 0 in its node type, so each
+  // later pick passes over this rule before it goes on
+  uint32_t type = mutator->data->tree_cur->ft.nodes[unweighted[0].first].type;
+  const char *path = "afl_test_fuzz_out/weights.json";
+  ASSERT_TRUE(
+      write_text_file(path, one_weight_file(type, unweighted[0].second, "0")));
+  ASSERT_TRUE(alt_weights_load(path, nullptr));
+  pairs_t all = all_pairs(a);
+  ASSERT_LT(all.size(), unweighted.size());
+  ASSERT_GE(all.size(), 4u);
+
+  pairs_t joined;
+  for (size_t pick = 0; pick <= all.size(); ++pick) {
+
+    pairs_t got = rules_pick(a.c_str());
+    if (got.empty()) break;
+    EXPECT_EQ(got, slice(all, joined.size(), joined.size() + 3));
+    joined.insert(joined.end(), got.begin(), got.end());
+
+  }
+
+  EXPECT_EQ(joined, all);
+  alt_weights_clear();
 
 }
 

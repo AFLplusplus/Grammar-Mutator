@@ -25,6 +25,7 @@
 
 #include "grammar_parser_internal.h"
 #include "tree.h"
+#include "utils.h"
 
 static const char *reasons[REASON_COUNT] = {
 
@@ -58,7 +59,7 @@ static int compare_tree_files(const void *a, const void *b) {
 static void parse_job(job_t *job) {
 
   size_t   len = 0;
-  uint8_t *buf = gp_read_file(job->path, &len);
+  uint8_t *buf = read_whole_file(job->path, &len);
   if (!buf) {
 
     job->kind = RESULT_READ_ERROR;

@@ -17,6 +17,7 @@
  */
 
 #include "tree_mutation.h"
+#include "alt_weights.h"
 #include "f1_c_fuzz.h"
 #include "chunk_store.h"
 #include "utils.h"
@@ -228,9 +229,11 @@ size_t rules_mutation_count(tree_t *tree) {
 
     }
 
-    // An unknown rule id has no skipped alternative, so count every rule.
-    ret += f->rule >= node_num_rules[f->type] ? node_num_rules[f->type]
-                                              : node_num_rules[f->type] - 1;
+    // Count each rule of a weight above 0, except the rule of the node. An
+    // unknown rule id has no skipped alternative.
+    bool own = f->rule < node_num_rules[f->type] &&
+               alt_weights_get(f->type, f->rule) > 0;
+    ret += alt_weights_rules_on(f->type) - (own ? 1 : 0);
     ++i;
 
   }

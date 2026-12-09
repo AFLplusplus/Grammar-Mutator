@@ -88,6 +88,8 @@ The rules steps still take only every second step of the pick.
 So a pick tries all pairs only if the tree has no more pairs than the sum of the step variables of the other mutations.
 The new subtree has the generation limit of the node (see [Sized Regeneration](#sized-regeneration)).
 A forced rule can need more bytes than that limit, because the generator always builds the rule that it gets.
+With `ALTERNATIVE_WEIGHTS`, the rules mutation skips each pair whose rule has the weight 0, and the pair count does not count it.
+Below the root of the new subtree, the generator picks the rules by weight (see [alternative-weights.md](alternative-weights.md)).
 
 ### Random Mutation
 
@@ -96,6 +98,10 @@ It gives the node a new random subtree of the same node type.
 Parts of this subtree below its root can come from the chunk store (see [Children from the Chunk Store](#children-from-the-chunk-store)).
 The generator code of the grammar makes this subtree, as for `grammar_generator-<name>`.
 The new subtree has the generation limit of the node (see [Sized Regeneration](#sized-regeneration)).
+
+Without weights, the generator gives the same chance to each rule that fits the length limit.
+`ALTERNATIVE_WEIGHTS` names a file that gives a weight to alternatives of the grammar (see [alternative-weights.md](alternative-weights.md)).
+The generator then picks each rule by weight, and does not pick a rule of weight 0 if another rule fits.
 
 ### Sized Regeneration
 

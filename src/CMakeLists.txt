@@ -17,6 +17,7 @@
 
 # Grammar mutator
 add_library(grammarmutator SHARED
+  alt_weights.c
   chunk_store.c
   flat_tree.c
   list.c

@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 
 #include "helpers.h"
+#include "alt_weights.h"
 #include "tree.h"
 #include "custom_mutator.h"
 #include "f1_c_fuzz.h"
@@ -272,6 +273,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   chunk_store_set_max_nodes(splice_max_nodes_from_env());
   tree_set_regen_factor(regen_size_factor_from_env());
   tree_set_pool_first_percent(pool_first_percent_from_env());
+  alt_weights_load_from_env();
 
   my_mutator_t *data = (my_mutator_t *)calloc(1, sizeof(my_mutator_t));
   if (!data) {
@@ -414,6 +416,7 @@ void afl_custom_deinit(my_mutator_t *data) {
   free(data);
 
   chunk_store_clear();
+  alt_weights_clear();
 
 }
 
@@ -1054,8 +1057,11 @@ static bool next_rules_mutation_pair(my_mutator_t *data) {
 
     }
 
-    // The first pairs were done in earlier picks of the entry
-    if (data->cur_rules_mutation_rule_id != nodes[node].rule) {
+    // A rule of weight 0 has no pair. The first pairs were done in earlier
+    // picks of the entry.
+    uint32_t rule = data->cur_rules_mutation_rule_id;
+    if (rule != nodes[node].rule &&
+        alt_weights_get(nodes[node].type, rule) > 0) {
 
       if (!data->rules_skip) return true;
       --data->rules_skip;

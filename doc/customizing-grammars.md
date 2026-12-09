@@ -221,6 +221,12 @@ The `.g4` outputs also show limits of the grammar and of the generator:
   space after each token. So a new subtree can hold `@ x`, which is not
   valid Ruby.
 
+## Alternative Weights
+
+The generator gives the same chance to each alternative that fits the length limit.
+A weight file can make some alternatives rare, without a change of the grammar.
+[alternative-weights.md](alternative-weights.md) gives the format of the file and the command that lists its keys.
+
 ## Parse Time Limit and Ambiguous Grammars
 
 The mutator parses each queue entry that has no tree file. It stops a parse

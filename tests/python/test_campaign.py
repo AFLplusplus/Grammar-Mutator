@@ -1955,6 +1955,13 @@ class RunCampaignEnvTest(TempDirTest):
     def test_regen_size_factor_reaches_the_container(self) -> None:
         self.check_env_reaches_the_container("REGEN_SIZE_FACTOR=4")
 
+    def test_weight_file_of_the_mutator_commit_reaches_the_container(self) -> None:
+        # The image holds the mutator commit in /opt/gm-js, so the weight file
+        # of the JavaScript grammar has this path in the container
+        path = "grammars/g4/javascript/alternative-weights.json"
+        self.assertTrue((CAMPAIGN_DIR.parent / path).is_file())
+        self.check_env_reaches_the_container(f"ALTERNATIVE_WEIGHTS=/opt/gm-js/{path}")
+
     def test_path_value_reaches_the_container(self) -> None:
         self.check_env_reaches_the_container("ALTERNATIVE_WEIGHTS=/opt/gm-js/grammars/g4/javascript/w-1.json")
 
