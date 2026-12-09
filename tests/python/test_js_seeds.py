@@ -927,7 +927,7 @@ class FilterTest(unittest.TestCase):
     def test_group_kill_reaches_grandchildren(self):
         mark = self.tmp / "mark"
         fake = self.tmp / "grand.sh"
-        fake.write_text('#!/bin/sh\n(sleep 0.6; touch "$(cat "$2")") &\nsleep 5\n')
+        fake.write_text('#!/bin/sh\n(sleep 1; touch "$(cat "$2")") &\nsleep 5\n')
         fake.chmod(0o755)
         seeds = self.tmp / "G"
         (seeds / "mjsunit").mkdir(parents=True)
@@ -941,8 +941,8 @@ class FilterTest(unittest.TestCase):
             1,
         )
         self.assertEqual(summary.timed_out, Counter(mjsunit=1))
-        # The grandchild would write the mark 0.6 s after the start.
-        time.sleep(1.0)
+        # The kill comes at 0.3 s. The grandchild would write the mark at 1 s.
+        time.sleep(1.5)
         self.assertFalse(mark.exists())
 
     def test_group_kill_after_normal_exit(self):
