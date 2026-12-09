@@ -3664,6 +3664,8 @@ class InContainerSeedsTest(TempDirTest):
         self.assertEqual(self.names(seeds / "js"), ["b.js", "d.js"])
         self.assertEqual(self.names(seeds / "qjs"), ["b.js", "c.js"])
         self.assertEqual(self.names(seeds / "ruby"), ["b.rb", "c.rb"])
+        # The tree parse and the FuzzIL compile read both subsets
+        self.assertEqual(self.names(seeds / "js-qjs"), ["b.js", "c.js", "d.js"])
         # The sets of the hash check stay whole
         self.assertEqual(len(self.names(seeds / "ruby-mruby")), 3)
         # The sample of 50 seeds of the validity check is the whole subset
@@ -3678,6 +3680,9 @@ class InContainerSeedsTest(TempDirTest):
         calls = self.container("--validity", "--ruby-grammar", "json")
         self.assertFalse([c for c in calls if " collect subset " in f" {c} "])
         self.assertEqual(self.names(self.work / "seeds" / "js"), sorted(SUBSET_JS))
+        # The tree parse and the FuzzIL compile read the JavaScript set, as
+        # before the option
+        self.assertFalse((self.work / "seeds" / "js-qjs").exists())
 
     def test_replay_profiles_the_seed_subset(self) -> None:
         campaign = self.dir / "campaign"
@@ -3714,7 +3719,35 @@ class InContainerSeedsTest(TempDirTest):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+        # No warning in the campaign log (cp -n warns with coreutils 9.4)
+        self.assertEqual(result.stderr, "")
         self.assertEqual(self.names(dest), ["a.js", "b.js", "c.js"])
+
+    def test_run_gets_only_the_trees_of_its_seeds(self) -> None:
+        # The trees come from both subsets, so they can hold the trees of
+        # seeds that the run does not have
+        write(self.dir / "seeds" / "a.js", "a")
+        write(self.dir / "seeds" / "b.js", "b")
+        for name in ("a.js", "b.js", "c.js"):
+            write(self.dir / "trees" / name, "tree")
+        dest = self.dir / "run" / "trees"
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'. "$1"; seed_trees "{self.dir / "seeds"}" "{self.dir / "trees"}" "{dest}"',
+                "bash",
+                str(CAMPAIGN_DIR / "in-container.sh"),
+            ],
+            env=dict(os.environ, GM_FUNCTIONS_ONLY="1"),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "2\n")
+        self.assertEqual(self.names(dest), ["a.js", "b.js"])
 
 
 @unittest.skipUnless(

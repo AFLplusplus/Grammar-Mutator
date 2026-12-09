@@ -194,12 +194,31 @@ fuzzilli_import() {
 # The QuickJS seeds are a part of the JavaScript seeds. But with
 # --seed-count, the QuickJS subset can hold seeds that the JavaScript subset
 # does not hold. The tree parse and the FuzzIL compile read this folder, so
-# that each run of both targets gets the trees and programs of its seeds.
+# that each run of both targets gets the trees and programs of its seeds. A
+# seed of both sets has the same content in both.
 js_qjs_seeds() {
   rm -rf "${1:?}"
   mkdir -p "$1"
+  cp -R "$SEEDS/qjs/." "$1/"
   cp -R "$SEEDS/js/." "$1/"
-  cp -Rn "$SEEDS/qjs/." "$1/"
+}
+
+# Copy the tree files of the seeds in the folder $1 from the tree folder $2
+# into the new folder $3, and print their number. The tree folder can hold
+# the trees of seeds that are not in $1 (see js_qjs_seeds).
+seed_trees() {
+  local path
+  local -a files=()
+  mkdir -p "$3"
+  for path in "$1"/*; do
+    if [ -f "$2/${path##*/}" ]; then
+      files+=("$2/${path##*/}")
+    fi
+  done
+  if [ "${#files[@]}" -gt 0 ]; then
+    printf '%s\0' "${files[@]}" | xargs -0 cp -t "$3" --
+  fi
+  echo "${#files[@]}"
 }
 
 # Print the number of the next kept session of the Nautilus or Fuzzilli run
@@ -1130,7 +1149,11 @@ fi
 # --seed-count: replace the seed folder of each target with its subset. The
 # Ruby folder holds the set of --ruby-seeds. The work folder of a campaign
 # is new (a resume uses the same seed count), so no step reads trees or
-# FuzzIL programs of another subset.
+# FuzzIL programs of another subset. JS_QJS_SEEDS is the folder of the tree
+# parse and of the FuzzIL compile: the JavaScript seeds, which hold the
+# QuickJS seeds, or with a subset the seeds of both subsets.
+rm -rf "${SEEDS:?}/js-qjs"
+JS_QJS_SEEDS=$SEEDS/js
 if [ -n "$seed_count" ]; then
   for target in js qjs ruby; do
     subset_size=$(collect subset "$SEEDS/$target" "$SEEDS/$target.subset" "$seed_count")
@@ -1138,6 +1161,8 @@ if [ -n "$seed_count" ]; then
     mv "$SEEDS/$target.subset" "$SEEDS/$target"
     log "$target: keep the first $subset_size seeds in the order of the content hash"
   done
+  JS_QJS_SEEDS=$SEEDS/js-qjs
+  js_qjs_seeds "$JS_QJS_SEEDS"
 fi
 # versions.txt of a resume has these lines from the first start
 if [ "$resume" = no ]; then
@@ -1333,17 +1358,14 @@ done
 # parse reads the JavaScript seeds and the QuickJS seeds, so the qjs runs use
 # the same trees. A resume keeps the trees of the first start.
 js_trees=$RUNS_DIR/js-trees
-# The seeds of the parse and of the compile (see js_qjs_seeds)
-js_seeds=$RUNS_DIR/js-qjs-seeds
 for run in $kept_runs; do
   case "$(run_kind "$run"):$run" in
     mutator:js-*|mutator:qjs-*)
       if [ ! -d "$js_trees" ]; then
         log "parse the JavaScript seeds into trees"
         rm -rf "${js_trees:?}.tmp"
-        js_qjs_seeds "$js_seeds"
         step timeout "$PARSE_LIMIT" /opt/gm-js/grammar_parser-javascript \
-          "$js_seeds" "$js_trees.tmp" > "$RUNS_DIR/parse.log" 2>&1 || true
+          "$JS_QJS_SEEDS" "$js_trees.tmp" > "$RUNS_DIR/parse.log" 2>&1 || true
         mkdir -p "$js_trees.tmp"
         mv "$js_trees.tmp" "$js_trees"
       fi
@@ -1354,7 +1376,7 @@ done
 
 # The seeded Fuzzilli runs get the seeds as FuzzIL programs. The compile
 # runs once for each campaign, on the JavaScript seeds and the QuickJS seeds
-# (see js_qjs_seeds). A seed runs after shims.js, so each program starts with
+# (JS_QJS_SEEDS). A seed runs after shims.js, so each program starts with
 # shims.js. A resume keeps the programs of the first start (the compile
 # writes compile.txt at its end).
 fuzzilli_seeds=$RUNS_DIR/fuzzilli-seeds
@@ -1362,9 +1384,8 @@ case "$kept_runs" in
   *"-fuzzilli-seeded "*)
     if [ ! -f "$fuzzilli_seeds/compile.txt" ]; then
       log "compile the JavaScript seeds to FuzzIL programs"
-      js_qjs_seeds "$js_seeds"
       step timeout "$COMPILE_LIMIT" "${PY[@]}" -m grammar_mutator.campaign.baselines compile \
-        "$js_seeds" "$SEEDS/shims.js" "$fuzzilli_seeds" --tool "$FUZZILTOOL" \
+        "$JS_QJS_SEEDS" "$SEEDS/shims.js" "$fuzzilli_seeds" --tool "$FUZZILTOOL" \
         --jobs "$(nproc)" > "$RUNS_DIR/compile.log" 2>&1 \
         || { tail -20 "$RUNS_DIR/compile.log"; die "the seed compile failed"; }
       log "$(tail -n 1 "$RUNS_DIR/compile.log")"
@@ -1393,8 +1414,8 @@ done
 # continue a stopped run, LEFT is its time left in seconds and COUNT is the
 # number of this resume ("collect resume" gives them and writes run.txt).
 start_run() {
-  local run=$1 cpu=$2 left=${3:-} count=${4:-} out dest time log what trees=0 path seed_count input
-  local -a tree_files=() pin=() tool=() import=() run_env=()
+  local run=$1 cpu=$2 left=${3:-} count=${4:-} out dest time log what trees=0 seed_count input
+  local -a pin=() tool=() import=() run_env=()
   plan_run "$run"
   out=$RUN_DIR
   dest=$RESULT/$run
@@ -1424,21 +1445,9 @@ start_run() {
     esac
     if [ "$RUN_KIND" != mutator ]; then
       :
-    elif [ "${run%%-*}" = js ]; then
-      cp -R "$js_trees" "$out/default/trees"
-      trees=$(find "$out/default/trees" -type f | wc -l)
-    elif [ "${run%%-*}" = qjs ]; then
-      # Only the trees of the QuickJS seeds
-      mkdir -p "$out/default/trees"
-      for path in "$RUN_SEEDS"/*; do
-        if [ -f "$js_trees/${path##*/}" ]; then
-          tree_files+=("$js_trees/${path##*/}")
-        fi
-      done
-      if [ "${#tree_files[@]}" -gt 0 ]; then
-        printf '%s\0' "${tree_files[@]}" | xargs -0 cp -t "$out/default/trees" --
-      fi
-      trees=${#tree_files[@]}
+    elif [ "${run%%-*}" = js ] || [ "${run%%-*}" = qjs ]; then
+      # Only the trees of the seeds of the run
+      trees=$(seed_trees "$RUN_SEEDS" "$js_trees" "$out/default/trees")
     fi
     # A seeded Fuzzilli run starts from a copy of the imported corpus of its
     # target
