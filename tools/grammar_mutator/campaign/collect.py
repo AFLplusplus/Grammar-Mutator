@@ -33,7 +33,8 @@ run       Copy the stats files of the AFL++ instance folder INSTANCE into
           code, the seeds that timed out (from the afl-fuzz output LOG), and
           the queue, crash, and hang counts to DEST/run.txt. The crash and
           hang counts include the backup folders of a resumed run
-          (crashes.<time> and hangs.<time>).
+          (crashes.<time> and hangs.<time>). If the run has crash files,
+          keep them in DEST/crashes.tar.gz.
 resume    Tell how to continue the run in RUN_DIR (the folder with the AFL++
           instance folder default/, or the folder of a Nautilus or Fuzzilli
           run) after a stop. PLANNED is the planned time in seconds. Print
@@ -73,6 +74,10 @@ STATS_FILES = ("fuzzer_stats", "plot_data", "grammar_mutator_stats")
 # The archive of the queue files in the result folder of a run. The coverage
 # replay reads it (doc/coverage.md).
 QUEUE_ARCHIVE = "queue.tar.gz"
+
+# The archive of the crash files in the result folder of an AFL++ run. The
+# crash files stay private (see .gitignore).
+CRASH_ARCHIVE = "crashes.tar.gz"
 
 # The largest number of names in an error message
 NAMES_IN_ERROR = 5
@@ -238,16 +243,29 @@ def archive_queue(queue: Path, archive: Path) -> None:
     archive_queues([(queue, "")], archive)
 
 
-def archive_queues(sources: list, archive: Path) -> None:
+def archive_queues(sources: list, archive: Path, top: str = "queue") -> None:
     """Write the test cases of several queue folders to ARCHIVE, as
     archive_queue does. SOURCES holds (folder, prefix) pairs: the member of
-    a file is queue/<prefix><name>."""
+    a file is <TOP>/<prefix><name>."""
     partial = archive.with_name(f".{archive.name}.partial")
     with tarfile.open(partial, "w:gz") as tar:
         for queue, prefix in sources:
             for name in sorted(entries(queue)):
-                tar.add(queue / name, arcname=f"queue/{prefix}{name}", recursive=False)
+                tar.add(queue / name, arcname=f"{top}/{prefix}{name}", recursive=False)
     os.replace(partial, archive)
+
+
+def archive_crashes(instance: Path, archive: Path) -> None:
+    """Write the crash files of an AFL++ instance to ARCHIVE, if it has any.
+
+    The members are crashes/<name>, and crashes/<backup>/<name> for the
+    backup folders of a resumed run (see found_files). The archive holds no
+    README.txt and no dot files.
+    """
+    sources = [(instance / "crashes", "")]
+    sources += [(folder, f"{folder.name}/") for folder in sorted(instance.glob("crashes.*"))]
+    if any(entries(folder) for folder, _ in sources):
+        archive_queues(sources, archive, top="crashes")
 
 
 def found_files(instance: Path, kind: str) -> list:
@@ -293,6 +311,7 @@ def collect_run(instance: Path, dest: Path, exit_code: int, log: Path) -> None:
             archive_queue(instance / "queue", dest / QUEUE_ARCHIVE)
         lines.append(f"queue: {len(queue)}")
         lines.append(f"crashes: {len(found_files(instance, 'crashes'))}")
+        archive_crashes(instance, dest / CRASH_ARCHIVE)
         lines.append(f"hangs: {len(found_files(instance, 'hangs'))}")
         for label, value in sorted(count_labels(queue).items()):
             lines.append(f"op.{label}: {value}")

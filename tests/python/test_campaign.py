@@ -243,6 +243,43 @@ class CollectTest(TempDirTest):
         self.assertIn("crashes: 3", lines)
         self.assertIn("hangs: 1", lines)
 
+    def test_result_keeps_the_crash_files(self) -> None:
+        # The crash files stay private in the result folder: an archive with
+        # the crash files of the run and of the backups of a resume, without
+        # the README.txt of AFL++
+        instance = self.make_instance()
+        write(instance / "crashes" / "id:000001,sig:06,src:000002", "c2")
+        write(instance / "crashes.2026-12-07-01:02:03" / "id:000000,sig:11,src:000003", "c3")
+        write(instance / "crashes.2026-12-07-01:02:03" / "README.txt", "readme")
+        dest = self.dir / "result" / "js-mixed"
+        collect.collect_run(instance, dest, 0, self.make_log())
+        with tarfile.open(dest / "crashes.tar.gz", "r:gz") as archive:
+            self.assertEqual(
+                sorted(archive.getnames()),
+                [
+                    "crashes/crashes.2026-12-07-01:02:03/id:000000,sig:11,src:000003",
+                    "crashes/id:000000,sig:11,src:000001",
+                    "crashes/id:000001,sig:06,src:000002",
+                ],
+            )
+            member = archive.extractfile("crashes/id:000001,sig:06,src:000002")
+            assert member is not None
+            self.assertEqual(member.read(), b"c2")
+        # A run with no crash file has no archive
+        for path in (instance / "crashes").iterdir():
+            path.unlink()
+        shutil.rmtree(instance / "crashes.2026-12-07-01:02:03")
+        dest = self.dir / "result" / "js-custom"
+        collect.collect_run(instance, dest, 0, self.make_log())
+        self.assertFalse((dest / "crashes.tar.gz").exists())
+        # The archives stay out of the repository
+        result = subprocess.run(
+            ["git", "check-ignore", "-q", "--no-index", "doc/campaigns/2026-12-09/js-mixed-2/crashes.tar.gz"],
+            cwd=CAMPAIGN_DIR.parent,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, "crashes.tar.gz is not ignored")
+
     def test_collect_run_missing_instance(self) -> None:
         dest = self.dir / "result" / "js-custom"
         write(dest / "run.txt", "run: js-custom\n")
