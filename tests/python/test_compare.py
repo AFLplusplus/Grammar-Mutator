@@ -129,9 +129,53 @@ class ReportTest(unittest.TestCase):
         self.assertIn("| 210 |", js)
         self.assertIn("1.00", js)
         self.assertIn("Reachable regions: 1,000", js)
-        self.assertIn("met", js)
+        self.assertIn("Verdict: met (", js)
+        self.assertIn("lead 10.00 points", js)
         self.assertNotIn("no verdict", js)
         self.assertIn("no verdict: fewer than 3 runs of mixed", ruby)
+
+    def test_a_short_run_count_of_another_tool_blocks_the_verdict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for i in (1, 2, 3):
+                write_report(Path(tmp), f"js-mixed-{i}", 200 + i, [])
+            for i in (1, 2):
+                write_report(Path(tmp), f"js-afl-dict-{i}", 100 + i, [])
+            _, out, _ = run_main([tmp])
+        self.assertIn("no verdict: fewer than 3 runs of afl-dict", out)
+        self.assertNotIn("Verdict:", out)
+
+    def test_the_newest_replay_folder_is_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            write_report(Path(tmp) / "coverage", "js-mixed-1", 100, [])
+            write_report(Path(tmp) / "coverage-2", "js-mixed-1", 150, [])
+            write_report(Path(tmp) / "coverage-10", "js-mixed-1", 170, [])
+            _, out, _ = run_main([tmp])
+        self.assertIn("coverage-10", out.splitlines()[0])
+        self.assertIn("| 170 |", out)
+
+    def test_repeats_sort_by_number(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for i in (1, 2, 10):
+                write_report(Path(tmp), f"js-mixed-{i}", i * 100, [])
+            _, out, _ = run_main([tmp])
+        self.assertIn("100, 200, 1,000", out)
+
+    def test_above_seeds_is_n_a_if_a_run_has_none(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            write_report(Path(tmp), "js-mixed-1", 100, [], above=5)
+            write_report(Path(tmp), "js-mixed-2", 100, [], above=None)
+            _, out, _ = run_main([tmp])
+        self.assertIn("| n/a | n/a | n/a |", out)
+
+    def test_a_wrong_subject_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            write_report(Path(tmp), "js-mixed-1", 100, [])
+            status, out, err = run_main([tmp, "--subject", "js-mixd"])
+            self.assertEqual((status, out), (1, ""))
+            self.assertIn("mixd", err)
+            status, out, err = run_main([tmp, "--subject", "ruby-mixed"])
+            self.assertEqual((status, out), (1, ""))
+            self.assertIn("ruby", err)
 
     def test_default_subject_and_option(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

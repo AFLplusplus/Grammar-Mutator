@@ -14,8 +14,10 @@ Usage: python -m grammar_mutator.campaign.compare DIR [--subject RUN,...]
            [--margin POINTS] [--json OUT]
 
 DIR is the result of a campaign. The module reads the replay reports
-DIR/coverage/<run>/coverage.json (or DIR/<run>/coverage.json, if DIR has no
-folder "coverage"). A run with repeats has the folder name <run>-<i>, for
+DIR/coverage/<run>/coverage.json. If DIR has more than one replay folder
+(coverage, coverage-2, ...), it reads the newest. If DIR has none, it reads
+DIR/<run>/coverage.json. The first line of the output names the folder.
+A run with repeats has the folder name <run>-<i>, for
 example js-mixed-1. The target of a run is the part of its name before the
 first "-". The tool is the rest of the name, for example mixed or afl-dict.
 
@@ -24,7 +26,9 @@ For each target, the module prints Markdown:
 - a table with the regions of each run in the included scope, the median,
   the lowest, and the highest run, the median regions above the seeds, and
   the A12 and p of the subject against the tool;
-- the verdict of stop condition A (see the design of the comparison);
+- the verdict: "met" if every run of the subject covers more regions than
+  every run of each other tool, and the median of the subject leads the
+  best other median by at least the margin;
 - for each other tool, the files where the tool covers more than the subject.
 
 --subject names the subject runs (default: the "mixed" run of each target).
@@ -48,7 +52,7 @@ from pathlib import Path
 
 from grammar_mutator.campaign.report import NA, table
 from grammar_mutator.coverage.profile import CoverageError
-from grammar_mutator.coverage.report import FORMAT
+from grammar_mutator.coverage.report import FORMAT, read_reports
 
 # The runs of a tool that a verdict needs
 MIN_RUNS = 3
@@ -110,7 +114,7 @@ class Verdict:
 
 
 def verdict(subject: Sequence[int], others: Mapping[str, Sequence[int]], reachable: int, margin: float) -> Verdict:
-    """Return the verdict of stop condition A for one target.
+    """Return the verdict for one target.
 
     Every run of the subject must be above every run of each other tool.
     The median of the subject must lead the highest other median by MARGIN
@@ -175,9 +179,8 @@ class RunData:
     functions: dict
 
 
-def read_run(path: Path) -> RunData:
-    """Read the included scope of one coverage.json."""
-    report = json.loads(path.read_text(encoding="utf-8"))
+def read_run(path: Path, report: Mapping) -> RunData:
+    """Return the included scope of REPORT, the content of the coverage.json at PATH."""
     if report.get("format") != FORMAT:
         raise CoverageError(f"{path} is not a coverage report")
     included = report["scopes"]["included"]
@@ -196,35 +199,50 @@ def read_run(path: Path) -> RunData:
 
 
 def split_name(folder: str) -> tuple:
-    """Return the run name, the target, and the tool of a run folder name."""
-    run = re.sub(r"-\d+$", "", folder)
+    """Return the run name, the repeat, the target, and the tool of a run folder name."""
+    match = re.fullmatch(r"(.*?)(?:-(\d+))?", folder)
+    run = match.group(1) if match else folder
+    repeat = int(match.group(2)) if match and match.group(2) else 0
     target, _, tool = run.partition("-")
-    return run, target, tool
+    return run, repeat, target, tool
 
 
-def read_runs(result: Path) -> dict:
-    """Return {target: {tool: [RunData, ...]}} for the reports of a campaign result.
+def replay_folder(result: Path) -> Path:
+    """Return the newest replay folder of RESULT (coverage, coverage-2, ...), or RESULT itself."""
 
-    The runs of a tool are in the order of their folder names. The
+    def number(path: Path) -> int:
+        suffix = path.name.removeprefix("coverage").removeprefix("-")
+        return int(suffix) if suffix.isdigit() else 1
+
+    found = [path for path in result.glob("coverage*") if path.is_dir() and re.fullmatch(r"coverage(-\d+)?", path.name)]
+    return max(found, key=number) if found else result
+
+
+def read_runs(folder: Path) -> dict:
+    """Return {target: {tool: [RunData, ...]}} for the reports in FOLDER/<run>/.
+
+    The runs of a tool are in the order of their repeat numbers. The
     reachable regions of the reports of a target must be the same.
     """
-    folder = result / "coverage" if (result / "coverage").is_dir() else result
-    targets: dict = {}
+    found: dict = {}
     reachable: dict = {}
-    for path in sorted(folder.glob("*/coverage.json")):
-        _, target, tool = split_name(path.parent.name)
+    for path, report in read_reports(folder):
+        _, repeat, target, tool = split_name(path.parent.name)
         if not tool:
             continue
-        data = read_run(path)
+        data = read_run(path, report)
         if reachable.setdefault(target, data.reachable) != data.reachable:
             raise CoverageError(
                 f"the reports of {target} do not agree on the reachable regions "
                 f"({reachable[target]:,} and {data.reachable:,} in {path.parent.name})"
             )
-        targets.setdefault(target, {}).setdefault(tool, []).append(data)
-    if not targets:
+        found.setdefault(target, {}).setdefault(tool, []).append((repeat, data))
+    if not found:
         raise CoverageError(f"no coverage.json in {folder}/*/")
-    return targets
+    return {
+        target: {tool: [data for _, data in sorted(runs, key=lambda run: run[0])] for tool, runs in tools.items()}
+        for target, tools in found.items()
+    }
 
 
 def count(value: float) -> str:
@@ -242,13 +260,13 @@ def compare_target(tools: Mapping[str, Sequence[RunData]], subject: str, margin:
         if not runs:
             continue
         regions = [run.regions for run in runs]
-        above = [run.above_seeds for run in runs if run.above_seeds is not None]
+        above = [run.above_seeds for run in runs]
         row: dict = {
             "regions": regions,
             "median": statistics.median(regions),
             "lowest": min(regions),
             "highest": max(regions),
-            "above_seeds": statistics.median(above) if above else None,
+            "above_seeds": None if None in above else statistics.median(above),
             "a12": None,
             "p": None,
         }
@@ -344,12 +362,21 @@ def parser_for() -> argparse.ArgumentParser:
 
 def main(argv: list) -> int:
     args = parser_for().parse_args(argv)
-    subjects = {}
-    for run in args.subject.split(",") if args.subject else []:
-        _, target, tool = split_name(run)
-        subjects[target] = tool
     try:
-        targets = read_runs(args.result)
+        folder = replay_folder(args.result)
+        targets = read_runs(folder)
+        subjects = {}
+        for run in args.subject.split(",") if args.subject else []:
+            _, _, target, tool = split_name(run)
+            if target not in targets:
+                raise CoverageError(
+                    f"--subject {run}: no runs of the target {target!r} (targets: {', '.join(targets)})"
+                )
+            if tool not in targets[target]:
+                raise CoverageError(
+                    f"--subject {run}: no runs of the tool {tool!r} (tools: {', '.join(targets[target])})"
+                )
+            subjects[target] = tool
         results = {
             target: compare_target(tools, subjects.get(target, SUBJECT_TOOL), args.margin)
             for target, tools in sorted(targets.items())
@@ -359,6 +386,7 @@ def main(argv: list) -> int:
         return 1
     if args.json:
         args.json.write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8")
+    sys.stdout.write(f"Reports: {folder}\n\n")
     sys.stdout.write("\n".join(format_target(target, data, args.margin) for target, data in results.items()))
     return 0
 
