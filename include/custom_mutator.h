@@ -221,6 +221,10 @@ size_t regen_size_factor_from_env(void);
 // empty gives 0. Any other value gives a warning and 0.
 uint32_t pool_first_percent_from_env(void);
 
+// Read TOKEN_DICT_PERCENT: a whole number from 0 to 100. Unset or empty gives
+// TOKEN_DICT_PERCENT_DEFAULT. Any other value gives a warning and the default.
+uint32_t token_dict_percent_from_env(void);
+
 // The largest donor file: 1 MiB, the largest test case of AFL++ (MAX_FILE)
 #define DONOR_MAX_BYTES ((size_t)1 << 20)
 

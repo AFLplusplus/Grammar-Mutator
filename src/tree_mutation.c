@@ -20,6 +20,7 @@
 #include "alt_weights.h"
 #include "f1_c_fuzz.h"
 #include "chunk_store.h"
+#include "token_texts.h"
 #include "utils.h"
 
 static size_t max_tree_len = 1000;
@@ -115,7 +116,8 @@ bool tree_pool_child(ftree_t *t, uint32_t parent, uint32_t type, int max_len,
 // which this function clears first. The subtree has the type of the node. Its
 // limit follows the size of the node (see regen_limit_for). With
 // POOL_FIRST_PERCENT, parts below the root can come from the chunk store.
-// Return false if memory runs out.
+// With TOKEN_DICT, a token node can get a dictionary text. Return false if
+// memory runs out.
 static bool generate(ftree_t *out, const ftree_t *tree, uint32_t node,
                      int rule_id) {
 
@@ -125,8 +127,10 @@ static bool generate(ftree_t *out, const ftree_t *tree, uint32_t node,
   ftree_clear(out);
   int consumed = 0;
   gen_child_hook = pool_first_percent ? tree_pool_child : NULL;
+  gen_token_hook = token_dict_gen_on() ? token_dict_gen_hook : NULL;
   uint32_t root = gen_funcs[type](out, FT_NONE, (int)limit, &consumed, rule_id);
   gen_child_hook = NULL;
+  gen_token_hook = NULL;
   return root != FT_NONE && !out->oom;
 
 }

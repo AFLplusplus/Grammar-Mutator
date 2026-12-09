@@ -274,9 +274,11 @@ else ()
     message(FATAL_ERROR "The g4 grammar file does not exist: ${GRAMMAR_FILE}")
   endif ()
   set(G4_BUILD OFF)
+  # A JSON grammar has no parse map, so it has no token keys
+  set(PARSE_MAP "")
 endif ()
 execute_process(
-  COMMAND ${GRAMMAR_PYTHON} -m grammar_mutator.grammar.f1_c_gen ${GRAMMAR_JSON} ${CMAKE_BINARY_DIR}/f1
+  COMMAND ${GRAMMAR_PYTHON} -m grammar_mutator.grammar.f1_c_gen ${GRAMMAR_JSON} ${CMAKE_BINARY_DIR}/f1 ${PARSE_MAP}
   RESULT_VARIABLE result
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 if (result)

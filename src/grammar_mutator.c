@@ -38,6 +38,7 @@
 #include "tree_trimming.h"
 #include "chunk_store.h"
 #include "parse_cache.h"
+#include "token_texts.h"
 #include "utils.h"
 
 // default number of mutations of three mutation strategies
@@ -149,10 +150,12 @@ size_t regen_size_factor_from_env(void) {
 
 }
 
-uint32_t pool_first_percent_from_env(void) {
+// Read the environment variable `name`: a whole number from 0 to 100. Unset
+// or empty gives `def`. Any other value gives a warning and `def`.
+static uint32_t percent_from_env(const char *name, uint32_t def) {
 
-  const char *ptr = getenv("POOL_FIRST_PERCENT");
-  if (!ptr || !*ptr) return 0;
+  const char *ptr = getenv(name);
+  if (!ptr || !*ptr) return def;
 
   uint32_t percent = 0;
   for (const char *p = ptr; *p; ++p) {
@@ -160,9 +163,10 @@ uint32_t pool_first_percent_from_env(void) {
     if (*p < '0' || *p > '9' || percent * 10 + (uint32_t)(*p - '0') > 100) {
 
       fprintf(stderr,
-              "[grammar mutator] warning: POOL_FIRST_PERCENT must be a whole "
-              "number from 0 to 100. The mutator uses 0.\n");
-      return 0;
+              "[grammar mutator] warning: %s must be a whole number from 0 to "
+              "100. The mutator uses %u.\n",
+              name, (unsigned)def);
+      return def;
 
     }
 
@@ -171,6 +175,18 @@ uint32_t pool_first_percent_from_env(void) {
   }
 
   return percent;
+
+}
+
+uint32_t pool_first_percent_from_env(void) {
+
+  return percent_from_env("POOL_FIRST_PERCENT", 0);
+
+}
+
+uint32_t token_dict_percent_from_env(void) {
+
+  return percent_from_env("TOKEN_DICT_PERCENT", TOKEN_DICT_PERCENT_DEFAULT);
 
 }
 
@@ -333,6 +349,11 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   data->fuzz_steps_max = fuzz_steps_max_from_env();
   data->fuzz_pick_ms = fuzz_pick_ms_from_env();
 
+  // A bad dictionary stops the start
+  size_t token_steps = 0;
+  if (!token_texts_load_from_env(&token_steps, token_dict_percent_from_env()))
+    exit(EXIT_FAILURE);
+
   // The configured weights. The fixed mode uses them as before.
   const size_t configured[STAGE_WEIGHTS_COUNT] = {
 
@@ -460,6 +481,7 @@ void afl_custom_deinit(my_mutator_t *data) {
 
   chunk_store_clear();
   alt_weights_clear();
+  token_dict_clear();
 
 }
 

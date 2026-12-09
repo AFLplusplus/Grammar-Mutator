@@ -134,6 +134,10 @@ test_custom_mutator.o: test_custom_mutator.cpp $(GTEST_INCLUDE)
 test_donor_dir.o: test_donor_dir.cpp $(GTEST_INCLUDE)
 	$(CXX) $(CXX_DEFINES) $(CXX_INCLUDES) -I../third_party/rxi_map $(CXX_FLAGS) $(DEP_FLAGS) -o $@ -c $<
 
+.PRECIOUS: test_token_texts.o
+test_token_texts.o: test_token_texts.cpp $(GTEST_INCLUDE)
+	$(CXX) $(CXX_DEFINES) $(CXX_INCLUDES) -I../third_party/rxi_map $(CXX_FLAGS) $(DEP_FLAGS) -o $@ -c $<
+
 .PRECIOUS: test_mutator_stats.o
 test_mutator_stats.o: test_mutator_stats.cpp $(GTEST_INCLUDE)
 	$(CXX) $(CXX_DEFINES) $(CXX_INCLUDES) -I../third_party/rxi_map $(CXX_FLAGS) $(DEP_FLAGS) -o $@ -c $<

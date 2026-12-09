@@ -15,11 +15,16 @@ Run them with `make test-python`.
 
 from __future__ import annotations
 
+import json
 import re
+import tempfile
 import unittest
+from pathlib import Path
 
+from grammar_mutator.grammar import f1_c_gen
 from grammar_mutator.grammar.f1_c_gen import CFuzzer
 from grammar_mutator.grammar.f1_common import LimitFuzzer
+from grammar_mutator.grammar.g4_c_gen import PARSE_MAP_VERSION, GrammarError, token_keys_of
 
 
 class ChildHookTest(unittest.TestCase):
@@ -36,6 +41,70 @@ class ChildHookTest(unittest.TestCase):
         self.assertEqual(calls, [("a", "A")] * 3)
         # No generator gets the parent `node` directly
         self.assertNotRegex(src, r"\bgen_node_\w+\(t, node\b")
+
+
+def c_array(src: str, name: str) -> list[int]:
+    """Return the values of the C array `name` in the generated source."""
+    match = re.search(rf"\b{name}\[\d*\] = \{{([^}}]*)\}};", src)
+    assert match is not None, name
+    return [int(value.rstrip("u")) for value in match.group(1).split(",")]
+
+
+# A grammar with two token keys (<NUM> and <ID>) and two other keys
+TOKEN_GRAMMAR = {"<start>": [["<value>"]], "<value>": [["<NUM>"], ["<ID>"]], "<NUM>": [["1"]], "<ID>": [["a"]]}
+
+
+def token_hook_functions(src: str) -> list[str]:
+    """Return the names of the generated functions that call the token hook."""
+    names = []
+    for name, body in re.findall(r"^uint32_t gen_node_(\w+)\(.*?\{(.*?)^\}", src, re.DOTALL | re.MULTILINE):
+        if "gen_token_hook(" in body:
+            names.append(name)
+    return names
+
+
+class TokenTableTest(unittest.TestCase):
+    def test_the_table_marks_the_token_keys(self) -> None:
+        src = CFuzzer(TOKEN_GRAMMAR, token_keys={"<NUM>", "<ID>"}).gen_fuzz_src()
+        self.assertEqual(c_array(src, "node_type_is_token"), [0, 0, 0, 1, 1])
+        # Only the generator of a token key calls the hook, and only for a
+        # node with no fixed rule (a rules step keeps its rule)
+        self.assertEqual(token_hook_functions(src), ["NUM", "ID"])
+        self.assertIn(
+            "if (gen_token_hook && rule_index < 0) {\n"
+            "    node = gen_token_hook(t, parent, NODE_NUM, consumed);\n"
+            "    if (node != FT_NONE) return node;\n"
+            "  }",
+            src,
+        )
+
+    def test_a_json_grammar_has_no_token_key(self) -> None:
+        src = CFuzzer(TOKEN_GRAMMAR).gen_fuzz_src()
+        self.assertEqual(c_array(src, "node_type_is_token"), [0, 0, 0, 0, 0])
+        self.assertEqual(token_hook_functions(src), [])
+
+    def test_the_command_reads_the_token_keys_of_the_parse_map(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "include").mkdir()
+            (root / "g.json").write_text(json.dumps(TOKEN_GRAMMAR))
+            parse_map = {"version": PARSE_MAP_VERSION, "token_keys": {"<ID>": "ID"}}
+            (root / "map.json").write_text(json.dumps(parse_map))
+            self.assertEqual(f1_c_gen.cli([str(root / "g.json"), str(root), str(root / "map.json")]), 0)
+            src = (root / "src" / "f1_c_fuzz.c").read_text()
+            self.assertEqual(c_array(src, "node_type_is_token"), [0, 0, 0, 0, 1])
+            self.assertIn("extern const uint8_t node_type_is_token[5];", (root / "include" / "f1_c_fuzz.h").read_text())
+
+    def test_token_keys_of_checks_the_parse_map(self) -> None:
+        self.assertEqual(token_keys_of({"version": PARSE_MAP_VERSION, "token_keys": {"<A>": "A"}}), ["<A>"])
+        for parse_map in ({"version": 1, "token_keys": {}}, {"version": PARSE_MAP_VERSION}, []):
+            with self.subTest(parse_map=parse_map), self.assertRaises(GrammarError):
+                token_keys_of(parse_map)
+
+    def test_a_token_key_that_is_not_a_key_is_an_error(self) -> None:
+        with self.assertRaises(GrammarError):
+            CFuzzer(TOKEN_GRAMMAR, token_keys={"<NONE>"})
 
 
 class TerminalBytesTest(unittest.TestCase):
