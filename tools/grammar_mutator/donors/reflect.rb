@@ -171,7 +171,14 @@ rescue Exception
   "?"
 end
 
-def add(code, key)
+# The code that the test runs. A call with a block gets the test block in
+# place of its block, at the end of the code. The receiver can hold the same
+# text (proc { |x| x }), so only the end changes.
+def test_code(code, block)
+  block ? code[0, code.size - BLOCK.size] + TEST_BLOCK : code
+end
+
+def add(code, key, block = false)
   return if code.nil?
   idx = $count
   $count += 1
@@ -181,7 +188,7 @@ def add(code, key)
   ok = true
   $__calls = 0
   begin
-    eval(code.sub(BLOCK, TEST_BLOCK))
+    eval(test_code(code, block))
   rescue Exception
     ok = false
   end
@@ -192,7 +199,7 @@ def add_calls(obj, m, arity)
   return if DENY_METHODS.include?(m)
   key = "#{obj} | #{m}"
   arg_lists(arity).each { |args| add(call_code(obj, m, args, false), key) }
-  add(call_code(obj, m, [], true), key)
+  add(call_code(obj, m, [], true), key, true)
 end
 
 def arity_of(mod, m, kind)

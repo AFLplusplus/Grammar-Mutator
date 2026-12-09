@@ -33,6 +33,10 @@ it, leaves it out, counts it, and starts the target again. The target must
 write each output line at once (for example with stdbuf -oL), so that its
 last line names a probe that stopped it. See doc/donor-snippets.md.
 
+The script calls each function that it finds, so the target must be an
+engine build in a sandbox (for example a fuzzing harness in a container), not
+a full runtime on a host such as plain node.
+
 The tool prints one line NAME=VALUE for each count of summary.json.
 """
 
@@ -63,6 +67,11 @@ DEFAULT_TIMEOUT = 5.0
 # The candidates of one start of the target. One stop loses the work of at
 # most one step, and the probes of each start take a small part of the time.
 STEP = 2000
+# The largest number of starts in a row whose output shows no line after
+# their stop, and the largest number of skipped probes. A broken target
+# reaches one of them, and the run stops with an error.
+MAX_BLIND_STARTS = 20
+MAX_SKIPPED_PROBES = 1000
 # The causes of a stop of the target
 STOP_CAUSES = ("crash", "abort", "timeout", "exit")
 
@@ -96,6 +105,10 @@ class Language:
     # The lines before the script: the first candidate to test, the first
     # candidate not to test, and the probes not to do
     prelude: Callable[[int, int, list[str]], str]
+
+    def script_text(self) -> str:
+        """The reflection script, a data file next to this module."""
+        return (Path(__file__).resolve().parent / self.script).read_text(encoding="utf-8")
 
 
 LANGUAGES = {
@@ -191,7 +204,7 @@ class Target:
 
     def __init__(self, language: Language, template: list[str], work: Path, timeout: float) -> None:
         self.language = language
-        self.body = (Path(__file__).resolve().parent / language.script).read_text(encoding="utf-8")
+        self.body = language.script_text()
         self.template = template
         self.work = work
         self.cwd = work / "cwd"
@@ -205,23 +218,28 @@ class Target:
         command = [arg.replace("{script}", str(self.script)) for arg in self.template]
         self.starts += 1
         # The target gets an empty standard input, so a function that reads
-        # it does not block. Its own process group lets the time limit stop
-        # its child processes too.
-        with subprocess.Popen(
-            command,
-            cwd=self.cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        ) as proc:
+        # it does not block. Its output goes to files, so a child that keeps
+        # the output open cannot block the driver. After each start, the
+        # driver kills the processes of the session of the target.
+        out_path, err_path = self.work / "stdout", self.work / "stderr"
+        with out_path.open("wb") as out_file, err_path.open("wb") as err_file:
+            proc = subprocess.Popen(
+                command,
+                cwd=self.cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=out_file,
+                stderr=err_file,
+                start_new_session=True,
+            )
             try:
-                stdout, stderr = proc.communicate(timeout=self.timeout)
+                proc.wait(timeout=self.timeout)
                 cause = stop_cause(proc.returncode)
             except subprocess.TimeoutExpired:
-                kill_session(proc.pid)
-                stdout, stderr = proc.communicate()
                 cause = "timeout"
+            finally:
+                kill_session(proc.pid)
+                proc.wait()
+        stdout, stderr = out_path.read_bytes(), err_path.read_bytes()
         output = parse_output(stdout)
         output.cause = cause
         output.tail = (stdout[-300:] + stderr[-300:]).decode("utf-8", "replace")
@@ -243,6 +261,8 @@ class Run:
     count: int | None = None
     # The probes that were the last line at a time-out once
     slow_probes: set[str] = field(default_factory=set)
+    # The starts alone in a row that showed no line for their candidate
+    blind: int = 0
 
     def start(self, first: int, end: int) -> Output:
         """Start the target for the candidates first to end - 1, and keep
@@ -286,6 +306,8 @@ class Run:
         if output.cause == "timeout" and label not in self.slow_probes:
             self.slow_probes.add(label)
             return True
+        if len(self.skip) >= MAX_SKIPPED_PROBES:
+            raise ReflectError(f"the target stopped in more than {MAX_SKIPPED_PROBES} probes")
         self.skip.append(label)
         self.probe_stops[output.cause or "exit"] += 1
         return True
@@ -303,6 +325,21 @@ class Run:
                 return index + 1
             if not self.probe_stop(output):
                 break
+        if index in output.tries:
+            self.blind = 0
+        elif output.pool is not None:
+            # The script came past its probes, but it stopped before it made
+            # the candidate: no start can reach the candidates after it
+            raise ReflectError(
+                f"the target stopped before candidate {index} ({output.cause or 'no end line'}): {output.tail.strip()}"
+            )
+        else:
+            self.blind += 1
+            if self.blind > MAX_BLIND_STARTS:
+                raise ReflectError(
+                    f"the target gave no line before its stop in {self.blind} starts in a row; "
+                    "give it output with no buffer (for example stdbuf -oL)"
+                )
         self.results.pop(index, None)
         self.stops[output.cause or "exit"] += 1
         return index + 1
@@ -422,6 +459,10 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m grammar_mutator.donors.reflect",
         description="Make donor snippets from the builtins of a target, by reflection.",
+        epilog=(
+            "The script calls each function that it finds, so the target must be an engine build in a sandbox "
+            "(for example a fuzzing harness in a container), not a full runtime on a host such as plain node."
+        ),
     )
     parser.add_argument("language", choices=sorted(LANGUAGES), help="the language of the target")
     parser.add_argument("out", type=Path, help="an empty folder for the snippets and summary.json")

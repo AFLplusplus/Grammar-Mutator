@@ -19,11 +19,14 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -35,7 +38,8 @@ from grammar_mutator.donors import reflect
 # engine does: "ok", "keep", "throw", "noise" (prints text with no newline
 # and keeps the candidate), "crash" (SIGSEGV), "abort" (SIGABRT), "hang", or
 # "exit" (exit code 3), or "late" (keeps the candidate, and exits with code 3
-# after the end line). With "buffered", the engine writes its output at the
+# after the end line), or "break" (crashes when the engine makes the
+# candidate, before its @@TRY line, also before REFLECT_FROM). With "buffered", the engine writes its output at the
 # end, and a stop loses the last 3 lines, as a full stdio buffer does.
 FAKE_ENGINE = r"""
 import json
@@ -92,6 +96,8 @@ late = False
 for i, (code, key, kind) in enumerate(candidates):
     if i >= end:
         break
+    if kind == "break":
+        stop("crash")
     if i < start:
         continue
     out(f"@@TRY {i} {json.dumps(code)} {json.dumps(key)}")
@@ -119,6 +125,20 @@ def run_cli(argv: list) -> tuple:
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         status = reflect.main(argv)
     return status, out.getvalue(), err.getvalue()
+
+
+def kill_quietly(pid: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGKILL)
+
+
+def process_alive(pid: int) -> bool:
+    """True if the process runs (a zombie does not count)."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
 
 def snippet_files(folder: Path) -> dict:
@@ -226,6 +246,67 @@ class FakeEngineTest(unittest.TestCase):
             )
         self.assertIn("gave no result", str(caught.exception))
         self.assertIn("hello", str(caught.exception))
+
+    def test_a_stop_before_a_candidate_is_an_error(self) -> None:
+        # The engine prints the pool, and then stops each time before it
+        # reaches candidate 2. The run of candidate 2 alone shows it.
+        candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(5)]
+        candidates[2][2] = "break"
+        with self.assertRaises(reflect.ReflectError) as caught:
+            self.make({"candidates": candidates})
+        self.assertIn("before candidate 2", str(caught.exception))
+        self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "2 3"])
+
+    def test_starts_with_no_line_have_a_limit(self) -> None:
+        # The engine loses its lines at each stop, so no start shows where
+        # it stopped. The driver stops after a fixed number of such starts.
+        candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(5)]
+        candidates[2][2] = "break"
+        with self.assertRaises(reflect.ReflectError) as caught:
+            self.make({"candidates": candidates, "buffered": True})
+        self.assertIn("gave no line", str(caught.exception))
+        starts = len(self.starts.read_text().splitlines())
+        self.assertLessEqual(starts, 2 * reflect.MAX_BLIND_STARTS + 10)
+
+    def test_a_child_of_the_target_does_not_block_the_driver(self) -> None:
+        # The target leaves a child that holds its output open: once in its
+        # session, and once in a new session
+        child = self.dir / "child.txt"
+        (self.dir / "parent.py").write_text(
+            "import os, sys, time\n"
+            "pid = os.fork()\n"
+            "if pid == 0:\n"
+            "    if os.environ['NEW_SESSION'] == '1':\n"
+            "        os.setsid()\n"
+            "    time.sleep(60)\n"
+            "    os._exit(0)\n"
+            f"open({str(child)!r}, 'w').write(str(pid))\n"
+            "print('@@POOL []')\n"
+            'print(\'@@TRY 0 "a.f();" "a | f"\')\n'
+            "print('@@KEEP 0')\n"
+            "print('@@CANDIDATES 1')\n"
+            "print('@@DONE')\n"
+        )
+        for new_session in ("0", "1"):
+            with self.subTest(new_session=new_session):
+                template = [
+                    "env",
+                    f"NEW_SESSION={new_session}",
+                    sys.executable,
+                    str(self.dir / "parent.py"),
+                    "{script}",
+                ]
+                began = time.monotonic()
+                summary = reflect.make_snippets("javascript", self.dir / f"out{new_session}", template, timeout=2)
+                pid = int(child.read_text())
+                self.addCleanup(kill_quietly, pid)
+                self.assertLess(time.monotonic() - began, 10)
+                self.assertEqual(summary["snippets"], 1)
+                if new_session == "0":
+                    # The driver kills the processes of the session of the
+                    # target after each start
+                    time.sleep(0.2)
+                    self.assertFalse(process_alive(pid))
 
     def test_two_runs_give_the_same_files(self) -> None:
         candidates = [[f"a.f({i % 4});", f"k{i % 3}", "keep"] for i in range(12)]
@@ -347,6 +428,14 @@ JS_VARIABLE = re.compile(r"(?:^|[;{]\s*)(?:var|let|const)\s|^[A-Za-z_$][\w$]*\s*
 RUBY_VARIABLE = re.compile(r"^[a-z_]\w*\s*=[^=~]")
 
 
+def reflect_test_block() -> str:
+    """The test block of reflect.rb, as the script holds it."""
+    text = reflect.LANGUAGES["ruby"].script_text()
+    match = re.search(r'^TEST_BLOCK = "(.*)"$', text, re.M)
+    assert match is not None
+    return match.group(1).replace('\\"', '"')
+
+
 class EngineTest(unittest.TestCase):
     """The reflection scripts in a real engine of the machine."""
 
@@ -389,6 +478,22 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(all(t.endswith(";\n") for t in texts))
         # The script does not call its own output function
         self.assertFalse(any(t.startswith("print") for t in texts))
+
+    @unittest.skipIf(shutil.which("ruby") is None, "ruby is not on the PATH")
+    def test_the_test_block_replaces_the_block_of_the_call(self) -> None:
+        # The receiver proc { |x| x } has the same text as the block of the
+        # call. The test replaces only the block of the call.
+        script = reflect.ruby_prelude(0, 0, []) + reflect.LANGUAGES["ruby"].script_text()
+        script += 'puts test_code("proc { |x| x }.then { |x| x }", true)\n'
+        script += 'puts test_code("proc { |x| x }.call(1)", false)\n'
+        (self.dir / "s.rb").write_text(script)
+        result = subprocess.run(
+            ["ruby", "--disable-gems", str(self.dir / "s.rb")],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=True,
+        )  # fmt: skip
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[-2], "proc { |x| x }.then " + reflect_test_block())
+        self.assertEqual(lines[-1], "proc { |x| x }.call(1)")
 
     @unittest.skipIf(shutil.which("ruby") is None, "ruby is not on the PATH")
     def test_ruby_in_ruby(self) -> None:
