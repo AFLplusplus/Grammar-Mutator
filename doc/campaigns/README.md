@@ -666,9 +666,9 @@ three 1-hour `ruby-custom` runs for each grammar gave these results:
 | `ruby.json` | 14,474 | 14,471 to 14,480 | 5,774 | 1.6% | 0 of 1,191 |
 
 These runs used an older seed prelude. With the current prelude, 853 seeds
-have a `.g4` tree, and 21.8% of the `.g4` outputs of the validity check ran
-with no error. The runs were not done again, because the edge ranges of
-the two grammars are far apart.
+had a `.g4` tree (1,036 with the local changes of the grammar), and 21.8%
+of the `.g4` outputs of the validity check ran with no error. The runs were
+not done again, because the edge ranges of the two grammars are far apart.
 
 The seeds alone reach 13,426 edges. So the `.g4` runs found about five
 times as many new edges as the `ruby.json` runs.
@@ -679,7 +679,8 @@ gives the cause. The Ruby runs of the results before 2026-12-07 used
 The repository does not hold the Ruby `.g4` files (upstream gives no
 license). The image build fetches them with the fetch module of the mutator
 commit (`grammar_mutator.grammar.fetch_g4`). The module checks out the
-pinned grammars-v4 commit and checks the SHA-256 of each file. A mutator commit with neither
+pinned grammars-v4 commit and checks the SHA-256 of each file. Then it
+applies its local changes and checks the SHA-256 of the changed file. A mutator commit with neither
 the files nor the module gets no `.g4` build. Its Ruby runs use
 `ruby.json`, also with `--ruby-grammar g4`. To compare such a commit
 with a newer commit, give `--ruby-grammar json` to both campaigns. The

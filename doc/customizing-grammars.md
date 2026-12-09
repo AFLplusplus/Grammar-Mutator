@@ -177,7 +177,8 @@ make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascr
 
 The Ruby grammar of grammars-v4 has no action code. Upstream gives no
 license for its files, so the repository does not hold them. Fetch them at
-the pinned commit (see [grammars/g4/ruby/README.md](../grammars/g4/ruby/README.md)):
+the pinned commit. The fetch also applies a short list of local changes (see
+[grammars/g4/ruby/README.md](../grammars/g4/ruby/README.md#local-changes)):
 
 ```bash
 uv run python -m grammar_mutator.grammar.fetch_g4 ruby
@@ -191,17 +192,28 @@ results:
 | Grammar | Seeds that parse with no error | Seed text in the trees | Rule nodes per tree |
 |---|---|---|---:|
 | `grammars/ruby.json` | 0 (0%) | 3.3% in tokens, 37.8% in error leaves, 58.8% lost | 13 |
-| Ruby `.g4` | 853 (71.6%) | 69.3%, all in exact trees; the other seeds get no tree | 1,335 |
+| Ruby `.g4`, with the local changes | 1,036 (87.0%) | 83.3%, all in exact trees; the other seeds get no tree | 1,329 |
+| Ruby `.g4`, with no change (`--no-changes`) | 853 (71.6%) | 69.3%, all in exact trees; the other seeds get no tree | 1,335 |
 
 `ruby.json` has a fixed preamble at the start of `<START>`, so no real seed
 can match it. Its lexer has only the literal tokens of the grammar, with
 their spaces, so it drops most of the text. The parser keeps the rest as
 error leaves, which the mutations cannot change one by one.
 
-Most of the `.g4` failures come from a few forms. For 115 of the 338
-failures, the first error is a method with a keyword name, such as
-`x.class`. Other frequent forms are an argument list that continues on the
-next line, `yield 1` without parentheses, and `class A::B`.
+Without the local changes, most of the `.g4` failures come from a few forms.
+For 115 of the 338 failures, the first error is a method with a keyword
+name, such as `x.class`. Other frequent forms are a call after `.` with
+arguments and no parentheses, and `yield 1`. The local changes add these
+three forms. The changed grammar parses 183 more seeds, and each seed that
+parsed before still parses. With 4 parser threads, `grammar_parser-ruby`
+parses the 853 seeds that both grammars accept in 3.9 s without the changes
+and in 4.0 s with them. All 1,191 seeds take 4.9 s and 5.9 s.
+
+The 155 seeds that still fail have many small causes. The first error
+shows these frequent forms: a symbol of an operator or a variable (`:<`,
+`:@a`), a call of a method with a constant name (`Complex(1, 2)`), an
+argument list or a literal that continues on the next line, a percent
+literal or a heredoc, `class A::B`, and a beginless range (`(..10)`).
 
 The trees explain the campaign results. In the validity check, 21.8% of
 the `.g4` outputs ran with no error, and 1.6% of the `ruby.json` outputs.
