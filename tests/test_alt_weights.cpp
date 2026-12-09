@@ -389,6 +389,15 @@ TEST_F(AltWeightsTest, WeightsChangeTheShares) {
   EXPECT_GT(share, 0.85);
   EXPECT_LT(share, 0.95);
 
+  // A rule that the file does not list keeps a positive weight
+  ASSERT_TRUE(load(file_of({"0"})));
+  random_set_seed(1);
+  int                 n = (int)node_num_rules[type];
+  std::vector<size_t> unlisted = pick_counts(n, 3000);
+  EXPECT_EQ(unlisted[0], 0u);
+  for (int rule = 1; rule < n; ++rule)
+    EXPECT_GT(unlisted[rule], 0u) << rule;
+
 }
 
 // The rule of the root of `count` generated subtrees of `node_type`

@@ -303,12 +303,22 @@ TEST_F(StageWeightsTest, UpdateGivesTheWeightsOfTheRates) {
         count((uint8_t)(i + 1), r.counts[i].n, r.counts[i].finds,
               r.counts[i].ok, r.counts[i].dropped);
     stage_weights_update(&w);
-    for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i)
+    for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
+
       EXPECT_NEAR(weight(i), r.expect[i], r.tolerance) << "stage " << i;
+      // A configured weight of 0 stays exactly 0
+      if (r.configured[i] == 0) EXPECT_EQ(w.current[i], 0u) << "stage " << i;
+
+    }
+
     if (r.start1 != 0)
       EXPECT_EQ(w.current[1], (uint64_t)r.start1 * STAGE_WEIGHTS_ONE);
-    if (r.draw_ratio != 0)
+    if (r.draw_ratio != 0) {
+
       EXPECT_NEAR((double)w.draw[0] / w.draw[1], r.draw_ratio, 1e-3);
+      EXPECT_NEAR((double)w.draw[0] / w.draw[2], r.draw_ratio, 1e-3);
+
+    }
 
   }
 
