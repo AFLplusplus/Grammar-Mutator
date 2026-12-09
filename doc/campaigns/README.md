@@ -357,8 +357,9 @@ python -m grammar_mutator.campaign.collect subset SRC DEST COUNT [--max-bytes N]
 ```
 
 `COUNT` can be `all`. With `--max-bytes N`, only the files of at most `N`
-bytes count, before `COUNT`, and a limit that leaves no file is an error.
-`--left-out FILE` writes the names of the files over the limit to `FILE`.
+bytes count, before `COUNT`. A limit that leaves no file is an error with
+the exit status 3. `--left-out FILE` writes the names of the files over the
+limit to `FILE`.
 
 ### Make new seed sets
 
@@ -391,7 +392,8 @@ pass gives a different JavaScript set.
 list and `hashes.txt` again from the committed sets, run the `filter` step
 and the `hashes` step in the image. `IMAGE` is the image of a campaign.
 `VOLUME` is the volume of a campaign with the committed sets and with no
-`--seed-count` and no `--seed-max-bytes`, which has the full seeds in `/work/seeds/`:
+`--seed-count` and no `--seed-max-bytes`, which has the full seeds in
+`/work/seeds/`:
 
 ```bash
 PY="uv run --project /opt/campaign/python --frozen --no-default-groups --quiet python"
@@ -473,8 +475,7 @@ working tree. The replay does these steps:
 1. It makes the seed sets as a campaign does. It stops if their hashes are
    not the hashes in `versions.txt` of the campaign. Then it cuts the seed
    sets to the `seed_count` and the `seed_max_bytes` of the campaign (see
-   [Seed subsets](#seed-subsets) and
-   [Size limit of a seed](#size-limit-of-a-seed)).
+   [Seed subsets](#seed-subsets) and [Size limit of a seed](#size-limit-of-a-seed)).
 2. For each target of the campaign runs, it replays the seed set once.
 3. It replays the queue of each run folder with `queue.tar.gz`. A run folder
    without the archive, or with an archive that holds no queue, gets a log
@@ -729,13 +730,13 @@ compares `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, and
 the `--env` settings. An option that is not in the command of `versions.txt`
 has its default there. The script stops if one of them is different. The
 resume takes the seed count from the `seed_count` line of `versions.txt`,
-and stops if `--seed-count` gives another value. It does the same for
-the `seed_max_bytes` line and `--seed-max-bytes`. It takes the dictionary
-choice from the `token_dict` line, and stops if `--token-dict` is given and
-the campaign did not use it. After
-the image build, it also compares the AFL++ commit of the image with the
-`afl_commit` line of `versions.txt`. If the default of `campaign/Dockerfile`
-changed after the stop, give `--aflpp-commit` with the old commit.
+and stops if `--seed-count` gives another value. It does the same for the
+`seed_max_bytes` line and `--seed-max-bytes`. It takes the dictionary choice
+from the `token_dict` line, and stops if `--token-dict` is given and the
+campaign did not use it. After the image build, it also compares the AFL++
+commit of the image with the `afl_commit` line of `versions.txt`. If the
+default of `campaign/Dockerfile` changed after the stop, give
+`--aflpp-commit` with the old commit.
 `--only`, `--parallel`, and `--cpuset-cpus` can be different. The container
 also stops if the volume does not have the work folder of `versions.txt`.
 
@@ -838,9 +839,9 @@ already, and the script does not change them.
   - the mutator settings of `--env` (`env_<NAME>` lines);
   - the afl-fuzz options of the runs: `harness`, `afl_timeout_ms`,
     `mixed_dict`, and `mixed_no_det`;
-  - the SHA-256 of each seed set (the full sets), and the size of the seed
-    subset (`seed_count`, see [Seed subsets](#seed-subsets)), the size limit
-    of a seed (`seed_max_bytes`, and `seed_left_out` with a limit);
+  - the SHA-256 of each seed set (the full sets), the size of the seed
+    subset (`seed_count`, see [Seed subsets](#seed-subsets)), and the size
+    limit of a seed (`seed_max_bytes`, and `seed_left_out` with a limit);
   - the work folder of the output folders of the runs in the volume
     (`work_folder`), and a `resume` line for each resume;
   - with the image of the other fuzzers, the Fuzzilli and Nautilus commits,

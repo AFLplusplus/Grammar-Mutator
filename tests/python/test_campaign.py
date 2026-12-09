@@ -243,8 +243,9 @@ class CollectTest(TempDirTest):
     def test_subset_max_bytes_errors(self) -> None:
         src = self.sized_seeds()
         dest = self.dir / "dest"
+        # A limit that leaves no seed has its own exit status
         status, _, err = run_cli(collect, ["subset", str(src), str(dest), "all", "--max-bytes", "9"])
-        self.assertEqual(status, 1)
+        self.assertEqual(status, 3)
         self.assertIn("no seed has at most 9 bytes", err)
         self.assertFalse(dest.exists())
         # No record of the left-out names when the check fails
@@ -252,7 +253,7 @@ class CollectTest(TempDirTest):
         status, _, err = run_cli(
             collect, ["subset", str(src), str(dest), "all", "--max-bytes", "9", "--left-out", str(left)]
         )
-        self.assertEqual(status, 1)
+        self.assertEqual(status, 3)
         self.assertFalse(left.exists())
         status, _, err = run_cli(collect, ["subset", str(src), str(dest), "all", "--max-bytes", "1073741825"])
         self.assertEqual(status, 1)
@@ -4208,6 +4209,17 @@ class InContainerSeedsTest(TempDirTest):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("js: the size limit of 2 bytes leaves no seed", result.stdout + result.stderr)
         self.assertFalse((self.result / "seeds-left-out.txt").exists())
+
+    def test_another_failure_of_the_cut_gives_only_the_message_of_collect(self) -> None:
+        # A file where the subset folder goes makes collect subset fail, not
+        # for a limit. With --seed-count only, the output has no size limit.
+        write(self.work / "seeds" / "js.subset", "in the way")
+        result = self.run_container("--validity", "--ruby-grammar", "json", "--seed-count", "2")
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("collect.py: ", output)
+        self.assertNotIn("size limit", output)
+        self.assertNotIn("leaves no seed", output)
 
     def test_replay_profiles_the_limited_seeds(self) -> None:
         campaign = self.dir / "campaign"

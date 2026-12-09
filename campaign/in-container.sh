@@ -1301,8 +1301,16 @@ if [ -n "$seed_count" ] || [ -n "$seed_max_bytes" ]; then
     if [ -n "$seed_max_bytes" ]; then
       limit_args=(--max-bytes "$seed_max_bytes" --left-out "$WORK/left-out-$target.txt")
     fi
+    # collect subset exits with 3 if the limit leaves no seed, and with 1
+    # for any other failure. Both print their own message.
+    subset_status=0
     subset_size=$(collect subset "$SEEDS/$target" "$SEEDS/$target.subset" "${seed_count:-all}" ${limit_args[@]+"${limit_args[@]}"}) \
-      || die "$target: the size limit of $seed_max_bytes bytes leaves no seed"
+      || subset_status=$?
+    if [ "$subset_status" = 3 ]; then
+      die "$target: the size limit of $seed_max_bytes bytes leaves no seed"
+    elif [ "$subset_status" != 0 ]; then
+      exit "$subset_status"
+    fi
     rm -rf "${SEEDS:?}/$target"
     mv "$SEEDS/$target.subset" "$SEEDS/$target"
     log "$target: keep $subset_size seeds in the order of the content hash"

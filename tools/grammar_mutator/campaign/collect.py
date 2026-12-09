@@ -34,10 +34,11 @@ subset    Copy the first COUNT files of the folder SRC into DEST, in the
           tie goes by the file name. A COUNT larger than the set copies the
           whole set; COUNT can be "all". DEST is made again. Print the
           number of copied files. With --max-bytes N, only the files of at
-          most N bytes count: the limit applies before COUNT, and a limit
-          that leaves no file is an error. With --left-out FILE, write the
-          names of the files that the limit leaves out to FILE, one name
-          for each line, in the same order.
+          most N bytes count: the limit applies before COUNT. A limit that
+          leaves no file is an error with the exit status 3 (any other
+          error: 1). With --left-out FILE, write the names of the files
+          that the limit leaves out to FILE, one name for each line, in the
+          same order.
 run       Copy the stats files of the AFL++ instance folder INSTANCE into
           DEST, keep the queue files in DEST/queue.tar.gz, and add the exit
           code, the seeds that timed out (from the afl-fuzz output LOG), and
@@ -111,6 +112,14 @@ SEED_TIMEOUT_TEXT = "results in a timeout"
 
 class CollectError(Exception):
     """A problem with the input of a step. The message tells the person."""
+
+
+class NoSeedError(CollectError):
+    """A size limit that leaves no seed. The command exits with NO_SEED_STATUS."""
+
+
+# The exit status of "collect subset" for a limit that leaves no seed
+NO_SEED_STATUS = 3
 
 
 def file_sha(path: Path) -> str:
@@ -234,7 +243,7 @@ def subset_seeds(
     if max_bytes is not None:
         small = [p for p in files if p.stat().st_size <= max_bytes]
         if not small:
-            raise CollectError(f"{src}: no seed has at most {max_bytes} bytes")
+            raise NoSeedError(f"{src}: no seed has at most {max_bytes} bytes")
         if left_out is not None:
             kept = {p.name for p in small}
             Path(left_out).write_text("".join(f"{p.name}\n" for p in files if p.name not in kept))
@@ -524,7 +533,7 @@ def main(argv: list) -> int:
             return 0
     except CollectError as exc:
         print(f"collect.py: {exc}", file=sys.stderr)
-        return 1
+        return NO_SEED_STATUS if isinstance(exc, NoSeedError) else 1
     except OSError as exc:
         print(f"collect.py: {exc.filename}: {exc.strerror or exc}", file=sys.stderr)
         return 1
