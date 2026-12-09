@@ -1438,9 +1438,42 @@ class CovCheckProofsTest(CompiledTargetTest):
                     cwd=self.tmp,
                 )
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn(f"cov-traps: the trap name '{name}' is not a C identifier", result.stderr)
+                self.assertIn(f"cov-traps: the trap line 'trap {name}' is not 'trap NAME'", result.stderr)
                 self.assertEqual(result.stdout, "")
                 self.assertFalse(traps.exists())
+
+    def test_proofs_and_cov_traps_read_a_trap_line_in_one_way(self) -> None:
+        # The rule: a line whose first word is "trap" is exactly "trap NAME",
+        # with one space and a C identifier. Both readers accept the same
+        # name, or both stop with an error.
+        cases = {
+            "trap a": ["a"],
+            "  trap a": None,
+            "trap\ta": None,
+            "trap a ": None,
+            "trap a b": None,
+            "trap": None,
+            "trap *": None,
+            "trap 1a": None,
+            "# a comment": [],
+            "": [],
+        }
+        proofs = self.tmp / "one.txt"
+        traps = self.tmp / "one.c"
+        for line, expected in cases.items():
+            with self.subTest(line=line):
+                proofs.write_text(f"# r\n{line}\n", encoding="utf-8")
+                try:
+                    python = [proof.words[0] for proof in pf.read_proofs(proofs) if proof.kind == "trap"]
+                except p.CoverageError:
+                    python = None
+                result = subprocess.run(
+                    [str(COV_TRAPS), str(proofs), str(traps)], capture_output=True, text=True, check=False, cwd=self.tmp
+                )
+                shell = (
+                    None if result.returncode else [word.removeprefix("-Wl,--wrap=") for word in result.stdout.split()]
+                )
+                self.assertEqual((python, shell), (expected, expected))
 
     def test_cov_check_fails_if_the_real_function_is_linked(self) -> None:
         result = self.cov_check(self.build(self.source, wrap=False))

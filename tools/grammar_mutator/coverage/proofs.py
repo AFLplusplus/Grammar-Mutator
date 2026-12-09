@@ -28,6 +28,8 @@ macro NAME FILE A-B      The lines A to B of FILE (relative to the source
                          backslash, so that no other line moves.
 trap NAME                The link replaces the function NAME with the
                          function __wrap_NAME, which stops the program.
+                         The line is exactly "trap NAME": no space before
+                         it, one space, a C identifier, nothing after it.
 
 check   Check each proof against the build: the original and the changed
         source and the "llvm-cov export" output of the coverage build
@@ -53,6 +55,8 @@ from grammar_mutator.coverage.profile import CoverageError
 WORDS = {"option": 2, "macro": 3, "trap": 1}
 # The region kinds of "llvm-cov export" that hold code: a code region and an expansion region
 CODE_KINDS = (0, 1)
+# A trap line: no space before it, one space, a C identifier, nothing after it (as cov-traps reads it)
+TRAP_LINE = re.compile(r"trap [A-Za-z_][A-Za-z0-9_]*")
 DEAD_STATEMENT = re.compile(r"^if \((?:false|0)\) \{.*\}$")
 
 
@@ -88,6 +92,8 @@ def read_proofs(path: Path) -> list:
             continue
         kind, *words = line.split()
         where = f"{path}:{number}"
+        if kind == "trap" and not TRAP_LINE.fullmatch(raw):
+            raise CoverageError(f"{where}: a trap line is exactly 'trap NAME', with one space and a C identifier")
         if kind not in WORDS:
             raise CoverageError(f"{where}: unknown proof kind {kind}")
         if len(words) != WORDS[kind]:
