@@ -340,16 +340,42 @@ class UnitTestJobTest(unittest.TestCase):
 
     def test_job_runs_the_unit_tests_with_each_sample_grammar(self) -> None:
         # The make and CMake jobs run the unit tests with the Ruby grammar.
-        # The matrix of grammar-tests has each other sample grammar, so that
-        # the tests keep passing with each of them.
+        # The groups of grammar-tests have each other sample grammar once, so
+        # that the tests keep passing with each of them. A job builds the
+        # grammars of its group one after the other in one tree.
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("GRAMMAR_FILE=grammars/ruby.json", text.split("\n  make-build:\n", 1)[1])
-        job = text.split("\n  grammar-tests:\n", 1)[1]
-        match = re.search(r"^ +grammar: \[([^\]]*)\]$", job, re.M)
-        assert match, "the job has no grammar matrix"
-        listed = sorted(name.strip() for name in match.group(1).split(","))
+        # The job ends at the next job (a line with two spaces and a name or a
+        # comment after an empty line)
+        job = re.split(r"\n\n  (?=[#a-z])", text.split("\n  grammar-tests:\n", 1)[1], maxsplit=1)[0]
+        groups = re.findall(r"^ +grammars: ([a-z0-9_ ]+)$", job, re.M)
+        self.assertGreater(len(groups), 1, "the job has no groups of grammars")
+        names = [name for group in groups for name in group.split()]
+        self.assertEqual(len(names), len(set(names)), "a grammar is in two groups")
         generated = {"g4_grammar.json", "g4_parse_map.json"}
         samples = [p.stem for p in sorted((ROOT / "grammars").glob("*.json")) if p.name not in generated]
-        self.assertEqual(listed, [name for name in samples if name != "ruby"])
-        self.assertIn("GRAMMAR_FILE=grammars/${{ matrix.grammar }}.json", job)
-        self.assertIn("make -f GNUmakefile test\n", job)
+        self.assertEqual(sorted(names), [name for name in samples if name != "ruby"])
+        self.assertIn("GRAMMAR_FILE=grammars/$grammar.json", job)
+        self.assertIn("make -f GNUmakefile test", job)
+        # After a grammar change, the objects with defines from the grammar
+        # must be newer than the grammar stamp (tests/Makefile)
+        self.assertIn("test tests/test_grammar_generator.o -nt .grammar", job)
+
+
+class RequiredJobTest(unittest.TestCase):
+    """The job ci-passed of .github/workflows/main.yml."""
+
+    def test_ci_passed_needs_each_other_job(self) -> None:
+        # The stable rules require only ci-passed (and the PR title check). A
+        # job that ci-passed does not need can fail and not block a merge.
+        text = WORKFLOW.read_text(encoding="utf-8")
+        jobs = re.findall(r"^  ([a-z0-9-]+):$", text.split("\njobs:\n", 1)[1], re.M)
+        self.assertIn("ci-passed", jobs)
+        job = re.split(r"\n\n  (?=[#a-z])", text.split("\n  ci-passed:\n", 1)[1], maxsplit=1)[0]
+        match = re.search(r"^    needs: \[([^\]]*)\]$", job, re.M)
+        assert match, "ci-passed has no needs list"
+        needs = sorted(name.strip() for name in match.group(1).split(","))
+        self.assertEqual(needs, sorted(name for name in jobs if name != "ci-passed"))
+        # It must run also after a failed or cancelled job, and fail then
+        self.assertIn("    if: always()\n", job)
+        self.assertIn("success|skipped) ;;", job)

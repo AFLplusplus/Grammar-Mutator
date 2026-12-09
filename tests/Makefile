@@ -114,6 +114,11 @@ test_%.o: test_%.cpp $(GTEST_INCLUDE)
 # test_tree checks some cases only for one grammar, so it needs the name
 test_tree.o: CXX_DEFINES += -DGRAMMAR_NAME=\"$(GRAMMAR_FILENAME)\"
 
+# The defines of these objects come from the grammar, and an object does not
+# always include a generated header. The grammar stamp .grammar changes with
+# the grammar, so a build with another grammar compiles them again.
+test_tree.o test_grammar_generator.o: $(wildcard ../.grammar)
+
 ifeq "$(realpath $(GRAMMAR_FILE))" "$(realpath ../grammars/ruby.json)"
 test_tree.o: test_tree.cpp $(GTEST_INCLUDE)
 	$(CXX) -DENABLE_PARSING_ARRAY_RB -DARRAY_RB_PATH=\"`realpath testcases/array.rb`\" \

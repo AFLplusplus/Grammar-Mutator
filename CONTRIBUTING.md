@@ -25,7 +25,7 @@ Thank you for your help. This file tells you how to send a change.
    [building-grammar-mutator.md](doc/building-grammar-mutator.md#unit-tests-with-other-grammars)).
 
 3. If you change the Python tools (the package in `tools/grammar_mutator`),
-   run their unit tests and the checks of the `python-lint` CI job. The tests
+   run their unit tests and the checks of the `quick-checks` CI job. The tests
    need uv, java, and the ANTLR jar. Add or remove a Python dependency only
    with `uv add` or `uv remove`, and commit `uv.lock`.
 
@@ -59,7 +59,7 @@ Thank you for your help. This file tells you how to send a change.
 4. Format the C and C++ code with clang-format 23. Other major versions give
    different output, so the format tool refuses them. `make deps` installs
    clang-format 23 and the other Python tools into `.venv` with uv. The
-   `format-check` CI job fails if `make code-format` changes a file.
+   `quick-checks` CI job fails if `make code-format` changes a file.
 
    ```bash
    make deps   # once

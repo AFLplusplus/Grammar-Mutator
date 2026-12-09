@@ -6,7 +6,7 @@ Building Grammar Mutator
 To build the grammar mutator, the following tools/packages are required
 
 ```bash
-sudo apt install valgrind uuid-dev default-jre python3
+sudo apt install valgrind default-jre python3
 # ANTLR 4.13.2 needs Java 11 or later. In the Grammar-Mutator folder,
 # `make antlr-jar` downloads the jar that matches the build. Or download it:
 wget https://www.antlr.org/download/antlr-4.13.2-complete.jar

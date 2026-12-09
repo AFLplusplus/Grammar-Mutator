@@ -23,14 +23,24 @@ on:
     branches: [stable]
   pull_request:
 
+# A new push to a pull request cancels the old run of the same pull request.
+# A push to stable has its own group (the commit), so it never cancels a run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # Always run. The unit tests of the benchmark report module, of the
-  # JavaScript and Ruby seed recipes, of the smoke campaign modules, of the
-  # validity check module, and of the grammar check module run here. They
-  # also check that the committed benchmark, campaign, and validity results
-  # match the modules, and the grammar check checks the JSON grammars.
-  # A pull request of only results skips the build jobs.
-  benchmark-report:
+  # Always run, also for a pull request of only documentation: the checks
+  # that need no build. uv.lock, the format, the lint rules, and the types of
+  # the Python package (the settings are in pyproject.toml); the C and C++
+  # format (clang-format 23 from uv); the unit tests of the benchmark report
+  # module, of the JavaScript and Ruby seed recipes, of the smoke campaign
+  # modules, of the validity check module, and of the grammar check module
+  # (they also check the committed results against the modules); and the
+  # check of the JSON grammars.
+  # Each check runs also if an earlier check fails, so that the log shows
+  # all failures.
+  quick-checks:
     runs-on: ubuntu-24.04
 
     steps:
@@ -38,17 +48,43 @@ jobs:
     - uses: astral-sh/setup-uv@v10.4.2
       with:
         version: "0.13.10"
+    - name: Check that uv.lock matches pyproject.toml
+      if: ${{ !cancelled() }}
+      run: uv lock --check
+    - name: Check the Python format
+      if: ${{ !cancelled() }}
+      run: uv run --frozen ruff format --check
+    - name: Check the lint rules
+      if: ${{ !cancelled() }}
+      run: uv run --frozen ruff check
+    - name: Check the types
+      if: ${{ !cancelled() }}
+      run: uv run --frozen ty check
+    - name: Install the Python tools
+      if: ${{ !cancelled() }}
+      run: make -f GNUmakefile deps
+    - name: Check the C and C++ format
+      if: ${{ !cancelled() }}
+      run: |
+        make -f GNUmakefile code-format
+        git diff --exit-code
     - name: Test the benchmark report module
+      if: ${{ !cancelled() }}
       run: uv run --frozen python -m unittest discover -s tests/python -p 'test_benchmark_report.py' -v
     - name: Test the JavaScript seed recipe
+      if: ${{ !cancelled() }}
       run: uv run --frozen python -m unittest discover -s tests/python -p 'test_js_seeds.py' -v
     - name: Test the Ruby seed recipe
+      if: ${{ !cancelled() }}
       run: uv run --frozen python -m unittest discover -s tests/python -p 'test_ruby_seeds.py' -v
     - name: Test the smoke campaign modules
+      if: ${{ !cancelled() }}
       run: uv run --frozen python -m unittest discover -s tests/python -p 'test_campaign.py' -v
     - name: Test the validity check module
+      if: ${{ !cancelled() }}
       run: uv run --frozen python -m unittest discover -s tests/python -p 'test_validity.py' -v
     - name: Test the grammar check module
+      if: ${{ !cancelled() }}
       run: uv run --frozen python -m unittest discover -s tests/python -p 'test_grammar_check.py' -v
     # A grammar with an error (for example left recursion) fails the job.
     # A sample grammar in grammars/ with a warning also fails it. A test
@@ -57,6 +93,7 @@ jobs:
     # also matches "/", and grammars/g4/ holds a weight file, which is not a
     # grammar.
     - name: Check the JSON grammars
+      if: ${{ !cancelled() }}
       run: |
         status=0
         for grammar in $(git ls-files ':(glob)grammars/*.json' ':(glob)tests/json/*.json'); do
@@ -66,25 +103,6 @@ jobs:
           uv run --frozen python -m grammar_mutator.grammar.check $strict "$grammar" || status=1
         done
         exit "$status"
-
-  # Always run. Check the format, the lint rules, and the types of the Python
-  # package (the settings are in pyproject.toml).
-  python-lint:
-    runs-on: ubuntu-24.04
-
-    steps:
-    - uses: actions/checkout@v4
-    - uses: astral-sh/setup-uv@v10.4.2
-      with:
-        version: "0.13.10"
-    - name: Check that uv.lock matches pyproject.toml
-      run: uv lock --check
-    - name: Check the format
-      run: uv run --frozen ruff format --check
-    - name: Check the lint rules
-      run: uv run --frozen ruff check
-    - name: Check the types
-      run: uv run --frozen ty check
 
   # Decide whether the change needs the build jobs. A pull request that changes
   # only documentation skips them. GitHub counts a skipped job as passed, so the
@@ -118,32 +136,21 @@ jobs:
         fi
         echo "code=$code" >> "$GITHUB_OUTPUT"
 
-  format-check:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-
-    steps:
-    - uses: actions/checkout@v4
-    - uses: astral-sh/setup-uv@v10.4.2
-      with:
-        version: "0.13.10"
-    - name: Install the Python tools
-      run: make -f GNUmakefile deps
-    - name: Check the code format
-      run: |
-        make -f GNUmakefile code-format
-        git diff --exit-code
-
   g4-build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
+      # make with each grammar. CMake only with JavaScript: it has the CMake
+      # paths of the other two grammars (several .g4 files) and the support
+      # folder.
       matrix:
-        build: [make, cmake]
-        grammar: [json, javascript, ruby]
+        include:
+        - {build: make, grammar: json}
+        - {build: make, grammar: javascript}
+        - {build: make, grammar: ruby}
+        - {build: cmake, grammar: javascript}
     env:
       JSON_G4: grammars/g4/JSON.g4
       JS_G4: grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascript/JavaScriptParser.g4
@@ -156,8 +163,7 @@ jobs:
       with:
         version: "0.13.10"
     - name: Install dependencies
-      run: |
-        bash .github/workflows/setup-deps.sh
+      uses: ./.github/actions/setup
     - name: Select the grammar files
       run: |
         case "${{ matrix.grammar }}" in
@@ -182,7 +188,9 @@ jobs:
       # The coverage tests compile a target with the profile runtime of clang,
       # and run llvm-profdata and llvm-cov of the same LLVM
       if: matrix.build == 'make' && matrix.grammar == 'json'
-      run: sudo apt-get install -y --no-install-recommends clang-18 llvm-18 libclang-rt-18-dev
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends clang-18 llvm-18 libclang-rt-18-dev
     - name: Python unit tests
       # After the make build: the C++ compile test needs the ANTLR C++ runtime
       # source of the build. The variables make the C++ compile test and the
@@ -204,9 +212,9 @@ jobs:
         echo "BUILD_DIR=build" >> "$GITHUB_ENV"
         echo "GENERATOR=./build/src/grammar_generator-${{ matrix.grammar }}" >> "$GITHUB_ENV"
     - name: Matcher tests
-      # The tests build their own grammars, so one grammar per build system is
-      # enough
-      if: matrix.grammar == 'json'
+      # The tests build their own grammars, so one run for each build system
+      # is enough: make with JSON, CMake with JavaScript
+      if: matrix.grammar == 'json' || matrix.build == 'cmake'
       run: tests/g4/run_matcher_tests.sh
     - name: grammar_parser tests
       run: tests/g4/test_grammar_parser.sh "${{ matrix.grammar }}"
@@ -261,8 +269,9 @@ jobs:
       with:
         version: "0.13.10"
     - name: Install dependencies
-      run: |
-        bash .github/workflows/setup-deps.sh
+      uses: ./.github/actions/setup
+      with:
+        valgrind: "true"
     - name: Create build directory
       run: |
         mkdir build
@@ -284,37 +293,6 @@ jobs:
         valgrind --leak-check=full --errors-for-leak-kinds=definite \
           --error-exitcode=99 build/src/benchmark/benchmark-ruby digest \
           -n 20 -t 10 bench-seeds
-    - name: Valgrind memcheck on unit testing
-      run: |
-        cd ./build
-        make test_memcheck
-
-  # The parse time limit of a JSON grammar build stops a slow parse. The test
-  # grammar is ambiguous, so the parse time of a long list grows exponentially.
-  # The job does not install uv, so the CMake build runs the Python package
-  # with python3.
-  json-parse-limit:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-
-    steps:
-    - uses: actions/checkout@v4
-    - name: Install dependencies
-      run: |
-        bash .github/workflows/setup-deps.sh
-    - name: Build the ambiguous test grammar
-      run: |
-        cmake -S . -B build -DANTLR_JAR_LOCATION=$(realpath antlr-4.13.2-complete.jar) -DGRAMMAR_FILE=$(realpath tests/json/ambiguous_list.json)
-        cmake --build build --parallel $(nproc)
-    - name: Check the parse time limit
-      run: BUILD_DIR=build tests/json/test_parse_limit.sh ambiguous
-    # A stopped parse must free its memory. The runtime does not free one
-    # prediction set on an exception, so the shim does it (parse_clock.h).
-    - name: Check the parse time limit under Valgrind
-      run: |
-        VALGRIND="valgrind --leak-check=full --errors-for-leak-kinds=definite --error-exitcode=99" \
-          BUILD_DIR=build tests/json/test_parse_limit.sh ambiguous
 
   # The make build of a JSON grammar without uv, as AFL++ builds the mutator:
   # UV= makes the build run the Python package with python3
@@ -326,8 +304,9 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - name: Install dependencies
-      run: |
-        bash .github/workflows/setup-deps.sh
+      uses: ./.github/actions/setup
+      with:
+        valgrind: "true"
     - name: Compile
       run: |
         make -f GNUmakefile UV= ENABLE_TESTING=1 GRAMMAR_FILE=grammars/ruby.json ANTLR_JAR_LOCATION=./antlr-4.13.2-complete.jar -j$(nproc)
@@ -344,24 +323,94 @@ jobs:
   # and CMake jobs run them with the Ruby grammar. A test reads the rules of
   # the grammar. If the grammar does not have a property that the test needs,
   # the test skips (tests/grammar_helpers.h). A Python test checks that the
-  # list has each sample grammar.
+  # groups have each sample grammar once. A job builds the grammars of its
+  # group one after the other in one tree, so it builds the ANTLR runtime and
+  # GoogleTest only once. Group 1 has the two large grammars.
+  #
+  # Group 2 also checks the parse time limit of a JSON grammar build. The test
+  # grammar is ambiguous, so the parse time of a long list grows exponentially.
+  # The job does not install uv, so this CMake build runs the Python package
+  # with python3. It runs before the make builds, because a make build writes
+  # generated files into the source folder.
   grammar-tests:
+    name: grammar-tests (${{ matrix.group }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        grammar: [http, javascript, json, json_no_ws, sql_grammar, test, test_hex, wrong_hex_for_utf8]
+        include:
+        - group: 1
+          grammars: javascript sql_grammar http json json_no_ws
+        - group: 2
+          grammars: test test_hex wrong_hex_for_utf8
+          parse_limit: true
 
     steps:
     - uses: actions/checkout@v4
     - name: Install dependencies
+      uses: ./.github/actions/setup
+      with:
+        valgrind: ${{ matrix.parse_limit && 'true' || 'false' }}
+    - name: Build the ambiguous test grammar
+      if: matrix.parse_limit
       run: |
-        bash .github/workflows/setup-deps.sh
-    - name: Compile
+        cmake -S . -B build -DANTLR_JAR_LOCATION=$(realpath antlr-4.13.2-complete.jar) -DGRAMMAR_FILE=$(realpath tests/json/ambiguous_list.json)
+        cmake --build build --parallel $(nproc)
+    - name: Check the parse time limit
+      if: matrix.parse_limit
+      run: BUILD_DIR=build tests/json/test_parse_limit.sh ambiguous
+    # A stopped parse must free its memory. The runtime does not free one
+    # prediction set on an exception, so the shim does it (parse_clock.h).
+    - name: Check the parse time limit under Valgrind
+      if: matrix.parse_limit
       run: |
-        make -f GNUmakefile UV= ENABLE_TESTING=1 GRAMMAR_FILE=grammars/${{ matrix.grammar }}.json ANTLR_JAR_LOCATION=./antlr-4.13.2-complete.jar -j$(nproc)
-    - name: Unit testing
+        VALGRIND="valgrind --leak-check=full --errors-for-leak-kinds=definite --error-exitcode=99" \
+          BUILD_DIR=build tests/json/test_parse_limit.sh ambiguous
+    # A failure with one grammar does not stop the loop. The job fails at the
+    # end, and the log names each grammar that failed. The test objects with
+    # defines from the grammar must be newer than the grammar stamp.
+    - name: Compile and run the unit tests with each grammar of the group
+      env:
+        GRAMMARS: ${{ matrix.grammars }}
       run: |
-        make -f GNUmakefile test
+        status=0
+        for grammar in $GRAMMARS; do
+          echo "::group::$grammar"
+          if make -f GNUmakefile UV= ENABLE_TESTING=1 GRAMMAR_FILE=grammars/$grammar.json \
+                  ANTLR_JAR_LOCATION=./antlr-4.13.2-complete.jar -j$(nproc) &&
+             test tests/test_grammar_generator.o -nt .grammar &&
+             test tests/test_tree.o -nt .grammar &&
+             make -f GNUmakefile test; then
+            echo "::endgroup::"
+          else
+            echo "::endgroup::"
+            echo "::error::The unit tests fail with grammars/$grammar.json"
+            status=1
+          fi
+        done
+        exit "$status"
+
+  # The result of the run. The stable rules require this job (and the PR title
+  # check), not each job, so a change of the jobs needs no change of the rules.
+  # It fails if a job failed or was cancelled. It passes if each job passed or
+  # was skipped (a pull request of only documentation skips the build jobs).
+  # A new job must be in the needs list (a Python test checks it).
+  ci-passed:
+    if: always()
+    needs: [quick-checks, changes, make-build, cmake-build, grammar-tests, g4-build]
+    runs-on: ubuntu-24.04
+
+    steps:
+    - name: Check the results of the other jobs
+      env:
+        RESULTS: ${{ join(needs.*.result, ' ') }}
+      run: |
+        echo "Results: $RESULTS"
+        for result in $RESULTS; do
+          case "$result" in
+            success|skipped) ;;
+            *) exit 1 ;;
+          esac
+        done

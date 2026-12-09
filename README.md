@@ -60,7 +60,7 @@ The sections below explain each step.
 Install these packages:
 
 ```bash
-sudo apt install valgrind uuid-dev default-jre python3
+sudo apt install valgrind default-jre python3
 ```
 
 The build needs the ANTLR 4.13.2 jar (Java 11 or later).

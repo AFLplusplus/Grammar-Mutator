@@ -1,0 +1,41 @@
+#
+# american fuzzy lop++ - grammar mutator
+# --------------------------------------
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+
+# The setup of a build job: the ANTLR jar, and Valgrind if the job asks for it.
+# The runner image has the compilers, CMake, and Java. No file of the build
+# uses uuid-dev, so the action does not install it.
+name: Set up a build job
+description: Get the ANTLR jar from the cache or the web, and install Valgrind if the job asks for it
+
+inputs:
+  valgrind:
+    description: Install Valgrind ("true" or "false")
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+  # The key is the file name, which has the ANTLR version
+  - name: Restore the ANTLR jar
+    uses: actions/cache@v4
+    with:
+      path: antlr-4.13.2-complete.jar
+      key: antlr-4.13.2-complete.jar
+  - name: Install Valgrind
+    if: inputs.valgrind == 'true'
+    shell: bash
+    run: |
+      sudo apt-get update
+      sudo apt-get install -y --no-install-recommends valgrind
+  # The make target downloads the jar only if the file is missing
+  - name: Get the ANTLR jar
+    shell: bash
+    run: make -f GNUmakefile antlr-jar
