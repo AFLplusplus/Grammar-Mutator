@@ -3634,6 +3634,7 @@ class InContainerPlanTest(TempDirTest):
                 mine = [call for call in calls if f"/seeds-{target} " in call or f"/{target}-custom " in call]
                 self.assertEqual(len(mine), 2, calls)
                 for call in mine:
+                    self.assertIn(" --timeout-ms 5000 ", call)
                     self.assertIn(f" {options} ", f"{call} ")
 
     def test_replay_time_limit_follows_the_afl_timeout_of_the_campaign(self) -> None:
@@ -4488,6 +4489,27 @@ class InContainerSeedsTest(TempDirTest):
         # seed profile comes from the subset
         self.assertEqual((self.result / "seeds-js" / "corpus.txt").read_text().split(), ["b.js", "d.js"])
         self.assertEqual((self.result / "js-custom" / "corpus.txt").read_text().split(), ["id:000000"])
+
+    def test_strict_replay_of_a_seed_subset_with_a_longer_time_limit(self) -> None:
+        # The seed subset, the time limit of the campaign, and the proved
+        # exclude list with the strict mode all reach both replay calls
+        campaign = self.dir / "campaign"
+        versions = "".join(f"{k}: {v}\n" for k, v in self.hashes.items())
+        write(campaign / "versions.txt", f"{versions}seed_count: 2\nafl_timeout_ms: 2000\n")
+        write_queue_archive(campaign / "js-custom" / "queue.tar.gz")
+        calls = self.container("--replay", str(campaign), "--ruby-grammar", "json", "--seed-count", "2")
+        replays = [call.split() for call in calls if call.startswith("-m grammar_mutator.coverage.replay run ")]
+        self.assertEqual(len(replays), 2, replays)
+        self.assertEqual(replays[0][3], str(self.work / "seeds" / "js"))
+        options = (
+            "--exclude /opt/coverage/jerryscript/exclude.txt --exclude-strict -- /opt/coverage/jerryscript/jerry-status"
+        )
+        for words in replays:
+            with self.subTest(corpus=words[3]):
+                call = f" {' '.join(words)} "
+                self.assertIn(" --timeout-ms 10000 ", call)
+                self.assertIn(f" {options} ", call)
+        self.assertEqual((self.result / "seeds-js" / "corpus.txt").read_text().split(), ["b.js", "d.js"])
 
     def test_tree_parse_and_compile_get_the_quickjs_seeds_of_a_subset(self) -> None:
         # The subset of the QuickJS set can hold a seed that the JavaScript
