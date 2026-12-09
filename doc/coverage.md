@@ -239,6 +239,7 @@ The function name has no file prefix: `llvm-cov` names a static function `<file>
 A comment line above each entry gives the reason.
 Give the list with `--exclude`.
 The module warns about an entry that matches no file or function.
+With `--exclude-strict`, the replay fails instead (see "Strict replay" below).
 
 The totals of the scope `included` are the `llvm-cov` file totals of the files that no path entry names.
 From these totals, the module removes the totals of each function that a function entry names.
@@ -308,6 +309,46 @@ So the list names no code of these modules that a script can call:
 | `quickjs-libc.c` | `js_std_promise_rejection_tracker` | Only the option `--unhandled-rejection` installs it. |
 
 In the exit check of the replay, the queues cover no region of the excluded code above the seeds.
+
+#### Proofs
+
+Each entry of a list needs a proof that a tool can check. A proof is one of these:
+
+- Not in the target: the file is not part of the build. The coverage report has no function of it.
+- Not linked: a second build with one section for each function lets the linker remove the functions that nothing can reach. The linker prints each removed section.
+- Dead by a macro: the build turns the feature off, so the compiler removes the code.
+- Trap: the code stops the process, so no test case can continue after it.
+
+The lists of the not linked proof are generated. Link the second build with `--gc-sections --print-gc-sections`, and keep the output. Then run:
+
+```bash
+python -m grammar_mutator.coverage.reachable not-linked LINKER_LOG SOURCE_ROOT OUT [--functions COVERAGE_JSON]
+```
+
+The command reads the lines of GNU ld (`removing unused section '.text.f' in file 'a.o'`) and of lld (`removing unused section a.o:(.text.f)`). The object is a file, or `ARCHIVE(MEMBER)`.
+A line with the words "removing unused section" in another form is an error. A line without these words is other output, and the command skips it.
+The command keeps only the sections of functions: `.text.NAME`, `.text.unlikely.NAME`, `.text.hot.NAME`, and `.text.startup.NAME`.
+It finds the source of each object: the file below `SOURCE_ROOT` that has the name of the object without `.o` or `.obj` (`a.c.obj` and `a.o` both mean `a.c`; the suffixes `.c`, `.cc`, and `.cpp` count).
+If two files have this name, the folders of the object path choose one, as in a CMake object path. An object with no source, or with a source that stays ambiguous, is an error.
+The list has one `FILE FUNCTION` entry for each removed function, sorted, with the comment `# not linked: the linker removed this function` above each file group.
+`--functions` reads the `coverage.json` of the coverage build. The command then leaves out each function that the coverage build does not hold, and prints how many.
+
+The count of the reachable code of a target is the regions of the coverage build that the generated list does not name.
+This command prints the excluded functions by file (functions, regions, and the reason), and the counts of all, excluded, and reachable regions:
+
+```bash
+python -m grammar_mutator.coverage.reachable report EXCLUDE COVERAGE_JSON
+```
+
+#### Strict replay
+
+`replay.py run ... --exclude FILE --exclude-strict` checks the list against the corpus.
+After the replay and the reports, the run fails with exit code 3 in these cases:
+
+- The corpus or the seeds cover a region of an excluded function or of an excluded path. The message is `excluded code is covered: FILE FUNCTION (N regions)`.
+- An entry matches no file or function of the coverage build. This is a warning without the option.
+
+Without `--exclude-strict`, the behavior does not change.
 
 ### The Markdown Report
 
