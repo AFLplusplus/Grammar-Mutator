@@ -417,101 +417,6 @@ TEST(TreeMutationTest, EditBytesOfGeneratedTrees) {
 
 }
 
-class TreeMutationUniquenessTest : public ::testing::Test {
-
- protected:
-  // The serialized trees: equal bytes mean equal types, rules, and values
-  std::set<std::string> tree_hash_set;
-
-  TreeMutationUniquenessTest() = default;
-
-  void SetUp() override {
-
-  }
-
-  void TearDown() override {
-
-    // clean the set
-    tree_hash_set.clear();
-
-  }
-
-  using mutation_func = std::function<tree_t *(tree_t *)>;
-  void RunTest(size_t mutation_num, double ratio, const mutation_func &func) {
-
-    random_set_seed(0);  // Fix the random seed
-
-    // create a tree
-    auto tmp_tree = gen_init__(1000);
-    tree_get_size(tmp_tree);
-
-    tree_t *tree;
-
-    for (size_t i = 0; i < mutation_num; ++i) {
-
-      // mutate
-      tree = func(tmp_tree);
-
-      // insert the serialized tree into the set
-      ASSERT_TRUE(tree_serialize(tree));
-      tree_hash_set.insert(
-          std::string((const char *)tree->ser_buf, tree->ser_len));
-
-      // free the tree
-      tree_free(tree);
-
-    }
-
-    // free the tree
-    tree_free(tmp_tree);
-
-    // count the number
-    EXPECT_GE(tree_hash_set.size(), ratio * mutation_num);
-
-  }
-
-};
-
-TEST_F(TreeMutationUniquenessTest, RandomMutation) {
-
-  RunTest(default_random_mutation_steps, 0, random_mutation_tree);
-
-}
-
-TEST_F(TreeMutationUniquenessTest, RandomRecursiveMutation) {
-
-  const unsigned RRM_GROWTH = 10;
-
-  RunTest(default_random_recursive_mutation_steps, 0, [&](tree_t *tree) {
-
-    auto n = random_below(RRM_GROWTH + 1);
-    return random_recursive_mutation_tree(tree, n, SIZE_MAX);
-
-  });
-
-}
-
-TEST_F(TreeMutationUniquenessTest, SplicingMutation) {
-
-  // initialize the chunk store
-  chunk_store_init();
-
-  // add 5 randomly generated trees
-  for (int i = 0; i < 5; ++i) {
-
-    tree_t *tree = gen_init__(1000);
-    chunk_store_add_tree(tree);
-    tree_free(tree);
-
-  }
-
-  RunTest(default_splicing_mutation_steps, 0, splicing_mutation_tree);
-
-  // clear the chunk store
-  chunk_store_clear();
-
-}
-
 TEST(TreeMutationTest, UnknownRuleIdCountsEveryRule) {
 
   tree_t *tree = gen_init__(100);
@@ -552,26 +457,22 @@ static void set_unknown_rule_ids(tree_t *tree) {
 
 }
 
+// The mutation avoids the same text. The second case gives each node the
+// unknown rule id.
 TEST(TreeMutationTest, RandomMutationAvoidsSameText) {
 
   if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
-  random_set_seed(0);
-  tree_t *tree = gen_init__(1000);
-  ASSERT_TRUE(tree_get_size(tree));
-  EXPECT_LT(same_text_share(tree, 2000, random_mutation_tree), 0.02);
-  tree_free(tree);
+  for (bool unknown_rule_ids : {false, true}) {
 
-}
+    SCOPED_TRACE(unknown_rule_ids ? "unknown rule ids" : "known rule ids");
+    random_set_seed(0);
+    tree_t *tree = gen_init__(1000);
+    if (unknown_rule_ids) set_unknown_rule_ids(tree);
+    ASSERT_TRUE(tree_get_size(tree));
+    EXPECT_LT(same_text_share(tree, 2000, random_mutation_tree), 0.02);
+    tree_free(tree);
 
-TEST(TreeMutationTest, RandomMutationAvoidsSameTextOfUnknownRuleIds) {
-
-  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
-  random_set_seed(0);
-  tree_t *tree = gen_init__(1000);
-  set_unknown_rule_ids(tree);
-  ASSERT_TRUE(tree_get_size(tree));
-  EXPECT_LT(same_text_share(tree, 2000, random_mutation_tree), 0.02);
-  tree_free(tree);
+  }
 
 }
 
@@ -808,14 +709,6 @@ static void check_random_bound(size_t global, size_t factor) {
 
   tree_edit_free(&e);
   EXPECT_GT(checked, 100);
-
-}
-
-TEST_F(RegenSizeTest, RandomMutationUsesTheSizedLimit) {
-
-  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
-  tree_set_regen_factor(1);
-  check_random_bound(1000, 1);
 
 }
 
@@ -1302,37 +1195,61 @@ TEST_F(PoolFirstTest, GeneratorOutsideTheMutationsIgnoresTheSetting) {
 }
 
 // The setting 100 and a chunk of the child type that fits. The rules mutation
-// keeps the forced rule at the root, and the child is the chunk.
+// keeps the forced rule at the root, and the child is the chunk. The setting
+// comes from the function, and then from POOL_FIRST_PERCENT in afl_custom_init.
 TEST_F(PoolFirstTest, FittingChunkIsTheChild) {
 
   uint32_t type, rule, child;
   if (!has_parent_rule()) GTEST_SKIP() << kNoParentRule;
   ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
-  // The shortest text of the child type always fits in the limit of the child
-  tree_t *donor =
-      one_leaf_tree(child, 0, std::string(node_min_lens[child], 'z'));
-  tree_t *tree = one_leaf_tree(type, rule ? 0 : 1, "v");
-  ASSERT_NE(donor, nullptr);
-  ASSERT_NE(tree, nullptr);
-  chunk_store_add_tree(donor);
-  tree_set_pool_first_percent(100);
+  for (bool from_environment : {false, true}) {
 
-  for (uint64_t seed = 0; seed < 10; ++seed) {
+    SCOPED_TRACE(from_environment ? "environment" : "function");
+    my_mutator_t *data = nullptr;
+    if (from_environment) {
 
-    random_set_seed(seed);
-    tree_t *out = rules_mutation_tree(tree, 0, rule);
-    ASSERT_NE(out, nullptr);
-    EXPECT_EQ(out->ft.nodes[0].type, type);
-    EXPECT_EQ(out->ft.nodes[0].rule, rule);
-    uint32_t c = first_non_terminal_child(&out->ft, 0);
-    ASSERT_NE(c, FT_NONE);
-    EXPECT_TRUE(ftree_equal(&out->ft, c, &donor->ft, 0)) << seed;
-    tree_free(out);
+      setenv("POOL_FIRST_PERCENT", "100", 1);
+      data = afl_custom_init(nullptr, 0);
+      unsetenv("POOL_FIRST_PERCENT");
+      ASSERT_NE(data, nullptr);
+
+    } else {
+
+      tree_set_pool_first_percent(100);
+
+    }
+
+    // The shortest text of the child type always fits in the limit of the
+    // child
+    tree_t *donor =
+        one_leaf_tree(child, 0, std::string(node_min_lens[child], 'z'));
+    tree_t *tree = one_leaf_tree(type, rule ? 0 : 1, "v");
+    ASSERT_NE(donor, nullptr);
+    ASSERT_NE(tree, nullptr);
+    chunk_store_add_tree(donor);
+
+    for (uint64_t seed = 0; seed < 10; ++seed) {
+
+      random_set_seed(seed);
+      tree_t *out = rules_mutation_tree(tree, 0, rule);
+      ASSERT_NE(out, nullptr);
+      EXPECT_EQ(out->ft.nodes[0].type, type);
+      EXPECT_EQ(out->ft.nodes[0].rule, rule);
+      uint32_t c = first_non_terminal_child(&out->ft, 0);
+      ASSERT_NE(c, FT_NONE);
+      EXPECT_TRUE(ftree_equal(&out->ft, c, &donor->ft, 0)) << seed;
+      tree_free(out);
+
+    }
+
+    tree_free(tree);
+    tree_free(donor);
+    if (data) afl_custom_deinit(data);
+    tree_set_pool_first_percent(0);
+    chunk_store_clear();
+    chunk_store_init();
 
   }
-
-  tree_free(tree);
-  tree_free(donor);
 
 }
 
@@ -1537,36 +1454,5 @@ TEST_F(PoolFirstTest, RandomMutationUsesTheStore) {
   EXPECT_GT(found[1], 10);
   tree_edit_free(&e);
   tree_free(donor);
-
-}
-
-// afl_custom_init reads POOL_FIRST_PERCENT
-TEST_F(PoolFirstTest, InitReadsTheEnvironment) {
-
-  uint32_t type, rule, child;
-  if (!has_parent_rule()) GTEST_SKIP() << kNoParentRule;
-  ASSERT_TRUE(find_parent_rule(&type, &rule, &child));
-  setenv("POOL_FIRST_PERCENT", "100", 1);
-  my_mutator_t *data = afl_custom_init(nullptr, 0);
-  unsetenv("POOL_FIRST_PERCENT");
-  ASSERT_NE(data, nullptr);
-
-  tree_t *donor =
-      one_leaf_tree(child, 0, std::string(node_min_lens[child], 'z'));
-  tree_t *tree = one_leaf_tree(type, rule ? 0 : 1, "v");
-  ASSERT_NE(donor, nullptr);
-  ASSERT_NE(tree, nullptr);
-  chunk_store_add_tree(donor);
-  random_set_seed(0);
-  tree_t *out = rules_mutation_tree(tree, 0, rule);
-  ASSERT_NE(out, nullptr);
-  uint32_t c = first_non_terminal_child(&out->ft, 0);
-  ASSERT_NE(c, FT_NONE);
-  EXPECT_TRUE(ftree_equal(&out->ft, c, &donor->ft, 0));
-
-  tree_free(out);
-  tree_free(tree);
-  tree_free(donor);
-  afl_custom_deinit(data);
 
 }

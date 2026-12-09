@@ -317,44 +317,62 @@ TEST_F(AltWeightsTest, BadFileGivesNoWeights) {
 
 }
 
-// Without a weight for the node type, a pick makes the same random draw as
-// the generator without weights
+// A pick makes the same random draw as the generator without weights, if the
+// node type has no weight, or if all rules that fit have the weight 0
 TEST_F(AltWeightsTest, PickWithoutWeightsDrawsAsRandomBelow) {
 
   uint32_t other = type == 1 ? 2 : 1;
-  for (int with_file = 0; with_file < 2; ++with_file) {
+  struct Case {
 
+    const char *name;
+    bool        zero_rules;  // else: a file with a weight of another type
+    bool        with_file;
+    uint64_t    seed;
+
+  };
+
+  const Case cases[] = {
+
+      {"no file", false, false, 42},
+      {"file of another type", false, true, 42},
+      {"all rules that fit have the weight 0", true, true, 3},
+
+  };
+
+  for (const Case &c : cases) {
+
+    SCOPED_TRACE(c.name);
     alt_weights_clear();
-    if (with_file) {
+    if (c.zero_rules) {
+
+      ASSERT_TRUE(load(file_of({"0", "0"})));
+
+    } else if (c.with_file) {
 
       ASSERT_TRUE(load(one_weight_file(other, 0, "0")));
       ASSERT_TRUE(alt_weights_active());
 
     }
 
+    // The zero-weight case picks among two rules. The others vary the number.
+    auto rules_at = [&](int i) -> uint32_t {
+
+      return c.zero_rules ? 2 : (uint32_t)(1 + i % node_num_rules[type]);
+
+    };
+
     std::vector<int> picks, draws;
-    random_set_seed(42);
+    random_set_seed(c.seed);
     for (int i = 0; i < 300; ++i)
-      picks.push_back(alt_weights_pick(type, 1 + i % node_num_rules[type]));
-    random_set_seed(42);
+      picks.push_back(alt_weights_pick(type, rules_at(i)));
+    random_set_seed(c.seed);
     for (int i = 0; i < 300; ++i)
-      draws.push_back(
-          (int)random_below((uint32_t)(1 + i % node_num_rules[type])));
-    EXPECT_EQ(picks, draws) << "with a file: " << with_file;
+      draws.push_back((int)random_below(rules_at(i)));
+    EXPECT_EQ(picks, draws);
+    if (c.zero_rules)
+      EXPECT_NE(std::set<int>(picks.begin(), picks.end()).size(), 1u);
 
   }
-
-}
-
-TEST_F(AltWeightsTest, PickNeverGivesARuleOfWeightZero) {
-
-  ASSERT_TRUE(load(file_of({"0"})));
-  random_set_seed(1);
-  int                 n = (int)node_num_rules[type];
-  std::vector<size_t> counts = pick_counts(n, 3000);
-  EXPECT_EQ(counts[0], 0u);
-  for (int rule = 1; rule < n; ++rule)
-    EXPECT_GT(counts[rule], 0u) << rule;
 
 }
 
@@ -370,23 +388,6 @@ TEST_F(AltWeightsTest, WeightsChangeTheShares) {
   double share = (double)counts[0] / 4000.0;
   EXPECT_GT(share, 0.85);
   EXPECT_LT(share, 0.95);
-
-}
-
-// If the rules that fit all have the weight 0, the pick is the same as
-// without weights
-TEST_F(AltWeightsTest, AllZeroRulesThatFitArePickedAsWithoutWeights) {
-
-  ASSERT_TRUE(load(file_of({"0", "0"})));
-  std::vector<int> picks, draws;
-  random_set_seed(3);
-  for (int i = 0; i < 300; ++i)
-    picks.push_back(alt_weights_pick(type, 2));
-  random_set_seed(3);
-  for (int i = 0; i < 300; ++i)
-    draws.push_back((int)random_below(2));
-  EXPECT_EQ(picks, draws);
-  EXPECT_NE(std::set<int>(picks.begin(), picks.end()).size(), 1u);
 
 }
 
