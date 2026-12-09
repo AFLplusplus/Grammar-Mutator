@@ -246,9 +246,9 @@ bytes. With the limit only, the seed folder holds all seeds of at most `N`
 bytes. The rule looks at no coverage and at no result. The steps that get
 the subset are the steps of the list above, and the QuickJS set gets the
 same rule. The check of the full sets comes first, so the hashes in
-`versions.txt` stay the hashes of the full sets. The campaign stops with a message
-that names the target if the limit leaves no seed in its seed set. It then
-writes no record.
+`versions.txt` stay the hashes of the full sets. The campaign stops with a
+message that names the target if the limit leaves no seed in its seed set.
+It then writes no record.
 
 `--seed-max-bytes` cannot go with `--fuzzilli-seed-sample`, for the reason
 that `--seed-count` cannot: the sample is for the seeded Fuzzilli runs only,
@@ -475,7 +475,8 @@ working tree. The replay does these steps:
 1. It makes the seed sets as a campaign does. It stops if their hashes are
    not the hashes in `versions.txt` of the campaign. Then it cuts the seed
    sets to the `seed_count` and the `seed_max_bytes` of the campaign (see
-   [Seed subsets](#seed-subsets) and [Size limit of a seed](#size-limit-of-a-seed)).
+   [Seed subsets](#seed-subsets) and
+   [Size limit of a seed](#size-limit-of-a-seed)).
 2. For each target of the campaign runs, it replays the seed set once.
 3. It replays the queue of each run folder with `queue.tar.gz`. A run folder
    without the archive, or with an archive that holds no queue, gets a log
