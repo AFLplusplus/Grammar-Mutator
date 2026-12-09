@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -105,6 +107,43 @@ class TokenTableTest(unittest.TestCase):
     def test_a_token_key_that_is_not_a_key_is_an_error(self) -> None:
         with self.assertRaises(GrammarError):
             CFuzzer(TOKEN_GRAMMAR, token_keys={"<NONE>"})
+
+
+RANDOM_LEN_MAIN = r"""
+#include <stdint.h>
+#include <stdio.h>
+static uint32_t calls = 0, largest = 0;
+uint32_t random_below(uint32_t limit) {
+  ++calls;
+  if (limit > largest) largest = limit;
+  return 0;
+}
+%s
+int main(void) {
+  int len = get_random_len(3, -5);
+  printf("%%d %%u %%u\n", len, calls, largest);
+  return 0;
+}
+"""
+
+
+class RandomLenTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("cc"), "needs a C compiler")
+    def test_a_remaining_length_below_0_makes_no_draw(self) -> None:
+        # A token text can be longer than its budget, so the remaining length
+        # of the parent can go below 0. The children then get their smallest
+        # trees, and random_below must not get a negative limit.
+        src = CFuzzer(TOKEN_GRAMMAR).gen_fuzz_src()
+        start = src.index("static inline int map_rand(")
+        end = src.index("gen_child_hook_t gen_child_hook")
+        with tempfile.TemporaryDirectory() as tmp:
+            c = Path(tmp) / "t.c"
+            c.write_text(RANDOM_LEN_MAIN % src[start:end])
+            subprocess.run(["cc", "-o", str(Path(tmp) / "t"), str(c)], check=True)
+            out = subprocess.run([str(Path(tmp) / "t")], capture_output=True, text=True, check=True).stdout
+        length, calls, largest = (int(v) for v in out.split())
+        self.assertEqual((calls, largest), (0, 0))
+        self.assertEqual(length, -5)
 
 
 class TerminalBytesTest(unittest.TestCase):
