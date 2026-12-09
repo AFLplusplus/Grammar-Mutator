@@ -247,9 +247,14 @@ the first run. The program is the status harness of the target
 runs no program, and it uses no seed, no coverage, and no result of a run.
 A QuickJS dictionary exists only if a QuickJS run is in the campaign.
 
-The tool takes each run of printable ASCII characters with 2 to 64
-characters. A longer run is not a string. For each token key of the target,
-it keeps each string that the pattern of the key matches from its start to
+The target program must be an ELF file. The tool reads only the sections
+whose name starts with `.rodata`. It does not read the code, the symbol
+tables, or the debug sections, so machine code and the names of C functions
+give no text. A string is a run of printable ASCII characters with 2 to 64
+characters, with a NUL byte or the section start before it and a NUL byte
+after it. A longer run is not a string. A file that is not ELF, or that has
+no `.rodata` section, is an error. For each token key of the target, the
+tool keeps each string that the pattern of the key matches from its start to
 its end. It removes each string that is a terminal of the grammar of the
 mutator (a keyword is not a name). The data of the targets is in
 `in-container.sh`:
@@ -260,9 +265,10 @@ mutator (a keyword is not a name). The data of the targets is in
 | Ruby | `<IDENTIFIER__type>` | `[a-z_][A-Za-z0-9_]*[?!]?` |
 | Ruby | `<CONSTANT__type>` | `[A-Z][A-Za-z0-9_]*` |
 
-A binary of an engine holds some thousands of such strings. Many of them are
-names of the C code, not names of the language. The dictionary keeps them.
-The tool stops, and the campaign stops, if a key gets no text.
+A status harness gives some hundreds to some thousands of texts. Some real
+names can be missing if the engine does not keep them as NUL-separated
+strings in `.rodata`. The tool stops, and the campaign stops, if a key gets
+no text.
 
 Each run gets the dictionary like this:
 
