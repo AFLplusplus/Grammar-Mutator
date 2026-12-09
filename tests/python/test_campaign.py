@@ -570,7 +570,7 @@ class CollectTest(TempDirTest):
         self.assertEqual(run_cli(collect, [])[0], 2)
         self.assertEqual(run_cli(collect, ["run", "a", "b"])[0], 2)
         # The count of a subset is a whole number greater than 0
-        for count in ("0", "x", "-1", "05"):
+        for count in ("0", "x", "-1", "05", "\u00b2"):
             with self.subTest(count=count):
                 status, _, err = run_cli(collect, ["subset", str(self.dir / "fetched"), str(self.dir / "s"), count])
                 self.assertEqual(status, 1, err)

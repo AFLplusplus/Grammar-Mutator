@@ -462,7 +462,7 @@ def main(argv: list) -> int:
             print(select_seeds(Path(argv[1]), Path(argv[2]), Path(argv[3])))
             return 0
         if len(argv) == 4 and argv[0] == "subset":
-            if not argv[3].isdigit() or argv[3].startswith("0"):
+            if not (argv[3].isascii() and argv[3].isdigit()) or argv[3].startswith("0"):
                 raise CollectError(f"count {argv[3]!r} is not a whole number greater than 0")
             print(subset_seeds(Path(argv[1]), Path(argv[2]), int(argv[3])))
             return 0
