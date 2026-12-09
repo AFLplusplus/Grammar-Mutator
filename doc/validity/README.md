@@ -59,7 +59,8 @@ to the JavaScript seeds. The options `--ref`, `--volume`, `--out`,
 
 - `--env NAME=VALUE` gives a mutator setting to the benchmark program that
   writes the outputs, for example `--env STAGE_WEIGHTS=adaptive`.
-  `versions.txt` holds the settings (`env_<NAME>` lines).
+  `versions.txt` and `settings.txt` hold the settings (`env_<NAME>` lines),
+  and the settings table of the README shows them.
 - `--afl-timeout MS` sets the time limit of one output in ms (default:
   1000). The line `timeout_ms` of `settings.txt` holds it.
 - `--validity-targets LIST` checks only these targets, separated by commas,

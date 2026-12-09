@@ -119,6 +119,15 @@ with_settings() {
   env "${envs[@]}" "$@"
 }
 
+# Print the mutator settings of --env as env_<NAME> lines, as in
+# versions.txt. The settings.txt of the validity check holds them.
+settings_lines() {
+  local pair
+  for pair in "${envs[@]}"; do
+    echo "env_${pair%%=*}: ${pair#*=}"
+  done
+}
+
 # Import the FuzzIL programs of the seeds of the target $1 (js or qjs) into
 # Fuzzilli: see the call below. The function reads the settings of the
 # campaign at the time of the call.
@@ -1127,6 +1136,7 @@ validity_check() {
     echo "steps: $VALIDITY_STEPS"
     echo "trims: $VALIDITY_TRIMS"
     echo "timeout_ms: $VALIDITY_TIMEOUT_MS"
+    settings_lines
     for entry in "${targets[@]}"; do
       read -r target grammar <<< "$entry"
       echo "outputs_$target: ${outputs_line[$target]}"

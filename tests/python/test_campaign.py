@@ -1994,6 +1994,11 @@ class InContainerOptionsTest(TempDirTest):
             "envs=(); with_settings echo none"
         )
         self.assertEqual(lines, ["adaptive 3 -n 1", "none"])
+        # settings.txt of the check names the settings for its README
+        lines = self.run_functions(
+            "envs=(STAGE_WEIGHTS=adaptive TRIMMING_STEPS=3); settings_lines; envs=(); settings_lines"
+        )
+        self.assertEqual(lines, ["env_STAGE_WEIGHTS: adaptive", "env_TRIMMING_STEPS: 3"])
 
     def test_ruby_g4_build(self) -> None:
         opt = self.dir / "opt"

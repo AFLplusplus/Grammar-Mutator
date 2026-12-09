@@ -416,6 +416,20 @@ class ReportTest(TempDirTest):
         self.assertEqual(by_stage["random"][1], "0")
         self.assertEqual(by_stage["random"][2:], ["—"] * 6)
 
+    def test_settings_table_shows_the_mutator_settings(self) -> None:
+        def rows() -> list:
+            text = v.render(self.result)
+            part = text[text.index("## Settings") : text.index("## JavaScript")]
+            return [line for line in part.splitlines() if line.startswith("| Mutator setting")]
+
+        # A check with no --env setting has no row, so older results stay
+        self.assertEqual(rows(), [])
+        write(self.result / "settings.txt", SETTINGS + "env_STAGE_WEIGHTS: adaptive\nenv_TRIMMING_STEPS: 3\n")
+        self.assertEqual(
+            rows(),
+            ["| Mutator setting STAGE\\_WEIGHTS | adaptive |", "| Mutator setting TRIMMING\\_STEPS | 3 |"],
+        )
+
     def test_signals_are_listed(self) -> None:
         text = v.render(self.result)
         for k in range(95, 100):

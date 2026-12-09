@@ -60,6 +60,8 @@ OUTPUT_LIMIT = 64 * 1024
 # After the end of a target, wait at most this long for the end of its
 # output. A process that left the process group can keep the pipe open.
 READER_WAIT_S = 2
+# The prefix of the lines of the mutator settings (--env) in settings.txt
+ENV_PREFIX = "env_"
 # The largest length of a message in the results file
 MESSAGE_LIMIT = 200
 
@@ -517,6 +519,13 @@ def render(folder: Path) -> str:
         ["Outputs for each stage and seed", settings.get("steps", NO_VALUE)],
         ["Trim steps for each seed", settings.get("trims", NO_VALUE)],
         ["Time limit (ms)", settings.get("timeout_ms", NO_VALUE)],
+    ]
+    # The mutator settings of --env (env_<NAME> lines), only if the check had
+    # some
+    setting_rows += [
+        [f"Mutator setting {md_escape(key.removeprefix(ENV_PREFIX))}", md_escape(value)]
+        for key, value in settings.items()
+        if key.startswith(ENV_PREFIX)
     ]
     parts = ["## Settings", table(["Setting", "Value"], setting_rows)]
     found = False
