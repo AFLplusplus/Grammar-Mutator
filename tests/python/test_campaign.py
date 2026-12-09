@@ -26,6 +26,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from grammar_mutator.campaign import baselines, collect, report
 
@@ -279,6 +280,32 @@ class CollectTest(TempDirTest):
             check=False,
         )
         self.assertEqual(result.returncode, 0, "crashes.tar.gz is not ignored")
+
+    def test_failed_crash_archive_keeps_the_counts(self) -> None:
+        # A full disk or a crash file that is gone must not cost run.txt its
+        # exit code and counts
+        instance = self.make_instance()
+        dest = self.dir / "result" / "js-mixed"
+        write(dest / "run.txt", "run: js-mixed\n")
+        add = tarfile.TarFile.add
+
+        def add_or_fail(tar: tarfile.TarFile, name: Path, arcname: str, recursive: bool = True) -> None:
+            if arcname.startswith("crashes/"):
+                raise OSError(28, "No space left on device")
+            add(tar, name, arcname=arcname, recursive=recursive)
+
+        err = io.StringIO()
+        with mock.patch.object(tarfile.TarFile, "add", add_or_fail), contextlib.redirect_stderr(err):
+            collect.collect_run(instance, dest, 0, self.make_log())
+        lines = (dest / "run.txt").read_text(encoding="utf-8").splitlines()
+        self.assertIn("exit_code: 0", lines)
+        self.assertIn("crashes: 1", lines)
+        self.assertIn("op.seed: 1", lines)
+        self.assertIn("warning: cannot write crashes.tar.gz", err.getvalue())
+        self.assertIn("No space left on device", err.getvalue())
+        self.assertFalse((dest / "crashes.tar.gz").exists())
+        self.assertEqual([p.name for p in dest.iterdir() if p.name.startswith(".")], [])
+        self.assertTrue((dest / "queue.tar.gz").is_file())
 
     def test_collect_run_missing_instance(self) -> None:
         dest = self.dir / "result" / "js-custom"

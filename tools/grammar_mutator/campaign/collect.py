@@ -260,12 +260,19 @@ def archive_crashes(instance: Path, archive: Path) -> None:
 
     The members are crashes/<name>, and crashes/<backup>/<name> for the
     backup folders of a resumed run (see found_files). The archive holds no
-    README.txt and no dot files.
+    README.txt and no dot files. If the archive cannot be written (for
+    example, the disk is full), print a warning and write no archive.
     """
     sources = [(instance / "crashes", "")]
     sources += [(folder, f"{folder.name}/") for folder in sorted(instance.glob("crashes.*"))]
-    if any(entries(folder) for folder, _ in sources):
+    if not any(entries(folder) for folder, _ in sources):
+        return
+    try:
         archive_queues(sources, archive, top="crashes")
+    except OSError as exc:
+        # The counts of run.txt matter more than the archive: warn and go on
+        print(f"collect.py: warning: cannot write {archive.name}: {exc}", file=sys.stderr)
+        archive.with_name(f".{archive.name}.partial").unlink(missing_ok=True)
 
 
 def found_files(instance: Path, kind: str) -> list:
