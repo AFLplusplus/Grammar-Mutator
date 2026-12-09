@@ -76,7 +76,17 @@ It does not call methods with these names, and it does not use these constants:
 The JavaScript script has no such list.
 It leaves out only its own output function.
 A call that stops the target is left out by the restart rule (see below).
-The scripts call many builtin functions with odd arguments, so run the tool in a sandbox, for example a container.
+
+**Warning.** The script calls each function that it finds, with the values of the pool.
+So the target must be an engine build in a sandbox, for example a fuzzing harness in a container, as the campaign does.
+Do not use a full runtime on a host as the target, for example `node {script}`.
+There, a candidate such as `process.kill(-1, 8)` stops all processes of the user, and the functions of the file system and of the network are reachable.
+To try the JavaScript script under node, use the wrapper of `tests/python/test_donor_reflect.py` (`NODE_WRAPPER`).
+It runs the script in a new `vm` context that has only the builtins of the language and `print`.
+
+The snippets hold calls of each function that the target has when the script runs.
+This includes the functions that a prelude file of the harness defines, for example `shims.js` of the JavaScript harness.
+The fuzzing runs load the same prelude, so these snippets run there too.
 
 ## The Output Lines
 
@@ -115,7 +125,17 @@ The tool then does this:
 
 So one bad call loses the work of at most one step, plus one start of the target.
 A target that loses its last lines at a stop (a full output buffer) still gives the right candidates, but it can make the rule skip the wrong probe.
-A target that gives no line before its first stop is an error.
+
+The output of the target goes to files, so a child process that keeps the output open does not block the tool.
+After each start, the tool kills each process of the session of the target.
+A child that starts its own session stays alive.
+
+These cases are errors, and the tool stops with a message and the exit status 1:
+
+- The target gives no line before its first stop.
+- A start of one candidate alone prints the pool line, and then stops before the candidate: the script cannot make the candidates after it.
+- 20 starts of one candidate alone in a row show no line at their stop.
+- More than 1,000 probes stop the target.
 
 ## The Cut Rule
 
