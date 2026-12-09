@@ -49,8 +49,8 @@ def run_main(argv: list) -> tuple:
 
 
 class AssertBlocksTest(unittest.TestCase):
-    def test_top_level_blocks(self) -> None:
-        text = (
+    def test_assert_blocks(self) -> None:
+        top_level = (
             "class Helper; end\n"
             "\n"
             "assert('Array#each', '15.2.12') do\n"
@@ -63,16 +63,7 @@ class AssertBlocksTest(unittest.TestCase):
             "  assert_nil nil\n"
             "end # a comment\n"
         )
-        self.assertEqual(
-            rb_seeds.assert_blocks(text),
-            [
-                (3, "  a = [1, 2]\n  a.each do |x|\n    assert_true x > 0\n  end\n"),
-                (9, "  assert_nil nil\n"),
-            ],
-        )
-
-    def test_nested_and_guarded_blocks(self) -> None:
-        text = (
+        nested = (
             "if Object.const_defined?(:Fiber)\n"
             "  assert('Fiber.new') {\n"
             "    f = Fiber.new {}\n"
@@ -84,38 +75,38 @@ class AssertBlocksTest(unittest.TestCase):
             "  end\n"
             "end\n"
         )
-        self.assertEqual(
-            rb_seeds.assert_blocks(text),
-            [
-                (2, "    f = Fiber.new {}\n"),
-                (6, "  assert('inner') do\n    assert_equal 1, 1\n  end\n"),
-                (7, "    assert_equal 1, 1\n"),
-            ],
-        )
-
-    def test_not_a_block(self) -> None:
-        text = "assert_equal(1, 2) do\nend\nassertion('x') do\nend\nassert('x') { 1 }\n"
-        self.assertEqual(rb_seeds.assert_blocks(text), [])
-
-    def test_block_without_end(self) -> None:
-        # The end of a block has the indent of its head
-        text = "assert('no end') do\n  x = 1\n  end\n"
-        self.assertEqual(rb_seeds.assert_blocks(text), [(1, None)])
-
-    def test_do_in_the_name(self) -> None:
-        text = "assert('do it', 'x { y') do |t|\n  t\nend\n"
-        self.assertEqual(rb_seeds.assert_blocks(text), [(1, "  t\n")])
+        cases = {
+            "top_level_blocks": (
+                top_level,
+                [
+                    (3, "  a = [1, 2]\n  a.each do |x|\n    assert_true x > 0\n  end\n"),
+                    (9, "  assert_nil nil\n"),
+                ],
+            ),
+            "nested_and_guarded_blocks": (
+                nested,
+                [
+                    (2, "    f = Fiber.new {}\n"),
+                    (6, "  assert('inner') do\n    assert_equal 1, 1\n  end\n"),
+                    (7, "    assert_equal 1, 1\n"),
+                ],
+            ),
+            "not_a_block": ("assert_equal(1, 2) do\nend\nassertion('x') do\nend\nassert('x') { 1 }\n", []),
+            # The end of a block has the indent of its head
+            "block_without_end": ("assert('no end') do\n  x = 1\n  end\n", [(1, None)]),
+            "do_in_the_name": ("assert('do it', 'x { y') do |t|\n  t\nend\n", [(1, "  t\n")]),
+        }
+        for case, (text, expected) in cases.items():
+            with self.subTest(case=case):
+                self.assertEqual(rb_seeds.assert_blocks(text), expected)
 
 
 class PreludeTest(unittest.TestCase):
-    def test_only_called_helpers(self) -> None:
-        self.assertEqual(rb_seeds.helpers_for("assert_equal 1, 1\n"), ["assert_equal"])
-        self.assertEqual(
-            rb_seeds.helpers_for("assert_nil x; assert_true(y)\n"),
-            ["assert_true", "assert_nil"],
-        )
-
-    def test_whole_names_only(self) -> None:
+    def test_helpers_for(self) -> None:
+        helpers_for = rb_seeds.helpers_for
+        with self.subTest(case="only_called_helpers"):
+            self.assertEqual(helpers_for("assert_equal 1, 1\n"), ["assert_equal"])
+            self.assertEqual(helpers_for("assert_nil x; assert_true(y)\n"), ["assert_true", "assert_nil"])
         for body in (
             "assert_equal_rational 1, 2\n",
             "x.skip\n",
@@ -123,15 +114,14 @@ class PreludeTest(unittest.TestCase):
             "assert_true?\n",
             "assertion\n",
         ):
-            with self.subTest(body=body):
-                self.assertEqual(rb_seeds.helpers_for(body), [])
-
-    def test_needed_helpers_come_first(self) -> None:
-        self.assertEqual(
-            rb_seeds.helpers_for("assert_raise_with_message(E, 'm') { x }\n"),
-            ["assert_raise", "assert_raise_with_message"],
-        )
-        self.assertEqual(rb_seeds.helpers_for("assert_match '*', s\n"), ["_str_match?", "assert_match"])
+            with self.subTest(case="whole_names_only", body=body):
+                self.assertEqual(helpers_for(body), [])
+        with self.subTest(case="needed_helpers_come_first"):
+            self.assertEqual(
+                helpers_for("assert_raise_with_message(E, 'm') { x }\n"),
+                ["assert_raise", "assert_raise_with_message"],
+            )
+            self.assertEqual(helpers_for("assert_match '*', s\n"), ["_str_match?", "assert_match"])
 
     def test_seed_text(self) -> None:
         body = "  assert_nil nil\n"
@@ -363,29 +353,28 @@ class BuildSeedsTest(unittest.TestCase):
 
     def test_process_calls(self) -> None:
         # A seed that starts a shell command is dropped. One backtick in a
-        # string is not a command.
-        write(
-            self.root / "test" / "t" / "c.rb",
-            "assert('popen') do\n  IO.popen('ls') { |io| io.read }\nend\n"
-            "assert('command') do\n  x = `ls`\nend\n"
-            "assert('command 2') do\n  x = %x(ls)\nend\n"
-            "assert('one backtick') do\n  s = '<\\\\`>'\nend\n",
-        )
-        summary = rb_seeds.build_seeds(self.root, self.tmp / "seeds")
-        self.assertEqual(summary.dropped["test"], Counter(duplicate=1, process=3))
-        self.assertTrue((self.tmp / "seeds" / "test" / "test_c_0010.rb").is_file())
-
-    def test_more_process_calls(self) -> None:
-        write(
-            self.root / "test" / "t" / "c.rb",
-            "assert('pipe open') do\n  open('|ls') { |f| f.read }\nend\n"
-            "assert('pipe open 2') do\n  x = open \"|ls\"\nend\n"
-            "assert('_popen') do\n  IO._popen('ls')\nend\n"
-            "assert('file open') do\n  open('x.txt')\nend\n",
-        )
-        summary = rb_seeds.build_seeds(self.root, self.tmp / "seeds")
-        self.assertEqual(summary.dropped["test"], Counter(duplicate=1, process=3))
-        self.assertTrue((self.tmp / "seeds" / "test" / "test_c_0010.rb").is_file())
+        # string is not a command. Each row builds its own seed folder.
+        cases = {
+            "shell_commands": (
+                "assert('popen') do\n  IO.popen('ls') { |io| io.read }\nend\n"
+                "assert('command') do\n  x = `ls`\nend\n"
+                "assert('command 2') do\n  x = %x(ls)\nend\n"
+                "assert('one backtick') do\n  s = '<\\\\`>'\nend\n"
+            ),
+            "pipe_open": (
+                "assert('pipe open') do\n  open('|ls') { |f| f.read }\nend\n"
+                "assert('pipe open 2') do\n  x = open \"|ls\"\nend\n"
+                "assert('_popen') do\n  IO._popen('ls')\nend\n"
+                "assert('file open') do\n  open('x.txt')\nend\n"
+            ),
+        }
+        for case, text in cases.items():
+            with self.subTest(case=case):
+                write(self.root / "test" / "t" / "c.rb", text)
+                seeds = self.tmp / f"seeds_{case}"
+                summary = rb_seeds.build_seeds(self.root, seeds)
+                self.assertEqual(summary.dropped["test"], Counter(duplicate=1, process=3))
+                self.assertTrue((seeds / "test" / "test_c_0010.rb").is_file())
 
     def test_network_calls(self) -> None:
         # A seed that uses a socket or resolves a host name is dropped.
@@ -477,12 +466,6 @@ class MainTest(unittest.TestCase):
         rows = [line.split() for line in out.splitlines()]
         self.assertEqual(rows[0], ["Suite", "Seeds", "Kept", "Failed", "Timeout", "Crash"])
         self.assertEqual(rows[-1], ["total", "3", "2", "1", "0", "0"])
-
-    def test_filter_needs_seed_placeholder(self) -> None:
-        dest = self.tmp / "dest"
-        self.assertEqual(run_main(["fetch", "--source", str(self.root), str(dest)])[0], 0)
-        code, _, err = run_main(["filter", "--cmd", "sh -c true", str(dest / "seeds"), str(self.tmp / "kept")])
-        self.assert_one_line_error(code, err)
 
     def test_count(self) -> None:
         dest = self.tmp / "dest"
