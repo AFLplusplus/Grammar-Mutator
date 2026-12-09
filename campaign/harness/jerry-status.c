@@ -4,6 +4,12 @@
 
    Usage: jerry-status FILE...
 
+   Under AFL++ (built with afl-clang-fast), the fork server starts after the
+   engine start and the run of all files but the last (the helper script
+   shims.js). Each run then reads and runs only the last file, in a copy of
+   that state. A failure of an earlier file stops the harness with exit code 1
+   and no report, before the fork server starts.
+
    The harness runs the files in order, as the `jerry` shell does, with the
    same global functions (assert, gc, print, sourceName, createRealm) and the
    same handler for rejected promises. It reports on the last file:
@@ -11,7 +17,7 @@
    - a parse exception of the last file: GM_RESULT_SYNTAX;
    - an exception of the run of the last file, or of a job after it:
      GM_RESULT_ERROR;
-   - an exception of an earlier file: GM_RESULT_OTHER;
+   - an exception of an earlier file: no report;
    - else GM_RESULT_OK.
 
    `error` is the jerry_error_t value of the exception (JERRY_ERROR_NONE for a
@@ -235,12 +241,20 @@ int main(int argc, char **argv) {
 
   uint32_t result = GM_RESULT_OK, error = 0, stop = GM_STOP_NONE;
   int      code = 1;
+  bool     started = false;  // true when a run reports on its own file
   uint8_t *src = NULL;
 
   for (int i = 1; i < argc; ++i) {
 
     bool   last = i == argc - 1;
     size_t len = 0;
+    if (last) {
+
+      harness_start();
+      started = true;
+
+    }
+
     free(src);
     src = read_file(argv[i], &len);
     if (!src) {
@@ -306,7 +320,7 @@ int main(int argc, char **argv) {
   code = 0;
 
 exit:
-  gm_status_report(status, result, error, stop);
+  if (started) gm_status_report(status, result, error, stop);
   jerry_cleanup();
   free(src);
   return code;

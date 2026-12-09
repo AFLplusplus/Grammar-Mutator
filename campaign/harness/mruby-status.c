@@ -4,6 +4,12 @@
 
    Usage: mruby-status FILE...
 
+   Under AFL++ (built with afl-clang-fast), the fork server starts after the
+   engine start and the run of all files but the last. Each run then reads and
+   runs only the last file, in a copy of that state. An error of an earlier
+   file stops the harness with its exit code and no report, before the fork
+   server starts.
+
    The harness runs one file as the `mruby` command runs its program file:
    ARGV is empty, $0 is the file name, and $DEBUG is false. A compiled mruby
    file (RITE) runs as compiled code. More files run in order in the same
@@ -13,8 +19,8 @@
    - a parse error or a code generation error of the last file:
      GM_RESULT_SYNTAX;
    - an exception of the run of the last file: GM_RESULT_ERROR;
-   - an error or a call of `exit` in an earlier file: GM_RESULT_OTHER (the
-     run stops there);
+   - an error or a call of `exit` in an earlier file: no report (the run
+     stops there);
    - else GM_RESULT_OK. A call of `exit` in the last file also gives
      GM_RESULT_OK.
 
@@ -245,7 +251,6 @@ int main(int argc, char **argv) {
 
     mrb_print_error(mrb);
     mrb_close(mrb);
-    gm_status_report(status, GM_RESULT_OTHER, 0, GM_STOP_NONE);
     return 1;
 
   }
@@ -262,12 +267,20 @@ int main(int argc, char **argv) {
 
   uint32_t result = GM_RESULT_OK, error = 0, stop = GM_STOP_NONE;
   int      code = 0;
+  bool     started = false;  // true when a run reports on its own file
   uint8_t *src = NULL;
 
   for (int i = 1; i < argc; ++i) {
 
     bool   last = i == argc - 1;
     size_t len = 0;
+    if (last) {
+
+      harness_start();
+      started = true;
+
+    }
+
     free(src);
     src = read_file(argv[i], &len);
     if (!src) {
@@ -340,7 +353,7 @@ int main(int argc, char **argv) {
 
   }
 
-  gm_status_report(status, result, error, stop);
+  if (started) gm_status_report(status, result, error, stop);
   mrb_gc_arena_restore(mrb, ai);
   mrb_ccontext_free(mrb, c);
   mrb_close(mrb);

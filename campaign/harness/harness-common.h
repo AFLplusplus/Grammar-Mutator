@@ -1,7 +1,7 @@
 /*
    The parts that the sample harnesses share (see doc/harness-status.md of the
-   mutator). They read an input file, and make a byte offset fit the `stop`
-   field of the status record.
+   mutator). They read an input file, make a byte offset fit the `stop`
+   field of the status record, and start the AFL++ fork server late.
 
    A harness includes this file after grammar_mutator_status.h.
 
@@ -15,6 +15,23 @@
 #include <stdlib.h>
 
 #include "grammar_mutator_status.h"
+
+// Start the AFL++ fork server (the deferred start). Each run is then a copy
+// of the process at this call, so the work before it is done once. A harness
+// calls this after the common work and before it reads the test file. Output
+// that waits in a buffer is written first, so no run writes it again. A
+// compiler that is not afl-clang-fast does nothing here.
+#ifdef __AFL_HAVE_MANUAL_CONTROL
+  #define harness_start() \
+    do {                  \
+                          \
+      fflush(NULL);       \
+      __AFL_INIT();       \
+                          \
+    } while (0)
+#else
+  #define harness_start() ((void)0)
+#endif
 
 // Read a whole file. Return NULL if it cannot be read.
 static uint8_t *read_file(const char *path, size_t *len) {

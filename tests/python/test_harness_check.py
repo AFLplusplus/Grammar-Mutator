@@ -22,6 +22,7 @@ import contextlib
 import io
 import sys
 import unittest
+from pathlib import Path
 
 from grammar_mutator.campaign import harness_check as hc
 
@@ -57,6 +58,34 @@ class CommandTest(unittest.TestCase):
         for name, engine, files, expected in cases:
             with self.subTest(case=name):
                 self.assertEqual(targets[engine].command(engine, files), expected)
+
+
+HARNESS_DIR = Path(__file__).resolve().parents[2] / "campaign" / "harness"
+
+
+class DeferredStartTest(unittest.TestCase):
+    """The harnesses start the AFL++ fork server after the common work."""
+
+    def read(self, name: str) -> str:
+        return (HARNESS_DIR / name).read_text()
+
+    def test_the_helper_calls_the_deferred_start_only_with_afl_compilers(self) -> None:
+        text = self.read("harness-common.h")
+        guard = text.index("#ifdef __AFL_HAVE_MANUAL_CONTROL")
+        self.assertLess(guard, text.index("__AFL_INIT()"))
+        self.assertLess(text.index("__AFL_INIT()"), text.index("#else", guard))
+
+    def test_the_start_comes_after_the_engine_start_and_before_the_test_file(self) -> None:
+        for name, engine_start in (("jerry-status.c", "jerry_init("), ("mruby-status.c", "mrb_open(")):
+            with self.subTest(harness=name):
+                text = self.read(name)
+                self.assertEqual(text.count("harness_start()"), 1)
+                self.assertLess(text.index(engine_start), text.index("harness_start()"))
+                self.assertLess(text.index("harness_start()"), text.index("read_file(argv[i]"))
+
+    def test_the_quickjs_harness_has_no_deferred_start(self) -> None:
+        text = self.read("qjs-status.c")
+        self.assertNotRegex(text, r"harness_start|__AFL_")
 
 
 class CliTest(unittest.TestCase):
