@@ -11,14 +11,18 @@
 """Exclude lists from the linker output, and the count of the reachable code (doc/coverage.md).
 
 Usage: python -m grammar_mutator.coverage.reachable not-linked LINKER_LOG SOURCE_ROOT OUT
+           --build-root DIR [--build-root DIR ...] [--link-dir DIR]
            [--functions FUNCTIONS_JSON]
        python -m grammar_mutator.coverage.reachable report EXCLUDE COVERAGE_JSON
 
 not-linked  Read the output of a link with --print-gc-sections (GNU ld or
             lld). Write an exclude list with one entry for each function
-            that the linker removed. --functions reads coverage.json, and
-            the list then leaves out each function that the coverage build
-            does not hold.
+            that the linker removed. Read only the objects below a
+            --build-root. A relative object or archive path of the log is
+            relative to --link-dir (default: the current folder). Skip the
+            other objects (for example the C library), and print how many.
+            --functions reads coverage.json, and the list then leaves out
+            each function that the coverage build does not hold.
 report      Print the excluded functions by file, and the counts of all,
             excluded, and reachable regions.
 """
@@ -27,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from collections import defaultdict
@@ -45,9 +50,10 @@ OBJECT_SUFFIXES = (".obj", ".o")
 
 # GNU ld: removing unused section '.text.f' in file 'a.o' (older versions
 # also write "section from")
-GNU_LINE = re.compile(r"removing unused section(?: from)? '([^']+)' in file '(.+)'\s*$")
+# The linker can write a prefix that ends with ": " (for example "/usr/bin/ld: ").
+GNU_LINE = re.compile(r"^(?:.*: )?removing unused section(?: from)? '([^']+)' in file '(.+)'\s*$")
 # lld: removing unused section a.o:(.text.f), or libx.a(b.o):(.text.f)
-LLD_LINE = re.compile(r"removing unused section (.+):\((\S+)\)\s*$")
+LLD_LINE = re.compile(r"^(?:.*: )?removing unused section (.+):\((\S+)\)\s*$")
 
 
 def removed_sections(log: str) -> list:
@@ -56,8 +62,8 @@ def removed_sections(log: str) -> list:
     for line in log.splitlines():
         if "removing unused section" not in line:
             continue
-        gnu = GNU_LINE.search(line)
-        lld = None if gnu else LLD_LINE.search(line)
+        gnu = GNU_LINE.match(line)
+        lld = None if gnu else LLD_LINE.match(line)
         if gnu:
             removed.append((gnu.group(2), gnu.group(1)))
         elif lld:
@@ -126,15 +132,34 @@ def source_of(path: str, root: Path, index: dict) -> Path:
     return found[0]
 
 
-def not_linked(log: str, root: Path, known: set | None = None) -> tuple:
-    """Return the entries of the exclude list, and the number of entries that KNOWN leaves out.
+def below(path: str, link_dir: Path, build_roots: list) -> bool:
+    """Return True if the object (or the archive of a member) is below a build root.
+
+    A relative path is relative to LINK_DIR. The check does not follow symbolic links.
+    """
+    archive = re.sub(r"\([^()]+\)$", "", path)
+    full = Path(os.path.normpath(link_dir / archive))
+    return any(full.is_relative_to(root) for root in build_roots)
+
+
+def not_linked(log: str, root: Path, known: set | None, build_roots: list, link_dir: Path) -> tuple:
+    """Return the entries of the exclude list, and two counts.
 
     An entry is (file, function). KNOWN is the set of (file, function) pairs
-    of the coverage build, or None for no filter.
+    of the coverage build, or None for no filter. The first count is the
+    entries that KNOWN leaves out. The second is (sections, objects) of the
+    objects that are not below a build root.
     """
+    root = root.absolute()
+    link_dir = link_dir.absolute()
+    roots = [Path(os.path.normpath(path.absolute())) for path in build_roots]
     index = source_index(root)
     entries = set()
+    skipped = []
     for object_path, section in removed_sections(log):
+        if not below(object_path, link_dir, roots):
+            skipped.append(object_path)
+            continue
         function = function_of(section)
         if function is not None:
             entries.add((str(source_of(object_path, root, index)), function))
@@ -142,7 +167,7 @@ def not_linked(log: str, root: Path, known: set | None = None) -> tuple:
     if known is not None:
         left_out = len(entries - known)
         entries &= known
-    return sorted(entries), left_out
+    return sorted(entries), left_out, (len(skipped), len(set(skipped)))
 
 
 def format_list(entries: list) -> str:
@@ -157,10 +182,23 @@ def format_list(entries: list) -> str:
     return "\n".join(lines) + "\n" if lines else ""
 
 
+def read_coverage_json(path: Path) -> dict:
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise CoverageError(f"{path} is not JSON: {error}") from error
+    if not isinstance(report, dict):
+        raise CoverageError(f"{path} is not a coverage report")
+    return report
+
+
 def known_functions(coverage_json: Path) -> set:
     """Return (file, function name without the file prefix) of the functions of coverage.json."""
-    report = json.loads(coverage_json.read_text(encoding="utf-8"))
-    return {(row["file"], plain_name(row["name"])) for row in report["functions"]}
+    report = read_coverage_json(coverage_json)
+    try:
+        return {(row["file"], plain_name(row["name"])) for row in report["functions"]}
+    except (KeyError, TypeError) as error:
+        raise CoverageError(f"{coverage_json} has no function list: {error}") from error
 
 
 def read_reasons(path: Path) -> tuple:
@@ -186,7 +224,15 @@ def format_counts(exclude: Path, coverage_json: Path) -> str:
     each function that a function entry names.
     """
     exclusion, reasons = read_reasons(exclude)
-    report = json.loads(coverage_json.read_text(encoding="utf-8"))
+    report = read_coverage_json(coverage_json)
+    try:
+        return counts_of(exclusion, reasons, report)
+    except (KeyError, TypeError) as error:
+        raise CoverageError(f"{coverage_json} is not a coverage report: {error}") from error
+
+
+def counts_of(exclusion: Exclusion, reasons: list, report: dict) -> str:
+    """Return the Markdown of format_counts for the parsed exclude list and report."""
     total = report["scopes"]["all"]["totals"]["corpus"]["regions"]["count"]
     rows: dict = {}
 
@@ -198,12 +244,14 @@ def format_counts(exclude: Path, coverage_json: Path) -> str:
             row[2].append(reason)
 
     reason_of = dict(zip(exclusion.entries, reasons, strict=True))
+    counted: set = set()
     for entry, reason in reason_of.items():
-        words = entry.split()
-        if len(words) == 1:
-            files = [row for row in report["files"] if row["file"].startswith(words[0])]
-            names = [row for row in report["functions"] if row["file"].startswith(words[0])]
-            add(entry, len(names), sum(row["regions"]["count"] for row in files), reason)
+        if len(entry.split()) != 1:
+            continue
+        files = [row for row in report["files"] if row["file"].startswith(entry) and row["file"] not in counted]
+        counted.update(row["file"] for row in files)
+        names = sum(1 for row in report["functions"] if row["file"] in {f["file"] for f in files})
+        add(entry, names, sum(row["regions"]["count"] for row in files), reason)
     for row in report["functions"]:
         if exclusion.keeps_file(row["file"]) and (row["file"], plain_name(row["name"])) in exclusion.functions:
             reason = reason_of[f"{row['file']} {plain_name(row['name'])}"]
@@ -225,6 +273,10 @@ def parser_for() -> argparse.ArgumentParser:
     linked.add_argument("log", type=Path, help="the output of a link with --print-gc-sections")
     linked.add_argument("root", type=Path, help="the folder of the source files")
     linked.add_argument("out", type=Path, help="the exclude list to write")
+    linked.add_argument(
+        "--build-root", type=Path, action="append", required=True, help="a folder of the build (more than once)"
+    )
+    linked.add_argument("--link-dir", type=Path, default=Path(), help="the folder of the link (default: here)")
     linked.add_argument("--functions", type=Path, help="the coverage.json of the coverage build")
     count = commands.add_parser("report")
     count.add_argument("exclude", type=Path, help="the exclude list")
@@ -239,13 +291,15 @@ def main(argv: list) -> int:
             sys.stdout.write(format_counts(args.exclude, args.coverage))
             return 0
         known = known_functions(args.functions) if args.functions else None
-        entries, left_out = not_linked(args.log.read_text(encoding="utf-8", errors="replace"), args.root, known)
+        log = args.log.read_text(encoding="utf-8", errors="replace")
+        entries, left_out, skipped = not_linked(log, args.root, known, args.build_root, args.link_dir)
         args.out.write_text(format_list(entries), encoding="utf-8")
     except (CoverageError, OSError) as error:
         print(f"coverage.reachable: {error}", file=sys.stderr)
         return 1
     if known is not None:
         print(f"left out {left_out} functions that the coverage build does not hold")
+    print(f"skipped {skipped[0]} sections of {skipped[1]} objects outside the build roots")
     print(f"wrote {len(entries)} entries to {args.out}")
     return 0
 

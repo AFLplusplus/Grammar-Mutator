@@ -15,12 +15,13 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
 from grammar_mutator.coverage import reachable as rc
-from grammar_mutator.coverage.report import read_exclude
+from grammar_mutator.coverage import report as r
 
 
 def gnu(section: str, path: str) -> str:
@@ -46,6 +47,9 @@ class ReachableTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.root = self.tmp / "tree"
+        # The folder of the link, and the build root: the objects of the log are below it
+        self.build = self.tmp / "build"
+        self.build.mkdir()
         for name in ("a.c", "mrbgems/g/src/b.c"):
             self.source(name)
 
@@ -54,12 +58,13 @@ class ReachableTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("", encoding="utf-8")
 
-    def not_linked(self, *lines: str, functions: list | None = None) -> list:
+    def not_linked(self, *lines: str, functions: list | None = None, extra: list | None = None) -> list:
         """Return the lines of the exclude list that the log gives."""
         log = self.tmp / "link.log"
         log.write_text("\n".join(lines) + "\n", encoding="utf-8")
         out = self.tmp / "exclude.txt"
-        argv = ["not-linked", str(log), str(self.root), str(out)]
+        argv = ["not-linked", str(log), str(self.root), str(out), "--link-dir", str(self.build)]
+        argv += extra if extra is not None else ["--build-root", str(self.build)]
         if functions is not None:
             names = self.tmp / "functions.json"
             names.write_text(json.dumps({"functions": functions}), encoding="utf-8")
@@ -101,7 +106,7 @@ class ReachableTest(unittest.TestCase):
             ],
         )
         # The reader of the report module takes the list
-        exclusion = read_exclude(self.tmp / "exclude.txt")
+        exclusion = r.read_exclude(self.tmp / "exclude.txt")
         self.assertEqual(len(exclusion.functions), 3)
 
     def test_the_four_function_sections_count(self) -> None:
@@ -141,9 +146,19 @@ class ReachableTest(unittest.TestCase):
 
     def test_two_static_functions_with_one_name(self) -> None:
         # The function init is static in a.c and in b.c. The linker removes only the one of a.c.
-        lines = self.not_linked(gnu(".text.init", "a.o"))
+        self.source("b.c")
+        a, b = str(self.root / "a.c"), str(self.root / "b.c")
+        known = [{"name": "a.c:init", "file": a}, {"name": "b.c:init", "file": b}]
+        lines = self.not_linked(gnu(".text.init", "a.o"), functions=known)
         self.assertEqual([line for line in lines if not line.startswith("#")], [self.entry("a.c", "init")])
-        self.assertNotIn("b.c", "\n".join(lines))
+        # The matching code of the report keeps the init of b.c
+        exclusion = r.read_exclude(self.tmp / "exclude.txt")
+        functions = {
+            (a, 1, 1): r.Function("a.c:init", 1, (1, 1)),
+            (b, 1, 1): r.Function("b.c:init", 1, (1, 1)),
+        }
+        coverage = r.Coverage({}, {}, functions, frozenset())
+        self.assertEqual(exclusion.kept_functions(coverage), {(b, 1, 1)})
 
     def test_an_object_with_no_source_is_an_error(self) -> None:
         self.not_linked(gnu(".text.f", "c.o"))
@@ -174,6 +189,80 @@ class ReachableTest(unittest.TestCase):
             [self.entry("a.c", "f"), self.entry("mrbgems/g/src/b.c", "h")],
         )
         self.assertIn("left out 1", self.stdout)
+
+    def test_real_linker_lines(self) -> None:
+        # Lines of GNU ld and of lld, with the prefix of the linker, an archive in the link folder
+        (self.build / "liba.a").write_text("", encoding="utf-8")
+        lines = self.not_linked(
+            "/usr/bin/ld: removing unused section '.text.unused_s' in file 'liba.a(a.o)'",
+            "ld.lld: removing unused section liba.a(b.o):(.text.unused_t)",
+            f"removing unused section {self.build}/a.o:(.text.unused_g)",
+            "/usr/bin/ld: removing unused section '.data.d' in file 'liba.a(a.o)'",
+        )
+        self.assertEqual(self.status, 0, self.stderr)
+        self.assertEqual(
+            [line for line in lines if not line.startswith("#")],
+            [
+                self.entry("a.c", "unused_g"),
+                self.entry("a.c", "unused_s"),
+                self.entry("mrbgems/g/src/b.c", "unused_t"),
+            ],
+        )
+
+    def test_an_object_outside_the_build_is_skipped(self) -> None:
+        # libc.a holds init.o, and the project holds src/init.c: no entry, and a count
+        self.source("src/init.c")
+        lines = self.not_linked(
+            gnu(".text.init", "/usr/lib/x86_64-linux-gnu/libc.a(init.o)"),
+            gnu(".text.f", "/usr/lib/libc.a(a.o)"),
+            gnu(".text.g", "a.o"),
+        )
+        self.assertEqual([line for line in lines if not line.startswith("#")], [self.entry("a.c", "g")])
+        self.assertIn("skipped 2 sections of 2 objects", self.stdout)
+
+    def test_a_relative_archive_path_is_read_below_the_link_folder(self) -> None:
+        # The log gives lib/libx.a(b.o), and the link folder is the build root
+        lines = self.not_linked(gnu(".text.f", "lib/libx.a(b.o)"))
+        self.assertEqual([line for line in lines if not line.startswith("#")], [self.entry("mrbgems/g/src/b.c", "f")])
+        # Another link folder puts the same path outside the build root
+        lines = self.not_linked(gnu(".text.f", "../other/libx.a(b.o)"))
+        self.assertEqual([line for line in lines if not line.startswith("#")], [])
+        self.assertIn("skipped 1 sections of 1 objects", self.stdout)
+
+    def test_a_relative_source_root_gives_absolute_paths(self) -> None:
+        log = self.tmp / "link.log"
+        log.write_text(gnu(".text.f", "a.o") + "\n", encoding="utf-8")
+        out = self.tmp / "exclude.txt"
+        old = Path.cwd()
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, old)
+        status, _stdout, err = run_cli(
+            ["not-linked", str(log), "tree", str(out), "--link-dir", str(self.build), "--build-root", str(self.build)]
+        )
+        self.assertEqual(status, 0, err)
+        self.assertIn(f"{self.root}/a.c f", out.read_text(encoding="utf-8"))
+
+    def test_a_bad_coverage_json_is_an_error(self) -> None:
+        for text in ("{", "{}", '{"functions": [{"name": "f"}]}'):
+            (self.tmp / "bad.json").write_text(text, encoding="utf-8")
+            (self.tmp / "log").write_text("", encoding="utf-8")
+            status, _out, err = run_cli(
+                [
+                    "not-linked",
+                    str(self.tmp / "log"),
+                    str(self.root),
+                    str(self.tmp / "o"),
+                    "--build-root",
+                    "/",
+                    "--functions",
+                    str(self.tmp / "bad.json"),
+                ]
+            )
+            self.assertEqual(status, 1, text)
+            self.assertIn("coverage.reachable:", err)
+            (self.tmp / "list.txt").write_text("", encoding="utf-8")
+            status, _out, err = run_cli(["report", str(self.tmp / "list.txt"), str(self.tmp / "bad.json")])
+            self.assertEqual(status, 1, text)
 
     def report(self, coverage: dict, entries: str) -> str:
         (self.tmp / "coverage.json").write_text(json.dumps(coverage), encoding="utf-8")
@@ -211,6 +300,16 @@ class ReachableTest(unittest.TestCase):
         )
         text = self.report(coverage, "# the library\n/s/lib/\n")
         self.assertIn("| `/s/lib/` | 2 | 3 | the library |", text)
+        self.assertIn("Reachable regions: 7", text)
+
+    def test_report_counts_overlapping_path_entries_one_time(self) -> None:
+        coverage = self.coverage(
+            10,
+            [("x1", "/s/lib/x.c", 2), ("x2", "/s/lib/x.c", 1), ("p", "/s/p.c", 7)],
+            [("/s/lib/x.c", 3), ("/s/p.c", 7)],
+        )
+        text = self.report(coverage, "# the library\n/s/lib/\n/s/lib/x.c\n/s/p.c nothing\n")
+        self.assertIn("Excluded regions: 3", text)
         self.assertIn("Reachable regions: 7", text)
 
 

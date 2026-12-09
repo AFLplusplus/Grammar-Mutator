@@ -156,11 +156,8 @@ def replay(
     (out / "coverage.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     (out / "coverage.md").write_text(format_report(report), encoding="utf-8")
     if strict:
-        for scope in (coverage, seed_coverage):
-            for file, name, regions in covered_excluded(exclusion, scope) if scope else []:
-                message = f"excluded code is covered: {file} {name} ({regions} regions)"
-                if message not in problems:
-                    problems.append(message)
+        for file, name, regions in covered_excluded(exclusion, *(c for c in (coverage, seed_coverage) if c)):
+            problems.append(f"excluded code is covered: {file}{f' {name}' if name else ''} ({regions} regions)")
         if problems:
             raise StrictError("\n".join(f"coverage.replay: {problem}" for problem in problems))
     return report
@@ -195,7 +192,9 @@ def parser_for() -> argparse.ArgumentParser:
     seeds.add_argument("--seeds-profile", type=Path, help="the profile of an earlier seed replay")
     run.add_argument("--exclude", type=Path, help="the exclude list of the target")
     run.add_argument(
-        "--exclude-strict", action="store_true", help="fail if the list names covered code or matches nothing"
+        "--exclude-strict",
+        action="store_true",
+        help="exit with code 3 if the list names covered code or an entry matches nothing",
     )
     run.add_argument("--timeout-ms", type=int, default=5000, help="the time limit of one run (default: 5000)")
     run.add_argument("--jobs", type=int, default=default_jobs(), help="the runs at the same time")

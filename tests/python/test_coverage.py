@@ -613,6 +613,17 @@ class ExcludeTest(unittest.TestCase):
         exclusion = r.Exclusion.of(["/src/q.c", "/src/lib/", "/src/", "/src/p.c p", "/src/p.c nothing"])
         self.assertEqual(r.unused_entries(exclusion, coverage), ["/src/lib/", "/src/p.c nothing"])
 
+    def test_covered_excluded_gives_one_message_for_each_function(self) -> None:
+        corpus = two_files((1, 1), (0, 0))
+        seeds = two_files((1, 0), (0, 0))
+        exclusion = r.Exclusion.of(["/src/p.c p"])
+        self.assertEqual(r.covered_excluded(exclusion, corpus, seeds), [("/src/p.c", "p", 2)])
+
+    def test_covered_excluded_names_a_file_without_function_records(self) -> None:
+        coverage = r.Coverage({}, {"/src/x.c": {"regions": (2, 3)}, "/src/y.c": {"regions": (0, 3)}}, {}, frozenset())
+        exclusion = r.Exclusion.of(["/src/"])
+        self.assertEqual(r.covered_excluded(exclusion, coverage), [("/src/x.c", None, 2)])
+
     def test_a_function_entry_leaves_out_the_function(self) -> None:
         corpus = two_files((1, 1), (1, 0))
         # The lines of each function, from llvm-cov report -show-functions
