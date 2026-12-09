@@ -4,12 +4,26 @@
 # cov-trap.h. The script prints the link option -Wl,--wrap=NAME of each
 # trap. Compile OUT with -I and the folder of cov-trap.h, and link it with
 # the printed options. A proof file with no trap gives a file with no
-# function and prints nothing.
+# function and prints nothing. A trap name that is not a C identifier is an
+# error.
 #
 # Usage: cov-traps PROOFS OUT
 set -eu
 proofs=$1 out=$2
-names=$(sed -n 's/^trap \([^ ]*\)$/\1/p' "$proofs")
+names=$(sed -n 's/^trap //p' "$proofs")
+# One name on each line; a name with a space is not an identifier
+old_ifs=$IFS
+IFS='
+'
+for name in $names; do
+  case "$name" in
+    '' | [!A-Za-z_]* | *[!A-Za-z0-9_]*)
+      echo "cov-traps: the trap name $name is not a C identifier" >&2
+      exit 1
+      ;;
+  esac
+done
+IFS=$old_ifs
 {
   echo "/* The traps of $proofs, made by cov-traps */"
   echo '#include "cov-trap.h"'
