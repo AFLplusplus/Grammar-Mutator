@@ -4,6 +4,7 @@ The Chunk Store
 The splicing mutation takes its donor subtrees from the chunk store.
 With `POOL_FIRST_PERCENT`, the random and rules mutations also take child subtrees from it.
 The store holds the subtrees of the queue entries that have a tree.
+With `DONOR_DIR`, it also holds the subtrees of the donor files (see [Donor Files](#donor-files)).
 This document explains how the store keeps the subtrees, how it adds a queue entry, and how a splice picks a donor.
 [chunk-store-performance.md](chunk-store-performance.md) gives the speed and the memory of the store.
 
@@ -44,7 +45,41 @@ The add reserves all memory before it changes the store, so it cannot stop halfw
 The seen count of a chunk is 1 when the store takes it.
 It increases by 1 for each later place where a new entry has the subtree, but not for a place inside a larger known subtree.
 In the figure, `c1`, `c6`, and `c9` have the count 2.
-A picked entry or a trimmed entry also adds its new subtrees, but it does not change the seen counts (`chunk_store_keep_tree`).
+A picked entry, a trimmed entry, or a [donor file](#donor-files) also adds its new subtrees, but it does not change the seen counts (`chunk_store_keep_tree`).
+
+## Donor Files
+
+With `DONOR_DIR=<folder>`, the mutator adds the subtrees of the files of the folder to the store when it starts.
+A donor file is not a queue entry.
+It gets no tree file and no run, and AFL++ does not know it.
+The splicing mutation and [the children of generated subtrees](#children-of-generated-subtrees) can then pick its subtrees.
+For example, a donor folder can hold one small program for each builtin function of the target.
+
+The mutator reads the files in the byte order of their names, not in the order of the folder.
+So two runs with the same folder give the same store.
+It reads only regular files.
+It leaves out sub-folders, links, and other kinds of files, and it does not count them.
+It parses each file with the parser of the build, with the [time limit](parsing.md#parse-time-limit) and the [parse cache](parsing.md#parse-cache) of the queue entries.
+A donor file adds its subtrees as a picked entry does (`chunk_store_keep_tree`).
+So the seen count of a new chunk is 1, and a donor file does not increase the seen count of a known chunk.
+Many donor files can have the same small subtrees, but these subtrees do not look like subtrees that many queue entries share.
+
+These files count as failed, and the store does not get their subtrees:
+
+- an empty file;
+- a file of more than 1 MiB (the largest test case of AFL++);
+- a file that the mutator cannot read;
+- a file that gives no tree;
+- a file that does not fit in the store.
+
+When a file does not fit in the store (see [Limits](#limits)), the mutator prints one warning.
+It leaves out the rest of the files, and they also count as failed.
+
+At the end, the mutator prints one line with the folder, the two counts, the time, the number of chunks, and the memory of the store.
+`donor_files` and `donor_failed` in the [statistics file](statistics-file.md) show the two counts.
+The parses of the donor files do not count in `parses` and the other parse values.
+If the folder does not exist, or if the mutator cannot read it, the mutator prints an error and stops AFL++.
+An empty folder is not an error.
 
 ## Picking a Donor
 
@@ -76,6 +111,7 @@ See [Children from the Chunk Store](mutations.md#children-from-the-chunk-store).
 `CHUNK_STORE_MAX_MB` (default 1024 MiB) limits the memory of the store.
 Before an add, the store calculates how much its arrays grow if all nodes of the entry are new.
 If the store would go above the limit, it does not add the entry, and it keeps the chunks that it has.
+The donor files go into the store first, so they share the same limit with the queue entries.
 An add also stops if the store could get more than 2<sup>30</sup> chunks.
 `full_adds` in the [statistics file](statistics-file.md) counts the new queue entries that the store did not add.
 `chunks` and `chunk_kb` show the size of the store.
