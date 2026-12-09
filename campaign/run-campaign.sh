@@ -529,21 +529,28 @@ image="grammar-mutator-campaign:$short"
 # The context folder holds the mutator commit and the tools of the working
 # tree. python/ holds the Python package: the campaign modules, the
 # JavaScript seed recipe, and the harness check. harness/ holds the harness
-# sources and the status header. coverage/ holds the compiler wrapper, the
-# check of the coverage builds, the mruby build configuration, the trap
-# header, and the proof files.
+# sources and the status header. coverage-build/ holds the inputs of the
+# engine builds of the coverage builds. These are the compiler wrapper, the
+# mruby build configuration, and the option and macro lines of the proof
+# files. coverage/ holds the files of the late layer: the check of the
+# coverage builds, the trap script and header, and the full proof files.
 context=$(mktemp -d "${TMPDIR:-/tmp}/gm-campaign.XXXXXX")
 trap 'rm -rf "${context:?}"' EXIT
 git archive --format=tar -o "$context/mutator.tar" "$commit"
 mkdir "$context/tools" "$context/tools/python" "$context/tools/harness" \
-  "$context/tools/coverage"
+  "$context/tools/coverage" "$context/tools/coverage-build" \
+  "$context/tools/coverage-build/proofs"
 cp campaign/in-container.sh src/benchmark/platform.sh "$context/tools/"
 cp pyproject.toml uv.lock .python-version "$context/tools/python/"
 tar -cf - --exclude=__pycache__ tools | tar -xf - -C "$context/tools/python"
 cp campaign/harness/*.c campaign/harness/*.h include/grammar_mutator_status.h \
   "$context/tools/harness/"
-cp campaign/coverage/cov-clang campaign/coverage/cov-check campaign/coverage/cov-trap.h \
-  campaign/coverage/mruby.rb "$context/tools/coverage/"
+cp campaign/coverage/cov-clang campaign/coverage/mruby.rb "$context/tools/coverage-build/"
+for proofs in campaign/coverage/proofs/*.txt; do
+  grep -E '^(option|macro) ' "$proofs" > "$context/tools/coverage-build/proofs/${proofs##*/}" || true
+done
+cp campaign/coverage/cov-check campaign/coverage/cov-traps campaign/coverage/cov-trap.h \
+  "$context/tools/coverage/"
 cp -R campaign/coverage/proofs "$context/tools/coverage/proofs"
 # The exclude list of the QuickJS coverage reports goes to the late layer of
 # the campaign tools, so a change does not build the coverage builds again

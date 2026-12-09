@@ -5,16 +5,19 @@
 # built (see doc/coverage.md). The comment above a line gives the reason.
 # The review of this file is the review of the count.
 #
-# option --without-gem=NAME: the build leaves out the gem NAME
-# (campaign/coverage/mruby.rb). The build log must hold the line that
-# mruby.rb writes when it removes the gem.
+# option --without-gem=NAME PATH: the build leaves out the gem NAME
+# (campaign/coverage/mruby.rb). PATH is the folder of the gem. The check:
+# the original source holds PATH, and the coverage build holds no region
+# of PATH.
 # trap NAME: the link replaces the function NAME with a function that
-# stops the program (cov-trap.h). The binary must not hold NAME.
+# stops the program (cov-traps, cov-trap.h). The binary must not hold NAME.
 
 # The socket gem. The campaign does not fuzz the network code. Note: a
 # script can use the socket classes in the status build. In this build, the
-# classes are not defined.
-option --without-gem=mruby-socket
+# classes are not defined, so the replay of such a script stops with an
+# error at the first use. The build also leaves out the gem mruby-error,
+# because only the socket gem needs it.
+option --without-gem=mruby-socket mrbgems/mruby-socket/
 
 # The code dump of "mruby -v" and of mrbc. Only a compile context with the
 # flag dump_result calls it, and the harness never sets this flag.

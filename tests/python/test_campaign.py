@@ -1919,6 +1919,7 @@ echo "$*" >> "$FAKE_DOCKER_LOG"
 if [ "$1" = build ]; then
   for context; do :; done
   (cd "$context" && find . -print) > "$FAKE_CONTEXT_LIST"
+  if [ -n "${FAKE_CONTEXT_COPY:-}" ]; then cp -R "$context/tools" "$FAKE_CONTEXT_COPY"; fi
 fi
 exit 0
 """
@@ -1948,7 +1949,9 @@ class RunCampaignBuildTest(TempDirTest):
             TMPDIR=str(self.dir),
             FAKE_DOCKER_LOG=str(log),
             FAKE_CONTEXT_LIST=str(files),
+            FAKE_CONTEXT_COPY=str(self.dir / "context-tools"),
         )
+        shutil.rmtree(self.dir / "context-tools", ignore_errors=True)
         result = subprocess.run(
             ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--build-only", *args],
             cwd=CAMPAIGN_DIR.parent,
@@ -1987,16 +1990,41 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/harness/grammar_mutator_status.h",
             "tools/seeds/quickjs.txt",
             "tools/coverage-exclude/quickjs.txt",
-            "tools/coverage/cov-clang",
+            "tools/coverage-build/cov-clang",
+            "tools/coverage-build/mruby.rb",
+            "tools/coverage-build/proofs/jerryscript.txt",
+            "tools/coverage-build/proofs/mruby.txt",
             "tools/coverage/cov-check",
+            "tools/coverage/cov-traps",
             "tools/coverage/cov-trap.h",
-            "tools/coverage/mruby.rb",
             "tools/coverage/proofs/jerryscript.txt",
             "tools/coverage/proofs/mruby.txt",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(path in files, f"{path} is not in the build context")
         self.assertEqual([f for f in files if "__pycache__" in f], [])
+
+    def test_engine_layer_gets_only_the_lines_that_change_the_engine(self) -> None:
+        # The engine builds of layer 8 copy tools/coverage-build/: the
+        # compiler, the mruby config, and only the option and macro lines.
+        # A change of a trap, of a reason, or of cov-check does not build the
+        # engines again. The late layer reads the full proof files.
+        self.build()
+        tools = self.dir / "context-tools"
+        for target in ("jerryscript", "mruby"):
+            with self.subTest(target=target):
+                full = (CAMPAIGN_DIR / "coverage" / "proofs" / f"{target}.txt").read_text(encoding="utf-8")
+                engine = (tools / "coverage-build" / "proofs" / f"{target}.txt").read_text(encoding="utf-8")
+                wanted = [line for line in full.splitlines() if line.startswith(("option ", "macro "))]
+                self.assertTrue(wanted)
+                self.assertEqual(engine.splitlines(), wanted)
+                self.assertEqual((tools / "coverage" / "proofs" / f"{target}.txt").read_text(encoding="utf-8"), full)
+        self.assertEqual(
+            sorted(path.name for path in (tools / "coverage-build").iterdir()), ["cov-clang", "mruby.rb", "proofs"]
+        )
+        dockerfile = (CAMPAIGN_DIR / "Dockerfile").read_text(encoding="utf-8")
+        copies = re.findall(r"^COPY (tools/\S*) ", dockerfile, re.M)
+        self.assertEqual(copies, ["tools/coverage-build/", "tools/"])
 
     def test_jobs_reaches_the_build(self) -> None:
         call, _ = self.build("--jobs", "4")
@@ -2064,7 +2092,7 @@ class CampaignFilesTest(unittest.TestCase):
         # The coverage build links the status harness, so it must build the
         # engine as the build of the status harness does. It can only add
         # compile flags (the proof options and the warnings of the blanked
-        # macros), and the folder, job, and log options.
+        # macros), and the folder and job options.
         text = (CAMPAIGN_DIR / "Dockerfile").read_text(encoding="utf-8").replace("\\\n", " ")
         calls = [call.split("&&")[0].split() for call in text.split("tools/build.py")[1:]]
         status = [call for call in calls if "--builddir=build-status" in call]
@@ -2076,7 +2104,19 @@ class CampaignFilesTest(unittest.TestCase):
 
         added = options(coverage[0]) - options(status[0])
         self.assertTrue(options(status[0]) <= options(coverage[0]), options(status[0]) - options(coverage[0]))
-        self.assertEqual({word for word in added if not word.startswith("--compile-flag=")}, {"--verbose"}, added)
+        self.assertEqual({word for word in added if not word.startswith("--compile-flag=")}, set(), added)
+
+    def test_coverage_build_of_mruby_uses_the_default_config_of_the_status_build(self) -> None:
+        # The status harness links the mruby of build_config/default.rb. The
+        # coverage config loads that file, and then changes only the archive
+        # form and the gems of the proof file, so the two cannot differ in
+        # another setting.
+        text = (CAMPAIGN_DIR / "coverage" / "mruby.rb").read_text(encoding="utf-8")
+        code = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+        self.assertEqual(code[0], "load File.join(MRUBY_ROOT, 'build_config', 'default.rb')")
+        self.assertEqual(set(re.findall(r"\bconf\.(\w+)", text)), {"archiver", "gems"})
+        self.assertIn("conf.archiver.archive_options = 'rcsT %{outfile} %{objs}'", code)
+        self.assertIn("ENV.fetch('COV_GEMS_OFF', '')", text)
 
     def test_baselines_image_fetches_the_targets_of_the_campaign_image(self) -> None:
         main = self.tarball_pins(CAMPAIGN_DIR / "Dockerfile")
@@ -2900,6 +2940,56 @@ class InContainerPlanTest(TempDirTest):
             with self.subTest(run=name):
                 self.assertEqual(runs[name]["options"], f"--exclude {runs[name]['exclude']} --exclude-strict")
         self.assertEqual(runs["qjs-custom"]["options"], f"--exclude {runs['qjs-custom']['exclude']}")
+
+    def test_replay_calls_pass_the_exclude_options(self) -> None:
+        # The real replay step (replay_queues of in-container.sh) with a fake
+        # Python: each replay call of the seeds and of the queues gets the
+        # exclude options of the plan
+        text = (CAMPAIGN_DIR / "in-container.sh").read_text(encoding="utf-8")
+
+        def function(name: str) -> str:
+            start = text.index(f"\n{name}() {{\n") + 1
+            return text[start : text.index("\n}\n", start) + 3]
+
+        log = self.dir / "python.log"
+        fake = self.dir / "python"
+        fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\n', encoding="utf-8")
+        fake.chmod(0o755)
+        for target in ("js", "ruby", "qjs"):
+            write(self.dir / "seeds" / target / "seed", "1\n")
+        for run in ("js-custom", "ruby-custom", "qjs-custom"):
+            write_queue_archive(self.dir / "campaign" / run / "queue.tar.gz")
+        script = "\n".join(
+            [
+                "set -eu",
+                f"COVERAGE=/opt/coverage EXCLUDE=/opt/campaign/coverage-exclude SEEDS={self.dir}/seeds",
+                f"WORK={self.dir}/work RESULT={self.dir}/result replay={self.dir}/campaign REPLAY_TIMEOUT_MS=5000",
+                f"PY=({fake})",
+                "log() { :; }",
+                'die() { echo "$*" >&2; exit 1; }',
+                'step() { "$@"; }',
+                "collect() { :; }",
+                "replay_runs() { REPLAY_RUNS=(js-custom ruby-custom qjs-custom); }",
+                *(function(name) for name in ("replay_plan", "replay_corpus", "replay_queues")),
+                "replay_queues",
+            ]
+        )
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [line for line in log.read_text().splitlines() if "coverage.replay run" in line]
+        self.assertEqual(len(calls), 6, calls)
+        strict = {
+            "js": "--exclude /opt/coverage/jerryscript/exclude.txt --exclude-strict -- "
+            "/opt/coverage/jerryscript/jerry-status",
+            "ruby": "--exclude /opt/coverage/mruby/exclude.txt --exclude-strict -- /opt/coverage/mruby/mruby-status",
+            "qjs": "--exclude /opt/campaign/coverage-exclude/quickjs.txt -- /opt/coverage/quickjs/qjs",
+        }
+        for target, options in strict.items():
+            with self.subTest(target=target):
+                mine = [call for call in calls if f"/seeds-{target} " in call or f"/{target}-custom " in call]
+                self.assertEqual(len(mine), 2, calls)
+                for call in mine:
+                    self.assertIn(f" {options} ", f"{call} ")
 
     def test_ruby_runs_use_the_mutator_of_the_ruby_grammar(self) -> None:
         opt = self.dir / "opt"

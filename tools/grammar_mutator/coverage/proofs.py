@@ -11,13 +11,16 @@
 """Check the proof inputs of a coverage build (doc/coverage.md).
 
 Usage: python -m grammar_mutator.coverage.proofs check PROOFS --export EXPORT_JSON
-           --binary BINARY --source DIR --original DIR --build-log LOG [--nm PATH]
+           --binary BINARY --source DIR --original DIR [--nm PATH]
 
 A proof file has one proof on each line, with a comment line (the reason)
 above it:
 
-option TEXT              A build option that turns a feature off. The build
-                         log must hold TEXT.
+option TEXT PATH         A build option that turns a feature off. PATH is
+                         a file or a folder (ends with /) of the feature,
+                         relative to the source folder. The original
+                         source must hold PATH, and the coverage build must
+                         hold no region of it.
 macro NAME FILE A-B      The lines A to B of FILE (relative to the source
                          folder) are the "if (false)" statement of the
                          "do { ... } while (0)" body of the macro NAME. The
@@ -26,9 +29,9 @@ macro NAME FILE A-B      The lines A to B of FILE (relative to the source
 trap NAME                The link replaces the function NAME with the
                          function __wrap_NAME, which stops the program.
 
-check   Check each proof against the build: the build log (option), the
-        original and the changed source and the "llvm-cov export" output of
-        the coverage build (macro), and the symbols of the binary (trap).
+check   Check each proof against the build: the original and the changed
+        source and the "llvm-cov export" output of the coverage build
+        (option and macro), and the symbols of the binary (trap).
         Print one line for each proof that holds. Exit with 1 if a proof
         does not hold.
 """
@@ -47,7 +50,7 @@ from pathlib import Path, PurePosixPath
 from grammar_mutator.coverage.profile import CoverageError
 
 # The number of words after the kind of each proof
-WORDS = {"option": 1, "macro": 3, "trap": 1}
+WORDS = {"option": 2, "macro": 3, "trap": 1}
 # The region kinds of "llvm-cov export" that hold code: a code region and an expansion region
 CODE_KINDS = (0, 1)
 DEAD_STATEMENT = re.compile(r"^if \((?:false|0)\) \{.*\}$")
@@ -93,9 +96,10 @@ def read_proofs(path: Path) -> list:
             raise CoverageError(f"{where}: the proof has no reason (a comment line above it)")
         if kind == "macro":
             line_range(words[2], where)
+        if kind in ("option", "macro"):
             file = PurePosixPath(words[1])
             if file.is_absolute() or ".." in file.parts:
-                raise CoverageError(f"{where}: the file {words[1]} is not in the source folder")
+                raise CoverageError(f"{where}: the path {words[1]} is not in the source folder")
         proofs.append(Proof(kind, tuple(words), " ".join(reason), number, where))
         reason = []
     return proofs
@@ -109,10 +113,20 @@ def line_range(text: str, where: str = "") -> tuple:
     return int(match.group(1)), int(match.group(2))
 
 
-def check_option(proof: Proof, log: str) -> str | None:
-    """Return an error if the build log does not hold the option."""
-    if proof.words[0] not in log:
-        return f"the option {proof.words[0]} is not in the build log"
+def check_option(proof: Proof, source: Path, original: Path, regions: dict) -> str | None:
+    """Return an error if the coverage build holds a region of the path of the option.
+
+    The original source must hold the path, so that the check shows the
+    effect of the option. A path that ends with / is a folder.
+    """
+    path = proof.words[1]
+    if not (original / path).exists():
+        return f"the original source has no {path}"
+    prefix = str(source / path)
+    if path.endswith("/") and not prefix.endswith("/"):
+        prefix += "/"
+    if any(name == prefix or (prefix.endswith("/") and name.startswith(prefix)) for name in regions):
+        return f"the coverage build holds regions of {path}: the option did not reach the build"
     return None
 
 
@@ -245,20 +259,20 @@ def defined_symbols(binary: Path, nm: str) -> set:
     return {parts[2] for parts in map(str.split, result.stdout.splitlines()) if len(parts) == 3}
 
 
-def failure(proof: Proof, *, log: str, source: Path, original: Path, regions: dict, symbols: set) -> str | None:
+def failure(proof: Proof, *, source: Path, original: Path, regions: dict, symbols: set) -> str | None:
     """Return an error if PROOF does not hold, else None."""
     if proof.kind == "option":
-        return check_option(proof, log)
+        return check_option(proof, source, original, regions)
     if proof.kind == "macro":
         return check_macro_source(proof, original, source) or check_macro_regions(proof, source, regions)
     return check_trap(proof, symbols)
 
 
-def check(proofs: list, *, log: str, source: Path, original: Path, regions: dict, symbols: set) -> list:
+def check(proofs: list, *, source: Path, original: Path, regions: dict, symbols: set) -> list:
     """Return one error for each proof that does not hold, as "FILE:LINE: PROOF: MESSAGE"."""
     errors = []
     for proof in proofs:
-        error = failure(proof, log=log, source=source, original=original, regions=regions, symbols=symbols)
+        error = failure(proof, source=source, original=original, regions=regions, symbols=symbols)
         if error:
             errors.append(f"{proof.where}: {proof}: {error}")
     return errors
@@ -275,7 +289,6 @@ def parser_for() -> argparse.ArgumentParser:
     run.add_argument("--binary", type=Path, required=True, help="the coverage build")
     run.add_argument("--source", type=Path, required=True, help="the source folder of the build (changed)")
     run.add_argument("--original", type=Path, required=True, help="the source folder before the change")
-    run.add_argument("--build-log", type=Path, required=True, help="the output of the build")
     run.add_argument("--nm", default="nm", help="the nm program (default: nm)")
     return parser
 
@@ -284,7 +297,6 @@ def main(argv: list) -> int:
     args = parser_for().parse_args(argv)
     try:
         proofs = read_proofs(args.proofs)
-        log = args.build_log.read_text(encoding="utf-8", errors="replace")
         try:
             export = json.loads(args.export.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError) as error:
@@ -294,9 +306,7 @@ def main(argv: list) -> int:
     except (CoverageError, OSError) as error:
         print(f"coverage.proofs: {error}", file=sys.stderr)
         return 1
-    errors = check(
-        proofs, log=log, source=args.source.absolute(), original=args.original, regions=regions, symbols=symbols
-    )
+    errors = check(proofs, source=args.source.absolute(), original=args.original, regions=regions, symbols=symbols)
     failed = {error.split(": ", 1)[0] for error in errors}
     for proof in proofs:
         if proof.where not in failed:

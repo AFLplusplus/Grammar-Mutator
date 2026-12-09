@@ -6,31 +6,29 @@
 # without coverage mapping).
 #
 # With --proofs, the check also checks each proof of the proof file (see
-# doc/coverage.md): an option must be in the build log, a dead macro must
-# have no region in its blanked lines, and the binary must not hold the
-# function of a trap. The Python module grammar_mutator.coverage.proofs does
-# these checks. COV_CHECK_PYTHON is the Python that has the module (default:
-# python3).
+# doc/coverage.md). The build must hold no region of the path of an option.
+# A dead macro must have no region in its blanked lines. The binary must not
+# hold the function of a trap. The Python module
+# grammar_mutator.coverage.proofs does these checks. COV_CHECK_PYTHON is the
+# Python that has the module (default: python3).
 #
-# Usage: cov-check [--proofs FILE --source DIR --original DIR --build-log FILE]
-#            BINARY [ARGUMENT]...
+# Usage: cov-check [--proofs FILE --source DIR --original DIR] BINARY [ARGUMENT]...
 #
 # SOURCE is the source folder of the build (with the blanked lines), and
 # ORIGINAL is the source folder before the change.
 set -eu
-proofs= source= original= build_log=
+proofs= source= original=
 while [ $# -gt 0 ]; do
   case "$1" in
     --proofs) proofs=$2 ;;
     --source) source=$2 ;;
     --original) original=$2 ;;
-    --build-log) build_log=$2 ;;
     *) break ;;
   esac
   shift 2
 done
-if [ -n "$proofs" ] && { [ -z "$source" ] || [ -z "$original" ] || [ -z "$build_log" ]; }; then
-  echo "cov-check: --proofs needs --source, --original, and --build-log" >&2
+if [ -n "$proofs" ] && { [ -z "$source" ] || [ -z "$original" ]; }; then
+  echo "cov-check: --proofs needs --source and --original" >&2
   exit 2
 fi
 dir=$(mktemp -d)
@@ -47,5 +45,5 @@ if [ -n "$proofs" ]; then
   llvm-cov export -instr-profile="$dir/check.profdata" "$1" > "$dir/export.json"
   "${COV_CHECK_PYTHON:-python3}" -m grammar_mutator.coverage.proofs check "$proofs" \
     --export "$dir/export.json" --binary "$1" --source "$source" \
-    --original "$original" --build-log "$build_log"
+    --original "$original"
 fi

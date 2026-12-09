@@ -42,9 +42,9 @@
 # first lines of its run.txt, the target, the mutator library, the seeds, the
 # mode, the working folder of the target, and the kind of the run. With
 # --resume, also the resume step of each run and the input and time of
-# afl-fuzz. With --replay, it prints the replay plan of each run folder: the
-# target, the exclude list, the exclude options, and the command. A dry run changes no file and
-# needs no container. The tests use it, with GM_WORK_DIR (the work folder,
+# afl-fuzz. With --replay, it prints the replay plan of each run folder:
+# the target, the exclude list, the exclude options, and the command. A dry
+# run changes no file and needs no container. The tests use it, with GM_WORK_DIR (the work folder,
 # default /work), GM_PYTHON (the Python of the campaign tools, default uv in
 # the image), and GM_OPT (the folder of the mutator builds, default /opt).
 #
@@ -614,11 +614,11 @@ plan_run() {
 # Set the replay plan of the run folder RUN. REPLAY_TARGET is the seed set in
 # $SEEDS, and REPLAY_LIST is the exclude list. REPLAY_CMD is the command line
 # of the coverage build. REPLAY_OPTIONS holds the exclude options of the
-# replay. JerryScript and mruby: the coverage build of the status harness,
-# with the command line of the status run, and the list of the proved
-# exclusions that the image build makes. Their replay is strict. QuickJS: the
-# coverage build of qjs, and its hand-written list. Return 1 for a run with
-# no coverage build.
+# replay. JerryScript and mruby use the coverage build of the status
+# harness, with the command line of the status run. Their list holds the
+# proved exclusions that the image build makes, and their replay is strict.
+# QuickJS uses the coverage build of qjs and its hand-written list. Return 1
+# for a run with no coverage build.
 replay_plan() {
   local strict=(--exclude-strict)
   case "$1" in

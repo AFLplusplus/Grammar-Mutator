@@ -6,10 +6,10 @@
 # compile C++.
 #
 # Called as gc-clang (or gc-clang++), it compiles the second build of the
-# proof "not linked" instead: no coverage flags, one section for each
-# function, and no LLVM passes. Without the passes, nothing is inlined, so a
-# call in the source stays a call to the function, and the linker removes a
-# function only if no kept code calls it or takes its address.
+# proof "not linked". This build has no coverage flags, one section for each
+# function, and no LLVM passes. Without the passes, nothing is inlined. So a call in the
+# source stays a call to the function. The linker then removes a function
+# only if no kept code calls it or takes its address.
 #
 # COV_LLVM_BINDIR is the folder of clang. The default is the LLVM 18 of the
 # campaign image, which also builds AFL++.
