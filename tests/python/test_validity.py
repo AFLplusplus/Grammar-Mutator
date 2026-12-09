@@ -416,6 +416,20 @@ class ReportTest(TempDirTest):
         self.assertEqual(by_stage["random"][1], "0")
         self.assertEqual(by_stage["random"][2:], ["—"] * 6)
 
+    def test_settings_table_shows_the_mutator_settings(self) -> None:
+        def rows() -> list:
+            text = v.render(self.result)
+            part = text[text.index("## Settings") : text.index("## JavaScript")]
+            return [line for line in part.splitlines() if line.startswith("| Mutator setting")]
+
+        # A check with no --env setting has no row, so older results stay
+        self.assertEqual(rows(), [])
+        write(self.result / "settings.txt", SETTINGS + "env_STAGE_WEIGHTS: adaptive\nenv_TRIMMING_STEPS: 3\n")
+        self.assertEqual(
+            rows(),
+            ["| Mutator setting STAGE\\_WEIGHTS | adaptive |", "| Mutator setting TRIMMING\\_STEPS | 3 |"],
+        )
+
     def test_signals_are_listed(self) -> None:
         text = v.render(self.result)
         for k in range(95, 100):
@@ -484,6 +498,22 @@ class TargetTableTest(TempDirTest):
         self.assertEqual(status, 0, err)
         # The third word is the mutator build: /opt/gm-<build>
         self.assertEqual(out, "js javascript js\nruby ruby ruby\nqjs javascript js\n")
+
+    def test_targets_filter(self) -> None:
+        # --only keeps the named targets, in the order of the table
+        for names in ("js,ruby", "ruby,js"):
+            with self.subTest(names=names):
+                status, out, err = run_cli(["targets", "--only", names])
+                self.assertEqual(status, 0, err)
+                self.assertEqual(out, "js javascript js\nruby ruby ruby\n")
+        status, out, err = run_cli(["targets", "--only", "ruby"])
+        self.assertEqual((status, out), (0, "ruby ruby ruby\n"), err)
+        for names in ("js,lua", "", "js,,ruby", "js,js"):
+            with self.subTest(names=names):
+                status, out, err = run_cli(["targets", "--only", names])
+                self.assertEqual(status, 2)
+                self.assertEqual(out, "")
+                self.assertIn("--only", err)
 
     def test_a_new_target_needs_only_a_table_entry(self) -> None:
         extra = v.Target(

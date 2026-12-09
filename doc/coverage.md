@@ -93,7 +93,7 @@ python -m grammar_mutator.coverage.profile CORPUS PROFDATA [--timeout-ms N] [--j
 The run results are `ok` (exit code 0), `exit` (another exit code), `timeout`, and `signal`.
 A run with another exit code still writes its profile.
 
-For example, in the campaign image, with the seed sets of the campaign volume:
+For example, in the campaign image, with the seed sets of the campaign volume (the subsets, after a campaign with `--seed-count` or `--seed-max-bytes`):
 
 ```bash
 docker run --rm -v grammar-mutator-campaign:/work:ro -v "$PWD/coverage:/out" \
@@ -215,6 +215,7 @@ The trim keeps the coverage of the campaign build (the AFL++ checksum), not the 
 The report measures the value.
 A seed that times out in the campaign build can still run in the coverage build, because the replay uses its own time limit.
 Replay the seed set once for each target, and give its profile to the replay of each queue with `--seeds-profile`.
+For a campaign with `--seed-count` or `--seed-max-bytes`, the seed set is the subset of the campaign, so that "above the seeds" uses the seeds that the runs got.
 
 `diff` compares the profiles of two corpora `A` and `B` of one coverage build, for example the queues of two tools.
 It gives the covered regions and functions of both, of only `A`, and of only `B`, and the functions of each side.
@@ -492,4 +493,5 @@ The fields of a scope:
 `campaign/run-campaign.sh --replay DIR` replays the queues of the campaign result `DIR` in the campaign image.
 Each run of a campaign keeps its queue in `queue.tar.gz`.
 The replay needs the seed sets of the campaign in `campaign/seeds`.
+It takes the seed subset of the campaign from the `seed_count` and `seed_max_bytes` lines of its `versions.txt`, and replays that subset as the seed set.
 See [campaigns/README.md](campaigns/README.md#replay-the-queues).

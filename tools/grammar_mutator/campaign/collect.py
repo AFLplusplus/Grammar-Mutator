@@ -14,6 +14,7 @@ Usage: python -m grammar_mutator.campaign.collect seed-sha DIR
        python -m grammar_mutator.campaign.collect hashes JS_DIR RUBY_DIR GENERATED_DIR SHIMS [QJS_DIR]
        python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR GENERATED_DIR SHIMS [QJS_DIR]
        python -m grammar_mutator.campaign.collect select LIST FETCHED DEST
+       python -m grammar_mutator.campaign.collect subset SRC DEST COUNT [--max-bytes N] [--left-out FILE]
        python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG
        python -m grammar_mutator.campaign.collect resume RUN_DIR DEST PLANNED [--dry-run]
        python -m grammar_mutator.campaign.collect -h | --help
@@ -28,12 +29,23 @@ check-hashes
           name the hashes that differ.
 select    Copy the seeds named in LIST (one name per line) from anywhere
           under FETCHED into DEST, flat. DEST is made again. Print the count.
+subset    Copy the first COUNT files of the folder SRC into DEST, in the
+          ascending order of the SHA-256 of their content as hex text. A
+          tie goes by the file name. A COUNT larger than the set copies the
+          whole set; COUNT can be "all". DEST is made again. Print the
+          number of copied files. With --max-bytes N, only the files of at
+          most N bytes count: the limit applies before COUNT. A limit that
+          leaves no file is an error with the exit status 3 (any other
+          error: 1). With --left-out FILE, write the names of the files
+          that the limit leaves out to FILE, one name for each line, in the
+          same order.
 run       Copy the stats files of the AFL++ instance folder INSTANCE into
           DEST, keep the queue files in DEST/queue.tar.gz, and add the exit
           code, the seeds that timed out (from the afl-fuzz output LOG), and
           the queue, crash, and hang counts to DEST/run.txt. The crash and
           hang counts include the backup folders of a resumed run
-          (crashes.<time> and hangs.<time>).
+          (crashes.<time> and hangs.<time>). If the run has crash files,
+          keep them in DEST/crashes.tar.gz.
 resume    Tell how to continue the run in RUN_DIR (the folder with the AFL++
           instance folder default/, or the folder of a Nautilus or Fuzzilli
           run) after a stop. PLANNED is the planned time in seconds. Print
@@ -62,6 +74,7 @@ USAGE = (
     "       python -m grammar_mutator.campaign.collect check-hashes EXPECTED JS_DIR RUBY_DIR GENERATED_DIR SHIMS"
     " [QJS_DIR]\n"
     "       python -m grammar_mutator.campaign.collect select LIST FETCHED DEST\n"
+    "       python -m grammar_mutator.campaign.collect subset SRC DEST COUNT [--max-bytes N] [--left-out FILE]\n"
     "       python -m grammar_mutator.campaign.collect run INSTANCE DEST --exit-code N --log LOG\n"
     "       python -m grammar_mutator.campaign.collect resume RUN_DIR DEST PLANNED [--dry-run]\n"
     "       python -m grammar_mutator.campaign.collect -h | --help"
@@ -73,6 +86,10 @@ STATS_FILES = ("fuzzer_stats", "plot_data", "grammar_mutator_stats")
 # The archive of the queue files in the result folder of a run. The coverage
 # replay reads it (doc/coverage.md).
 QUEUE_ARCHIVE = "queue.tar.gz"
+
+# The archive of the crash files in the result folder of an AFL++ run. The
+# crash files stay private (see .gitignore).
+CRASH_ARCHIVE = "crashes.tar.gz"
 
 # The largest number of names in an error message
 NAMES_IN_ERROR = 5
@@ -95,6 +112,14 @@ SEED_TIMEOUT_TEXT = "results in a timeout"
 
 class CollectError(Exception):
     """A problem with the input of a step. The message tells the person."""
+
+
+class NoSeedError(CollectError):
+    """A size limit that leaves no seed. The command exits with NO_SEED_STATUS."""
+
+
+# The exit status of "collect subset" for a limit that leaves no seed
+NO_SEED_STATUS = 3
 
 
 def file_sha(path: Path) -> str:
@@ -197,6 +222,55 @@ def select_seeds(names_file: Path, fetched: Path, dest: Path) -> int:
     return len(names)
 
 
+def subset_seeds(
+    src: Path,
+    dest: Path,
+    count: int | None,
+    max_bytes: int | None = None,
+    left_out: Path | None = None,
+) -> int:
+    """Copy the first COUNT files of SRC into DEST, in the order of the
+    SHA-256 of their content (see the usage text). COUNT None means all
+    files. With MAX_BYTES, only the files of at most MAX_BYTES bytes count,
+    before COUNT is applied; no such file is an error. With LEFT_OUT, write
+    the names of the files over the limit to that file, in the same order.
+
+    The order uses no file name (except for a tie), no coverage, and no
+    result. So a larger COUNT gives a set that holds the smaller sets.
+    Return the number of copied files.
+    """
+    files = sorted((p for p in Path(src).iterdir() if p.is_file()), key=lambda p: (file_sha(p), p.name))
+    if max_bytes is not None:
+        small = [p for p in files if p.stat().st_size <= max_bytes]
+        if not small:
+            raise NoSeedError(f"{src}: no seed has at most {max_bytes} bytes")
+        if left_out is not None:
+            kept = {p.name for p in small}
+            Path(left_out).write_text("".join(f"{p.name}\n" for p in files if p.name not in kept))
+        files = small
+    chosen = files if count is None else files[:count]
+    dest = Path(dest)
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    for path in chosen:
+        shutil.copyfile(path, dest / path.name)
+    return len(chosen)
+
+
+MAX_BYTES_LIMIT = 1073741824
+
+
+def whole_number(text: str, what: str, upper: int | None = None) -> int:
+    """Return TEXT as a whole number greater than 0 (no sign, no leading 0),
+    and at most UPPER if given."""
+    if not (text.isascii() and text.isdigit()) or text.startswith("0"):
+        raise CollectError(f"{what} {text!r} is not a whole number greater than 0")
+    if upper is not None and int(text) > upper:
+        raise CollectError(f"{what} {text!r} is not a whole number from 1 to {upper}")
+    return int(text)
+
+
 def label_of(name: str) -> str:
     """Return the "op:" label of a queue file name: the stage that found it.
 
@@ -238,16 +312,36 @@ def archive_queue(queue: Path, archive: Path) -> None:
     archive_queues([(queue, "")], archive)
 
 
-def archive_queues(sources: list, archive: Path) -> None:
+def archive_queues(sources: list, archive: Path, top: str = "queue") -> None:
     """Write the test cases of several queue folders to ARCHIVE, as
     archive_queue does. SOURCES holds (folder, prefix) pairs: the member of
-    a file is queue/<prefix><name>."""
+    a file is <TOP>/<prefix><name>."""
     partial = archive.with_name(f".{archive.name}.partial")
     with tarfile.open(partial, "w:gz") as tar:
         for queue, prefix in sources:
             for name in sorted(entries(queue)):
-                tar.add(queue / name, arcname=f"queue/{prefix}{name}", recursive=False)
+                tar.add(queue / name, arcname=f"{top}/{prefix}{name}", recursive=False)
     os.replace(partial, archive)
+
+
+def archive_crashes(instance: Path, archive: Path) -> None:
+    """Write the crash files of an AFL++ instance to ARCHIVE, if it has any.
+
+    The members are crashes/<name>, and crashes/<backup>/<name> for the
+    backup folders of a resumed run (see found_files). The archive holds no
+    README.txt and no dot files. If the archive cannot be written (for
+    example, the disk is full), print a warning and write no archive.
+    """
+    sources = [(instance / "crashes", "")]
+    sources += [(folder, f"{folder.name}/") for folder in sorted(instance.glob("crashes.*"))]
+    if not any(entries(folder) for folder, _ in sources):
+        return
+    try:
+        archive_queues(sources, archive, top="crashes")
+    except OSError as exc:
+        # The counts of run.txt matter more than the archive: warn and go on
+        print(f"collect.py: warning: cannot write {archive.name}: {exc}", file=sys.stderr)
+        archive.with_name(f".{archive.name}.partial").unlink(missing_ok=True)
 
 
 def found_files(instance: Path, kind: str) -> list:
@@ -293,6 +387,7 @@ def collect_run(instance: Path, dest: Path, exit_code: int, log: Path) -> None:
             archive_queue(instance / "queue", dest / QUEUE_ARCHIVE)
         lines.append(f"queue: {len(queue)}")
         lines.append(f"crashes: {len(found_files(instance, 'crashes'))}")
+        archive_crashes(instance, dest / CRASH_ARCHIVE)
         lines.append(f"hangs: {len(found_files(instance, 'hangs'))}")
         for label, value in sorted(count_labels(queue).items()):
             lines.append(f"op.{label}: {value}")
@@ -410,6 +505,20 @@ def main(argv: list) -> int:
         if len(argv) == 4 and argv[0] == "select":
             print(select_seeds(Path(argv[1]), Path(argv[2]), Path(argv[3])))
             return 0
+        if len(argv) >= 4 and argv[0] == "subset":
+            count = None if argv[3] == "all" else whole_number(argv[3], "count")
+            options = argv[4:]
+            if len(options) % 2 or any(o not in ("--max-bytes", "--left-out") for o in options[::2]):
+                raise CollectError(f"unknown subset option in {' '.join(options)}")
+            given = dict(zip(options[::2], options[1::2], strict=True))
+            if len(given) != len(options) // 2:
+                raise CollectError("an option of subset is given twice")
+            max_bytes = (
+                whole_number(given["--max-bytes"], "max bytes", MAX_BYTES_LIMIT) if "--max-bytes" in given else None
+            )
+            left_out = Path(given["--left-out"]) if "--left-out" in given else None
+            print(subset_seeds(Path(argv[1]), Path(argv[2]), count, max_bytes, left_out))
+            return 0
         if len(argv) == 7 and argv[0] == "run" and argv[3] == "--exit-code" and argv[5] == "--log":
             try:
                 code = int(argv[4])
@@ -424,7 +533,7 @@ def main(argv: list) -> int:
             return 0
     except CollectError as exc:
         print(f"collect.py: {exc}", file=sys.stderr)
-        return 1
+        return NO_SEED_STATUS if isinstance(exc, NoSeedError) else 1
     except OSError as exc:
         print(f"collect.py: {exc.filename}: {exc.strerror or exc}", file=sys.stderr)
         return 1

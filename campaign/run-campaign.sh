@@ -75,19 +75,66 @@ Options:
   --out DIR        the result folder (default: doc/campaigns/<UTC date>,
                    or doc/validity/<UTC date> with --validity, then -2,
                    -3, ... if it exists)
+  --aflpp-commit SHA
+                   the AFL++ commit of the image, 40 hex characters
+                   (default: the AFLPP_COMMIT of campaign/Dockerfile)
+  --harness H      the target of the mixed runs and of the AFL++ runs with a
+                   dictionary: shell (default; the shell of the engine) or
+                   status (the status harness of the target, as in the
+                   status runs)
+  --afl-timeout MS the time limit of one run of the target in ms, from 5 to
+                   10000: the afl-fuzz -t of each AFL++ run, and the time
+                   limit of the validity check (default: 1000)
+  --mixed-dict     give each mixed run also the dictionary of the grammar
+                   (afl-fuzz -x, the dictionary of the AFL++ runs with a
+                   dictionary)
+  --mixed-no-det   give each mixed run also afl-fuzz -z (no deterministic
+                   stage); stop if no mixed run starts
+  --afl-dict-no-det
+                   give each AFL++ run with a dictionary also afl-fuzz -z
+                   (no deterministic stage); stop if no such run starts
+  --seed-count N   use only the first N seeds of each seed set, in the
+                   order of the SHA-256 of their content (default: all
+                   seeds). All runs, the validity check, and the replay
+                   get this subset. --resume and --replay take the value
+                   of the result folder
+  --seed-max-bytes N
+                   leave out the seeds of more than N bytes (1 to
+                   1073741824; default: no limit). The limit applies before
+                   --seed-count. All runs, the validity check, and the
+                   replay get the same seeds. --resume and --replay take
+                   the value of the result folder
+  --token-dict     give each mutator run a dictionary of names of its target
+                   (the setting TOKEN_DICT), and each mixed run and each
+                   AFL++ run with a dictionary the same names as a second
+                   afl-fuzz dictionary (-x, after the dictionary of
+                   --mixed-dict). The container makes the dictionary for
+                   each target from the strings of its status harness. It
+                   uses no seed, no coverage, and no result of a run. A Ruby
+                   mutator run with --ruby-grammar json gets no TOKEN_DICT.
+                   --resume and --replay take the value of the result
+                   folder; not with --validity or --env TOKEN_DICT
   --validity       run the validity check: write the outputs of each stage
                    for a fixed sample of seeds, run them in JerryScript,
                    mruby, and QuickJS, and count the results (not with
-                   --runs, --seconds, --parallel, --env, --repeat, --only,
+                   --runs, --seconds, --parallel, --repeat, --only,
                    --resume, --fuzzilli-import-mode, --fuzzilli-seed-sample,
-                   --fuzzilli-max-instructions, or --new-seed-sets)
+                   --fuzzilli-max-instructions, --new-seed-sets, --harness,
+                   --mixed-dict, --mixed-no-det, --afl-dict-no-det, or
+                   --token-dict). The mutator settings of --env reach the
+                   benchmark program of the check
+  --validity-targets LIST
+                   check only these targets of the validity check,
+                   separated by commas, for example js,ruby (default: all
+                   targets; only with --validity)
   --replay DIR     replay the queues of the campaign result DIR on the
                    source coverage builds, and write the coverage reports
                    to DIR/coverage (then -2, -3, ... if it exists; or to
                    --out); not with --runs, --seconds, --parallel, --env,
                    --repeat, --only, --resume, --fuzzilli-import-mode,
                    --fuzzilli-seed-sample, --fuzzilli-max-instructions,
-                   --new-seed-sets, or --validity
+                   --new-seed-sets, --harness, --afl-timeout, --mixed-dict,
+                   --mixed-no-det, --afl-dict-no-det, or --validity
   --resume         continue the campaign in the result folder of --out
                    after a stop: the finished runs stay, a stopped AFL++
                    run continues from its output folder (afl-fuzz -i -)
@@ -105,7 +152,8 @@ Options:
                    (default: default)
   --fuzzilli-seed-sample N
                    import only the programs of a fixed sample of N seeds
-                   for the seeded Fuzzilli runs (default: all seeds)
+                   for the seeded Fuzzilli runs (default: all seeds; not
+                   with --seed-count or --seed-max-bytes)
   --fuzzilli-max-instructions N
                    leave out the seed programs with more than N FuzzIL
                    instructions from the seed import (default: 10000;
@@ -204,8 +252,27 @@ fuzzilli_max_instructions=10000
 only=
 only_set=no
 resume=no
+aflpp_commit=
+aflpp_commit_set=no
+harness=shell
+afl_timeout=1000
+mixed_dict=no
+mixed_no_det=no
+afl_dict_no_det=no
+validity_targets=
+validity_targets_set=no
+# The size of the seed subset of each target, or "all"
+seed_count=all
+seed_count_set=no
+seed_max_bytes=none
+seed_max_bytes_set=no
+# yes: the dictionary of names of each target (--token-dict)
+token_dict=no
+token_dict_set=no
 # The options that --validity and --replay cannot go with, as they were given
 run_options=
+# The options that only --replay cannot go with
+replay_refused=
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -227,7 +294,27 @@ while [ $# -gt 0 ]; do
     --jobs) [ $# -ge 2 ] || die "--jobs needs a value"; jobs=$2; jobs_set=yes; shift ;;
     --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; shift ;;
     --out) [ $# -ge 2 ] || die "--out needs a value"; out=$2; shift ;;
-    --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; run_options="$run_options --env"; shift ;;
+    --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; replay_refused="$replay_refused --env"; shift ;;
+    --aflpp-commit) [ $# -ge 2 ] || die "--aflpp-commit needs a value"; aflpp_commit=$2; aflpp_commit_set=yes; shift ;;
+    --harness) [ $# -ge 2 ] || die "--harness needs a value"; harness=$2; run_options="$run_options --harness"; shift ;;
+    --afl-timeout)
+      [ $# -ge 2 ] || die "--afl-timeout needs a value"
+      afl_timeout=$2
+      replay_refused="$replay_refused --afl-timeout"
+      shift
+      ;;
+    --mixed-dict) mixed_dict=yes; run_options="$run_options --mixed-dict" ;;
+    --mixed-no-det) mixed_no_det=yes; run_options="$run_options --mixed-no-det" ;;
+    --afl-dict-no-det) afl_dict_no_det=yes; run_options="$run_options --afl-dict-no-det" ;;
+    --seed-count) [ $# -ge 2 ] || die "--seed-count needs a value"; seed_count=$2; seed_count_set=yes; shift ;;
+    --seed-max-bytes) [ $# -ge 2 ] || die "--seed-max-bytes needs a value"; seed_max_bytes=$2; seed_max_bytes_set=yes; shift ;;
+    --token-dict) token_dict=yes; token_dict_set=yes ;;
+    --validity-targets)
+      [ $# -ge 2 ] || die "--validity-targets needs a value"
+      validity_targets=$2
+      validity_targets_set=yes
+      shift
+      ;;
     --fuzzilli-import-mode)
       [ $# -ge 2 ] || die "--fuzzilli-import-mode needs a value"
       case "$2" in
@@ -266,12 +353,19 @@ if [ "$validity" = yes ]; then
   for option in $run_options; do
     die "--validity cannot go with $option"
   done
+  [ "$token_dict_set" = no ] || die "--validity cannot go with --token-dict"
+fi
+# The container sets TOKEN_DICT of each run from the dictionary of names
+if [ "$token_dict_set" = yes ]; then
+  case " $envs " in
+    *" TOKEN_DICT="*) die "--env TOKEN_DICT cannot go with --token-dict (the campaign sets TOKEN_DICT for each run)" ;;
+  esac
 fi
 # The campaign result of --replay: a folder with versions.txt and at least
 # one run folder with the queue archive. The path becomes absolute, because
 # the script changes its folder below.
 if [ -n "$replay" ]; then
-  for option in $run_options; do
+  for option in $run_options $replay_refused; do
     die "--replay cannot go with $option"
   done
   [ "$validity" = no ] || die "--replay cannot go with --validity"
@@ -297,6 +391,57 @@ case "$ruby_grammar" in
   g4|json) ;;
   *) die "--ruby-grammar: unknown Ruby grammar $ruby_grammar (g4 or json)" ;;
 esac
+# The commit goes to the image build: a full commit hash, so that the image
+# does not depend on the branches of the AFL++ repository
+if [ "$aflpp_commit_set" = yes ]; then
+  case "$aflpp_commit" in
+    *[!0-9a-f]*) aflpp_commit_ok=no ;;
+    *) aflpp_commit_ok=yes ;;
+  esac
+  if [ "$aflpp_commit_ok" = no ] || [ "${#aflpp_commit}" -ne 40 ]; then
+    die "--aflpp-commit needs a commit hash of 40 hex characters (0-9, a-f)"
+  fi
+fi
+case "$harness" in
+  shell|status) ;;
+  *) die "--harness: unknown harness $harness (shell or status)" ;;
+esac
+# Only digits, no leading 0, and at most five digits, so that the number
+# test cannot overflow
+case "$afl_timeout" in
+  ''|*[!0-9]*|0*) afl_timeout_ok=no ;;
+  *) afl_timeout_ok=yes ;;
+esac
+if [ "$afl_timeout_ok" = no ] || [ "${#afl_timeout}" -gt 5 ] \
+   || [ "$afl_timeout" -lt 5 ] || [ "$afl_timeout" -gt 10000 ]; then
+  die "--afl-timeout must be a whole number from 5 to 10000"
+fi
+if [ "$validity_targets_set" = yes ]; then
+  [ "$validity" = yes ] || die "--validity-targets needs --validity"
+  # The container checks the names against the targets of the validity
+  # module. A name has only letters and digits.
+  case "$validity_targets" in
+    ''|,*|*,|*,,*|*[!a-z0-9,]*)
+      die "--validity-targets needs target names separated by commas, for example js,ruby" ;;
+  esac
+fi
+if [ "$seed_count_set" = yes ]; then
+  case "$seed_count" in
+    ''|*[!0-9]*|0*) die "--seed-count must be a whole number greater than 0" ;;
+  esac
+  # All seeded tools of a campaign get the same seeds
+  [ "$fuzzilli_seed_sample" = 0 ] || die "--seed-count cannot go with --fuzzilli-seed-sample"
+fi
+if [ "$seed_max_bytes_set" = yes ]; then
+  # The length check comes first, so that the number compare cannot overflow
+  case "$seed_max_bytes" in
+    ''|*[!0-9]*|0*) die "--seed-max-bytes must be a whole number from 1 to 1073741824" ;;
+  esac
+  if [ "${#seed_max_bytes}" -gt 10 ] || [ "$seed_max_bytes" -gt 1073741824 ]; then
+    die "--seed-max-bytes must be a whole number from 1 to 1073741824"
+  fi
+  [ "$fuzzilli_seed_sample" = 0 ] || die "--seed-max-bytes cannot go with --fuzzilli-seed-sample"
+fi
 if [ "$jobs_set" = yes ]; then
   case "$jobs" in
     ''|*[!0-9]*|0*) die "--jobs must be a whole number greater than 0" ;;
@@ -380,6 +525,22 @@ if [ "$only_set" = yes ]; then
   instances=$kept
 fi
 
+# An option for one run kind needs a run of this kind in the runs that start
+# (a repeat <run>-<i> has the kind of its run). The script stops before any
+# run, so an option with no effect does not stay hidden.
+needs_run_kind() {
+  [ "$2" = yes ] || return 0
+  for name in $instances; do
+    case "$name" in
+      *-"$3"|*-"$3"-[0-9]*) return 0 ;;
+    esac
+  done
+  die "$1 needs $4 in the runs (runs: ${instances:-none})"
+}
+needs_run_kind --mixed-no-det "$mixed_no_det" mixed "a mixed run (js-mixed, ruby-mixed, or qjs-mixed)"
+needs_run_kind --afl-dict-no-det "$afl_dict_no_det" afl-dict \
+  "an AFL++ run with a dictionary (js-afl-dict, ruby-afl-dict, or qjs-afl-dict)"
+
 # A Nautilus or Fuzzilli run of this start (--only) needs the image of the
 # other fuzzers. A repeat <run>-<i> has the kind of its run.
 baselines=no
@@ -444,12 +605,76 @@ if [ -n "$replay" ]; then
   fi
 fi
 
+# --resume and --replay use the seed subset of the campaign: the seed_count
+# and seed_max_bytes lines of its versions.txt. A campaign older than the
+# option has no line and used all seeds. Print the value of the line $2 of the
+# versions.txt $1. $3 is the word for no limit (all or none).
+campaign_seed_value() {
+  value=$(sed -n "s/^$2: //p" "$1" | head -n 1)
+  case "${value:-$3}" in
+    "$3") echo "$3" ;;
+    *[!0-9]*|0*) die "the $2 line of $1 is not a whole number or $3 ($value)" ;;
+    *) echo "$value" ;;
+  esac
+}
+if [ -n "$replay" ]; then
+  campaign_count=$(campaign_seed_value "$replay/versions.txt" seed_count all) || exit 1
+  if [ "$seed_count_set" = yes ] && [ "$seed_count" != "$campaign_count" ]; then
+    die "--replay: the campaign in $replay used the seed count $campaign_count, not $seed_count"
+  fi
+  seed_count=$campaign_count
+  campaign_limit=$(campaign_seed_value "$replay/versions.txt" seed_max_bytes none) || exit 1
+  if [ "$seed_max_bytes_set" = yes ] && [ "$seed_max_bytes" != "$campaign_limit" ]; then
+    die "--replay: the campaign in $replay used the seed size limit $campaign_limit, not $seed_max_bytes"
+  fi
+  seed_max_bytes=$campaign_limit
+fi
+if [ "$resume" = yes ]; then
+  campaign_count=$(campaign_seed_value "$out/versions.txt" seed_count all) || exit 1
+  if [ "$seed_count_set" = yes ] && [ "$seed_count" != "$campaign_count" ]; then
+    die "--resume: --seed-count $seed_count is not the seed count of the stopped campaign ($campaign_count)"
+  fi
+  seed_count=$campaign_count
+  campaign_limit=$(campaign_seed_value "$out/versions.txt" seed_max_bytes none) || exit 1
+  if [ "$seed_max_bytes_set" = yes ] && [ "$seed_max_bytes" != "$campaign_limit" ]; then
+    die "--resume: --seed-max-bytes $seed_max_bytes is not the seed size limit of the stopped campaign ($campaign_limit)"
+  fi
+  seed_max_bytes=$campaign_limit
+fi
+
+# --resume and --replay use the dictionary choice of the campaign: the
+# token_dict line of its versions.txt (a campaign older than --token-dict has
+# no line and used no dictionary). The option cannot add a dictionary to a
+# campaign that had none.
+campaign_token_dict() {
+  value=$(sed -n 's/^token_dict: //p' "$1" | head -n 1)
+  case "${value:-no}" in
+    yes|no) echo "${value:-no}" ;;
+    *) die "the token_dict line of $1 is not yes or no ($value)" ;;
+  esac
+}
+if [ -n "$replay" ]; then
+  campaign_token=$(campaign_token_dict "$replay/versions.txt") || exit 1
+  if [ "$token_dict_set" = yes ] && [ "$campaign_token" = no ]; then
+    die "--replay: the campaign in $replay used no dictionary of names, so --token-dict is wrong"
+  fi
+  token_dict=$campaign_token
+fi
+if [ "$resume" = yes ]; then
+  campaign_token=$(campaign_token_dict "$out/versions.txt") || exit 1
+  if [ "$token_dict_set" = yes ] && [ "$campaign_token" = no ]; then
+    die "--resume: --token-dict is not an option of the stopped campaign"
+  fi
+  token_dict=$campaign_token
+fi
+
 commit=$(git rev-parse --verify --quiet "$ref^{commit}") || die "unknown ref $ref"
 short=$(git rev-parse --short "$commit")
 
 # A resume continues the runs of the stopped campaign, so it needs the same
 # mutator commit, time, runs, repeats, volume, seeds, Ruby grammar, seed
-# import, and mutator settings.
+# import, mutator settings, and afl-fuzz options. The AFL++ commit is
+# compared after the image build (see below).
 # versions.txt holds them: the commit, the command, and the env_ lines.
 if [ "$resume" = yes ]; then
   old_commit=$(sed -n 's/^mutator_commit: //p' "$out/versions.txt" | head -n 1)
@@ -489,6 +714,19 @@ if [ "$resume" = yes ]; then
   same_value --fuzzilli-import-mode default "$fuzzilli_import_mode"
   same_value --fuzzilli-seed-sample 0 "$fuzzilli_seed_sample"
   same_value --fuzzilli-max-instructions 10000 "$fuzzilli_max_instructions"
+  same_value --harness shell "$harness"
+  same_value --afl-timeout 1000 "$afl_timeout"
+  # Stop if the option $1 (a flag) is in the command of the stopped campaign
+  # and $2 is no, or the reverse
+  same_flag() {
+    case " $old_command " in
+      *" $1 "*) [ "$2" = yes ] || die "--resume: the stopped campaign has $1; give it again" ;;
+      *) [ "$2" = no ] || die "--resume: $1 is not an option of the stopped campaign" ;;
+    esac
+  }
+  same_flag --mixed-dict "$mixed_dict"
+  same_flag --mixed-no-det "$mixed_no_det"
+  same_flag --afl-dict-no-det "$afl_dict_no_det"
   old_envs=$(sed -n 's/^env_\([^:]*\): /\1=/p' "$out/versions.txt" | LC_ALL=C sort | tr '\n' ' ')
   # The pairs have no space and no pattern character (see add_env)
   # shellcheck disable=SC2086
@@ -565,7 +803,14 @@ if [ -n "$jobs" ]; then
 else
   set --
 fi
-docker build "$@" -f campaign/Dockerfile -t "$image" "$context"
+# Without --aflpp-commit, the build uses the default of the Dockerfile and
+# keeps the layer cache of the earlier builds
+if [ -n "$aflpp_commit" ]; then
+  docker build "$@" --build-arg "AFLPP_COMMIT=$aflpp_commit" \
+    -f campaign/Dockerfile -t "$image" "$context"
+else
+  docker build "$@" -f campaign/Dockerfile -t "$image" "$context"
+fi
 
 # The image of the other fuzzers starts from the campaign image. Its context
 # is campaign/baselines/ of the working tree.
@@ -580,6 +825,17 @@ fi
 if [ "$build_only" = yes ]; then
   echo "[+] The image $image is ready"
   exit 0
+fi
+
+# A resume needs the AFL++ commit of the stopped campaign. The default of
+# the Dockerfile can be newer than that commit. So compare the commit of the
+# image with the afl_commit line of versions.txt.
+if [ "$resume" = yes ]; then
+  old_afl=$(sed -n 's/^afl_commit: //p' "$out/versions.txt" | head -n 1)
+  [ -n "$old_afl" ] || die "--resume: versions.txt has no afl_commit line"
+  new_afl=$(docker run --rm "$image" git -C /opt/aflplusplus rev-parse HEAD)
+  [ "$new_afl" = "$old_afl" ] \
+    || die "--resume: the image has the AFL++ commit $new_afl, not the commit of the stopped campaign ($old_afl); give --aflpp-commit $old_afl"
 fi
 
 # The result folder: --out, or the next free doc/campaigns/<UTC date>[-N]
@@ -614,6 +870,9 @@ elif [ "$validity" = yes ]; then
   run_mode=validity
 else
   command_line="campaign/run-campaign.sh --seconds $seconds --runs $runs --ref $ref"
+fi
+if [ -n "$aflpp_commit" ]; then
+  command_line="$command_line --aflpp-commit $aflpp_commit"
 fi
 if [ "$repeat" -ne 1 ]; then
   command_line="$command_line --repeat $repeat"
@@ -654,6 +913,33 @@ fi
 if [ "$fuzzilli_max_instructions" != 10000 ]; then
   command_line="$command_line --fuzzilli-max-instructions $fuzzilli_max_instructions"
 fi
+if [ "$harness" != shell ]; then
+  command_line="$command_line --harness $harness"
+fi
+if [ "$afl_timeout" != 1000 ]; then
+  command_line="$command_line --afl-timeout $afl_timeout"
+fi
+if [ "$mixed_dict" = yes ]; then
+  command_line="$command_line --mixed-dict"
+fi
+if [ "$mixed_no_det" = yes ]; then
+  command_line="$command_line --mixed-no-det"
+fi
+if [ "$afl_dict_no_det" = yes ]; then
+  command_line="$command_line --afl-dict-no-det"
+fi
+if [ "$validity_targets_set" = yes ]; then
+  command_line="$command_line --validity-targets $validity_targets"
+fi
+if [ "$seed_count_set" = yes ]; then
+  command_line="$command_line --seed-count $seed_count"
+fi
+if [ "$seed_max_bytes_set" = yes ]; then
+  command_line="$command_line --seed-max-bytes $seed_max_bytes"
+fi
+if [ "$token_dict_set" = yes ]; then
+  command_line="$command_line --token-dict"
+fi
 
 image_id=$(docker image inspect -f '{{.Id}}' "$image")
 # A resume keeps versions.txt of the stopped campaign. The image of a resume
@@ -691,6 +977,9 @@ else
     echo "image_id: $image_id"
     echo "command: $command_line"
     echo "run_mode: $run_mode"
+    echo "seed_count: $seed_count"
+    echo "seed_max_bytes: $seed_max_bytes"
+    echo "token_dict: $token_dict"
     for pair in $envs; do
       echo "env_${pair%%=*}: ${pair#*=}"
     done
@@ -728,11 +1017,38 @@ if [ "$fuzzilli_seed_sample" -gt 0 ]; then
   set -- "$@" --fuzzilli-seed-sample "$fuzzilli_seed_sample"
 fi
 set -- "$@" --fuzzilli-max-instructions "$fuzzilli_max_instructions"
+set -- "$@" --harness "$harness" --afl-timeout "$afl_timeout"
+if [ "$mixed_dict" = yes ]; then
+  set -- "$@" --mixed-dict
+fi
+if [ "$mixed_no_det" = yes ]; then
+  set -- "$@" --mixed-no-det
+fi
+if [ "$afl_dict_no_det" = yes ]; then
+  set -- "$@" --afl-dict-no-det
+fi
+if [ "$token_dict" = yes ]; then
+  set -- "$@" --token-dict
+fi
+# The validity check takes the time limit, the mutator settings, and the
+# targets
 if [ "$validity" = yes ]; then
-  set -- --validity
+  set -- --validity --afl-timeout "$afl_timeout"
+  for pair in $envs; do
+    set -- "$@" --env "$pair"
+  done
+  if [ "$validity_targets_set" = yes ]; then
+    set -- "$@" --validity-targets "$validity_targets"
+  fi
 fi
 if [ -n "$replay" ]; then
   set -- --replay /campaign
+fi
+if [ "$seed_count" != all ]; then
+  set -- "$@" --seed-count "$seed_count"
+fi
+if [ "$seed_max_bytes" != none ]; then
+  set -- "$@" --seed-max-bytes "$seed_max_bytes"
 fi
 set -- "$@" --ruby-seeds "$ruby_seeds" --ruby-grammar "$ruby_grammar"
 
