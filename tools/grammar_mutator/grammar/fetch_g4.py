@@ -61,6 +61,53 @@ class Grammar:
     changed: dict[str, str] = field(default_factory=dict)  # file name -> SHA-256 after the changes
 
 
+# Each old text is one line or a part of one line of the fetched file, so
+# that this list holds as little upstream text as possible.
+RUBY_CHANGES = (
+    # A keyword as a method name after ".", "&.", or "::" (x.class, x.end),
+    # and arguments with no parentheses after such a method (foo.bar 1, 2)
+    Change(
+        "RubyParser.g4",
+        "(DOT | AMPDOT | COLON2) methodNamePart parenArgs? block?",
+        "(DOT | AMPDOT | COLON2) (methodNamePart | keywordName) (parenArgs | commandArgs)? block?",
+    ),
+    # yield with arguments and no parentheses (yield 1)
+    Change("RubyParser.g4", "KW_YIELD parenArgs?", "KW_YIELD (parenArgs | commandArgs)?"),
+    # The new rules. In Ruby, an argument with no parentheses cannot start
+    # with an operator or with "if", "unless", "while", or "until": these
+    # continue the expression or are modifiers. So the first argument is a
+    # simple operand. A full expression there makes the parse of a modifier
+    # look ahead to the end of the file.
+    Change(
+        "RubyParser.g4",
+        "// ---------- Literals ----------",
+        """keywordName
+    : KW_DEF | KW_END | KW_CLASS | KW_MODULE | KW_IF | KW_ELSIF | KW_ELSE | KW_UNLESS | KW_THEN
+    | KW_WHILE | KW_UNTIL | KW_FOR | KW_IN | KW_DO | KW_CASE | KW_WHEN | KW_BEGIN | KW_RESCUE
+    | KW_ENSURE | KW_RETRY | KW_RAISE | KW_RETURN | KW_BREAK | KW_NEXT | KW_REDO | KW_YIELD
+    | KW_SELF | KW_NIL | KW_TRUE | KW_FALSE | KW_AND | KW_OR | KW_NOT | KW_SUPER
+    ;
+
+commandArgs
+    : commandArg (COMMA argItem)*
+    ;
+
+commandArg
+    : (IDENTIFIER | CONSTANT) COLON expr?
+    | literal
+    | variableRef
+    | IDENTIFIER
+    | KW_SELF
+    | KW_NIL
+    | KW_TRUE
+    | KW_FALSE
+    | lambdaLiteral
+    ;
+
+// ---------- Literals ----------""",
+    ),
+)
+
 GRAMMARS: dict[str, Grammar] = {
     # No license header and no license statement (grammars-v4 has no
     # repository license). See grammars/g4/ruby/README.md.
@@ -72,6 +119,8 @@ GRAMMARS: dict[str, Grammar] = {
             "RubyParser.g4": "dd6683bcb0d09729fea5b7d47eb4c234200b7ac988c3b53a3223b2b6a09e3033",
         },
         dest="grammars/g4/ruby",
+        changes=RUBY_CHANGES,
+        changed={"RubyParser.g4": "a52568fa23d8a089ec14d93030dc0a60a2fa2101c253a3f5d5d80aa56af54384"},
     ),
 }
 
