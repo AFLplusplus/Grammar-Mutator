@@ -63,7 +63,10 @@ These rules come from the roadmap of the efficacy phase:
 - All seeded tools of a campaign get the same seeds. With `--seed-count N`,
   the mutator runs, the AFL++ runs with a dictionary, and the seeded
   Fuzzilli runs all start from the same subset (see
-  [campaigns/README.md](campaigns/README.md#seed-subsets)).
+  [campaigns/README.md](campaigns/README.md#seed-subsets)). With
+  `--seed-max-bytes N`, all of them also leave out the same seeds of more
+  than `N` bytes (see
+  [campaigns/README.md](campaigns/README.md#size-limit-of-a-seed)).
 - The counts that a tool gives (the AFL++ edges, the coverage of Fuzzilli)
   do not compare between tools, because each tool has its own build. The
   comparison uses the coverage of a replay of each corpus through one
@@ -318,7 +321,7 @@ The campaign does two steps before the first run:
    each such seed and the reason. The compile reads the JavaScript seeds
    and the QuickJS seeds, so one compile serves both targets. (The
    QuickJS seeds are a part of the JavaScript seeds, but with
-   `--seed-count` the two subsets can differ.)
+   `--seed-count` or `--seed-max-bytes` the two subsets can differ.)
 2. The seed import, once for each target:
 
    ```
@@ -356,9 +359,9 @@ The limit leaves out 42 of the 5,254 compiled JavaScript seed programs
 `--fuzzilli-seed-sample N` imports only the programs of a fixed sample of
 `N` seeds of each target. The sample follows the rule of the validity
 check, with the random seed 1. Use it for a quick check of the default
-mode. It cannot go with `--seed-count`: with a seed subset, the import
-takes all programs of the subset, so that each seeded tool gets the same
-seeds.
+mode. It cannot go with `--seed-count` or `--seed-max-bytes`: with a seed
+subset, the import takes all programs of the subset, so that each seeded
+tool gets the same seeds.
 
 Each seeded run then starts from a copy of the imported corpus (`--resume`).
 Fuzzilli imports it again with no minimization, which takes seconds to

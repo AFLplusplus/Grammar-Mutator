@@ -228,6 +228,44 @@ the option has no line, and it used all seeds.
 The `seeds` line of `run.txt` gives the seed count of each run. The hashes
 in `versions.txt` stay the hashes of the full sets.
 
+#### Size limit of a seed
+
+`--seed-max-bytes N` leaves out the seeds with more than `N` bytes. A large
+seed can keep an AFL++ run busy for a long time (one JavaScript seed of
+424 KB held the AFL++ runs for a quarter of an hour). The limit is one rule
+for all tools:
+
+```bash
+campaign/run-campaign.sh --runs js-status,js-afl-dict,js-fuzzilli-seeded --seed-count 100 --seed-max-bytes 100000
+```
+
+`N` is a whole number from 1 to 1073741824. The size of a seed is the size
+of its file in bytes. The limit applies before `--seed-count`: the subset
+holds the first seeds, in the hash order, among the seeds of at most `N`
+bytes. With the limit only, the seed folder holds all seeds of at most `N`
+bytes. The rule looks at no coverage and at no result. The steps that get
+the subset are the steps of the list above, and the QuickJS set gets the
+same rule. The check of the full sets comes first, so the hashes in
+`versions.txt` stay the hashes of the full sets. The campaign stops if the
+limit leaves no seed in a seed set.
+
+`--seed-max-bytes` cannot go with `--fuzzilli-seed-sample`, for the reason
+that `--seed-count` cannot: the sample is for the seeded Fuzzilli runs only,
+so the other seeded tools would get other seeds. No other option stops it.
+
+The result folder records the limit:
+
+- `versions.txt` gets the line `seed_max_bytes: N`, or `seed_max_bytes: none`
+  without the option, and the line `seed_left_out: js=A qjs=B ruby=C` (the
+  number of seeds that the limit leaves out of each target).
+- `seeds-left-out.txt` has the names of these seeds, one for each line, as
+  `TARGET/NAME` (for example `js/seed-0042.js`), in the hash order.
+
+`--resume` and `--replay` take the value from the `seed_max_bytes` line of
+the result folder, and stop if `--seed-max-bytes` gives another value. A
+result older than the option has no line, and it used no limit. The
+`seed_max_bytes` line must be the same when you compare two results.
+
 ### Name dictionary
 
 With a small seed set, the test cases hold few names of the builtin
@@ -314,8 +352,12 @@ number of texts for each key, for a run with `TOKEN_DICT`) and the line
 The subset tool also runs alone. It prints the number of copied files:
 
 ```bash
-python -m grammar_mutator.campaign.collect subset SRC DEST COUNT
+python -m grammar_mutator.campaign.collect subset SRC DEST COUNT [--max-bytes N] [--left-out FILE]
 ```
+
+`COUNT` can be `all`. With `--max-bytes N`, only the files of at most `N`
+bytes count, before `COUNT`, and a limit that leaves no file is an error.
+`--left-out FILE` writes the names of the files over the limit to `FILE`.
 
 ### Make new seed sets
 
@@ -348,7 +390,7 @@ pass gives a different JavaScript set.
 list and `hashes.txt` again from the committed sets, run the `filter` step
 and the `hashes` step in the image. `IMAGE` is the image of a campaign.
 `VOLUME` is the volume of a campaign with the committed sets and with no
-`--seed-count`, which has the full seeds in `/work/seeds/`:
+`--seed-count` and no `--seed-max-bytes`, which has the full seeds in `/work/seeds/`:
 
 ```bash
 PY="uv run --project /opt/campaign/python --frozen --no-default-groups --quiet python"
@@ -429,8 +471,9 @@ working tree. The replay does these steps:
 
 1. It makes the seed sets as a campaign does. It stops if their hashes are
    not the hashes in `versions.txt` of the campaign. Then it cuts the seed
-   sets to the `seed_count` of the campaign (see
-   [Seed subsets](#seed-subsets)).
+   sets to the `seed_count` and the `seed_max_bytes` of the campaign (see
+   [Seed subsets](#seed-subsets) and
+   [Size limit of a seed](#size-limit-of-a-seed)).
 2. For each target of the campaign runs, it replays the seed set once.
 3. It replays the queue of each run folder with `queue.tar.gz`. A run folder
    without the archive, or with an archive that holds no queue, gets a log
@@ -564,12 +607,13 @@ Options:
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. With `--replay DIR`, the default is `DIR/coverage`. |
 | `--seed-count N` | all seeds | Use only the first `N` seeds of each seed set, in the order of the SHA-256 of their content. All runs, the validity check, and the replay get this subset. `--resume` and `--replay` take the value of the result folder. It cannot go with `--fuzzilli-seed-sample`. See [Seed subsets](#seed-subsets). |
+| `--seed-max-bytes N` | no limit | Leave out the seeds of more than `N` bytes (1 to 1073741824). The limit applies before `--seed-count`. All runs, the validity check, and the replay get the same seeds. `--resume` and `--replay` take the value of the result folder. It cannot go with `--fuzzilli-seed-sample`. See [Size limit of a seed](#size-limit-of-a-seed). |
 | `--token-dict` | off | Make a dictionary of names from the strings of the status harness of each target. Each mutator run gets it as `TOKEN_DICT`, and each mixed run and each AFL++ run with a dictionary gets it as a second `afl-fuzz -x` dictionary. `--resume` and `--replay` take the value of the result folder. It cannot go with `--validity` or with `--env TOKEN_DICT`. See [Name dictionary](#name-dictionary). |
 | `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). The settings of `--env` reach the benchmark program of the check, and `--afl-timeout` sets its time limit. It cannot go with `--runs`, `--seconds`, `--parallel`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--mixed-dict`, `--mixed-no-det`, or `--token-dict`. |
 | `--validity-targets LIST` | all targets | Check only these targets of the validity check, separated by commas, for example `js,ruby`. Only with `--validity`. |
 | `--replay DIR` | off | Replay the queues of the campaign result `DIR` on the coverage builds, in place of the fuzzing runs. The campaign must have used the seed sets of `campaign/seeds`. See [Replay the queues](#replay-the-queues). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, or `--validity`. |
 | `--resume` | off | Continue a stopped campaign in the result folder of `--out`. See [Resume a stopped campaign](#resume-a-stopped-campaign). It cannot go with `--new-seed-sets`. |
-| `--fuzzilli-seed-sample N` | all seeds | Import only the programs of a fixed sample of `N` seeds for the seeded Fuzzilli runs. It cannot go with `--seed-count`. See [../baselines.md](../baselines.md#seeded-runs). |
+| `--fuzzilli-seed-sample N` | all seeds | Import only the programs of a fixed sample of `N` seeds for the seeded Fuzzilli runs. It cannot go with `--seed-count` or `--seed-max-bytes`. See [../baselines.md](../baselines.md#seeded-runs). |
 | `--fuzzilli-max-instructions N` | 10000 | Leave out the seed programs with more than `N` FuzzIL instructions from the seed import (`0`: no limit). See [../baselines.md](../baselines.md#seeded-runs). |
 | `--fuzzilli-import-mode MODE` | `default` | The corpus import mode of Fuzzilli for the seed import of the seeded Fuzzilli runs: `default`, `unminimized`, or `full`. See [../baselines.md](../baselines.md#seeded-runs). |
 | `--env NAME=VALUE` | none | Set a mutator setting for each run, for example `--env RANDOM_MUTATION_STEPS=100`. These names take a whole number: `RULES_MUTATION_STEPS`, `RANDOM_MUTATION_STEPS`, `RANDOM_RECURSIVE_MUTATION_STEPS`, `SPLICING_MUTATION_STEPS`, `TRIMMING_STEPS`, `PARSE_TIME_BUDGET_MS`, `PARSE_CACHE_STATES`, `OUTPUT_HASHES`, `RULES_MUTATION_ONCE`, `FUZZ_STEPS_MAX`, `CHUNK_STORE_MAX_MB`, `SPLICE_RARE_DONORS`, `SPLICE_MAX_NODES`, `REGEN_SIZE_FACTOR`, and `POOL_FIRST_PERCENT` (see the main `README.md`). These names take a word or a path: `ALTERNATIVE_WEIGHTS` and `STAGE_WEIGHTS`. The mutator of this version reads both: `ALTERNATIVE_WEIGHTS` (a weight file, see [../alternative-weights.md](../alternative-weights.md)) and `STAGE_WEIGHTS` (`fixed` or `adaptive`, see [../mutations.md](../mutations.md#adaptive-weights)). A mutator that does not read a setting ignores it. A word or a path can hold letters, digits, and `_ . / : + -`. A path is a path in the container, for example a file of the mutator commit under `/opt/gm-js/`. Give the option once for each setting. |
@@ -684,7 +728,8 @@ compares `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, and
 the `--env` settings. An option that is not in the command of `versions.txt`
 has its default there. The script stops if one of them is different. The
 resume takes the seed count from the `seed_count` line of `versions.txt`,
-and stops if `--seed-count` gives another value. It takes the dictionary
+and stops if `--seed-count` gives another value. It does the same for
+the `seed_max_bytes` line and `--seed-max-bytes`. It takes the dictionary
 choice from the `token_dict` line, and stops if `--token-dict` is given and
 the campaign did not use it. After
 the image build, it also compares the AFL++ commit of the image with the
@@ -793,7 +838,8 @@ already, and the script does not change them.
   - the afl-fuzz options of the runs: `harness`, `afl_timeout_ms`,
     `mixed_dict`, and `mixed_no_det`;
   - the SHA-256 of each seed set (the full sets), and the size of the seed
-    subset (`seed_count`, see [Seed subsets](#seed-subsets));
+    subset (`seed_count`, see [Seed subsets](#seed-subsets)), the size limit
+    of a seed (`seed_max_bytes`, and `seed_left_out` with a limit);
   - the work folder of the output folders of the runs in the volume
     (`work_folder`), and a `resume` line for each resume;
   - with the image of the other fuzzers, the Fuzzilli and Nautilus commits,
@@ -856,8 +902,8 @@ with the same settings (`core_pattern` and the `cpufreq_` lines).
 The `env_` lines are the mutator settings. If they are different, the
 comparison shows the effect of the settings. The `run_mode` line must be the
 same, because the runs at the same time share the L3 cache and the memory.
-The `seed_count` line must be the same too, because another subset gives
-the runs other seeds.
+The `seed_count` and `seed_max_bytes` lines must be the same too, because
+another subset gives the runs other seeds.
 
 With `-t`, AFL++ skips a seed that times out and does not stop. So a slower
 CPU can change the seeds that a run uses, while the seed hashes stay the

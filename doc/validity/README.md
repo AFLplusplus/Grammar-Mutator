@@ -71,6 +71,11 @@ to the JavaScript seeds. The options `--ref`, `--volume`, `--out`,
   size stays 50. A subset smaller than 50 gives the whole subset. The
   `Seeds` count of each target in the README gives the number of seeds,
   and `versions.txt` holds `seed_count`.
+- `--seed-max-bytes N` leaves out the seeds of more than `N` bytes before the
+  sample (and before `--seed-count`), by the same rule (see
+  [../campaigns/README.md](../campaigns/README.md#size-limit-of-a-seed)).
+  `versions.txt` holds `seed_max_bytes` and `seed_left_out`, and the result
+  folder holds `seeds-left-out.txt`.
 
 ```bash
 campaign/run-campaign.sh --validity --validity-targets js,ruby \
