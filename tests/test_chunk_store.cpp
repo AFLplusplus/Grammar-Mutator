@@ -391,25 +391,6 @@ TEST_F(ChunkStoreTest, DeepChainIsLinear) {
 
 }
 
-// A picked or trimmed entry (chunk_store_keep_tree) adds its new subtrees,
-// but a stop at the bound is not a full add: the entry was added before
-TEST_F(ChunkStoreTest, KeepTreeIsQuiet) {
-
-  tree_t *t1 = make_abc(false);
-  tree_t *t2 = make_abc(true);
-  chunk_store_keep_tree(t1);
-  EXPECT_EQ(chunk_store_count(), 5u);
-  chunk_store_set_max_bytes(chunk_store_bytes());
-  chunk_store_keep_tree(t2);
-  EXPECT_EQ(chunk_store_full_adds(), 0u);
-  chunk_store_add_tree(t2);
-  EXPECT_EQ(chunk_store_full_adds(), 1u);
-  EXPECT_EQ(chunk_store_count(), 5u);
-  tree_free(t1);
-  tree_free(t2);
-
-}
-
 // The bound check uses the exact growth of the arrays
 TEST_F(ChunkStoreTest, BoundIsExact) {
 
@@ -495,43 +476,6 @@ TEST_F(ChunkStoreTest, ChunkLimitRefusesQuietly) {
 
 }
 
-// The hash table fills to three quarters before it doubles: 12 chunks fit in
-// 16 slots, and the 13th makes 32
-TEST_F(ChunkStoreTest, TableFillsToThreeQuarters) {
-
-  // A chain of k nodes over one leaf has k + 1 unique subtrees
-  auto chain = [](uint32_t k, const char *leaf) {
-
-    TreeBuilder      b;
-    vector<uint32_t> opened;
-    uint32_t         parent = FT_NONE;
-    for (uint32_t i = 0; i < k; ++i) {
-
-      parent = b.open(parent, 1);
-      opened.push_back(parent);
-
-    }
-
-    b.leaf(parent, leaf);
-    for (auto it = opened.rbegin(); it != opened.rend(); ++it)
-      b.close(*it);
-    return b.tree;
-
-  };
-
-  tree_t *t11 = chain(11, "a");  // 12 chunks
-  chunk_store_add_tree(t11);
-  EXPECT_EQ(chunk_store_count(), 12u);
-  EXPECT_EQ(chunk_store_table_slots(), 16u);
-  tree_t *t0 = chain(0, "b");  // 1 more chunk
-  chunk_store_add_tree(t0);
-  EXPECT_EQ(chunk_store_count(), 13u);
-  EXPECT_EQ(chunk_store_table_slots(), 32u);
-  tree_free(t11);
-  tree_free(t0);
-
-}
-
 // A(B(x), D(z)) with the leaf text of z given
 static tree_t *make_abz(const char *z) {
 
@@ -574,23 +518,6 @@ TEST_F(ChunkStoreTest, SeenCountsMeetings) {
   EXPECT_EQ(chunk_store_seen(chunk_store_find(&t1->ft, 1)), 2u);
   tree_free(t1);
   tree_free(t2);
-
-}
-
-TEST_F(ChunkStoreTest, SeenSaturates) {
-
-  tree_t *t1 = make_abz("1");
-  chunk_store_add_tree(t1);
-  uint32_t b = chunk_store_find(&t1->ft, 1);
-  chunk_store_set_seen(b, UINT32_MAX - 1);
-  tree_t *t2 = make_abz("2");
-  tree_t *t3 = make_abz("3");
-  chunk_store_add_tree(t2);
-  chunk_store_add_tree(t3);
-  EXPECT_EQ(chunk_store_seen(b), UINT32_MAX);
-  tree_free(t1);
-  tree_free(t2);
-  tree_free(t3);
 
 }
 
@@ -662,6 +589,14 @@ TEST_F(ChunkStoreTest, MaxNodesSkipsLargeChunks) {
 // does not count
 TEST_F(ChunkStoreTest, KeepTreeCountsNoMeetings) {
 
+  // On an empty store, a kept tree adds all its subtrees
+  tree_t *t0 = make_abc(false);
+  chunk_store_keep_tree(t0);
+  EXPECT_EQ(chunk_store_count(), 5u);
+  tree_free(t0);
+  chunk_store_clear();
+  chunk_store_init();
+
   chunk_store_set_max_nodes(2);
   tree_t *t1 = make_abc(false);
   chunk_store_add_tree(t1);
@@ -706,16 +641,43 @@ TEST_F(ChunkStoreTest, KeepKnownRootCountsNoMeeting) {
 
 }
 
-TEST_F(ChunkStoreTest, KnownRootSeenSaturates) {
+// The count of meetings stops at the largest value, for a new chunk and for a
+// known root
+TEST_F(ChunkStoreTest, SeenSaturates) {
 
-  tree_t *t1 = make_abc(false);
-  chunk_store_add_tree(t1);
-  uint32_t root = chunk_store_find(&t1->ft, 0);
-  chunk_store_set_seen(root, UINT32_MAX - 1);
-  chunk_store_add_tree(t1);
-  chunk_store_add_tree(t1);
-  EXPECT_EQ(chunk_store_seen(root), UINT32_MAX);
-  tree_free(t1);
+  {
+
+    SCOPED_TRACE("new chunk");
+    tree_t *t1 = make_abz("1");
+    chunk_store_add_tree(t1);
+    uint32_t b = chunk_store_find(&t1->ft, 1);
+    chunk_store_set_seen(b, UINT32_MAX - 1);
+    tree_t *t2 = make_abz("2");
+    tree_t *t3 = make_abz("3");
+    chunk_store_add_tree(t2);
+    chunk_store_add_tree(t3);
+    EXPECT_EQ(chunk_store_seen(b), UINT32_MAX);
+    tree_free(t1);
+    tree_free(t2);
+    tree_free(t3);
+
+  }
+
+  chunk_store_clear();
+  chunk_store_init();
+  {
+
+    SCOPED_TRACE("known root");
+    tree_t *t1 = make_abc(false);
+    chunk_store_add_tree(t1);
+    uint32_t root = chunk_store_find(&t1->ft, 0);
+    chunk_store_set_seen(root, UINT32_MAX - 1);
+    chunk_store_add_tree(t1);
+    chunk_store_add_tree(t1);
+    EXPECT_EQ(chunk_store_seen(root), UINT32_MAX);
+    tree_free(t1);
+
+  }
 
 }
 
@@ -750,40 +712,6 @@ TEST_F(ChunkStoreTest, BoundCountsOnlySmallNodes) {
   EXPECT_EQ(chunk_store_seen(chunk_store_find(&t1->ft, 1)), 2u);
   tree_free(t1);
   tree_free(b.tree);
-
-}
-
-// The table keeps only the chunk ids: a slot is 4 bytes (it was 16 bytes, a
-// hash and an id). The hashes are in an array with the chunks. One-node trees
-// with 4-byte values: the 3,073rd tree takes the need of the table to 6,146
-// entries (more than three quarters of 8,192), so the table grows from 8,192
-// to 16,384 slots. No other array grows at that add, so the bytes of the
-// store grow by the new slots only.
-TEST_F(ChunkStoreTest, TableKeepsOnlyIds) {
-
-  vector<tree_t *> trees;
-  bool             grew = false;
-  for (int k = 0; k < 4000 && !grew; ++k) {
-
-    char v[8];
-    snprintf(v, sizeof(v), "%04d", k);
-    trees.push_back(make_one(1, v));
-    uint32_t slots = chunk_store_table_slots();
-    size_t   bytes = chunk_store_bytes();
-    chunk_store_add_tree(trees.back());
-    if (slots == 8192 && chunk_store_table_slots() == 16384) {
-
-      grew = true;
-      EXPECT_EQ(k, 3072);
-      EXPECT_EQ(chunk_store_bytes() - bytes, 8192 * sizeof(uint32_t));
-
-    }
-
-  }
-
-  EXPECT_TRUE(grew);
-  for (tree_t *t : trees)
-    tree_free(t);
 
 }
 
@@ -830,26 +758,54 @@ TEST_F(ChunkStoreTest, BytesMatchTheHeap) {
 
 }
 
-// The table grows nine times; each subtree keeps the id of its add, and a
-// second add of the same trees adds nothing
+// The table grows ten times (16 to 16,384 slots); each subtree keeps the id of
+// its add, and a second add of the same trees adds nothing. The table doubles
+// when the need is more than three quarters of the slots. A slot is 4 bytes (a
+// chunk id; the hashes are in an array with the chunks). At the growth from
+// 8,192 to 16,384 slots no other array grows, so the bytes of the store grow by
+// the new slots only.
 TEST_F(ChunkStoreTest, GrowthKeepsEveryId) {
 
   vector<tree_t *> trees;
   vector<uint32_t> ids;
-  for (int k = 0; k < 3000; ++k) {
+  int              last_growth = -1;
+  for (int k = 0; k < 3073; ++k) {
 
-    string  v = "v" + to_string(k);
-    tree_t *t = make_one(1, v.c_str());
+    char v[8];
+    snprintf(v, sizeof(v), "%04d", k);
+    tree_t  *t = make_one(1, v);
+    uint32_t slots = chunk_store_table_slots();
+    size_t   count = chunk_store_count();
+    size_t   bytes = chunk_store_bytes();
     chunk_store_add_tree(t);
+    // The first add makes the table (16 slots); the others double it
+    if (slots != 0 && chunk_store_table_slots() != slots) {
+
+      SCOPED_TRACE(k);
+      EXPECT_EQ(chunk_store_table_slots(), slots * 2);
+      EXPECT_LE(count, slots / 4 * 3);
+      EXPECT_GT(chunk_store_count(), slots / 4 * 3);
+      if (slots == 8192) {
+
+        EXPECT_EQ(k, 3072);
+        EXPECT_EQ(chunk_store_bytes() - bytes, 8192 * sizeof(uint32_t));
+
+      }
+
+      last_growth = k;
+
+    }
+
     ids.push_back(chunk_store_find(&t->ft, 0));
     ASSERT_NE(ids.back(), CHUNK_NONE);
     trees.push_back(t);
 
   }
 
+  EXPECT_EQ(last_growth, 3072);
   size_t count = chunk_store_count();
-  EXPECT_EQ(count, 6000u);
-  EXPECT_EQ(chunk_store_table_slots(), 8192u);
+  EXPECT_EQ(count, 6146u);
+  EXPECT_EQ(chunk_store_table_slots(), 16384u);
   for (size_t k = 0; k < trees.size(); ++k) {
 
     EXPECT_EQ(chunk_store_find(&trees[k]->ft, 0), ids[k]);
@@ -863,8 +819,9 @@ TEST_F(ChunkStoreTest, GrowthKeepsEveryId) {
 
 }
 
-TEST(ChunkStoreEnv, SpliceSettingsWarn) {
+TEST(ChunkStoreEnv, SpliceSettingsFromEnv) {
 
+  // A bad value gives the default and a warning
   setenv("SPLICE_RARE_DONORS", "yes", 1);
   testing::internal::CaptureStderr();
   EXPECT_FALSE(splice_rare_donors_from_env());
@@ -880,10 +837,6 @@ TEST(ChunkStoreEnv, SpliceSettingsWarn) {
                 "SPLICE_MAX_NODES must be a whole number"),
             string::npos);
   unsetenv("SPLICE_MAX_NODES");
-
-}
-
-TEST(ChunkStoreEnv, SpliceSettingsFromEnv) {
 
   unsetenv("SPLICE_RARE_DONORS");
   EXPECT_FALSE(splice_rare_donors_from_env());

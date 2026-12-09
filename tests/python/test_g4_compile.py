@@ -51,14 +51,10 @@ class G4CompileTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
 
-    def test_failure_keeps_the_exit_code_and_prints_the_hint(self) -> None:
-        result = self.compile("generated/JavaScriptParser.cpp", 3)
-        self.assertEqual(result.returncode, 3)
-        self.assertIn(HINT, result.stderr)
-
     def test_hint_prints_once_per_mark(self) -> None:
         first = self.compile("generated/JavaScriptParser.cpp", 1)
         second = self.compile("generated/JavaScriptLexer.cpp", 1)
+        self.assertEqual(first.returncode, 1)
         self.assertIn(HINT, first.stderr)
         self.assertEqual(second.returncode, 1)
         self.assertNotIn(HINT, second.stderr)

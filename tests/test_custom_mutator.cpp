@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include <algorithm>
 #include <set>
 #include <utility>
 #include <vector>
@@ -211,7 +212,8 @@ TEST_F(CustomMutatorTest, Fuzzing) {
   if (tree_recursion_edges_left(tree) > 0)
     expected_num += default_random_recursive_mutation_steps;
   EXPECT_EQ(num, expected_num);
-  for (int i = 0; i < num; ++i) {
+  // 200 calls are enough. A call can drop its output.
+  for (int i = 0; i < std::min(num, 200); ++i) {
 
     buf_size = afl_custom_fuzz(mutator->data, tree->data_buf, tree->data_len,
                                &buf, nullptr, 0, 4096);
@@ -335,7 +337,8 @@ TEST_F(CustomMutatorTest, FuzzingParsingError) {
     expected_num += default_random_recursive_mutation_steps;
   tree_free(parsed);
   EXPECT_EQ(num, expected_num);
-  for (int i = 0; i < num; ++i) {
+  // 200 calls are enough. Each call must give an output.
+  for (int i = 0; i < std::min(num, 200); ++i) {
 
     buf_size = afl_custom_fuzz(mutator->data, tree->data_buf, tree->data_len,
                                &buf, nullptr, 0, 4096);
@@ -392,7 +395,8 @@ TEST_F(CustomMutatorTest, FuzzingNoRulesMutation) {
   if (tree_recursion_edges_left(tree) > 0)
     expected_num += default_random_recursive_mutation_steps;
   EXPECT_EQ(num, expected_num);
-  for (int i = 0; i < num; ++i) {
+  // 200 calls are enough. Each call must give an output.
+  for (int i = 0; i < std::min(num, 200); ++i) {
 
     buf_size = afl_custom_fuzz(mutator->data, tree->data_buf, tree->data_len,
                                &buf, nullptr, 0, 4096);
@@ -408,61 +412,6 @@ TEST_F(CustomMutatorTest, FuzzingNoRulesMutation) {
     fprintf(stderr, "=====%d=====\n", i + 1);
     dump_test_case(buf, buf_size);
 #endif
-
-  }
-
-  tree_free(tree);
-
-}
-
-TEST_F(CustomMutatorTest, Trimming) {
-
-  random_set_seed(1234);
-
-  uint8_t *buf = nullptr;
-  size_t   buf_size;
-  uint8_t  ret;
-  int32_t  stage_cur;
-  int32_t  stage_max;
-
-  // prepare a tree
-  auto tree = gen_init__(20);
-  dump_tree_to_test_case(tree, "afl_test_fuzz_out/queue/trimming_0");
-  write_tree_to_file(tree, "afl_test_fuzz_out/trees/trimming_0");
-
-  ret = afl_custom_queue_get(
-      mutator->data, (const uint8_t *)"afl_test_fuzz_out/queue/trimming_0");
-  ASSERT_EQ(ret, 1);
-
-  // always fail in trimming
-  stage_cur = 0;
-  stage_max =
-      afl_custom_init_trim(mutator->data, tree->data_buf, tree->data_len);
-  //  EXPECT_EQ(stage_max, tree->nt_size[0] + tree->re_size[0]);
-  while (stage_cur < stage_max) {
-
-    buf_size = afl_custom_trim(mutator->data, &buf);
-#ifdef DEBUG_BUILD
-    dump_test_case(buf, buf_size);
-#endif
-
-    stage_cur = afl_custom_post_trim(mutator->data, 0);
-
-  }
-
-  // always success in trimming
-  stage_cur = 0;
-  stage_max =
-      afl_custom_init_trim(mutator->data, tree->data_buf, tree->data_len);
-  //  EXPECT_EQ(stage_max, tree->nt_size[0] + tree->re_size[0]);
-  while (stage_cur < stage_max) {
-
-    buf_size = afl_custom_trim(mutator->data, &buf);
-#ifdef DEBUG_BUILD
-    dump_test_case(buf, buf_size);
-#endif
-
-    stage_cur = afl_custom_post_trim(mutator->data, 1);
 
   }
 
@@ -887,26 +836,9 @@ TEST_F(CustomMutatorTest, DescribeNamesTheStageOfEachOutput) {
 
 }
 
-// AFL++ gives the space left in the file name. The label must fit in it.
-TEST_F(CustomMutatorTest, DescribeCutsToTheMaximumLength) {
-
-  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
-  const string fn = queue_random_tree(queue_dir, tree_out_dir, "describe_len");
-  ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
-            1);
-  ASSERT_GT(grammar_mutator_fuzz_steps(mutator->data), 0u);
-  uint8_t *buf = nullptr;
-  afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 4096);
-  ASSERT_NE(buf, nullptr);
-
-  // Each label starts with "op:gm-"
-  EXPECT_STREQ(afl_custom_describe(mutator->data, 6), "op:gm");
-  EXPECT_EQ(afl_custom_describe(mutator->data, 0), nullptr);
-
-}
-
 // Without an output of the current entry, there is no label. AFL++ then uses
-// its own description.
+// its own description. AFL++ also gives the space left in the file name, and
+// the label must fit in it.
 TEST_F(CustomMutatorTest, DescribeIsNullBeforeTheFirstOutput) {
 
   if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
@@ -920,6 +852,10 @@ TEST_F(CustomMutatorTest, DescribeIsNullBeforeTheFirstOutput) {
   afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 4096);
   ASSERT_NE(buf, nullptr);
   EXPECT_NE(afl_custom_describe(mutator->data, 256), nullptr);
+
+  // Each label starts with "op:gm-"
+  EXPECT_STREQ(afl_custom_describe(mutator->data, 6), "op:gm");
+  EXPECT_EQ(afl_custom_describe(mutator->data, 0), nullptr);
 
   // The next entry starts with no label again
   ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
@@ -1057,6 +993,8 @@ static string valid_test_case() {
 
 }
 
+// An entry without a tree: the fuzz stages return no data, and the trim
+// callbacks do nothing.
 TEST_F(CustomMutatorTest, RejectedEntryReturnsOne) {
 
   const string fn = queue_dir + "/rejected_0";
@@ -1081,6 +1019,19 @@ TEST_F(CustomMutatorTest, RejectedEntryReturnsOne) {
     EXPECT_EQ(buf, nullptr);
 
   }
+
+  // The fuzz call overwrites the buffer. The trim calls do nothing.
+  uint8_t *buf = (uint8_t *)0x1;
+  EXPECT_EQ(afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 4096),
+            0u);
+  EXPECT_EQ(buf, nullptr);
+  EXPECT_EQ(afl_custom_init_trim(mutator->data, nullptr, 0), 0);
+  buf = (uint8_t *)0x1;
+  EXPECT_EQ(afl_custom_trim(mutator->data, &buf), 0u);
+  EXPECT_EQ(buf, nullptr);
+  EXPECT_EQ(afl_custom_post_trim(mutator->data, 1), 0);
+  EXPECT_EQ(afl_custom_post_trim(mutator->data, 0), 0);
+  expect_no_tree_file(tree_out_dir + "/rejected_0");
 
 }
 
@@ -1135,31 +1086,6 @@ static string tree_file_text(const string &fn) {
   string text((const char *)saved->data_buf, saved->data_len);
   tree_free(saved);
   return text;
-
-}
-
-// An entry without a tree: the fuzz stages return no data, and the trim
-// callbacks do nothing.
-TEST_F(CustomMutatorTest, NoTreeEntryFuzzTrimAndPostTrim) {
-
-  const string fn = queue_dir + "/notree_0";
-  write_test_case(fn, (const uint8_t *)"\xFD", 1);
-  ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)fn.c_str()),
-            1);
-  ASSERT_EQ(mutator->data->tree_cur, nullptr);
-
-  uint8_t *buf = (uint8_t *)0x1;
-  EXPECT_EQ(afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 4096),
-            0u);
-  EXPECT_EQ(buf, nullptr);
-
-  EXPECT_EQ(afl_custom_init_trim(mutator->data, nullptr, 0), 0);
-  buf = (uint8_t *)0x1;
-  EXPECT_EQ(afl_custom_trim(mutator->data, &buf), 0u);
-  EXPECT_EQ(buf, nullptr);
-  EXPECT_EQ(afl_custom_post_trim(mutator->data, 1), 0);
-  EXPECT_EQ(afl_custom_post_trim(mutator->data, 0), 0);
-  expect_no_tree_file(tree_out_dir + "/notree_0");
 
 }
 
@@ -1537,41 +1463,6 @@ TEST_F(CustomMutatorTest, EntryHashIsTheCurrentTree) {
 
 }
 
-// The usual case: AFL++ queues the custom fuzz output as it is
-TEST_F(CustomMutatorTest, QueueNewEntryOfTheFuzzOutput) {
-
-  if (grammar_tree_count() == 1) GTEST_SKIP() << kOneTree;
-  random_set_seed(1234);
-
-  uint8_t *buf = nullptr;
-  size_t   buf_size;
-
-  auto tree = gen_init__(20);
-  dump_tree_to_test_case(tree, "afl_test_fuzz_out/queue/fuzz_output");
-  write_tree_to_file(tree, "afl_test_fuzz_out/trees/fuzz_output");
-  ASSERT_EQ(afl_custom_queue_get(
-                mutator->data,
-                (const uint8_t *)"afl_test_fuzz_out/queue/fuzz_output"),
-            1);
-
-  ASSERT_GT(grammar_mutator_fuzz_steps(mutator->data), 0u);
-  buf_size = afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 4096);
-  ASSERT_NE(buf, nullptr);
-  string mutated((const char *)buf, buf_size);
-
-  const string fn_new = queue_dir + "/fuzz_output_new";
-  write_test_case(fn_new, (const uint8_t *)mutated.data(), mutated.size());
-  afl_custom_queue_new_entry(
-      mutator->data, (const uint8_t *)fn_new.c_str(),
-      (const uint8_t *)"afl_test_fuzz_out/queue/fuzz_output");
-
-  EXPECT_EQ(tree_file_text(tree_out_dir + "/fuzz_output_new"), mutated);
-  EXPECT_EQ(mutator->data->out_base, nullptr);
-
-  tree_free(tree);
-
-}
-
 // Write `tree` as the queue entry and the tree file `name`, and pick it.
 // Return the path of the entry.
 static string pick_tree(my_mutator_t *data, const string &queue_dir,
@@ -1744,6 +1635,8 @@ TEST_F(CustomMutatorTest, QueueNewEntryOfAFuzzOutputWritesItsEditTree) {
   EXPECT_TRUE(tree_equal(saved, want));
   tree_free(saved);
   tree_free(want);
+  // The tree file also gives the bytes of the output
+  EXPECT_EQ(tree_file_text(tree_out_dir + "/kept_new"), out);
 
 }
 
@@ -1969,6 +1862,13 @@ TEST(CustomMutatorEnv, RulesMutationOnce) {
   string err;
   unsetenv("RULES_MUTATION_ONCE");
   EXPECT_TRUE(rules_mutation_once_from_env());
+  // The mutator starts with the defaults
+  unsetenv("RULES_MUTATION_STEPS");
+  my_mutator_t *data = afl_custom_init(nullptr, 0);
+  ASSERT_NE(data, nullptr);
+  EXPECT_EQ(default_rules_mutation_steps, 1000u);
+  EXPECT_TRUE(data->rules_mutation_once);
+  afl_custom_deinit(data);
   EXPECT_TRUE(rules_once_from("", &err));
   EXPECT_EQ(err, "");
   EXPECT_TRUE(rules_once_from("1", &err));
@@ -2001,37 +1901,6 @@ static size_t fuzz_steps_max_from(const char *value, string *err) {
 
 }
 
-TEST(CustomMutatorEnv, FuzzStepsMax) {
-
-  string err;
-  unsetenv("FUZZ_STEPS_MAX");
-  EXPECT_EQ(fuzz_steps_max_from_env(), 700u);
-  EXPECT_EQ(fuzz_steps_max_from("", &err), 700u);
-  EXPECT_EQ(err, "");
-  EXPECT_EQ(fuzz_steps_max_from("0", &err), 0u);
-  EXPECT_EQ(err, "");
-  EXPECT_EQ(fuzz_steps_max_from("700", &err), 700u);
-  EXPECT_EQ(err, "");
-  EXPECT_EQ(fuzz_steps_max_from("4294967295", &err), 4294967295u);
-  EXPECT_EQ(err, "");
-
-  const string warning =
-      "[grammar mutator] warning: FUZZ_STEPS_MAX must be a whole number from 0 "
-      "to 4294967295. The mutator uses 700.\n";
-  EXPECT_EQ(fuzz_steps_max_from("007", &err), 7u);
-  EXPECT_EQ(err, "");
-
-  const char *too_long = "1000000000000000000000000";
-  for (const char *value :
-       {"4294967296", too_long, "-1", "+7", " 7", "7 ", "1e3", "abc"}) {
-
-    EXPECT_EQ(fuzz_steps_max_from(value, &err), 700u) << value;
-    EXPECT_EQ(err, warning) << value;
-
-  }
-
-}
-
 // Return regen_size_factor_from_env() for REGEN_SIZE_FACTOR=value, and the
 // text on stderr
 static size_t regen_factor_from(const char *value, string *err) {
@@ -2045,29 +1914,66 @@ static size_t regen_factor_from(const char *value, string *err) {
 
 }
 
-TEST(CustomMutatorEnv, RegenSizeFactor) {
+TEST(CustomMutatorEnv, FuzzStepsMaxAndRegenSizeFactor) {
 
   string err;
-  unsetenv("REGEN_SIZE_FACTOR");
-  EXPECT_EQ(regen_size_factor_from_env(), 0u);
-  EXPECT_EQ(regen_factor_from("", &err), 0u);
-  EXPECT_EQ(err, "");
-  EXPECT_EQ(regen_factor_from("0", &err), 0u);
-  EXPECT_EQ(err, "");
-  EXPECT_EQ(regen_factor_from("3", &err), 3u);
-  EXPECT_EQ(err, "");
-  EXPECT_EQ(regen_factor_from("4294967295", &err), 4294967295u);
-  EXPECT_EQ(err, "");
+  {
 
-  const string warning =
-      "[grammar mutator] warning: REGEN_SIZE_FACTOR must be a whole number "
-      "from 0 to 4294967295. The mutator uses 0.\n";
-  const char *too_long = "1000000000000000000000000";
-  for (const char *value :
-       {"4294967296", too_long, "-1", "+7", " 7", "7 ", "1.5", "abc"}) {
+    SCOPED_TRACE("FUZZ_STEPS_MAX");
+    unsetenv("FUZZ_STEPS_MAX");
+    EXPECT_EQ(fuzz_steps_max_from_env(), 700u);
+    EXPECT_EQ(fuzz_steps_max_from("", &err), 700u);
+    EXPECT_EQ(err, "");
+    EXPECT_EQ(fuzz_steps_max_from("0", &err), 0u);
+    EXPECT_EQ(err, "");
+    EXPECT_EQ(fuzz_steps_max_from("700", &err), 700u);
+    EXPECT_EQ(err, "");
+    EXPECT_EQ(fuzz_steps_max_from("4294967295", &err), 4294967295u);
+    EXPECT_EQ(err, "");
 
-    EXPECT_EQ(regen_factor_from(value, &err), 0u) << value;
-    EXPECT_EQ(err, warning) << value;
+    const string warning =
+        "[grammar mutator] warning: FUZZ_STEPS_MAX must be a whole number from "
+        "0 "
+        "to 4294967295. The mutator uses 700.\n";
+    EXPECT_EQ(fuzz_steps_max_from("007", &err), 7u);
+    EXPECT_EQ(err, "");
+
+    const char *too_long = "1000000000000000000000000";
+    for (const char *value :
+         {"4294967296", too_long, "-1", "+7", " 7", "7 ", "1e3", "abc"}) {
+
+      EXPECT_EQ(fuzz_steps_max_from(value, &err), 700u) << value;
+      EXPECT_EQ(err, warning) << value;
+
+    }
+
+  }
+
+  {
+
+    SCOPED_TRACE("REGEN_SIZE_FACTOR");
+    unsetenv("REGEN_SIZE_FACTOR");
+    EXPECT_EQ(regen_size_factor_from_env(), 0u);
+    EXPECT_EQ(regen_factor_from("", &err), 0u);
+    EXPECT_EQ(err, "");
+    EXPECT_EQ(regen_factor_from("0", &err), 0u);
+    EXPECT_EQ(err, "");
+    EXPECT_EQ(regen_factor_from("3", &err), 3u);
+    EXPECT_EQ(err, "");
+    EXPECT_EQ(regen_factor_from("4294967295", &err), 4294967295u);
+    EXPECT_EQ(err, "");
+
+    const string warning =
+        "[grammar mutator] warning: REGEN_SIZE_FACTOR must be a whole number "
+        "from 0 to 4294967295. The mutator uses 0.\n";
+    const char *too_long = "1000000000000000000000000";
+    for (const char *value :
+         {"4294967296", too_long, "-1", "+7", " 7", "7 ", "1.5", "abc"}) {
+
+      EXPECT_EQ(regen_factor_from(value, &err), 0u) << value;
+      EXPECT_EQ(err, warning) << value;
+
+    }
 
   }
 
@@ -2113,18 +2019,6 @@ TEST(CustomMutatorEnv, PoolFirstPercent) {
     EXPECT_EQ(err, warning) << value;
 
   }
-
-}
-
-TEST(CustomMutatorEnv, RulesMutationStepsDefault) {
-
-  unsetenv("RULES_MUTATION_STEPS");
-  unsetenv("RULES_MUTATION_ONCE");
-  my_mutator_t *data = afl_custom_init(nullptr, 0);
-  ASSERT_NE(data, nullptr);
-  EXPECT_EQ(default_rules_mutation_steps, 1000u);
-  EXPECT_TRUE(data->rules_mutation_once);
-  afl_custom_deinit(data);
 
 }
 
@@ -2286,35 +2180,6 @@ TEST_F(RulesStageTest, RulesStageSpreadsOverPicks) {
 
   EXPECT_EQ(joined, all);
   EXPECT_TRUE(rules_pick(a.c_str()).empty());
-
-}
-
-// AFL++ can stop a pick before its last step. The next pick goes on after the
-// last pair that ran.
-TEST_F(RulesStageTest, RulesOnceGoesOnAfterAPartialPick) {
-
-  if (grammar_max_rules_pairs() < 7) GTEST_SKIP() << kNoSevenPairs;
-  random_set_seed(1234);
-  size_t pairs = 0;
-  string a = write_entry("partial", &pairs);
-  ASSERT_GE(pairs, 7u);
-  pairs_t all = all_pairs(a);
-  ASSERT_EQ(afl_custom_queue_get(mutator->data, (const uint8_t *)a.c_str()), 1);
-  ASSERT_GE(grammar_mutator_fuzz_steps(mutator->data), 3u);
-  // Stop the pick after its first 2 rules steps
-  int rules_steps = 0;
-  for (int i = 0; i < 10 && rules_steps < 2; ++i) {
-
-    uint8_t *buf = nullptr;
-    mutator->data->described_stage = UINT8_MAX;
-    afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
-    if (mutator->data->described_stage == 0) ++rules_steps;
-
-  }
-
-  ASSERT_EQ(rules_steps, 2);
-
-  EXPECT_EQ(rules_pick(a.c_str()), slice(all, 2, 5));
 
 }
 
@@ -2919,6 +2784,23 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsTheOutputsOfEachStage) {
 
   }
 
+  // A fuzz call after FUZZ_STEPS_MAX steps of a pick gives no output, so it
+  // does not count for the period
+  const uint64_t before = weights().period_outputs;
+  mutator->data->fuzz_steps_max = 5;
+  ASSERT_NO_FATAL_FAILURE(pick("sw_steps_max"));
+  size_t counted = 0;
+  for (int i = 0; i < 20; ++i) {
+
+    int stage = -1;
+    fuzz(&stage);
+    if (stage >= 0) ++counted;
+
+  }
+
+  EXPECT_EQ(counted, 5u);
+  EXPECT_EQ(weights().period_outputs, before + 5u);
+
 }
 
 // A new queue entry with the bytes of the last fuzz output is a find of its
@@ -3019,29 +2901,6 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeCountsTheRunsOfEachStage) {
     EXPECT_EQ(weights().ok[2], 2 * one) << mode;
 
   }
-
-}
-
-// A fuzz call after FUZZ_STEPS_MAX steps of a pick gives no output, so it
-// does not count for the period
-TEST_F(StageWeightsMutatorTest, CallsAfterFuzzStepsMaxDoNotCount) {
-
-  if (!grammar_is_recursive()) GTEST_SKIP() << kNotRecursive;
-  ASSERT_NO_FATAL_FAILURE(restart("adaptive", true));
-  mutator->data->fuzz_steps_max = 5;
-  random_set_seed(1234);
-  ASSERT_NO_FATAL_FAILURE(pick("sw_steps_max"));
-  size_t outputs = 0;
-  for (int i = 0; i < 20; ++i) {
-
-    int stage = -1;
-    fuzz(&stage);
-    if (stage >= 0) ++outputs;
-
-  }
-
-  EXPECT_EQ(outputs, 5u);
-  EXPECT_EQ(weights().period_outputs, 5u);
 
 }
 

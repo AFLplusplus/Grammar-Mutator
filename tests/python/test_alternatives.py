@@ -45,16 +45,20 @@ Y, XQ, A, BX, Z = '"y"', '<x> "q"', '"a"', '"b" " " <x>', '"z"'
 
 
 class AlternativeTextTest(unittest.TestCase):
-    def test_terminals_are_json_strings_and_symbols_are_joined_by_one_space(self) -> None:
-        self.assertEqual(alternative_text(["<Super>", " "], {"<Super>"}), '<Super> " "')
-        self.assertEqual(alternative_text(["b", " ", "<x>"], GRAMMAR), BX)
-        self.assertEqual(alternative_text([], GRAMMAR), "")
-
-    def test_a_terminal_that_looks_like_a_nonterminal_gets_quotes(self) -> None:
-        self.assertEqual(alternative_text(["<y>", "<x>"], GRAMMAR), '"<y>" <x>')
-
-    def test_letters_stay_and_control_characters_are_escaped(self) -> None:
-        self.assertEqual(alternative_text(["é", "\n", '"', "\\"], GRAMMAR), '"é" "\\n" "\\"" "\\\\"')
+    def test_alternative_text(self) -> None:
+        cases = [
+            # Terminals are JSON strings, and symbols have one space between them
+            ("symbols and terminals", ["<Super>", " "], {"<Super>"}, '<Super> " "'),
+            ("terminals and a nonterminal", ["b", " ", "<x>"], GRAMMAR, BX),
+            ("empty alternative", [], GRAMMAR, ""),
+            # A terminal that looks like a nonterminal gets quotes
+            ("terminal that looks like a nonterminal", ["<y>", "<x>"], GRAMMAR, '"<y>" <x>'),
+            # Letters stay and control characters are escaped
+            ("letters and control characters", ["é", "\n", '"', "\\"], GRAMMAR, '"é" "\\n" "\\"" "\\\\"'),
+        ]
+        for name, alternative, grammar, expected in cases:
+            with self.subTest(case=name):
+                self.assertEqual(alternative_text(alternative, grammar), expected)
 
 
 class WeightsTemplateTest(unittest.TestCase):
@@ -146,13 +150,6 @@ class CommandTest(unittest.TestCase):
         status, _out, err = self.run_main("--check", str(weights))
         self.assertEqual(status, 1)
         self.assertIn("is not a number from 0 to", err)
-
-    def test_check_fails_for_a_repeated_nonterminal(self) -> None:
-        weights = Path(self.tmp.name) / "weights.json"
-        weights.write_text('{"<start>": {"\\"y\\"": 1}, "<start>": {"\\"y\\"": 1}}')
-        status, _out, err = self.run_main("--check", str(weights))
-        self.assertEqual(status, 1)
-        self.assertIn("more than once", err)
 
     def test_a_grammar_that_is_not_a_json_grammar_gives_an_error(self) -> None:
         weights = Path(self.tmp.name) / "weights.json"

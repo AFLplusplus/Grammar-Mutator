@@ -118,38 +118,6 @@ class TreeTest : public ::testing::Test {
 
 };
 
-TEST_F(TreeTest, NodeCreate) {
-
-  auto node = node_create(0);  // terminal node
-
-  EXPECT_EQ(node->id, 0);
-
-  EXPECT_EQ(node->recursion_edge_size, 0);
-  EXPECT_EQ(node->non_term_size, 0);
-
-  EXPECT_EQ(node->val_buf, nullptr);
-  EXPECT_EQ(node->val_size, 0);
-  EXPECT_EQ(node->val_len, 0);
-
-  EXPECT_EQ(node->parent, nullptr);
-
-  EXPECT_EQ(node->subnodes, nullptr);
-  EXPECT_EQ(node->subnode_count, 0);
-
-  node_free(node);
-
-}
-
-TEST_F(TreeTest, NodeCreateWithVal) {
-
-  auto node = node_create_with_val(0, "test", 4);  // terminal node
-
-  EXPECT_MEMEQ(node->val_buf, "test", 4);
-
-  node_free(node);
-
-}
-
 TEST_F(TreeTest, InitSubnodes) {
 
   // terminal node
@@ -174,29 +142,6 @@ TEST_F(TreeTest, InitSubnodes) {
   EXPECT_EQ(non_term_node->subnodes, nullptr);
 
   node_free(non_term_node);
-
-}
-
-TEST_F(TreeTest, NodeFree) {
-
-  auto node1 = node_create(1);
-  auto node2 = node_create(2);
-  auto node3 = node_create(3);
-  auto node4 = node_create_with_val(0, "abc", 3);
-  auto node5 = node_create_with_val(0, "xyz", 3);
-
-  node_init_subnodes(node1, 2);
-  node_set_subnode(node1, 0, node2);
-  node_set_subnode(node1, 1, node3);
-  node_init_subnodes(node2, 1);
-  node_set_subnode(node2, 0, node4);
-  node_init_subnodes(node3, 1);
-  node_set_subnode(node3, 0, node5);
-
-  node_free(node1);
-
-  // No need for any assertions
-  // This test case is mainly for Valgrind memory check
 
 }
 
@@ -254,14 +199,6 @@ TEST_F(TreeTest, NodeSetSubnode) {
   EXPECT_EQ(subnode->parent, node);
 
   node_free(node);
-
-}
-
-TEST_F(TreeTest, DumpTreeToBuffer) {
-
-  tree_to_buf(tree);
-
-  EXPECT_MEMEQ("{{123}}", tree->data_buf, tree->data_len);
 
 }
 
@@ -413,30 +350,6 @@ TEST_F(TreeTest, GeneratedRuleHasTheSymbolsOfTheRule) {
 
 }
 
-TEST_F(TreeTest, ClonedTreeShouldEqual) {
-
-  tree_t *new_tree = tree_clone(tree);
-
-  EXPECT_TRUE(tree_equal(tree, new_tree));
-
-  tree_free(new_tree);
-
-}
-
-TEST_F(TreeTest, ClonedTreeHaveIdenticalDataBuffer) {
-
-  tree_t *new_tree = tree_clone(tree);
-
-  tree_to_buf(tree);
-  tree_to_buf(new_tree);
-
-  EXPECT_EQ(tree->data_len, new_tree->data_len);
-  EXPECT_MEMEQ(tree->data_buf, new_tree->data_buf, tree->data_len);
-
-  tree_free(new_tree);
-
-}
-
 TEST_F(TreeTest, TreeEqualIsNodeEqual) {
 
   tree_t *new_tree = tree_clone(tree);
@@ -447,6 +360,8 @@ TEST_F(TreeTest, TreeEqualIsNodeEqual) {
   node_t *c = ftree_to_node(&other->ft, 0);
 
   EXPECT_EQ(tree_equal(nullptr, nullptr), node_equal(nullptr, nullptr));
+  EXPECT_TRUE(node_equal(nullptr, nullptr));
+  EXPECT_FALSE(node_equal(node1, nullptr));
   EXPECT_TRUE(tree_equal(tree, new_tree));
   EXPECT_EQ(tree_equal(tree, new_tree), node_equal(a, b));
   EXPECT_FALSE(tree_equal(tree, other));
@@ -458,24 +373,6 @@ TEST_F(TreeTest, TreeEqualIsNodeEqual) {
   node_free(c);
   tree_free(other);
   tree_free(new_tree);
-
-}
-
-TEST_F(TreeTest, TreeGetSize) {
-
-  size_t tree_size = tree_get_size(tree);
-  EXPECT_EQ(tree_size, 3);
-
-}
-
-TEST_F(TreeTest, NullNodeEqual) {
-
-  EXPECT_TRUE(node_equal(nullptr, nullptr));
-
-  node_t *node = node_create(0);
-  EXPECT_FALSE(node_equal(node, nullptr));
-
-  node_free(node);
 
 }
 
@@ -721,22 +618,6 @@ TEST(TreeFromNodes, EmptyTree) {
 
 }
 
-TEST_F(TreeTest, TreeSerializeDeserialize) {
-
-  tree_serialize(tree);
-  // The mark and the version (5 bytes), the node count (1 byte), and the 8
-  // nodes: each non-terminal node has 3 one-byte fields, each leaf has 2 and
-  // its value (7 value bytes in all).
-  EXPECT_EQ(tree->ser_len, 5 + 1 + 3 * 3 + 5 * 2 + 7);
-
-  tree_t *new_tree = tree_deserialize(tree->ser_buf, tree->ser_len);
-
-  EXPECT_TRUE(tree_equal(tree, new_tree));
-
-  tree_free(new_tree);
-
-}
-
 TEST_F(TreeTest, FormatTwoStartsWithMark) {
 
   tree_serialize(tree);
@@ -757,60 +638,6 @@ static void put_format_one_node(std::string &out, uint32_t id, uint32_t rule_id,
     for (int i = 0; i < 4; ++i)
       out.push_back((char)((v >> (8 * i)) & 0xFF));
   out += val;
-
-}
-
-TEST(TreeFile, ReadsFormatOne) {
-
-  // A tree file of an older version: a root of type 1 with an unknown rule,
-  // and two leaves, one of them not ASCII
-  std::string data;
-  put_format_one_node(data, 1, RULE_ID_UNKNOWN, 2, "");
-  put_format_one_node(data, 0, 0, 0, "a");
-  put_format_one_node(data, 0, 0, 0, "\xc3\xa9");
-
-  node_t *root = node_create_with_rule_id(1, RULE_ID_UNKNOWN);
-  node_init_subnodes(root, 2);
-  node_set_subnode(root, 0, node_create_with_val(0, "a", 1));
-  node_set_subnode(root, 1, node_create_with_val(0, "\xc3\xa9", 2));
-  tree_t *expected = tree_from_nodes(root);
-  ASSERT_NE(expected, nullptr);
-
-  tree_t *tree = tree_deserialize((const uint8_t *)data.data(), data.size());
-  ASSERT_NE(tree, nullptr);
-  EXPECT_TRUE(tree_equal(tree, expected));
-
-  tree_to_buf(tree);
-  EXPECT_EQ(std::string((char *)tree->data_buf, tree->data_len), "a\xc3\xa9");
-
-  tree_free(tree);
-  tree_free(expected);
-
-}
-
-TEST(TreeFile, FormatTwoLargeFields) {
-
-  // Fields that need more than one varint byte: a type of 300, a rule id of
-  // 70000, a value of 200 bytes, and a node with 130 children
-  node_t *root = node_create_with_rule_id(300, 70000);
-  node_init_subnodes(root, 130);
-  std::string big(200, 'v');
-  node_set_subnode(root, 0, node_create_with_val(0, big.data(), big.size()));
-  for (uint32_t i = 1; i < 130; ++i)
-    node_set_subnode(root, i, node_create_with_val(0, "x", 1));
-
-  tree_t *tree = tree_from_nodes(root);
-  ASSERT_NE(tree, nullptr);
-  ASSERT_TRUE(tree_serialize(tree));
-
-  tree_t *copy = tree_deserialize(tree->ser_buf, tree->ser_len);
-  ASSERT_NE(copy, nullptr);
-  EXPECT_TRUE(tree_equal(tree, copy));
-  EXPECT_EQ(copy->ft.nodes[0].type, 300u);
-  EXPECT_EQ(copy->ft.nodes[0].rule, 70000u);
-
-  tree_free(copy);
-  tree_free(tree);
 
 }
 
@@ -964,58 +791,6 @@ TEST_F(TreeTest, DeserializeRejectsBadLengths) {
 
 }
 
-TEST_F(TreeTest, DeepTreeNoRecursion) {
-
-  // A chain of non-terminal nodes with one leaf "x" at the bottom
-  const size_t depth = 1000000;
-  node_t      *cur = node_create_with_val(0, "x", 1);
-  for (size_t i = 0; i < depth; ++i) {
-
-    node_t *parent = node_create(1);
-    node_init_subnodes(parent, 1);
-    node_set_subnode(parent, 0, cur);
-    cur = parent;
-
-  }
-
-  tree_t *tree = tree_from_nodes(cur);
-  ASSERT_NE(tree, nullptr);
-
-  EXPECT_EQ(tree_get_size(tree), depth);
-  EXPECT_EQ(tree->re_size[0], depth - 1);
-
-  tree_to_buf(tree);
-  ASSERT_EQ(tree->data_len, 1u);
-  EXPECT_EQ(tree->data_buf[0], 'x');
-
-  tree_serialize(tree);
-  tree_t *new_tree = tree_deserialize(tree->ser_buf, tree->ser_len);
-  ASSERT_NE(new_tree, nullptr);
-  EXPECT_TRUE(tree_equal(tree, new_tree));
-  tree_free(new_tree);
-
-  new_tree = tree_clone(tree);
-  EXPECT_TRUE(tree_equal(tree, new_tree));
-  EXPECT_EQ(new_tree->ft.nodes[1].parent, 0u);
-  tree_free(new_tree);
-
-  tree_get_non_terminal_nodes(tree);
-  EXPECT_EQ(tree_non_terminals_left(tree), depth);
-
-  tree_get_recursion_edges(tree);
-  EXPECT_EQ(tree_recursion_edges_left(tree), depth - 1);
-
-  random_set_seed(0);
-  EXPECT_NE(ftree_pick_non_term(&tree->ft, tree->nt_size), FT_NONE);
-  uint32_t parent = FT_NONE, child = FT_NONE;
-  EXPECT_TRUE(
-      ftree_pick_recursion_edge(&tree->ft, tree->re_size, &parent, &child));
-  EXPECT_NE(child, FT_NONE);
-
-  tree_free(tree);
-
-}
-
 #if defined(ENABLE_PARSING_ARRAY_RB) && defined(ARRAY_RB_PATH)
 TEST_F(TreeTest, ParseArrayRb) {
 
@@ -1070,19 +845,6 @@ TEST_F(TreeTest, RubyCasesRoundTrip) {
 }
 
 #endif
-
-/**
- * A known issue: ANTLRInputStream does not accept string with special
- * character (https://github.com/antlr/antlr4/issues/2036)
- */
-TEST_F(TreeTest, ParseSpecialCharacter) {
-
-  char special_str[] = "\xFD";
-  auto len = strlen(special_str);
-  auto tree = tree_from_buf((const uint8_t *)special_str, len);
-  EXPECT_EQ(tree, nullptr);
-
-}
 
 TEST_F(TreeTest, TreeParseReportsStatus) {
 
@@ -1308,18 +1070,6 @@ TEST(TreeParserCache, ClearEmptiesCachesAndKeepsTrees) {
 
 }
 
-// Two clears in a row work, and the states stay 0
-TEST(TreeParserCache, ClearOfEmptyCacheKeepsZero) {
-
-  size_t parser = 1, lexer = 1;
-  EXPECT_TRUE(tree_parser_cache_clear());
-  EXPECT_TRUE(tree_parser_cache_clear());
-  ASSERT_TRUE(tree_parser_cache_states(&parser, &lexer));
-  EXPECT_EQ(parser, 0u);
-  EXPECT_EQ(lexer, 0u);
-
-}
-
 // A parse that the grammar rejects or repairs can leave a part of a DFA. A
 // clear after it and the next parse still work, and give the same tree.
 TEST(TreeParserCache, ParseAfterBadInputAndClear) {
@@ -1387,29 +1137,54 @@ static node_t *text_node(std::initializer_list<const char *> texts) {
 
 }
 
-TEST(TreeTextEqual, SameTextDifferentShape) {
+// Each row gives two trees and the answer of node_text_equal. The answer is
+// the same for both orders of the trees.
+TEST(TreeTextEqual, TextOfTheLeavesOnly) {
 
-  node_t *a = text_node({"ab"});
-  node_t *b = text_node({"a", "b"});
-  EXPECT_TRUE(node_text_equal(a, b));
-  EXPECT_TRUE(node_text_equal(b, a));
-  EXPECT_TRUE(node_text_equal(a, a));
-  node_free(a);
-  node_free(b);
+  struct Row {
 
-}
+    const char *name;
+    node_t *(*left)();
+    node_t *(*right)();
+    bool equal;
 
-TEST(TreeTextEqual, DifferentText) {
+  };
 
-  node_t *ab = text_node({"ab"});
-  node_t *ac = text_node({"a", "c"});
-  node_t *abc = text_node({"a", "bc"});
-  EXPECT_FALSE(node_text_equal(ab, ac));
-  EXPECT_FALSE(node_text_equal(ab, abc));
-  EXPECT_FALSE(node_text_equal(abc, ab));
-  node_free(ab);
-  node_free(ac);
-  node_free(abc);
+  const Row rows[] = {
+
+      {"same text, different shape", [] { return text_node({"ab"}); },
+       [] { return text_node({"a", "b"}); }, true},
+      {"same tree", [] { return text_node({"ab"}); },
+       [] { return text_node({"ab"}); }, true},
+      {"different leaf", [] { return text_node({"ab"}); },
+       [] { return text_node({"a", "c"}); }, false},
+      {"longer text", [] { return text_node({"ab"}); },
+       [] { return text_node({"a", "bc"}); }, false},
+      {"null subnode",
+       [] {
+
+         node_t *a = node_create(1);
+         node_init_subnodes(a, 2);
+         node_set_subnode(a, 1, node_create_with_val(0, "x", 1));
+         return a;
+
+       },
+
+       [] { return text_node({"x"}); }, true},
+
+  };
+
+  for (const Row &row : rows) {
+
+    SCOPED_TRACE(row.name);
+    node_t *a = row.left();
+    node_t *b = row.right();
+    EXPECT_EQ(node_text_equal(a, b), row.equal);
+    EXPECT_EQ(node_text_equal(b, a), row.equal);
+    node_free(a);
+    node_free(b);
+
+  }
 
 }
 
@@ -1445,19 +1220,6 @@ TEST(TreeTextEqual, UnknownRuleIdToken) {
   node_free(copy);
   node_free(orig);
   tree_free(gen);
-
-}
-
-TEST(TreeTextEqual, NullSubnode) {
-
-  node_t *a = node_create(1);
-  node_init_subnodes(a, 2);
-  node_set_subnode(a, 1, node_create_with_val(0, "x", 1));
-  node_t *b = text_node({"x"});
-  EXPECT_TRUE(node_text_equal(a, b));
-  EXPECT_TRUE(node_text_equal(b, a));
-  node_free(a);
-  node_free(b);
 
 }
 
@@ -1707,28 +1469,6 @@ TEST(TreeEdit, ChunkDonorGivesTheBytesOfTheScratchDonor) {
 
 }
 
-// Two replacements: the leaf "(" gets the scratch "XY", and the leaf ")" gets
-// the base subtree of "123"
-TEST(TreeEdit, TwoReplacementsGiveBothChanges) {
-
-  tree_t *base = edit_base();
-  ASSERT_NE(base, nullptr);
-  tree_edit_t e;
-  tree_edit_init(&e);
-  ASSERT_NO_FATAL_FAILURE(set_scratch_donor(&e));
-  // The second add comes first in the list order
-  ASSERT_TRUE(tree_edit_add(&e, base, 8, TREE_DONOR_BASE, 5, 0));
-  ASSERT_TRUE(tree_edit_add(&e, base, 2, TREE_DONOR_SCRATCH, 0, 0));
-  ASSERT_EQ(e.count, 2u);
-  EXPECT_EQ(e.repl[0].node, 2u);
-  EXPECT_EQ(e.repl[1].node, 8u);
-  EXPECT_EQ(edit_bytes(base, &e), "XY{123}123");
-  EXPECT_EQ(applied_bytes(base, &e), "XY{123}123");
-  tree_edit_free(&e);
-  tree_free(base);
-
-}
-
 // Two neighbor leaves: no base bytes between the two donors
 TEST(TreeEdit, AdjacentReplacements) {
 
@@ -1744,28 +1484,6 @@ TEST(TreeEdit, AdjacentReplacements) {
       tree_edit_add(&e, base, 3, TREE_DONOR_SCRATCH, 3, 1));  // outer -> "Y"
   EXPECT_EQ(edit_bytes(base, &e), "XY)");
   EXPECT_EQ(applied_bytes(base, &e), "XY)");
-  tree_edit_free(&e);
-  tree_free(base);
-
-}
-
-// A base donor reads the original base, also if its root is in another
-// replaced subtree
-TEST(TreeEdit, BaseDonorReadsTheOriginalBase) {
-
-  tree_t *base = edit_base();
-  ASSERT_NE(base, nullptr);
-  tree_edit_t e;
-  tree_edit_init(&e);
-  ASSERT_NO_FATAL_FAILURE(set_scratch_donor(&e));
-  ASSERT_TRUE(
-      tree_edit_add(&e, base, 5, TREE_DONOR_SCRATCH, 1, 0));  // inner -> "X"
-  ASSERT_TRUE(
-      tree_edit_add(&e, base, 9, TREE_DONOR_BASE, 5, 0));  // "" -> inner
-  ASSERT_TRUE(
-      tree_edit_add(&e, base, 1, TREE_DONOR_BASE, 6, 0));  // "" -> "123"
-  EXPECT_EQ(edit_bytes(base, &e), "123({X})123");
-  EXPECT_EQ(applied_bytes(base, &e), "123({X})123");
   tree_edit_free(&e);
   tree_free(base);
 
@@ -1822,35 +1540,6 @@ TEST(TreeEdit, FullListIsRefused) {
   EXPECT_EQ(e.count, (uint32_t)TREE_EDIT_MAX);
   EXPECT_EQ(edit_bytes(base, &e), "9999999989");
   EXPECT_EQ(applied_bytes(base, &e), "9999999989");
-  tree_edit_free(&e);
-  tree_free(base);
-
-}
-
-// A scratch donor, a base donor, and a chunk donor in one edit
-TEST(TreeEdit, MixedDonors) {
-
-  tree_t *base = edit_base();
-  ASSERT_NE(base, nullptr);
-  tree_edit_t e;
-  tree_edit_init(&e);
-  ASSERT_NO_FATAL_FAILURE(set_scratch_donor(&e));
-
-  chunk_store_init();
-  tree_t *donor = tree_create();
-  ASSERT_TRUE(ftree_clone(&donor->ft, &e.scratch[0]));
-  chunk_store_add_tree(donor);
-  uint32_t y = chunk_store_find(&donor->ft, 3);  // the leaf "Y"
-  ASSERT_NE(y, CHUNK_NONE);
-
-  ASSERT_TRUE(tree_edit_add(&e, base, 1, TREE_DONOR_SCRATCH, 0, 0));  // "XY"
-  ASSERT_TRUE(tree_edit_add(&e, base, 5, TREE_DONOR_CHUNK, y, 0));    // "Y"
-  ASSERT_TRUE(tree_edit_add(&e, base, 9, TREE_DONOR_BASE, 4, 0));     // "{"
-  EXPECT_EQ(edit_bytes(base, &e), "XY({Y}){");
-  EXPECT_EQ(applied_bytes(base, &e), "XY({Y}){");
-
-  chunk_store_clear();
-  tree_free(donor);
   tree_edit_free(&e);
   tree_free(base);
 

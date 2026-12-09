@@ -141,51 +141,46 @@ class RewriteNativesTest(unittest.TestCase):
 
 
 class Test262RulesTest(unittest.TestCase):
-    def test_negative_phase(self) -> None:
-        def src(phase: str) -> str:
+    def test_rules(self) -> None:
+        drop = js_seeds.test262_drop_reason
+        strict = js_seeds.test262_only_strict
+
+        def negative(phase: str) -> str:
             return f"/*---\nnegative:\n  phase: {phase}\n  type: SyntaxError\n---*/\n"
 
-        drop = js_seeds.test262_drop_reason
-        self.assertEqual(drop(src("parse"), "a.js"), "negative-parse")
-        self.assertEqual(drop(src("resolution"), "a.js"), "negative-resolution")
-        self.assertIsNone(drop(src("runtime"), "a.js"))
-
-    def test_flags_and_fixture(self) -> None:
-        drop = js_seeds.test262_drop_reason
-        self.assertEqual(drop("/*---\nflags: [module]\n---*/", "a.js"), "module")
-        self.assertEqual(drop("/*---\nflags:\n  - module\n---*/", "a.js"), "module")
-        self.assertIsNone(drop("/*---\nflags: [raw]\n---*/", "a.js"))
-        self.assertEqual(drop("", "x_FIXTURE.js"), "fixture")
-
-    def test_crlf(self) -> None:
-        drop = js_seeds.test262_drop_reason
-        neg = "/*---\r\nnegative:\r\n  phase: parse\r\n  type: X\r\n---*/\r\n"
-        self.assertEqual(drop(neg, "a.js"), "negative-parse")
-        mod = "/*---\r\nflags:\r\n  - module\r\n---*/\r\n"
-        self.assertEqual(drop(mod, "a.js"), "module")
-        strict = "/*---\r\nflags: [onlyStrict]\r\n---*/\r\n"
-        self.assertTrue(js_seeds.test262_only_strict(strict))
-
-    def test_only_strict(self) -> None:
-        strict = js_seeds.test262_only_strict
-        self.assertTrue(strict("/*---\nflags: [onlyStrict]\n---*/"))
-        self.assertTrue(strict("/*---\nflags: [async, onlyStrict]\n---*/"))
-        self.assertFalse(strict("/*---\nflags: [noStrict]\n---*/"))
-        self.assertFalse(strict("var x;"))
+        with self.subTest(case="negative_phase"):
+            self.assertEqual(drop(negative("parse"), "a.js"), "negative-parse")
+            self.assertEqual(drop(negative("resolution"), "a.js"), "negative-resolution")
+            self.assertIsNone(drop(negative("runtime"), "a.js"))
+        with self.subTest(case="flags_and_fixture"):
+            self.assertEqual(drop("/*---\nflags: [module]\n---*/", "a.js"), "module")
+            self.assertEqual(drop("/*---\nflags:\n  - module\n---*/", "a.js"), "module")
+            self.assertIsNone(drop("/*---\nflags: [raw]\n---*/", "a.js"))
+            self.assertEqual(drop("", "x_FIXTURE.js"), "fixture")
+        with self.subTest(case="crlf"):
+            neg = "/*---\r\nnegative:\r\n  phase: parse\r\n  type: X\r\n---*/\r\n"
+            self.assertEqual(drop(neg, "a.js"), "negative-parse")
+            mod = "/*---\r\nflags:\r\n  - module\r\n---*/\r\n"
+            self.assertEqual(drop(mod, "a.js"), "module")
+            self.assertTrue(strict("/*---\r\nflags: [onlyStrict]\r\n---*/\r\n"))
+        with self.subTest(case="only_strict"):
+            self.assertTrue(strict("/*---\nflags: [onlyStrict]\n---*/"))
+            self.assertTrue(strict("/*---\nflags: [async, onlyStrict]\n---*/"))
+            self.assertFalse(strict("/*---\nflags: [noStrict]\n---*/"))
+            self.assertFalse(strict("var x;"))
 
 
 class DropReasonTest(unittest.TestCase):
-    def test_paths(self) -> None:
+    def test_drop_reason(self) -> None:
         drop = js_seeds.drop_reason
-        self.assertEqual(drop("mjsunit", "mjsunit.js", b""), "harness")
-        for rel in ("mozilla/ecma/shell.js", "mozilla/ecma/browser.js"):
-            self.assertEqual(drop("jstests", rel, b""), "harness")
-        self.assertEqual(drop("jstests", "stress/resources/x.js", b""), "resources")
-
-    def test_size(self) -> None:
-        drop = js_seeds.drop_reason
-        self.assertIsNone(drop("jstests", "stress/a.js", b"x" * 1048576))
-        self.assertEqual(drop("jstests", "stress/a.js", b"x" * 1048577), "too-large")
+        with self.subTest(case="paths"):
+            self.assertEqual(drop("mjsunit", "mjsunit.js", b""), "harness")
+            for rel in ("mozilla/ecma/shell.js", "mozilla/ecma/browser.js"):
+                self.assertEqual(drop("jstests", rel, b""), "harness")
+            self.assertEqual(drop("jstests", "stress/resources/x.js", b""), "resources")
+        with self.subTest(case="size"):
+            self.assertIsNone(drop("jstests", "stress/a.js", b"x" * 1048576))
+            self.assertEqual(drop("jstests", "stress/a.js", b"x" * 1048577), "too-large")
 
 
 class SeedNameTest(unittest.TestCase):
@@ -217,19 +212,19 @@ class SeedNameTest(unittest.TestCase):
         self.assertEqual(len(longer), 200)
         self.assertNotEqual(longer, "jstests_b" + rel)
 
-    def test_unique_long(self) -> None:
-        name = "x" * (js_seeds.MAX_NAME_BYTES - 3) + ".js"
-        names = js_seeds.unique_names([name, name, name])
-        self.assertEqual(len(set(names)), 3)
-        for n in names:
-            self.assertLessEqual(len(n.encode()), js_seeds.MAX_NAME_BYTES)
-            self.assertTrue(n.endswith(".js"))
-
     def test_unique(self) -> None:
-        self.assertEqual(
-            js_seeds.unique_names(["a.js", "a.js", "b.js", "a.js"]),
-            ["a.js", "a_2.js", "b.js", "a_3.js"],
-        )
+        with self.subTest(case="short"):
+            self.assertEqual(
+                js_seeds.unique_names(["a.js", "a.js", "b.js", "a.js"]),
+                ["a.js", "a_2.js", "b.js", "a_3.js"],
+            )
+        with self.subTest(case="long"):
+            name = "x" * (js_seeds.MAX_NAME_BYTES - 3) + ".js"
+            names = js_seeds.unique_names([name, name, name])
+            self.assertEqual(len(set(names)), 3)
+            for n in names:
+                self.assertLessEqual(len(n.encode()), js_seeds.MAX_NAME_BYTES)
+                self.assertTrue(n.endswith(".js"))
 
 
 class BuildSeedsTest(unittest.TestCase):
@@ -614,99 +609,145 @@ class ShimsTest(unittest.TestCase):
     def run_seed(self, source: str, pre: str = "") -> int:
         return self.run_full(source, pre).returncode
 
-    def test_test262(self):
-        self.assertEqual(
-            self.run_seed(
-                "assert.sameValue(1, 2); assert(false);"
-                "assert.throws(TypeError, function () { globalThis.ran = 1; });"
-                "if (globalThis.ran !== 1) throw 0;"
+    def test_seed_exits_zero(self):
+        # Each row is a seed and an optional engine prelude. A seed exits 0
+        # when the shims do their job; it throws when they do not.
+        cases = {
+            "test262": (
+                (
+                    "assert.sameValue(1, 2); assert(false);"
+                    "assert.throws(TypeError, function () { globalThis.ran = 1; });"
+                    "if (globalThis.ran !== 1) throw 0;"
+                ),
+                "",
             ),
-            0,
-        )
-
-    def test_typed_arrays(self):
-        self.assertEqual(
-            self.run_seed(
-                "testWithTypedArrayConstructors(function (TA) {"
-                " globalThis.n = (globalThis.n || 0) + 1; });"
-                "if (!(globalThis.n > 0)) throw 0;"
+            "typed_arrays": (
+                (
+                    "testWithTypedArrayConstructors(function (TA) {"
+                    " globalThis.n = (globalThis.n || 0) + 1; });"
+                    "if (!(globalThis.n > 0)) throw 0;"
+                ),
+                "",
             ),
-            0,
-        )
-
-    def test_262_object(self):
-        self.assertEqual(
-            self.run_seed("$DONE(); var r = $262.createRealm();$262.detachArrayBuffer(new ArrayBuffer(8)); $262.gc();"),
-            0,
-        )
-
-    def test_mjsunit(self):
-        self.assertEqual(
-            self.run_seed(
-                "assertEquals(1, 2); assertTrue(false);"
-                "assertThrows(function () { globalThis.t = 1; });"
-                "if (globalThis.t !== 1) throw 0;"
-                '__v8native("OptimizeFunctionOnNextCall")(function () {});'
+            "262_object": (
+                "$DONE(); var r = $262.createRealm();$262.detachArrayBuffer(new ArrayBuffer(8)); $262.gc();",
+                "",
             ),
-            0,
-        )
-
-    def test_mjsunit_string_code(self):
-        self.assertEqual(
-            self.run_seed('assertThrows("globalThis.u = 1");if (globalThis.u !== 1) throw 0;'),
-            0,
-        )
-
-    def test_jstests(self):
-        self.assertEqual(
-            self.run_seed(
-                "noInline(function () {}); $vm.anything(1, 2);"
-                "if (numberOfDFGCompiles(function () {}) !== 0) throw 0;"
-                "shouldBe(1, 2);"
+            "mjsunit": (
+                (
+                    "assertEquals(1, 2); assertTrue(false);"
+                    "assertThrows(function () { globalThis.t = 1; });"
+                    "if (globalThis.t !== 1) throw 0;"
+                    '__v8native("OptimizeFunctionOnNextCall")(function () {});'
+                ),
+                "",
             ),
-            0,
-        )
-
-    def test_let_redeclaration(self):
-        self.assertEqual(self.run_seed("let assertEquals = 1;"), 0)
+            "mjsunit_string_code": ('assertThrows("globalThis.u = 1");if (globalThis.u !== 1) throw 0;', ""),
+            "jstests": (
+                (
+                    "noInline(function () {}); $vm.anything(1, 2);"
+                    "if (numberOfDFGCompiles(function () {}) !== 0) throw 0;"
+                    "shouldBe(1, 2);"
+                ),
+                "",
+            ),
+            "let_redeclaration": ("let assertEquals = 1;", ""),
+            "engine_functions_stay": (
+                "if (print !== m || setTimeout !== m || noInline !== m) throw 0;",
+                "var m = function () {}; globalThis.print = m;globalThis.setTimeout = m; globalThis.noInline = m;",
+            ),
+            "without_proxy": ('if (typeof $vm !== "object") throw 0;', "delete globalThis.Proxy;"),
+            "async_test_runs_function": (
+                (
+                    "asyncTest(function () { globalThis.a = 1;"
+                    " return Promise.resolve(); });"
+                    "if (globalThis.a !== 1) throw 0;"
+                ),
+                "",
+            ),
+            "eval_script": (
+                (
+                    '$262.evalScript("globalThis.e = 1");'
+                    "if (globalThis.e !== 1) throw 0;"
+                    "$262.evalScript({toString: function () { throw 1; }});"
+                ),
+                "",
+            ),
+            "error_without_new": (
+                'Test262Error("x"); MjsUnitAssertionError("y");if (globalThis.message !== undefined) throw 0;',
+                "",
+            ),
+            "nested_sink": (
+                (
+                    'd8.file.execute("x.js"); $vm.a.b.c(1);'
+                    'new Sandbox.MemoryView(0, 8); console.log.call(null, "");'
+                    "if ($vm.a() !== undefined) throw 0;"
+                ),
+                "",
+            ),
+            # A call on a sink runs each function argument. It never runs a
+            # string, and a callback that calls the sink again ends.
+            "sink_runs_functions_not_strings": (
+                (
+                    "var n = 0;"
+                    '$vm.a(function () { n++; }, "n += 10");'
+                    'd8.file.execute("n += 100");'
+                    "new Sandbox.X(function () { n++; });"
+                    "$vm.b(function f() { $vm.b(f); });"
+                    '$262.agent.start("n += 1000");'
+                    "if (n !== 2) throw 0;"
+                ),
+                "",
+            ),
+            # console.log() prints a function; it does not call it.
+            "console_if_missing": (
+                (
+                    'console.log("x"); console.error(1); var c = 0;'
+                    "console.log(function () { c++; }); if (c !== 0) throw 0;"
+                ),
+                "delete globalThis.console;",
+            ),
+            "create_realm_with_engine_realm": (
+                (
+                    "var r = $262.createRealm();"
+                    "if (r.global.marker !== 1) throw 0;"
+                    'if (r.evalScript("x") !== "E:x") throw 0;'
+                    'if ($262.evalScript("1 + 1") !== 2) throw 0;'
+                    "if (createGlobalObject().marker !== 1) throw 0;"
+                ),
+                (
+                    "globalThis.createRealm = function () {"
+                    ' return {marker: 1, eval: function (s) { return "E:" + s; }}; };'
+                ),
+            ),
+        }
+        # One row for each name that the filter run with JerryScript added.
+        # Each seed throws if the shim does not do its job.
+        for name, seed in ADDED_NAMES.items():
+            cases[f"added_name_{name}"] = (seed, "")
+        for name in (
+            "assertMaglevved",
+            "assertNotMaglevved",
+            "assertToStringOrNativeFunction",
+            "reportCompare",
+            "testRegExp",
+        ):
+            cases[f"added_assert_replaced_{name}"] = (
+                f"{name}(1, 2);",
+                f"globalThis.{name} = function () {{ throw 1; }};",
+            )
+        for name, arg in (("assertThrowsValue", "function () { r = 1; }"), ("shouldBeTrue", '"r = 1"')):
+            cases[f"added_code_runner_replaced_{name}"] = (
+                f"var r = 0; {name}({arg}); if (r !== 1) throw 0;",
+                f"globalThis.{name} = function () {{ throw 1; }};",
+            )
+        for case, (seed, pre) in cases.items():
+            with self.subTest(case=case):
+                self.assertEqual(self.run_seed(seed, pre), 0)
 
     def test_function_declaration_replaces_shim(self):
         self.assertNotEqual(
             self.run_seed("function assertEquals() { throw 1; } assertEquals();"),
-            0,
-        )
-
-    def test_engine_functions_stay(self):
-        pre = "var m = function () {}; globalThis.print = m;globalThis.setTimeout = m; globalThis.noInline = m;"
-        seed = "if (print !== m || setTimeout !== m || noInline !== m) throw 0;"
-        self.assertEqual(self.run_seed(seed, pre), 0)
-
-    def test_without_proxy(self):
-        self.assertEqual(
-            self.run_seed(
-                'if (typeof $vm !== "object") throw 0;',
-                "delete globalThis.Proxy;",
-            ),
-            0,
-        )
-
-    def test_async_test_runs_function(self):
-        self.assertEqual(
-            self.run_seed(
-                "asyncTest(function () { globalThis.a = 1;"
-                " return Promise.resolve(); });"
-                "if (globalThis.a !== 1) throw 0;"
-            ),
-            0,
-        )
-
-    def test_eval_script(self):
-        self.assertEqual(
-            self.run_seed(
-                '$262.evalScript("globalThis.e = 1");'
-                "if (globalThis.e !== 1) throw 0;"
-                "$262.evalScript({toString: function () { throw 1; }});"
-            ),
             0,
         )
 
@@ -719,88 +760,6 @@ class ShimsTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0)
         self.assertIn("V-IS-5", result.stdout)
-
-    def test_error_without_new(self):
-        self.assertEqual(
-            self.run_seed(
-                'Test262Error("x"); MjsUnitAssertionError("y");if (globalThis.message !== undefined) throw 0;'
-            ),
-            0,
-        )
-
-    def test_added_names(self):
-        # One case for each name that the filter run with JerryScript added.
-        # Each seed throws if the shim does not do its job.
-        for name, seed in ADDED_NAMES.items():
-            with self.subTest(name=name):
-                self.assertEqual(self.run_seed(seed), 0)
-
-    def test_added_asserts_always_replaced(self):
-        for name in (
-            "assertMaglevved",
-            "assertNotMaglevved",
-            "assertToStringOrNativeFunction",
-            "reportCompare",
-            "testRegExp",
-        ):
-            with self.subTest(name=name):
-                pre = f"globalThis.{name} = function () {{ throw 1; }};"
-                self.assertEqual(self.run_seed(f"{name}(1, 2);", pre), 0)
-
-    def test_added_code_runners_always_replaced(self):
-        for name, arg in (("assertThrowsValue", "function () { r = 1; }"), ("shouldBeTrue", '"r = 1"')):
-            with self.subTest(name=name):
-                pre = f"globalThis.{name} = function () {{ throw 1; }};"
-                seed = f"var r = 0; {name}({arg}); if (r !== 1) throw 0;"
-                self.assertEqual(self.run_seed(seed, pre), 0)
-
-    def test_nested_sink(self):
-        self.assertEqual(
-            self.run_seed(
-                'd8.file.execute("x.js"); $vm.a.b.c(1);'
-                'new Sandbox.MemoryView(0, 8); console.log.call(null, "");'
-                "if ($vm.a() !== undefined) throw 0;"
-            ),
-            0,
-        )
-
-    def test_sink_runs_functions_not_strings(self):
-        # A call on a sink runs each function argument. It never runs a
-        # string, and a callback that calls the sink again ends.
-        self.assertEqual(
-            self.run_seed(
-                "var n = 0;"
-                '$vm.a(function () { n++; }, "n += 10");'
-                'd8.file.execute("n += 100");'
-                "new Sandbox.X(function () { n++; });"
-                "$vm.b(function f() { $vm.b(f); });"
-                '$262.agent.start("n += 1000");'
-                "if (n !== 2) throw 0;"
-            ),
-            0,
-        )
-
-    def test_console_if_missing(self):
-        # console.log() prints a function; it does not call it.
-        self.assertEqual(
-            self.run_seed(
-                'console.log("x"); console.error(1); var c = 0;'
-                "console.log(function () { c++; }); if (c !== 0) throw 0;",
-                "delete globalThis.console;",
-            ),
-            0,
-        )
-
-    def test_create_realm_with_engine_realm(self):
-        pre = 'globalThis.createRealm = function () { return {marker: 1, eval: function (s) { return "E:" + s; }}; };'
-        seed = (
-            "var r = $262.createRealm();"
-            "if (r.global.marker !== 1) throw 0;"
-            'if (r.evalScript("x") !== "E:x") throw 0;'
-            'if ($262.evalScript("1 + 1") !== 2) throw 0;'
-            "if (createGlobalObject().marker !== 1) throw 0;"
-        )
-        self.assertEqual(self.run_seed(seed, pre), 0)
 
     def test_wscript_timeout_runs_callback(self):
         result = self.run_full('WScript.SetTimeout(function () { console.log("W-RAN"); });')
@@ -843,9 +802,12 @@ class FilterTest(unittest.TestCase):
         self.out = self.tmp / "OUT"
 
     def run_filter(self, template):
-        return js_seeds.run_filter(template, self.shims, self.seeds, self.out, 1.0, 4)
+        return js_seeds.run_filter(template, self.shims, self.seeds, self.out, 0.5, 4)
 
     def test_filter(self):
+        # A file with a name that starts with "." is not a seed.
+        (self.seeds / ".DS_Store").write_text("ok")
+        (self.seeds / "mjsunit" / ".DS_Store").write_text("ok")
         summary = self.run_filter(["sh", str(self.fake), "{shims}", "{seed}"])
         found = sorted(str(p.relative_to(self.out)) for p in self.out.rglob("*") if p.is_file())
         self.assertEqual(found, ["jstests/jstests_ok.js", "mjsunit/mjsunit_ok.js"])
@@ -855,6 +817,7 @@ class FilterTest(unittest.TestCase):
         self.assertEqual(summary.timed_out, Counter(mjsunit=1))
         self.assertEqual(summary.crashed, {"jstests": ["jstests_crash.js"]})
         self.assertEqual(summary.seeds, Counter(mjsunit=3, jstests=2))
+        self.assertNotIn(".DS_Store", [p.name for p in self.out.rglob("*") if p.is_file()])
 
     def test_placeholder_in_argument(self):
         summary = self.run_filter(["sh", str(self.fake), "{shims}", "--x={seed}"])
@@ -865,24 +828,6 @@ class FilterTest(unittest.TestCase):
         (self.out / "x").write_text("x")
         with self.assertRaises(SystemExit):
             self.run_filter(["sh", str(self.fake), "{shims}", "{seed}"])
-
-    def test_missing_engine(self):
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            code = js_seeds.main(
-                [
-                    "filter",
-                    "--cmd",
-                    "no-such-engine-xyz {seed}",
-                    str(self.seeds),
-                    str(self.tmp / "OUT2"),
-                ]
-            )
-        self.assertEqual(code, 2)
-        lines = err.getvalue().splitlines()
-        self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0].startswith("[-]"))
-        self.assertNotIn("Traceback", err.getvalue())
 
     def run_main(self, argv):
         err = io.StringIO()
@@ -896,42 +841,39 @@ class FilterTest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith("[-]"))
 
-    def test_engine_without_exec_bit(self):
-        engine = self.tmp / "noexec.sh"
-        engine.write_text("#!/bin/sh\nexit 0\n")
-        engine.chmod(0o644)
-        code, text = self.run_main(
-            [
-                "filter",
-                "--cmd",
-                f"{engine} {{seed}}",
-                str(self.seeds),
-                str(self.tmp / "OUT3"),
-            ]
-        )
-        self.assert_one_line_error(code, text)
-
-    def test_cmd_without_seed(self):
-        # Without {seed}, each run gets no seed, and each seed is "kept".
-        code, text = self.run_main(["filter", "--cmd", "sh -c true {shims}", str(self.seeds), str(self.tmp / "OUT5")])
-        self.assert_one_line_error(code, text)
-        self.assertFalse((self.tmp / "OUT5").exists())
-
-    def test_cmd_with_open_quote(self):
-        code, text = self.run_main(["filter", "--cmd", "sh 'x {seed}", str(self.seeds), str(self.tmp / "OUT6")])
-        self.assert_one_line_error(code, text)
-        self.assertNotIn("Traceback", text)
-
-    def test_engine_with_exec_format_error(self):
+    def test_one_line_errors(self):
+        # Each row is a bad command line. main() prints one "[-]" line and
+        # returns 2, without a traceback.
+        noexec = self.tmp / "noexec.sh"
+        noexec.write_text("#!/bin/sh\nexit 0\n")
+        noexec.chmod(0o644)
         # A file with the exec bit, but no "#!" line and no binary format.
         # execve() fails with ENOEXEC on macOS and on Linux. Python does not
         # run such a file through /bin/sh, so Popen raises OSError.
-        engine = self.tmp / "notascript"
-        engine.write_text("not a script\n")
-        engine.chmod(0o755)
-        code, text = self.run_main(["filter", "--cmd", f"{engine} {{seed}}", str(self.seeds), str(self.tmp / "OUT7")])
-        self.assert_one_line_error(code, text)
-        self.assertNotIn("Traceback", text)
+        notascript = self.tmp / "notascript"
+        notascript.write_text("not a script\n")
+        notascript.chmod(0o755)
+        busy = self.tmp / "BUSY"
+        busy.mkdir()
+        (busy / "x").write_text("x")
+        seeds = str(self.seeds)
+        cases = {
+            "missing_engine": (["--cmd", "no-such-engine-xyz {seed}", seeds, str(self.tmp / "OUT2")], ""),
+            "engine_without_exec_bit": (["--cmd", f"{noexec} {{seed}}", seeds, str(self.tmp / "OUT3")], ""),
+            # Without {seed}, each run gets no seed, and each seed is "kept".
+            "cmd_without_seed": (["--cmd", "sh -c true {shims}", seeds, str(self.tmp / "OUT5")], ""),
+            "cmd_with_open_quote": (["--cmd", "sh 'x {seed}", seeds, str(self.tmp / "OUT6")], ""),
+            "engine_with_exec_format_error": (["--cmd", f"{notascript} {{seed}}", seeds, str(self.tmp / "OUT7")], ""),
+            "non_empty_out_through_main": (["--cmd", "no-such-engine-xyz", seeds, str(busy)], "empty"),
+            "missing_seeds_folder": (["--cmd", "sh", str(self.tmp / "none"), str(self.tmp / "OUT4")], ""),
+        }
+        for case, (argv, expected) in cases.items():
+            with self.subTest(case=case):
+                code, text = self.run_main(["filter", *argv])
+                self.assert_one_line_error(code, text)
+                self.assertNotIn("Traceback", text)
+                self.assertIn(expected, text)
+        self.assertFalse((self.tmp / "OUT5").exists())
 
     def test_interrupt(self):
         with mock.patch.object(js_seeds, "run_filter", side_effect=KeyboardInterrupt):
@@ -952,25 +894,6 @@ class FilterTest(unittest.TestCase):
         with mock.patch.object(js_seeds, "_run_one", side_effect=fake_run), self.assertRaises(KeyboardInterrupt):
             js_seeds.run_filter(["sh", "{seed}"], self.shims, self.seeds, self.out, 1.0, 1)
         self.assertEqual(len(calls), 1)
-
-    def test_dot_files_are_not_seeds(self):
-        (self.seeds / ".DS_Store").write_text("ok")
-        (self.seeds / "mjsunit" / ".DS_Store").write_text("ok")
-        summary = self.run_filter(["sh", str(self.fake), "{shims}", "{seed}"])
-        self.assertEqual(summary.seeds, Counter(mjsunit=3, jstests=2))
-        copied = [p.name for p in self.out.rglob("*") if p.is_file()]
-        self.assertNotIn(".DS_Store", copied)
-
-    def test_non_empty_out_through_main(self):
-        self.out.mkdir()
-        (self.out / "x").write_text("x")
-        code, text = self.run_main(["filter", "--cmd", "no-such-engine-xyz", str(self.seeds), str(self.out)])
-        self.assert_one_line_error(code, text)
-        self.assertIn("empty", text)
-
-    def test_missing_seeds_folder(self):
-        code, text = self.run_main(["filter", "--cmd", "sh", str(self.tmp / "none"), str(self.tmp / "OUT4")])
-        self.assert_one_line_error(code, text)
 
     def test_shims_path_with_placeholder(self):
         shims = self.tmp / "{seed}" / "shims.js"
@@ -1014,17 +937,18 @@ class FilterTest(unittest.TestCase):
             self.shims,
             seeds,
             self.tmp / "GOUT",
-            0.5,
+            0.3,
             1,
         )
         self.assertEqual(summary.timed_out, Counter(mjsunit=1))
+        # The kill comes at 0.3 s. The grandchild would write the mark at 1 s.
         time.sleep(1.5)
         self.assertFalse(mark.exists())
 
     def test_group_kill_after_normal_exit(self):
         mark = self.tmp / "mark2"
         fake = self.tmp / "leave.sh"
-        fake.write_text('#!/bin/sh\n(sleep 1; touch "$(cat "$2")") &\nexit 0\n')
+        fake.write_text('#!/bin/sh\n(sleep 0.6; touch "$(cat "$2")") &\nexit 0\n')
         fake.chmod(0o755)
         seeds = self.tmp / "H"
         (seeds / "mjsunit").mkdir(parents=True)
@@ -1034,11 +958,12 @@ class FilterTest(unittest.TestCase):
             self.shims,
             seeds,
             self.tmp / "HOUT",
-            2.0,
+            0.5,
             1,
         )
         self.assertEqual(summary.kept, Counter(mjsunit=1))
-        time.sleep(1.5)
+        # The grandchild would write the mark 0.6 s after the start.
+        time.sleep(1.0)
         self.assertFalse(mark.exists())
 
 
@@ -1057,12 +982,6 @@ class CountTest(unittest.TestCase):
         ):
             (self.seeds / suite).mkdir(parents=True, exist_ok=True)
             (self.seeds / suite / name).write_text("x")
-
-    def test_count_by_suite(self):
-        self.assertEqual(
-            js_seeds.count_by_suite(self.seeds),
-            Counter(mjsunit=3, jstests=2),
-        )
 
     def test_count_skips_dot_files(self):
         (self.seeds / "mjsunit" / ".DS_Store").write_text("x")

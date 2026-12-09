@@ -35,23 +35,28 @@ def run_cli(argv: list) -> tuple:
 
 
 class CommandTest(unittest.TestCase):
-    def test_jerry_runs_its_files_in_order(self) -> None:
-        self.assertEqual(hc.TARGETS["jerry"].command("jerry", ["a.js", "b.js"]), ["jerry", "a.js", "b.js"])
-
-    def test_qjs_includes_the_earlier_files_as_scripts(self) -> None:
-        # qjs runs only its first file argument. The earlier files must come
-        # with -I, and --script turns off the module detection of qjs.
-        self.assertEqual(
-            hc.TARGETS["qjs"].command("qjs", ["a.js", "b.js", "c.js"]),
-            ["qjs", "--script", "-I", "a.js", "-I", "b.js", "c.js"],
-        )
-        self.assertEqual(hc.TARGETS["qjs"].command("qjs", ["c.js"]), ["qjs", "--script", "c.js"])
-
-    def test_mruby_has_a_command_only_for_one_file(self) -> None:
-        # mruby runs one program file, so the check cannot compare the exit
-        # code of a case with more files
-        self.assertEqual(hc.TARGETS["mruby"].command("mruby", ["a.rb"]), ["mruby", "a.rb"])
-        self.assertIsNone(hc.TARGETS["mruby"].command("mruby", ["a.rb", "b.rb"]))
+    def test_engine_commands(self) -> None:
+        targets = hc.TARGETS
+        cases = [
+            # jerry runs its files in order
+            ("jerry in order", "jerry", ["a.js", "b.js"], ["jerry", "a.js", "b.js"]),
+            # qjs runs only its first file argument. The earlier files must
+            # come with -I, and --script turns off the module detection of qjs.
+            (
+                "qjs with -I for the earlier files",
+                "qjs",
+                ["a.js", "b.js", "c.js"],
+                ["qjs", "--script", "-I", "a.js", "-I", "b.js", "c.js"],
+            ),
+            ("qjs with one file", "qjs", ["c.js"], ["qjs", "--script", "c.js"]),
+            # mruby runs one program file, so the check cannot compare the exit
+            # code of a case with more files
+            ("mruby with one file", "mruby", ["a.rb"], ["mruby", "a.rb"]),
+            ("mruby with two files", "mruby", ["a.rb", "b.rb"], None),
+        ]
+        for name, engine, files, expected in cases:
+            with self.subTest(case=name):
+                self.assertEqual(targets[engine].command(engine, files), expected)
 
 
 class CliTest(unittest.TestCase):

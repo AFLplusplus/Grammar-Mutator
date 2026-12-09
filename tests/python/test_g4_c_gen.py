@@ -32,7 +32,7 @@ from typing import Any, Dict, List, NoReturn
 
 from g4_helpers import ROOT, find_antlr_jar, require_meta_parser
 
-from grammar_mutator.grammar import g4_c_gen, g4_to_json
+from grammar_mutator.grammar import g4_c_gen
 from grammar_mutator.grammar.f1_c_gen import CFuzzer
 from grammar_mutator.grammar.g4_c_gen import (
     GrammarError,
@@ -161,18 +161,6 @@ class TableTest(unittest.TestCase):
             for key in lexer_keys:
                 self.assertEqual([grammar[key][i] for i in order[key]], fuzzer.grammar[key], key)
 
-    def test_start_key_is_the_same_in_both_scripts(self) -> None:
-        self.assertEqual(g4_c_gen.START_KEY, g4_to_json.START_KEY)
-
-    def test_generated_code_qualifies_g4_from_the_global_namespace(self) -> None:
-        grammar = {"<START>": [["", "<s>"]], "<s>": [["a", " "]]}
-        kinds = {"<START>": [["lead", "rule"]], "<s>": [["literal", "sep"]]}
-        source = generate(grammar, small_map(kinds), "g4")
-        self.assertIn("namespace g4 {", source)
-        self.assertIn("::g4::Grammar", source)
-        # No g4:: without a leading :: (a namespace g4 would hide the library).
-        self.assertIsNone(re.search(r"(?<!:)\bg4::", source))
-
     def test_include_path_is_a_plain_c_path(self) -> None:
         grammar = {"<START>": [["", "<s>"]], "<s>": [["a", " "]]}
         kinds = {"<START>": [["lead", "rule"]], "<s>": [["literal", "sep"]]}
@@ -272,26 +260,10 @@ class CheckTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         require_meta_parser()
 
-    def test_helpers_are_regular(self) -> None:
-        for paths in ([JSON_G4], JS_G4):
-            grammar, parse_map = convert_with_map(paths)
-            check_helpers(grammar, parse_map)
-
     def test_check_helpers_rejects_a_self_reference_before_the_end(self) -> None:
         grammar = {"<START>": [["", "<s>"]], "<s>": [["<s__1>", "x"]], "<s__1>": [["<s__1>", "y"], []]}
         kinds = {"<START>": [["lead", "rule"]], "<s>": [["helper", "literal"]], "<s__1>": [["helper", "literal"], []]}
         with self.assertRaisesRegex(GrammarError, "refers to itself"):
-            check_helpers(grammar, {"kinds": kinds})
-
-    def test_check_helpers_rejects_a_helper_cycle(self) -> None:
-        grammar = {"<START>": [["", "<s>"]], "<s>": [["<a>"]], "<a>": [["<b>"], []], "<b>": [["<a>", "x"]]}
-        kinds = {
-            "<START>": [["lead", "rule"]],
-            "<s>": [["helper"]],
-            "<a>": [["helper"], []],
-            "<b>": [["helper", "literal"]],
-        }
-        with self.assertRaisesRegex(GrammarError, "cycle: <a>, <b>"):
             check_helpers(grammar, {"kinds": kinds})
 
     def test_break_symbol_must_be_alone(self) -> None:

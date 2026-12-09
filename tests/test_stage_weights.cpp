@@ -170,125 +170,164 @@ TEST_F(StageWeightsTest, CountsGoToTheirStage) {
 
 }
 
-// The finds per output move the weights. Shares 1/6, 1/6, 4/6 of the find
-// rates give 3 * 1000 * share.
-TEST_F(StageWeightsTest, MoreFindsRaiseAWeight) {
+// The finds and the valid outputs of a window move the weights. Each row
+// gives the configured weights, the counts of each stage, and the weights
+// after one update, in step variables.
+TEST_F(StageWeightsTest, UpdateGivesTheWeightsOfTheRates) {
 
-  count(kRandom, 1000, 10, 0);
-  count(kRecursive, 1000, 10, 0);
-  count(kSplice, 1000, 40, 0);
-  stage_weights_update(&w);
-  EXPECT_NEAR(weight(0), 500, 2);
-  EXPECT_NEAR(weight(1), 500, 2);
-  EXPECT_NEAR(weight(2), 2000, 2);
+  struct Counts {
 
-  // The rate counts, not the number of finds: half the outputs of the random
-  // mutation with the same finds double its rate
-  SetUp();
-  count(kRandom, 500, 10, 0);
-  count(kRecursive, 1000, 10, 0);
-  count(kSplice, 1000, 10, 0);
-  stage_weights_update(&w);
-  EXPECT_NEAR(weight(0), 1500, 2);
-  EXPECT_NEAR(weight(1), 750, 2);
-  EXPECT_NEAR(weight(2), 750, 2);
+    int n, finds, ok, dropped;
 
-}
+  };
 
-// With a harness, the OK share of the runs also moves the weights. The score
-// is the mean of the two shares.
-TEST_F(StageWeightsTest, ValidOutputsRaiseAWeight) {
+  struct Row {
 
-  // Only OK reports: shares 1/4, 1/4, 2/4
-  count(kRandom, 1000, 0, 100);
-  count(kRecursive, 1000, 0, 100);
-  count(kSplice, 1000, 0, 200);
-  stage_weights_update(&w);
-  EXPECT_NEAR(weight(0), 750, 2);
-  EXPECT_NEAR(weight(1), 750, 2);
-  EXPECT_NEAR(weight(2), 1500, 2);
+    const char *name;
+    size_t      configured[STAGE_WEIGHTS_COUNT];
+    Counts      counts[STAGE_WEIGHTS_COUNT];  // n 0: the stage has no counts
+    double      start1;  // the weight of stage 1 before the update, or 0
+    double      expect[STAGE_WEIGHTS_COUNT];
+    double      tolerance;   // of the expected weights
+    double      draw_ratio;  // draw[0] / draw[1], or 0 for no check
+    double      exact[STAGE_WEIGHTS_COUNT];  // exact weights, 0: no check
 
-  // Finds: shares 2/4, 1/4, 1/4. OK: shares 1/4, 1/4, 2/4. Means: 3/8, 2/8,
-  // 3/8.
-  SetUp();
-  count(kRandom, 1000, 20, 100);
-  count(kRecursive, 1000, 10, 100);
-  count(kSplice, 1000, 10, 200);
-  stage_weights_update(&w);
-  EXPECT_NEAR(weight(0), 1125, 2);
-  EXPECT_NEAR(weight(1), 750, 2);
-  EXPECT_NEAR(weight(2), 1125, 2);
+  };
 
-}
+  // Shares 1/6, 1/6, 4/6 of the find rates give 3 * 1000 * share. In a row of
+  // the drops, the recursive mutation drops 3/4 of its outputs. Each output
+  // uses a step, so the find rate is per output. Only a run can be valid, so
+  // the OK rate is per run.
+  const Row rows[] = {
 
-// Each output uses a step, also a dropped output, so the find rate is per
-// output. The recursive mutation drops 3/4 of its outputs: per output, its
-// find rates give the shares 1/4, 2/4, 1/4. Per run, they would give 1/10,
-// 8/10, 1/10 (300, 2400, 300).
-TEST_F(StageWeightsTest, DroppedOutputsLowerTheFindRate) {
+      {"finds",
+       {1000, 1000, 1000},
+       {{1000, 10, 0, 0}, {1000, 10, 0, 0}, {1000, 40, 0, 0}},
+       0,
+       {500, 500, 2000},
+       2,
+       0},
+      {"the rate counts, not the finds",
+       {1000, 1000, 1000},
+       {{500, 10, 0, 0}, {1000, 10, 0, 0}, {1000, 10, 0, 0}},
+       0,
+       {1500, 750, 750},
+       2,
+       0},
+      {"valid outputs only",
+       {1000, 1000, 1000},
+       {{1000, 0, 100, 0}, {1000, 0, 100, 0}, {1000, 0, 200, 0}},
+       0,
+       {750, 750, 1500},
+       2,
+       0},
+      {"finds and valid outputs",
+       {1000, 1000, 1000},
+       {{1000, 20, 100, 0}, {1000, 10, 100, 0}, {1000, 10, 200, 0}},
+       0,
+       {1125, 750, 1125},
+       2,
+       0},
+      {"dropped outputs lower the find rate",
+       {1000, 1000, 1000},
+       {{1000, 10, 0, 0}, {1000, 20, 0, 750}, {1000, 10, 0, 0}},
+       0,
+       {750, 1500, 750},
+       2,
+       0},
+      {"the OK rate is per run",
+       {1000, 1000, 1000},
+       {{1000, 0, 250, 0}, {1000, 0, 125, 750}, {1000, 0, 250, 0}},
+       0,
+       {750, 1500, 750},
+       2,
+       0},
+      {"a stage with no signal keeps a tenth",
+       {1000, 1000, 1000},
+       {{1000, 0, 0, 0}, {1000, 30, 0, 0}, {1000, 30, 0, 0}},
+       0,
+       {100, 1500, 1500},
+       2,
+       0,
+       {100, 0, 0}},
+      {"the floor of small weights",
+       {5, 5, 5},
+       {{1000, 0, 0, 0}, {1000, 30, 0, 0}, {1000, 0, 0, 0}},
+       0,
+       {0.5, 15, 0.5},
+       1e-3,
+       0,
+       {0.5, 15, 0.5}},
+      {"a configured weight of 0 stays 0",
+       {1000, 0, 3000},
+       {{1000, 10, 50, 0}, {1000, 500, 900, 0}, {1000, 10, 50, 0}},
+       0,
+       {1000, 0, 3000},
+       2,
+       0},
+      {"the rate is at most 1",
+       {1000, 1000, 1000},
+       {{10, 1000, 0, 0}, {10, 10, 0, 0}, {10, 0, 0, 0}},
+       0,
+       {1500, 1500, 100},
+       2,
+       0,
+       {0, 0, 100}},
+      {"small weights adapt, 4/6 share",
+       {1, 1, 1},
+       {{1000, 40, 0, 0}, {1000, 10, 0, 0}, {1000, 10, 0, 0}},
+       0,
+       {2, 0.5, 0.5},
+       1e-3,
+       4},
+      {"small weights adapt, 2/4 share",
+       {2, 2, 2},
+       {{1000, 20, 0, 0}, {1000, 10, 0, 0}, {1000, 10, 0, 0}},
+       0,
+       {3, 1.5, 1.5},
+       1e-3,
+       2},
+      {"a stage with no outputs keeps its weight",
+       {1000, 1000, 1000},
+       {{1000, 10, 100, 0}, {0, 0, 0, 0}, {1000, 30, 300, 0}},
+       777,
+       {500, 777, 1500},
+       2,
+       0},
 
-  count(kRandom, 1000, 10, 0);
-  count(kRecursive, 1000, 20, 0, 750);
-  count(kSplice, 1000, 10, 0);
-  stage_weights_update(&w);
-  EXPECT_NEAR(weight(0), 750, 2);
-  EXPECT_NEAR(weight(1), 1500, 2);
-  EXPECT_NEAR(weight(2), 750, 2);
+  };
 
-}
+  for (const Row &r : rows) {
 
-// Only a run can be valid, so the OK rate is per run. The recursive mutation
-// drops 3/4 of its outputs: per run, its OK rates give the shares 1/4, 2/4,
-// 1/4. Per output, they would give 2/5, 1/5, 2/5 (1200, 600, 1200).
-TEST_F(StageWeightsTest, OkRateIsPerRun) {
+    SCOPED_TRACE(r.name);
+    stage_weights_init(&w, r.configured);
+    if (r.start1 != 0) w.current[1] = (uint64_t)r.start1 * STAGE_WEIGHTS_ONE;
+    for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i)
+      if (r.counts[i].n)
+        count((uint8_t)(i + 1), r.counts[i].n, r.counts[i].finds,
+              r.counts[i].ok, r.counts[i].dropped);
+    stage_weights_update(&w);
+    for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i) {
 
-  count(kRandom, 1000, 0, 250);
-  count(kRecursive, 1000, 0, 125, 750);
-  count(kSplice, 1000, 0, 250);
-  stage_weights_update(&w);
-  EXPECT_NEAR(weight(0), 750, 2);
-  EXPECT_NEAR(weight(1), 1500, 2);
-  EXPECT_NEAR(weight(2), 750, 2);
+      EXPECT_NEAR(weight(i), r.expect[i], r.tolerance) << "stage " << i;
+      // A configured weight of 0 stays exactly 0
+      if (r.configured[i] == 0) EXPECT_EQ(w.current[i], 0u) << "stage " << i;
+      if (r.exact[i] != 0)
+        EXPECT_EQ(w.current[i], (uint64_t)(r.exact[i] * STAGE_WEIGHTS_ONE))
+            << "stage " << i;
 
-}
+    }
 
-// A stage with no finds and no valid output keeps a tenth of its configured
-// weight
-TEST_F(StageWeightsTest, FloorKeepsEachStage) {
+    if (r.start1 != 0)
+      EXPECT_EQ(w.current[1], (uint64_t)r.start1 * STAGE_WEIGHTS_ONE);
+    if (r.draw_ratio != 0) {
 
-  count(kRandom, 1000, 0, 0);
-  count(kRecursive, 1000, 30, 0);
-  count(kSplice, 1000, 30, 0);
-  stage_weights_update(&w);
-  EXPECT_EQ(w.current[0], 100 * STAGE_WEIGHTS_ONE);
-  EXPECT_NEAR(weight(1), 1500, 2);
-  EXPECT_NEAR(weight(2), 1500, 2);
+      EXPECT_NEAR((double)w.draw[0] / w.draw[1], r.draw_ratio, 1e-3);
+      EXPECT_NEAR((double)w.draw[0] / w.draw[2], r.draw_ratio, 1e-3);
 
-  const size_t small[STAGE_WEIGHTS_COUNT] = {5, 5, 5};
-  stage_weights_init(&w, small);
-  count(kRandom, 1000, 0, 0);
-  count(kRecursive, 1000, 30, 0);
-  count(kSplice, 1000, 0, 0);
-  stage_weights_update(&w);
-  EXPECT_EQ(w.current[0], STAGE_WEIGHTS_ONE / 2);
-  EXPECT_EQ(w.current[1], 15 * STAGE_WEIGHTS_ONE);
-  EXPECT_EQ(w.current[2], STAGE_WEIGHTS_ONE / 2);
+    }
 
-}
-
-// A stage with the configured weight 0 stays 0, also with counts. The other
-// stages share the mean of the two active stages.
-TEST_F(StageWeightsTest, ZeroConfiguredWeightStaysZero) {
-
-  const size_t configured[STAGE_WEIGHTS_COUNT] = {1000, 0, 3000};
-  stage_weights_init(&w, configured);
-  count(kRandom, 1000, 10, 50);
-  count(kRecursive, 1000, 500, 900);
-  count(kSplice, 1000, 10, 50);
-  stage_weights_update(&w);
-  EXPECT_EQ(w.current[1], 0u);
-  EXPECT_NEAR(weight(0), 1000, 2);
-  EXPECT_NEAR(weight(2), 3000, 2);
+  }
 
 }
 
@@ -386,64 +425,6 @@ TEST_F(StageWeightsTest, HugeCountsDoNotOverflow) {
   EXPECT_EQ(w.current[1], STAGE_WEIGHT_MAX * STAGE_WEIGHTS_ONE / 10);
   EXPECT_LE(w.draw[0], (uint64_t)STAGE_WEIGHT_MAX);
   EXPECT_NEAR((double)w.draw[0] / w.draw[1], 30, 1e-3);
-
-}
-
-// More finds than outputs count as the outputs: the rate is at most 1
-TEST_F(StageWeightsTest, RateIsAtMostOne) {
-
-  count(kRandom, 10, 1000, 0);
-  count(kRecursive, 10, 10, 0);
-  count(kSplice, 10, 0, 0);
-  stage_weights_update(&w);
-  EXPECT_NEAR(weight(0), 1500, 2);
-  EXPECT_NEAR(weight(1), 1500, 2);
-  EXPECT_EQ(weight(2), 100);
-
-}
-
-// Small configured weights adapt too: the weights keep 16 fraction bits.
-// Shares 4/6, 1/6, 1/6 give 2, 0.5, 0.5 (a draw of 4:1:1).
-TEST_F(StageWeightsTest, SmallWeightsAdapt) {
-
-  const size_t ones[STAGE_WEIGHTS_COUNT] = {1, 1, 1};
-  stage_weights_init(&w, ones);
-  count(kRandom, 1000, 40, 0);
-  count(kRecursive, 1000, 10, 0);
-  count(kSplice, 1000, 10, 0);
-  stage_weights_update(&w);
-  EXPECT_NEAR(weight(0), 2, 1e-3);
-  EXPECT_NEAR(weight(1), 0.5, 1e-3);
-  EXPECT_NEAR(weight(2), 0.5, 1e-3);
-  EXPECT_NEAR((double)w.draw[0] / w.draw[1], 4, 1e-3);
-  EXPECT_NEAR((double)w.draw[0] / w.draw[2], 4, 1e-3);
-
-  // Shares 2/4, 1/4, 1/4 give 3, 1.5, 1.5 (a draw of 2:1:1)
-  const size_t twos[STAGE_WEIGHTS_COUNT] = {2, 2, 2};
-  stage_weights_init(&w, twos);
-  count(kRandom, 1000, 20, 0);
-  count(kRecursive, 1000, 10, 0);
-  count(kSplice, 1000, 10, 0);
-  stage_weights_update(&w);
-  EXPECT_NEAR(weight(0), 3, 1e-3);
-  EXPECT_NEAR(weight(1), 1.5, 1e-3);
-  EXPECT_NEAR(weight(2), 1.5, 1e-3);
-  EXPECT_NEAR((double)w.draw[0] / w.draw[1], 2, 1e-3);
-
-}
-
-// A stage with no outputs in the window has no rates (0/0). It keeps its
-// weight, and the other stages share the scores.
-TEST_F(StageWeightsTest, StageWithNoOutputsKeepsItsWeight) {
-
-  w.current[1] = 777 * STAGE_WEIGHTS_ONE;
-  count(kRandom, 1000, 10, 100);
-  count(kSplice, 1000, 30, 300);
-  stage_weights_update(&w);
-  EXPECT_EQ(w.current[1], 777 * STAGE_WEIGHTS_ONE);
-  // Shares 1/4 and 3/4 of the two stages with outputs
-  EXPECT_NEAR(weight(0), 500, 2);
-  EXPECT_NEAR(weight(2), 1500, 2);
 
 }
 

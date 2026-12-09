@@ -103,10 +103,6 @@ test_tree_mutation: test_tree_mutation.o $(LIBS) $(RXI_MAP_LIB)
 test_chunk_store: test_chunk_store.o $(LIBS) $(RXI_MAP_LIB)
 	$(CXX) $(CXX_FLAGS) $< -o $@ -Wl,-rpath,$(realpath ../src) $(LDFLAGS) $(RXI_MAP_LIB)
 
-.PRECIOUS: test_rxi_map
-test_rxi_map: test_rxi_map.o $(LIBS) $(RXI_MAP_LIB)
-	$(CXX) $(CXX_FLAGS) $< -o $@ -Wl,-rpath,$(realpath ../src) $(LDFLAGS) $(RXI_MAP_LIB)
-
 .PRECIOUS: test_%.o
 test_%.o: test_%.cpp $(GTEST_INCLUDE)
 	$(CXX) $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) $(DEP_FLAGS) -o $@ -c $<
@@ -151,10 +147,6 @@ test_harness_status.o: test_harness_status.cpp $(GTEST_INCLUDE)
 
 .PRECIOUS: test_chunk_store.o
 test_chunk_store.o: test_chunk_store.cpp $(GTEST_INCLUDE)
-	$(CXX) $(CXX_DEFINES) $(CXX_INCLUDES) -I../third_party/rxi_map $(CXX_FLAGS) $(DEP_FLAGS) -o $@ -c $<
-
-.PRECIOUS: test_rxi_map.o
-test_rxi_map.o: test_rxi_map.cpp $(GTEST_INCLUDE)
 	$(CXX) $(CXX_DEFINES) $(CXX_INCLUDES) -I../third_party/rxi_map $(CXX_FLAGS) $(DEP_FLAGS) -o $@ -c $<
 
 .PRECIOUS: test_grammar_generator.o

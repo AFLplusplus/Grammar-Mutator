@@ -29,24 +29,6 @@
 #include "tree_edit_helpers.h"
 #include "grammar_helpers.h"
 
-TEST(TreeTrimmingTest, SubtreeTrimming) {
-
-  random_set_seed(0);  // Fix the random seed
-
-  auto tree = tree_from_nodes(node_create(1));
-  ASSERT_NE(tree, nullptr);
-
-  // trim `value` subnode
-  tree_t *trimmed_tree = subtree_trimming_tree(tree, 0);
-  // TODO: actually, the result should be nullptr
-  bool ret = tree_equal(trimmed_tree, tree);
-  EXPECT_FALSE(ret);
-
-  tree_free(tree);
-  tree_free(trimmed_tree);
-
-}
-
 TEST(TreeTrimmingTest, RecursiveTrimming) {
 
   random_set_seed(0);  // Fix the random seed

@@ -662,17 +662,6 @@ class ReportTest(TempDirTest):
             ],
         )
 
-    def test_stopped_early_and_exit_code(self) -> None:
-        write(self.dir / "js-custom" / "fuzzer_stats", fuzzer_stats(run_time=7000))
-        write(
-            self.dir / "js-custom" / "run.txt",
-            run_text("js-custom", exit_code=2),
-        )
-        self.assertEqual(
-            self.row(self.render(), "Runs", "js-custom")[-1],
-            "stopped early; exit code 2",
-        )
-
     def test_missing_fuzzer_stats_shows_na(self) -> None:
         (self.dir / "js-custom" / "fuzzer_stats").unlink()
         row = self.row(self.render(), "Runs", "js-custom")
@@ -727,6 +716,9 @@ class ReportTest(TempDirTest):
             "| Run | Line | Time (UTC) | Parses | Failed | Limit | Parser states | Lexer states | Heap |",
             out,
         )
+        # Old stats files: no own columns and no status table
+        self.assertNotIn("Pick parses", out)
+        self.assertNotIn("No report", out)
         self.assertEqual(
             self.row(out, "Parse cache", "js-custom", 1),
             [
@@ -833,14 +825,6 @@ class ReportTest(TempDirTest):
         self.assertEqual(self.row(out, "Parse cache", "js-custom", 1)[6:10], ["1", "2,999", "5", "6"])
         self.assertEqual(self.row(out, "Parse cache", "ruby-mixed", 1)[6:10], ["n/a"] * 4)
 
-    def test_cache_table_without_own_columns_is_unchanged(self) -> None:
-        out = self.render()
-        self.assertNotIn("Pick parses", out)
-        self.assertIn(
-            "| Run | Line | Time (UTC) | Parses | Failed | Limit | Parser states | Lexer states | Heap |",
-            out,
-        )
-
     def test_cache_table_shows_clears_column(self) -> None:
         self.make_run(
             "js-custom",
@@ -929,9 +913,6 @@ class ReportTest(TempDirTest):
         )
         self.assertIn("summed over the sessions", self.section(out, "Parse cache"))
 
-    def test_old_stats_file_has_no_status_table(self) -> None:
-        self.assertNotIn("No report", self.render())
-
     def test_status_table_only_for_runs_with_a_report(self) -> None:
         # A run with no harness counts only "no report": no row, and no table
         # if no run has a report
@@ -952,10 +933,32 @@ class ReportTest(TempDirTest):
         self.assertEqual(len(rows), 3)  # first, last, growth; no status row
         self.assertEqual(self.row(out, "Parse cache", "js-status", 2)[1:3], ["10", "90.0%"])
 
-    def test_run_order_has_js_status_after_js_mixed(self) -> None:
+    def test_run_order_of_the_known_runs(self) -> None:
         order = list(report.RUN_ORDER)
-        self.assertEqual(order.index("js-status"), order.index("js-mixed") + 1)
-        self.assertEqual(order.index("ruby-status"), order.index("ruby-mixed") + 1)
+        with self.subTest(case="status runs follow the mixed runs"):
+            self.assertEqual(order.index("js-status"), order.index("js-mixed") + 1)
+            self.assertEqual(order.index("ruby-status"), order.index("ruby-mixed") + 1)
+        with self.subTest(case="qjs runs follow the ruby runs"):
+            # The order of run-campaign.sh: a new run comes after the old ones
+            start = order.index("qjs-custom")
+            self.assertEqual(order[start : start + 3], ["qjs-custom", "qjs-mixed", "qjs-status"])
+            self.assertLess(order.index("ruby-mixed"), order.index("qjs-custom"))
+        with self.subTest(case="the other fuzzers come last"):
+            self.assertEqual(
+                order[order.index("qjs-status") + 1 :],
+                [
+                    "js-afl-dict",
+                    "js-nautilus",
+                    "js-fuzzilli",
+                    "js-fuzzilli-seeded",
+                    "ruby-afl-dict",
+                    "ruby-nautilus",
+                    "qjs-afl-dict",
+                    "qjs-nautilus",
+                    "qjs-fuzzilli",
+                    "qjs-fuzzilli-seeded",
+                ],
+            )
 
     def test_stage_table(self) -> None:
         self.make_run(
@@ -1111,7 +1114,15 @@ class ReportTest(TempDirTest):
         self.assertIn("## Validity by stage", out)
 
     def test_run_order_with_repeats(self) -> None:
-        for name in ("ruby-status-2", "js-status-10", "js-status-2", "js-status-1", "ruby-status-1", "js-x-1"):
+        for name in (
+            "ruby-status-2",
+            "js-status-10",
+            "js-status-2",
+            "js-status-1",
+            "ruby-status-1",
+            "js-x-1",
+            "zz-extra",
+        ):
             self.make_run(name, run_text(name))
         out = self.render()
         runs = [
@@ -1130,6 +1141,7 @@ class ReportTest(TempDirTest):
                 "ruby-status-1",
                 "ruby-status-2",
                 "js-x-1",
+                "zz-extra",
             ],
         )
 
@@ -1171,31 +1183,6 @@ class ReportTest(TempDirTest):
 
     def test_no_repeats_section_without_repeats(self) -> None:
         self.assertNotIn("## Repeats", self.render())
-
-    def test_run_order_has_the_qjs_runs_after_the_ruby_runs(self) -> None:
-        # The order of run-campaign.sh: a new run comes after the old ones
-        order = list(report.RUN_ORDER)
-        start = order.index("qjs-custom")
-        self.assertEqual(order[start : start + 3], ["qjs-custom", "qjs-mixed", "qjs-status"])
-        self.assertLess(order.index("ruby-mixed"), order.index("qjs-custom"))
-
-    def test_run_order_has_the_other_fuzzers_last(self) -> None:
-        order = list(report.RUN_ORDER)
-        self.assertEqual(
-            order[order.index("qjs-status") + 1 :],
-            [
-                "js-afl-dict",
-                "js-nautilus",
-                "js-fuzzilli",
-                "js-fuzzilli-seeded",
-                "ruby-afl-dict",
-                "ruby-nautilus",
-                "qjs-afl-dict",
-                "qjs-nautilus",
-                "qjs-fuzzilli",
-                "qjs-fuzzilli-seeded",
-            ],
-        )
 
     def make_tool_run(self, name: str, **values) -> Path:
         """A run of Fuzzilli or Nautilus: run.txt and stats.txt, no AFL++ files."""
@@ -1386,38 +1373,31 @@ class ReportTest(TempDirTest):
         self.assertEqual(self.row(out, "Parse cache", "js-custom", 1)[2:], ["n/a"] * 7)
         self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
 
-    def test_other_commit_is_noted(self) -> None:
-        write(
-            self.dir / "js-custom" / "run.txt",
-            run_text("js-custom", mutator_commit="def"),
-        )
-        write(
-            self.dir / "ruby-mixed" / "run.txt",
-            run_text("ruby-mixed", mutator_commit="abc"),
-        )
-        out = self.render()
-        self.assertEqual(self.row(out, "Runs", "js-custom")[-1], "mutator commit def")
-        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
-
-    def test_seed_timeouts_are_noted(self) -> None:
-        write(
-            self.dir / "js-custom" / "run.txt",
-            run_text("js-custom", seed_timeouts=1234),
-        )
-        write(
-            self.dir / "ruby-mixed" / "run.txt",
-            run_text("ruby-mixed", seed_timeouts=0),
-        )
-        out = self.render()
-        self.assertEqual(self.row(out, "Runs", "js-custom")[-1], "1,234 seeds timed out")
-        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
-
-    def test_resumes_are_noted(self) -> None:
-        write(self.dir / "js-custom" / "run.txt", run_text("js-custom", resumes=1))
-        write(self.dir / "ruby-mixed" / "run.txt", run_text("ruby-mixed", resumes=3))
-        out = self.render()
-        self.assertEqual(self.row(out, "Runs", "js-custom")[-1], "resumed once")
-        self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "resumed 3 times")
+    def test_run_notes(self) -> None:
+        # Each case writes the runs and the stats of both runs again
+        cases = [
+            (
+                "other commit",
+                {"mutator_commit": "def"},
+                {"mutator_commit": "abc"},
+                None,
+                "mutator commit def",
+                "",
+            ),
+            ("seed timeouts", {"seed_timeouts": 1234}, {"seed_timeouts": 0}, None, "1,234 seeds timed out", ""),
+            ("resumes", {"resumes": 1}, {"resumes": 3}, None, "resumed once", "resumed 3 times"),
+            ("stopped early", {"exit_code": 2}, {}, 7000, "stopped early; exit code 2", None),
+        ]
+        for case, js_values, ruby_values, run_time, js_note, ruby_note in cases:
+            with self.subTest(case=case):
+                self.make_run("js-custom", run_text("js-custom", **js_values))
+                self.make_run("ruby-mixed", run_text("ruby-mixed", **ruby_values))
+                if run_time is not None:
+                    write(self.dir / "js-custom" / "fuzzer_stats", fuzzer_stats(run_time=run_time))
+                out = self.render()
+                self.assertEqual(self.row(out, "Runs", "js-custom")[-1], js_note)
+                if ruby_note is not None:
+                    self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], ruby_note)
 
     def test_other_run_mode_is_noted(self) -> None:
         # "Run one run again" wrote versions.txt again for js-mixed alone
@@ -1444,16 +1424,6 @@ class ReportTest(TempDirTest):
         out = self.render()
         self.assertEqual(self.row(out, "Runs", "js-custom")[-1], "")
         self.assertEqual(self.row(out, "Runs", "ruby-mixed")[-1], "")
-
-    def test_run_order(self) -> None:
-        self.make_run("zz-extra", run_text("zz-extra"))
-        out = self.render()
-        runs = [
-            line.split("|")[1].strip()
-            for line in self.section(out, "Runs").splitlines()
-            if line.startswith("| ") and not line.startswith("| Run")
-        ]
-        self.assertEqual(runs, ["js-custom", "ruby-mixed", "zz-extra"])
 
     def test_note(self) -> None:
         out = self.render()
@@ -1534,39 +1504,14 @@ class RunCampaignOptionsTest(TempDirTest):
             check=False,
         )
 
-    def test_env_option_errors(self) -> None:
-        cases = [
-            (["--env", "AFL_NO_UI=1"], "AFL_NO_UI is not a mutator setting"),
-            (["--env", "RANDOM_MUTATION_STEPS"], "RANDOM_MUTATION_STEPS needs a value"),
-            (["--env", "RANDOM_MUTATION_STEPS=ten"], "must be a whole number"),
-            (["--env", "TRIMMING_STEPS="], "must be a whole number"),
-            (
-                ["--env", "TRIMMING_STEPS=1", "--env", "TRIMMING_STEPS=2"],
-                "TRIMMING_STEPS is set more than once",
-            ),
-            # A setting that takes a word or a path: no space, no pattern
-            # character, not empty
-            (["--env", "STAGE_WEIGHTS="], "the value of STAGE_WEIGHTS must be a word or a path"),
-            (["--env", "STAGE_WEIGHTS=a b"], "the value of STAGE_WEIGHTS must be a word or a path"),
-            (["--env", "ALTERNATIVE_WEIGHTS=/x/*.json"], "the value of ALTERNATIVE_WEIGHTS must be a word or a path"),
-            (["--env", "ALTERNATIVE_WEIGHTS=$HOME"], "the value of ALTERNATIVE_WEIGHTS must be a word or a path"),
-            (
-                ["--env", "STAGE_WEIGHTS=a", "--env", "STAGE_WEIGHTS=adaptive"],
-                "STAGE_WEIGHTS is set more than once",
-            ),
-            # A numeric setting still needs a whole number
-            (["--env", "SPLICE_MAX_NODES=/x"], "the value of SPLICE_MAX_NODES must be a whole number"),
-            (["--env", "POOL_FIRST_PERCENT=101x"], "the value of POOL_FIRST_PERCENT must be a whole number"),
-            (["--env", "REGEN_SIZE_FACTOR=1.5"], "the value of REGEN_SIZE_FACTOR must be a whole number"),
-        ]
-        for args, message in cases:
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(message, result.stderr)
-
-    def test_validity_option_errors(self) -> None:
-        cases = [
+    def test_option_errors(self) -> None:
+        empty = self.dir / "empty"
+        empty.mkdir()
+        message = "--repeat must be a whole number greater than 0"
+        not_a_list = "--parallel needs CPU numbers separated by commas"
+        cpuset = "--cpuset-cpus needs CPU numbers or ranges separated by commas, for example 0-3"
+        word_or_path = "must be a word or a path"
+        validity = [
             (["--runs", "js-custom"], "--runs"),
             (["--seconds", "60"], "--seconds"),
             (["--parallel", "1"], "--parallel"),
@@ -1577,171 +1522,218 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--fuzzilli-seed-sample", "300"], "--fuzzilli-seed-sample"),
             (["--fuzzilli-max-instructions", "0"], "--fuzzilli-max-instructions"),
         ]
-        for args, name in cases:
-            for argv in (["--validity", *args], [*args, "--validity"]):
-                with self.subTest(argv=argv):
-                    result = self.run_script(*argv)
+        groups = {
+            "env": [
+                (["--env", "AFL_NO_UI=1"], "AFL_NO_UI is not a mutator setting"),
+                (["--env", "RANDOM_MUTATION_STEPS"], "RANDOM_MUTATION_STEPS needs a value"),
+                (["--env", "RANDOM_MUTATION_STEPS=ten"], "must be a whole number"),
+                (["--env", "TRIMMING_STEPS="], "must be a whole number"),
+                (
+                    ["--env", "TRIMMING_STEPS=1", "--env", "TRIMMING_STEPS=2"],
+                    "TRIMMING_STEPS is set more than once",
+                ),
+                # A setting that takes a word or a path: no space, no pattern
+                # character, not empty
+                (["--env", "STAGE_WEIGHTS="], f"the value of STAGE_WEIGHTS {word_or_path}"),
+                (["--env", "STAGE_WEIGHTS=a b"], f"the value of STAGE_WEIGHTS {word_or_path}"),
+                (["--env", "ALTERNATIVE_WEIGHTS=/x/*.json"], f"the value of ALTERNATIVE_WEIGHTS {word_or_path}"),
+                (["--env", "ALTERNATIVE_WEIGHTS=$HOME"], f"the value of ALTERNATIVE_WEIGHTS {word_or_path}"),
+                (
+                    ["--env", "STAGE_WEIGHTS=a", "--env", "STAGE_WEIGHTS=adaptive"],
+                    "STAGE_WEIGHTS is set more than once",
+                ),
+                # A numeric setting still needs a whole number
+                (["--env", "SPLICE_MAX_NODES=/x"], "the value of SPLICE_MAX_NODES must be a whole number"),
+                (["--env", "POOL_FIRST_PERCENT=101x"], "the value of POOL_FIRST_PERCENT must be a whole number"),
+                (["--env", "REGEN_SIZE_FACTOR=1.5"], "the value of REGEN_SIZE_FACTOR must be a whole number"),
+            ],
+            "validity": [
+                (argv, f"--validity cannot go with {name}")
+                for args, name in validity
+                for argv in (["--validity", *args], [*args, "--validity"])
+            ],
+            "only": [
+                (["--only"], "--only needs a value"),
+                (["--runs", "js-status", "--only", "ruby-status"], "--only: ruby-status is not a run of the selection"),
+                (
+                    ["--runs", "js-status", "--repeat", "2", "--only", "js-status-3"],
+                    "--only: js-status-3 is not a run of the selection",
+                ),
+                # With --repeat, a run has no folder without its repeat number
+                (["--runs", "js-status", "--repeat", "2", "--only", "js-status"], "--only: js-status is not a run"),
+                (
+                    ["--runs", "js-status", "--only", "js-status,js-status"],
+                    "--only: js-status is in the list more than once",
+                ),
+                (["--validity", "--only", "js-status"], "--validity cannot go with --only"),
+                # --parallel counts only the runs of --only
+                (
+                    ["--runs", "js-status", "--repeat", "3", "--only", "js-status-1,js-status-3", "--parallel", "1"],
+                    "--parallel needs one CPU for each run (runs: 2, CPUs: 1)",
+                ),
+            ],
+            "resume": [
+                (["--resume"], "--resume needs --out"),
+                (["--resume", "--out", str(empty)], f"--resume: no versions.txt in {empty}"),
+                (["--resume", "--validity"], "--validity cannot go with --resume"),
+                (["--resume", "--new-seed-sets"], "--resume cannot go with --new-seed-sets"),
+            ],
+            "parallel": [
+                (["--parallel"], "--parallel needs a value"),
+                (["--parallel", ""], "--parallel needs a value"),
+                (["--parallel", "1,x,2,3"], not_a_list),
+                (["--parallel", "01,2,3,4"], not_a_list),
+                (["--parallel", "1,,2,3"], not_a_list),
+                (
+                    ["--parallel", "1,2"],
+                    "--parallel needs one CPU for each run (runs: 4, CPUs: 2)",
+                ),
+                (["--parallel", "1,1,2,3"], "CPU 1 is in --parallel more than once"),
+                # A run named twice counts once
+                (
+                    ["--runs", "js-custom,js-custom", "--parallel", "1,2"],
+                    "--parallel needs one CPU for each run (runs: 1, CPUs: 2)",
+                ),
+                # Each repeat of a run needs its own CPU
+                (
+                    ["--runs", "js-custom", "--repeat", "3", "--parallel", "1,2"],
+                    "--parallel needs one CPU for each run (runs: 3, CPUs: 2)",
+                ),
+                # The default runs have no qjs run, so four CPUs are wrong here
+                (
+                    ["--runs", "qjs-custom,qjs-mixed,qjs-status", "--parallel", "1,2,3,4"],
+                    "(runs: 3, CPUs: 4)",
+                ),
+            ],
+            "jobs": [
+                (["--jobs"], "--jobs needs a value"),
+                (["--jobs", ""], "--jobs must be a whole number greater than 0"),
+                (["--jobs", "0"], "--jobs must be a whole number greater than 0"),
+                (["--jobs", "04"], "--jobs must be a whole number greater than 0"),
+                (["--jobs", "x"], "--jobs must be a whole number greater than 0"),
+            ],
+            "repeat": [
+                (["--repeat"], "--repeat needs a value"),
+                (["--repeat", ""], message),
+                (["--repeat", "0"], message),
+                (["--repeat", "02"], message),
+                (["--repeat", "x"], message),
+            ],
+            "cpuset": [
+                (["--cpuset-cpus"], "--cpuset-cpus needs a value"),
+                (["--cpuset-cpus", ""], cpuset),
+                (["--cpuset-cpus", "a"], cpuset),
+                (["--cpuset-cpus", "0-"], cpuset),
+                (["--cpuset-cpus", "0,,1"], cpuset),
+                # A second line or a space must not reach docker run as an option
+                (["--cpuset-cpus", "0\n--privileged"], cpuset),
+                (["--cpuset-cpus", "0 --privileged"], cpuset),
+                (["--cpuset-cpus", "--privileged\n0"], cpuset),
+            ],
+            "ruby seeds": [
+                (["--ruby-seeds"], "--ruby-seeds needs a value"),
+                (["--ruby-seeds", "real"], "--ruby-seeds: unknown Ruby seed set real (mruby or generated)"),
+                (["--validity", "--ruby-seeds", ""], "--ruby-seeds: unknown Ruby seed set  (mruby or generated)"),
+            ],
+            "ruby grammar": [
+                (["--ruby-grammar"], "--ruby-grammar needs a value"),
+                (["--ruby-grammar", "ruby"], "--ruby-grammar: unknown Ruby grammar ruby (g4 or json)"),
+                (["--validity", "--ruby-grammar", ""], "--ruby-grammar: unknown Ruby grammar  (g4 or json)"),
+            ],
+            "runs": [
+                (["--runs", "ruby-fuzzilli"], "unknown run ruby-fuzzilli"),
+            ],
+            "fuzzilli seed sample": [
+                (["--fuzzilli-seed-sample", value], "--fuzzilli-seed-sample must be a whole number greater than 0")
+                for value in ("", "0", "030", "x")
+            ],
+            "fuzzilli max instructions": [
+                (["--fuzzilli-max-instructions", value], "--fuzzilli-max-instructions must be a whole number")
+                for value in ("", "05", "x")
+            ],
+            "fuzzilli import mode": [
+                (["--fuzzilli-import-mode"], "--fuzzilli-import-mode"),
+                (["--fuzzilli-import-mode", "minimized"], "--fuzzilli-import-mode"),
+            ],
+        }
+        for group, cases in groups.items():
+            for args, expected in cases:
+                with self.subTest(case=f"{group} {args}"):
+                    result = self.run_script(*args)
                     self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertIn(f"--validity cannot go with {name}", result.stderr)
+                    self.assertIn(expected, result.stderr)
 
-    def test_only_option_errors(self) -> None:
-        cases = [
-            (["--only"], "--only needs a value"),
-            (["--runs", "js-status", "--only", "ruby-status"], "--only: ruby-status is not a run of the selection"),
-            (
-                ["--runs", "js-status", "--repeat", "2", "--only", "js-status-3"],
-                "--only: js-status-3 is not a run of the selection",
-            ),
-            # With --repeat, a run has no folder without its repeat number
-            (["--runs", "js-status", "--repeat", "2", "--only", "js-status"], "--only: js-status is not a run"),
-            (
-                ["--runs", "js-status", "--only", "js-status,js-status"],
-                "--only: js-status is in the list more than once",
-            ),
-            (["--validity", "--only", "js-status"], "--validity cannot go with --only"),
-            # --parallel counts only the runs of --only
-            (
-                ["--runs", "js-status", "--repeat", "3", "--only", "js-status-1,js-status-3", "--parallel", "1"],
-                "--parallel needs one CPU for each run (runs: 2, CPUs: 1)",
-            ),
-        ]
-        for args, message in cases:
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(message, result.stderr)
-
-    def test_resume_option_errors(self) -> None:
-        empty = self.dir / "empty"
-        empty.mkdir()
-        cases = [
-            (["--resume"], "--resume needs --out"),
-            (["--resume", "--out", str(empty)], f"--resume: no versions.txt in {empty}"),
-            (["--resume", "--validity"], "--validity cannot go with --resume"),
-            (["--resume", "--new-seed-sets"], "--resume cannot go with --new-seed-sets"),
-        ]
-        for args, message in cases:
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(message, result.stderr)
-
-    def test_only_and_resume_accepted(self) -> None:
+    def test_options_accepted(self) -> None:
+        # Each case passes the option checks and stops at the repository
+        # check, because the test runs outside the repository.
         out = self.dir / "old"
         write(out / "versions.txt", "mutator_commit: abc\n")
-        result = self.run_script(
-            "--runs", "js-status,ruby-status", "--repeat", "2", "--only", "ruby-status-2,js-status-1",
-            "--parallel", "3,4", "--resume", "--out", str(out),
-        )  # fmt: skip
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
-
-    def test_parallel_option_errors(self) -> None:
-        not_a_list = "--parallel needs CPU numbers separated by commas"
-        cases = [
-            (["--parallel"], "--parallel needs a value"),
-            (["--parallel", ""], "--parallel needs a value"),
-            (["--parallel", "1,x,2,3"], not_a_list),
-            (["--parallel", "01,2,3,4"], not_a_list),
-            (["--parallel", "1,,2,3"], not_a_list),
-            (
-                ["--parallel", "1,2"],
-                "--parallel needs one CPU for each run (runs: 4, CPUs: 2)",
-            ),
-            (["--parallel", "1,1,2,3"], "CPU 1 is in --parallel more than once"),
-            # A run named twice counts once
-            (
-                ["--runs", "js-custom,js-custom", "--parallel", "1,2"],
-                "--parallel needs one CPU for each run (runs: 1, CPUs: 2)",
-            ),
-            # Each repeat of a run needs its own CPU
-            (
-                ["--runs", "js-custom", "--repeat", "3", "--parallel", "1,2"],
-                "--parallel needs one CPU for each run (runs: 3, CPUs: 2)",
-            ),
+        other_fuzzers = [
+            "js-afl-dict",
+            "js-nautilus",
+            "js-fuzzilli",
+            "js-fuzzilli-seeded",
+            "ruby-afl-dict",
+            "ruby-nautilus",
+            "qjs-afl-dict",
+            "qjs-nautilus",
+            "qjs-fuzzilli",
+            "qjs-fuzzilli-seeded",
         ]
-        for args, message in cases:
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(message, result.stderr)
-
-    def test_jobs_option_errors(self) -> None:
-        cases = [
-            (["--jobs"], "--jobs needs a value"),
-            (["--jobs", ""], "--jobs must be a whole number greater than 0"),
-            (["--jobs", "0"], "--jobs must be a whole number greater than 0"),
-            (["--jobs", "04"], "--jobs must be a whole number greater than 0"),
-            (["--jobs", "x"], "--jobs must be a whole number greater than 0"),
-        ]
-        for args, message in cases:
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(message, result.stderr)
-
-    def test_repeat_option_errors(self) -> None:
-        message = "--repeat must be a whole number greater than 0"
-        cases = [
-            (["--repeat"], "--repeat needs a value"),
-            (["--repeat", ""], message),
-            (["--repeat", "0"], message),
-            (["--repeat", "02"], message),
-            (["--repeat", "x"], message),
-        ]
-        for args, text in cases:
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(text, result.stderr)
-
-    def test_cpuset_option_errors(self) -> None:
-        message = "--cpuset-cpus needs CPU numbers or ranges separated by commas, for example 0-3"
-        cases = [
-            (["--cpuset-cpus"], "--cpuset-cpus needs a value"),
-            (["--cpuset-cpus", ""], message),
-            (["--cpuset-cpus", "a"], message),
-            (["--cpuset-cpus", "0-"], message),
-            (["--cpuset-cpus", "0,,1"], message),
-            # A second line or a space must not reach docker run as an option
-            (["--cpuset-cpus", "0\n--privileged"], message),
-            (["--cpuset-cpus", "0 --privileged"], message),
-            (["--cpuset-cpus", "--privileged\n0"], message),
-        ]
-        for args, text in cases:
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(text, result.stderr)
-
-    def test_ruby_status_run_accepted(self) -> None:
-        result = self.run_script("--runs", "ruby-status", "--repeat", "2", "--cpuset-cpus", "0-1,4")
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
-
-    def test_ruby_seeds_option_errors(self) -> None:
-        cases = [
-            (["--ruby-seeds"], "--ruby-seeds needs a value"),
-            (["--ruby-seeds", "real"], "--ruby-seeds: unknown Ruby seed set real (mruby or generated)"),
-            (["--validity", "--ruby-seeds", ""], "--ruby-seeds: unknown Ruby seed set  (mruby or generated)"),
-        ]
-        for args, message in cases:
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(message, result.stderr)
-
-    def test_ruby_seeds_option_accepted(self) -> None:
-        # The validity check can use either Ruby seed set, and the network
-        for args in (
-            ["--ruby-seeds", "generated", "--validity"],
-            ["--ruby-seeds", "mruby"],
-            ["--validity", "--allow-network"],
-        ):
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+        cases = {
+            "only and resume": [
+                [
+                    "--runs",
+                    "js-status,ruby-status",
+                    "--repeat",
+                    "2",
+                    "--only",
+                    "ruby-status-2,js-status-1",
+                    "--parallel",
+                    "3,4",
+                    "--resume",
+                    "--out",
+                    str(out),
+                ],
+            ],
+            "ruby status run": [["--runs", "ruby-status", "--repeat", "2", "--cpuset-cpus", "0-1,4"]],
+            # The validity check can use either Ruby seed set, and the network
+            "ruby seeds": [
+                ["--ruby-seeds", "generated", "--validity"],
+                ["--ruby-seeds", "mruby"],
+                ["--validity", "--allow-network"],
+            ],
+            "replay": [["--replay", str(self.campaign_result()), "--cpuset-cpus", "0-3"]],
+            # The validity check can use either Ruby grammar
+            "ruby grammar": [["--ruby-grammar", "json", "--validity"], ["--ruby-grammar", "g4"]],
+            # The run is known, so the script stops at the repository check
+            "js status run": [["--runs", "js-status,js-custom", "--parallel", "1,2"]],
+            "qjs runs": [["--runs", "qjs-custom,qjs-mixed,qjs-status", "--parallel", "1,2,3"]],
+            "runs of the other fuzzers": [
+                [
+                    "--runs",
+                    ",".join(other_fuzzers),
+                    "--parallel",
+                    ",".join(str(cpu) for cpu in range(len(other_fuzzers))),
+                ]
+            ],
+            # CPU 0 is valid
+            "parallel": [["--runs", "ruby-custom,js-custom", "--parallel", "0,7"]],
+            "fuzzilli seed sample": [["--runs", "js-fuzzilli-seeded", "--fuzzilli-seed-sample", "300"]],
+            "fuzzilli max instructions": [
+                ["--runs", "js-fuzzilli-seeded", "--fuzzilli-max-instructions", value] for value in ("0", "5000")
+            ],
+            "fuzzilli import mode": [
+                ["--runs", "js-fuzzilli-seeded", "--fuzzilli-import-mode", mode]
+                for mode in ("default", "unminimized", "full")
+            ],
+        }
+        for group, group_cases in cases.items():
+            for args in group_cases:
+                with self.subTest(case=f"{group} {args}"):
+                    result = self.run_script(*args)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
 
     def campaign_result(self) -> Path:
         """Write a campaign result with the queue of one run."""
@@ -1775,103 +1767,6 @@ class RunCampaignOptionsTest(TempDirTest):
         result = self.run_script("--replay", folder)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("no run folder", result.stderr)
-
-    def test_replay_option_accepted(self) -> None:
-        result = self.run_script("--replay", str(self.campaign_result()), "--cpuset-cpus", "0-3")
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
-
-    def test_ruby_grammar_option_errors(self) -> None:
-        cases = [
-            (["--ruby-grammar"], "--ruby-grammar needs a value"),
-            (["--ruby-grammar", "ruby"], "--ruby-grammar: unknown Ruby grammar ruby (g4 or json)"),
-            (["--validity", "--ruby-grammar", ""], "--ruby-grammar: unknown Ruby grammar  (g4 or json)"),
-        ]
-        for args, message in cases:
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(message, result.stderr)
-
-    def test_ruby_grammar_option_accepted(self) -> None:
-        # The validity check can use either Ruby grammar
-        for args in (["--ruby-grammar", "json", "--validity"], ["--ruby-grammar", "g4"]):
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
-
-    def test_js_status_run_accepted(self) -> None:
-        # The run is known, so the script stops at the repository check
-        result = self.run_script("--runs", "js-status,js-custom", "--parallel", "1,2")
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
-
-    def test_qjs_runs_accepted(self) -> None:
-        result = self.run_script("--runs", "qjs-custom,qjs-mixed,qjs-status", "--parallel", "1,2,3")
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
-        # The default runs have no qjs run, so four CPUs are wrong here
-        result = self.run_script("--runs", "qjs-custom,qjs-mixed,qjs-status", "--parallel", "1,2,3,4")
-        self.assertIn("(runs: 3, CPUs: 4)", result.stderr)
-
-    def test_runs_of_the_other_fuzzers_accepted(self) -> None:
-        runs = [
-            "js-afl-dict",
-            "js-nautilus",
-            "js-fuzzilli",
-            "js-fuzzilli-seeded",
-            "ruby-afl-dict",
-            "ruby-nautilus",
-            "qjs-afl-dict",
-            "qjs-nautilus",
-            "qjs-fuzzilli",
-            "qjs-fuzzilli-seeded",
-        ]
-        cpus = ",".join(str(cpu) for cpu in range(len(runs)))
-        result = self.run_script("--runs", ",".join(runs), "--parallel", cpus)
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
-        result = self.run_script("--runs", "ruby-fuzzilli")
-        self.assertIn("unknown run ruby-fuzzilli", result.stderr)
-
-    def test_fuzzilli_seed_sample_option(self) -> None:
-        result = self.run_script("--runs", "js-fuzzilli-seeded", "--fuzzilli-seed-sample", "300")
-        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
-        for value in ("", "0", "030", "x"):
-            with self.subTest(value=value):
-                result = self.run_script("--fuzzilli-seed-sample", value)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("--fuzzilli-seed-sample must be a whole number greater than 0", result.stderr)
-
-    def test_fuzzilli_max_instructions_option(self) -> None:
-        for value in ("0", "5000"):
-            with self.subTest(value=value):
-                result = self.run_script("--runs", "js-fuzzilli-seeded", "--fuzzilli-max-instructions", value)
-                self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
-        for value in ("", "05", "x"):
-            with self.subTest(value=value):
-                result = self.run_script("--fuzzilli-max-instructions", value)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("--fuzzilli-max-instructions must be a whole number", result.stderr)
-
-    def test_fuzzilli_import_mode_option(self) -> None:
-        for mode in ("default", "unminimized", "full"):
-            with self.subTest(mode=mode):
-                result = self.run_script("--runs", "js-fuzzilli-seeded", "--fuzzilli-import-mode", mode)
-                self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
-        for args in (["--fuzzilli-import-mode"], ["--fuzzilli-import-mode", "minimized"]):
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn("--fuzzilli-import-mode", result.stderr)
-
-    def test_parallel_option_accepted(self) -> None:
-        # CPU 0 is valid. The script passes the option checks and stops at
-        # the repository check, because the test runs outside the repository.
-        result = self.run_script("--runs", "ruby-custom,js-custom", "--parallel", "0,7")
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
 
 
 class InContainerOptionsTest(TempDirTest):
@@ -1993,22 +1888,16 @@ class InContainerOptionsTest(TempDirTest):
                 f"{opt}/gm-js/src/benchmark/benchmark-javascript",
             ],
         )
-
-    def test_ruby_g4_falls_back_to_json(self) -> None:
+        # The json grammar picks the json build, also if a g4 build exists
+        lines = self.run_functions('select_ruby_mutator json; echo "$RUBY_GM $ruby_grammar"')
+        self.assertEqual(lines, [f"{opt}/gm-ruby json"])
         # The image of a mutator commit without the Ruby .g4 grammar has no
         # g4 build
-        opt = self.dir / "opt"
-        (opt / "gm-ruby-g4").mkdir(parents=True)
+        (opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so").unlink()
         lines = self.run_functions('select_ruby_mutator g4; echo "$RUBY_GM $ruby_grammar"; validity_bench ruby ruby')
         self.assertEqual(len(lines), 3, lines)
         self.assertIn("the mutator commit has no Ruby .g4 grammar", lines[0])
         self.assertEqual(lines[1:], [f"{opt}/gm-ruby json", f"{opt}/gm-ruby/src/benchmark/benchmark-ruby"])
-
-    def test_ruby_json_build(self) -> None:
-        opt = self.dir / "opt"
-        write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
-        lines = self.run_functions('select_ruby_mutator json; echo "$RUBY_GM $ruby_grammar"')
-        self.assertEqual(lines, [f"{opt}/gm-ruby json"])
 
 
 # A fake docker: it logs each call and gives the output that run-campaign.sh
@@ -2322,72 +2211,75 @@ class RunCampaignOwnerTest(TempDirTest):
 class RunCampaignEnvTest(TempDirTest):
     """run-campaign.sh --env with a fake docker."""
 
-    def test_parse_cache_states_reaches_the_container(self) -> None:
-        self.check_env_reaches_the_container("PARSE_CACHE_STATES=5000")
-
-    def test_output_hashes_reaches_the_container(self) -> None:
-        self.check_env_reaches_the_container("OUTPUT_HASHES=0")
-
-    def test_rules_mutation_once_reaches_the_container(self) -> None:
-        self.check_env_reaches_the_container("RULES_MUTATION_ONCE=0")
-
-    def test_fuzz_steps_max_reaches_the_container(self) -> None:
-        self.check_env_reaches_the_container("FUZZ_STEPS_MAX=700")
-
-    def test_pool_first_percent_reaches_the_container(self) -> None:
-        self.check_env_reaches_the_container("POOL_FIRST_PERCENT=50")
-
-    def test_regen_size_factor_reaches_the_container(self) -> None:
-        self.check_env_reaches_the_container("REGEN_SIZE_FACTOR=4")
-
-    def test_weight_file_of_the_mutator_commit_reaches_the_container(self) -> None:
+    def test_env_settings_reach_the_container(self) -> None:
         # The image holds the mutator commit in /opt/gm-js, so the weight file
         # of the JavaScript grammar has this path in the container
         path = "grammars/g4/javascript/alternative-weights.json"
         self.assertTrue((CAMPAIGN_DIR.parent / path).is_file())
-        self.check_env_reaches_the_container(f"ALTERNATIVE_WEIGHTS=/opt/gm-js/{path}")
+        settings = [
+            "PARSE_CACHE_STATES=5000",
+            "OUTPUT_HASHES=0",
+            "RULES_MUTATION_ONCE=0",
+            "FUZZ_STEPS_MAX=700",
+            "POOL_FIRST_PERCENT=50",
+            "REGEN_SIZE_FACTOR=4",
+            f"ALTERNATIVE_WEIGHTS=/opt/gm-js/{path}",
+            # A path value and a word value
+            "ALTERNATIVE_WEIGHTS=/opt/gm-js/grammars/g4/javascript/w-1.json",
+            "STAGE_WEIGHTS=adaptive",
+        ]
+        for setting in settings:
+            with self.subTest(case=setting):
+                self.check_env_reaches_the_container(setting)
 
-    def test_path_value_reaches_the_container(self) -> None:
-        self.check_env_reaches_the_container("ALTERNATIVE_WEIGHTS=/opt/gm-js/grammars/g4/javascript/w-1.json")
+    def test_ruby_options_and_network_reach_the_container(self) -> None:
+        # Each case runs the script again in a new folder
+        with self.subTest(case="ruby seeds"):
+            call, versions = self.run_campaign("--ruby-seeds", "generated")
+            self.assertIn(" --ruby-seeds generated", call)
+            self.assertIn("--runs ruby-custom --ref HEAD --ruby-seeds generated\n", versions)
+        with self.subTest(case="ruby grammar"):
+            call, versions = self.run_campaign("--ruby-grammar", "json")
+            self.assertIn(" --ruby-grammar json", call)
+            self.assertIn("--runs ruby-custom --ref HEAD --ruby-grammar json\n", versions)
+        with self.subTest(case="allow network"):
+            call, versions = self.run_campaign("--allow-network")
+            self.assertIn(" --network default ", call)
+            self.assertNotIn("--network none", call)
+            self.assertIn("--runs ruby-custom --ref HEAD --allow-network\n", versions)
 
-    def test_word_value_reaches_the_container(self) -> None:
-        self.check_env_reaches_the_container("STAGE_WEIGHTS=adaptive")
-
-    def test_ruby_seeds_reach_the_container(self) -> None:
-        call, versions = self.run_campaign("--ruby-seeds", "generated")
-        self.assertIn(" --ruby-seeds generated", call)
-        self.assertIn("--runs ruby-custom --ref HEAD --ruby-seeds generated\n", versions)
-
-    def test_default_ruby_seeds(self) -> None:
-        # The container gets the default set; the command stays as before
+    def test_defaults_and_no_network(self) -> None:
+        # The container gets the default seeds and grammar; the command stays
+        # as before
         call, versions = self.run_campaign()
         self.assertIn(" --ruby-seeds mruby", call)
         self.assertNotIn("--ruby-seeds", versions)
-
-    def test_ruby_grammar_reaches_the_container(self) -> None:
-        call, versions = self.run_campaign("--ruby-grammar", "json")
-        self.assertIn(" --ruby-grammar json", call)
-        self.assertIn("--runs ruby-custom --ref HEAD --ruby-grammar json\n", versions)
-
-    def test_default_ruby_grammar(self) -> None:
-        # The container gets the default grammar; the command stays as before
-        call, versions = self.run_campaign()
         self.assertIn(" --ruby-grammar g4", call)
         self.assertNotIn("--ruby-grammar", versions)
+        # A step before the runs downloads the test suites into the volume.
+        # The container of the runs then gets no network.
+        self.assertIn(" --network none ", call)
+        downloads = [c for c in self.calls if "in-container.sh --fetch-only" in c]
+        self.assertEqual(len(downloads), 1, self.calls)
+        self.assertNotIn("--network", downloads[0])
+        self.assertIn(" -v grammar-mutator-campaign:/work ", downloads[0])
+        self.assertLess(self.calls.index(downloads[0]), self.calls.index(call))
+        self.assertNotIn("--allow-network", versions)
 
     def run_campaign(self, *args: str) -> tuple:
-        """Run a ruby-custom campaign with a fake docker. Return the call of
-        in-container.sh and versions.txt."""
-        bin_dir = self.dir / "bin"
+        """Run a ruby-custom campaign with a fake docker, in a new folder.
+        Return the call of in-container.sh and versions.txt."""
+        base = Path(tempfile.mkdtemp(dir=self.dir))
+        bin_dir = base / "bin"
         write(bin_dir / "docker", FAKE_DOCKER)
         (bin_dir / "docker").chmod(0o755)
-        out = self.dir / "result"
-        log = self.dir / "docker.log"
+        out = base / "result"
+        log = base / "docker.log"
         log.write_text("")
         env = dict(
             os.environ,
             PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            TMPDIR=str(self.dir),
+            TMPDIR=str(base),
             FAKE_DOCKER_LOG=str(log),
             FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
         )
@@ -2406,35 +2298,18 @@ class RunCampaignEnvTest(TempDirTest):
         self.assertEqual(len(calls), 1, self.calls)
         return calls[0], (out / "versions.txt").read_text()
 
-    def test_runs_have_no_network(self) -> None:
-        # A step before the runs downloads the test suites into the volume.
-        # The container of the runs then gets no network.
-        call, versions = self.run_campaign()
-        self.assertIn(" --network none ", call)
-        downloads = [c for c in self.calls if "in-container.sh --fetch-only" in c]
-        self.assertEqual(len(downloads), 1, self.calls)
-        self.assertNotIn("--network", downloads[0])
-        self.assertIn(" -v grammar-mutator-campaign:/work ", downloads[0])
-        self.assertLess(self.calls.index(downloads[0]), self.calls.index(call))
-        self.assertNotIn("--allow-network", versions)
-
-    def test_allow_network(self) -> None:
-        call, versions = self.run_campaign("--allow-network")
-        self.assertIn(" --network default ", call)
-        self.assertNotIn("--network none", call)
-        self.assertIn("--runs ruby-custom --ref HEAD --allow-network\n", versions)
-
     def check_env_reaches_the_container(self, setting: str) -> None:
         name, value = setting.split("=", 1)
-        bin_dir = self.dir / "bin"
+        base = Path(tempfile.mkdtemp(dir=self.dir))
+        bin_dir = base / "bin"
         write(bin_dir / "docker", FAKE_DOCKER)
         (bin_dir / "docker").chmod(0o755)
-        out = self.dir / "result"
-        log = self.dir / "docker.log"
+        out = base / "result"
+        log = base / "docker.log"
         env = dict(
             os.environ,
             PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            TMPDIR=str(self.dir),
+            TMPDIR=str(base),
             FAKE_DOCKER_LOG=str(log),
             FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
         )

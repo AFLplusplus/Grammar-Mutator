@@ -81,6 +81,16 @@ class HarnessStatusTest : public ::testing::Test {
 
   }
 
+  // Start a new mutator, so that each case of a test has no old counts
+  void restart() {
+
+    afl_custom_deinit(data);
+    data = nullptr;
+    unsetenv(GM_STATUS_ENV);
+    data = afl_custom_init(nullptr, 0);
+
+  }
+
 };
 
 TEST_F(HarnessStatusTest, InitMakesSegmentAndSetsVariable) {
@@ -95,20 +105,52 @@ TEST_F(HarnessStatusTest, InitMakesSegmentAndSetsVariable) {
 
 }
 
+// The run of a fuzz output counts by the result of the child. A child with no
+// report counts as none. A bad harness writes a result that version 1 does not
+// have, and the run counts as other.
 TEST_F(HarnessStatusTest, ChildReportIsCountedForFuzzOutput) {
 
-  data->status_pending = true;
-  run_reporter("3", "4", "17");  // GM_RESULT_ERROR
+  const struct {
 
-  afl_custom_post_run(data);
+    const char *name;
+    const char *result;  // the arguments of the reporter
+    const char *error;
+    const char *stop;
+    int         counted;  // the GM_RESULT_* value that the run counts for
+    bool        details;  // check the error, the stop, and the report count
 
-  EXPECT_EQ(data->status_counts[GM_RESULT_ERROR], 1u);
-  EXPECT_EQ(data->last_status.result, (uint32_t)GM_RESULT_ERROR);
-  EXPECT_EQ(data->last_status.error, 4u);
-  EXPECT_EQ(data->last_status.stop, 17u);
-  EXPECT_EQ(data->last_status.reports, 1u);
-  EXPECT_EQ(data->status->result, (uint32_t)GM_RESULT_NONE);
-  EXPECT_FALSE(data->status_pending);
+  } rows[] = {
+
+      {"error", "3", "4", "17", GM_RESULT_ERROR, true},
+      {"no_report", "none", nullptr, nullptr, GM_RESULT_NONE, false},
+      {"garbage", "99", "0", "0", GM_RESULT_OTHER, false},
+
+  };
+
+  for (const auto &row : rows) {
+
+    SCOPED_TRACE(row.name);
+    restart();
+    ASSERT_NE(data, nullptr);
+    data->status_pending = true;
+    run_reporter(row.result, row.error, row.stop);
+
+    afl_custom_post_run(data);
+
+    for (int r = GM_RESULT_NONE; r <= GM_RESULT_OTHER; ++r)
+      EXPECT_EQ(data->status_counts[r], r == row.counted ? 1u : 0u) << r;
+    EXPECT_EQ(data->last_status.result, (uint32_t)row.counted);
+    EXPECT_EQ(data->status->result, (uint32_t)GM_RESULT_NONE);
+    EXPECT_FALSE(data->status_pending);
+    if (row.details) {
+
+      EXPECT_EQ(data->last_status.error, 4u);
+      EXPECT_EQ(data->last_status.stop, 17u);
+      EXPECT_EQ(data->last_status.reports, 1u);
+
+    }
+
+  }
 
 }
 
@@ -123,62 +165,63 @@ static uint64_t stage_count_sum(const my_mutator_t *data) {
 
 }
 
-// The result of a fuzz output counts for the stage of the output
+// The result of a fuzz output counts for the stage of the output. An output
+// with no known stage counts only in the totals. A run that is not of a fuzz
+// output counts for no stage and not in the totals.
 TEST_F(HarnessStatusTest, ChildReportIsCountedForItsStage) {
 
-  data->described_stage = MUTATOR_STAGE_SPLICE;
-  data->status_pending = true;
-  run_reporter("2", "5", "3");  // GM_RESULT_SYNTAX
-  afl_custom_post_run(data);
-  data->described_stage = MUTATOR_STAGE_RULES;
-  data->status_pending = true;
-  run_reporter("none");
-  afl_custom_post_run(data);
+  {
 
-  EXPECT_EQ(data->stage_status_counts[MUTATOR_STAGE_SPLICE][GM_RESULT_SYNTAX],
-            1u);
-  EXPECT_EQ(data->stage_status_counts[MUTATOR_STAGE_RULES][GM_RESULT_NONE], 1u);
-  EXPECT_EQ(stage_count_sum(data), 2u);
+    SCOPED_TRACE("stage");
+    data->described_stage = MUTATOR_STAGE_SPLICE;
+    data->status_pending = true;
+    run_reporter("2", "5", "3");  // GM_RESULT_SYNTAX
+    afl_custom_post_run(data);
+    data->described_stage = MUTATOR_STAGE_RULES;
+    data->status_pending = true;
+    run_reporter("none");
+    afl_custom_post_run(data);
 
-  // A run that is not of a fuzz output counts for no stage
-  run_reporter("1", "0", "5");
-  afl_custom_post_run(data);
-  EXPECT_EQ(stage_count_sum(data), 2u);
+    EXPECT_EQ(data->stage_status_counts[MUTATOR_STAGE_SPLICE][GM_RESULT_SYNTAX],
+              1u);
+    EXPECT_EQ(data->stage_status_counts[MUTATOR_STAGE_RULES][GM_RESULT_NONE],
+              1u);
+    EXPECT_EQ(stage_count_sum(data), 2u);
 
-}
+    // A run that is not of a fuzz output counts for no stage
+    run_reporter("1", "0", "5");
+    afl_custom_post_run(data);
+    EXPECT_EQ(stage_count_sum(data), 2u);
 
-// A run of an output with no known stage counts only in the totals
-TEST_F(HarnessStatusTest, RunWithoutStageCountsOnlyInTotals) {
+  }
 
-  data->described_stage = UINT8_MAX;
-  data->status_pending = true;
-  run_reporter("1", "0", "5");  // GM_RESULT_OK
-  afl_custom_post_run(data);
-  EXPECT_EQ(data->status_counts[GM_RESULT_OK], 1u);
-  EXPECT_EQ(stage_count_sum(data), 0u);
+  {
 
-}
+    SCOPED_TRACE("no_stage");
+    restart();
+    ASSERT_NE(data, nullptr);
+    data->described_stage = UINT8_MAX;
+    data->status_pending = true;
+    run_reporter("1", "0", "5");  // GM_RESULT_OK
+    afl_custom_post_run(data);
+    EXPECT_EQ(data->status_counts[GM_RESULT_OK], 1u);
+    EXPECT_EQ(stage_count_sum(data), 0u);
 
-TEST_F(HarnessStatusTest, RunWithoutReportCountsNone) {
+  }
 
-  data->status_pending = true;
-  run_reporter("none");
-  afl_custom_post_run(data);
+  {
 
-  EXPECT_EQ(data->status_counts[GM_RESULT_NONE], 1u);
-  for (int r = GM_RESULT_OK; r <= GM_RESULT_OTHER; ++r)
-    EXPECT_EQ(data->status_counts[r], 0u);
+    SCOPED_TRACE("no_fuzz_output");
+    restart();
+    ASSERT_NE(data, nullptr);
+    run_reporter("1", "0", "5");  // GM_RESULT_OK
+    afl_custom_post_run(data);
 
-}
+    for (int r = GM_RESULT_NONE; r <= GM_RESULT_OTHER; ++r)
+      EXPECT_EQ(data->status_counts[r], 0u);
+    EXPECT_EQ(data->status->result, (uint32_t)GM_RESULT_NONE);
 
-TEST_F(HarnessStatusTest, RunWithoutFuzzOutputIsNotCounted) {
-
-  run_reporter("1", "0", "5");  // GM_RESULT_OK
-  afl_custom_post_run(data);
-
-  for (int r = GM_RESULT_NONE; r <= GM_RESULT_OTHER; ++r)
-    EXPECT_EQ(data->status_counts[r], 0u);
-  EXPECT_EQ(data->status->result, (uint32_t)GM_RESULT_NONE);
+  }
 
 }
 
@@ -261,17 +304,6 @@ TEST_F(HarnessStatusTest, FuzzOutputSetsFlagAndQueueGetClearsIt) {
   EXPECT_FALSE(data->status_pending);
 
   remove_directory(out_dir.c_str());
-
-}
-
-// A bad harness writes a result that version 1 does not have
-TEST_F(HarnessStatusTest, GarbageResultCountsAsOther) {
-
-  data->status_pending = true;
-  run_reporter("99", "0", "0");
-  afl_custom_post_run(data);
-  EXPECT_EQ(data->status_counts[GM_RESULT_OTHER], 1u);
-  EXPECT_EQ(data->last_status.result, (uint32_t)GM_RESULT_OTHER);
 
 }
 

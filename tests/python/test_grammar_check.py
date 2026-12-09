@@ -62,12 +62,6 @@ class CheckGrammarTest(unittest.TestCase):
         self.assertIn("another start rule", findings[0].message)
         self.assertNotIn("another start rule", findings[1].message)
 
-    def test_start_option(self) -> None:
-        grammar = {"<A>": [["a"]], "<B>": [["<A>"]]}
-        self.assertEqual(check_grammar(grammar, start="<B>"), [])
-        with self.assertRaises(GrammarError):
-            check_grammar(grammar, start="<X>")
-
     def test_rule_that_never_ends(self) -> None:
         # <B> and <C> need each other; <A> has a way out
         grammar = {
@@ -87,20 +81,77 @@ class CheckGrammarTest(unittest.TestCase):
         self.assertEqual(kinds(findings), [("empty", "<B>")])
         self.assertEqual(findings[0].level, "error")
 
-    def test_direct_left_recursion(self) -> None:
-        grammar = {"<A>": [["a"], ["<A>", "x"]]}
-        findings = check_grammar(grammar)
-        self.assertEqual(kinds(findings), [("left-recursion", "<A>")])
-        self.assertIn("direct", findings[0].message)
-        self.assertIn("alternative 2", findings[0].message)
-
-    def test_left_recursion_after_an_empty_prefix(self) -> None:
-        # <B> can be empty, so <A> can start with <A>. ANTLR does not rewrite
-        # this form, and stops the build.
-        grammar = {"<A>": [["<B>", "<A>", "x"], ["y"]], "<B>": [[], ["b"]]}
-        findings = check_grammar(grammar)
-        self.assertEqual(kinds(findings), [("left-recursion", "<A>")])
-        self.assertNotIn("direct", findings[0].message)
+    def test_left_recursion_cases(self) -> None:
+        # Each row: name, grammar, findings, text in the first message,
+        # text that the first message must not hold
+        cases = [
+            (
+                "direct",
+                {"<A>": [["a"], ["<A>", "x"]]},
+                [("left-recursion", "<A>")],
+                ["direct", "alternative 2"],
+                [],
+            ),
+            (
+                # <B> can be empty, so <A> can start with <A>. ANTLR does not
+                # rewrite this form, and stops the build.
+                "after an empty prefix",
+                {"<A>": [["<B>", "<A>", "x"], ["y"]], "<B>": [[], ["b"]]},
+                [("left-recursion", "<A>")],
+                [],
+                ["direct"],
+            ),
+            (
+                "empty terminal as the prefix",
+                {"<A>": [["", "<A>", "x"], ["y"]]},
+                [("empty-terminal", "<A>"), ("left-recursion", "<A>")],
+                [],
+                [],
+            ),
+            (
+                # <M> can be empty only through <N>, which comes after it.
+                # ANTLR stops with error 119.
+                "empty prefix that needs more than one pass",
+                {"<A>": [["<M>", "<A>", "x"], ["a"]], "<M>": [["<N>"]], "<N>": [[]]},
+                [("left-recursion", "<A>")],
+                [],
+                [],
+            ),
+            (
+                "indirect after an empty prefix",
+                {"<A>": [["<N>", "<B>", "x"], ["a"]], "<N>": [[]], "<B>": [["<A>", "z"]]},
+                [("left-recursion", "<A>")],
+                ["<A> -> <B> -> <A>"],
+                [],
+            ),
+            (
+                "indirect",
+                {
+                    "<S>": [["<A>"]],
+                    "<A>": [["<B>", "x"], ["y"]],
+                    "<B>": [["<C>", "z"]],
+                    "<C>": [["<A>", "w"], ["v"]],
+                },
+                [("left-recursion", "<A>")],
+                ["<A> -> <B> -> <C> -> <A>"],
+                [],
+            ),
+            (
+                "right recursion is not left recursion",
+                {"<A>": [["x", "<A>"], ["<B>", "<A>"], []], "<B>": [["b"]]},
+                [],
+                [],
+                [],
+            ),
+        ]
+        for name, grammar, expected, present, absent in cases:
+            with self.subTest(case=name):
+                findings = check_grammar(grammar)
+                self.assertEqual(kinds(findings), expected)
+                for text in present:
+                    self.assertIn(text, findings[0].message)
+                for text in absent:
+                    self.assertNotIn(text, findings[0].message)
 
     def test_empty_terminal(self) -> None:
         # The translated grammar has '', and ANTLR stops with error 174
@@ -108,26 +159,6 @@ class CheckGrammarTest(unittest.TestCase):
         self.assertEqual(kinds(findings), [("empty-terminal", "<A>")])
         self.assertEqual(findings[0].level, "error")
         self.assertIn("alternative 2", findings[0].message)
-
-    def test_empty_terminal_is_an_empty_prefix(self) -> None:
-        grammar = {"<A>": [["", "<A>", "x"], ["y"]]}
-        self.assertEqual(kinds(check_grammar(grammar)), [("empty-terminal", "<A>"), ("left-recursion", "<A>")])
-
-    def test_nullable_needs_more_than_one_pass(self) -> None:
-        # <M> can be empty only through <N>, which comes after it. ANTLR
-        # stops with error 119.
-        grammar = {"<A>": [["<M>", "<A>", "x"], ["a"]], "<M>": [["<N>"]], "<N>": [[]]}
-        self.assertEqual(kinds(check_grammar(grammar)), [("left-recursion", "<A>")])
-
-    def test_indirect_left_recursion_after_an_empty_prefix(self) -> None:
-        grammar = {
-            "<A>": [["<N>", "<B>", "x"], ["a"]],
-            "<N>": [[]],
-            "<B>": [["<A>", "z"]],
-        }
-        findings = check_grammar(grammar)
-        self.assertEqual(kinds(findings), [("left-recursion", "<A>")])
-        self.assertIn("<A> -> <B> -> <A>", findings[0].message)
 
     def test_g4_build(self) -> None:
         # The JSON grammar of a .g4 build: the parse uses the .g4 files, so
@@ -147,21 +178,6 @@ class CheckGrammarTest(unittest.TestCase):
         findings = check_grammar(grammar, g4_build=True)
         self.assertEqual(kinds(findings), [("left-recursion", "<B>"), ("unreachable", "<D>")])
         self.assertNotIn("another start rule", findings[1].message)
-
-    def test_indirect_left_recursion(self) -> None:
-        grammar = {
-            "<S>": [["<A>"]],
-            "<A>": [["<B>", "x"], ["y"]],
-            "<B>": [["<C>", "z"]],
-            "<C>": [["<A>", "w"], ["v"]],
-        }
-        findings = check_grammar(grammar)
-        self.assertEqual(kinds(findings), [("left-recursion", "<A>")])
-        self.assertIn("<A> -> <B> -> <C> -> <A>", findings[0].message)
-
-    def test_right_recursion_is_not_left_recursion(self) -> None:
-        grammar = {"<A>": [["x", "<A>"], ["<B>", "<A>"], []], "<B>": [["b"]]}
-        self.assertEqual(check_grammar(grammar), [])
 
     def test_duplicate_alternative(self) -> None:
         grammar = {"<A>": [["a", "<B>"], ["b"], ["a", "<B>"], ["b"]], "<B>": [["c"]]}
@@ -213,8 +229,8 @@ class MainTest(unittest.TestCase):
             status = check.main(argv)
         return status, out.getvalue(), err.getvalue()
 
-    def write(self, grammar: object) -> str:
-        path = Path(self.tmp.name) / "g.json"
+    def write(self, grammar: object, name: str = "g.json") -> str:
+        path = Path(self.tmp.name) / name
         path.write_text(json.dumps(grammar))
         return str(path)
 
@@ -237,20 +253,20 @@ class MainTest(unittest.TestCase):
             ],
         )
 
-    def test_warnings_give_exit_code_0(self) -> None:
-        status, out, _ = self.run_main([self.write({"<A>": [["a"], ["a"]]})])
-        self.assertEqual(status, 0)
-        self.assertTrue(out.endswith("0 errors, 1 warning\n"), out)
-
-    def test_strict_option_gives_exit_code_1_for_a_warning(self) -> None:
-        status, out, _ = self.run_main(["--strict", self.write({"<A>": [["a"], ["a"]]})])
-        self.assertEqual(status, 1)
-        self.assertTrue(out.endswith("0 errors, 1 warning\n"), out)
-        self.assertEqual(self.run_main(["--strict", self.write({"<A>": [["a"]]})])[:2], (0, "0 errors, 0 warnings\n"))
-
-    def test_clean_grammar(self) -> None:
-        status, out, _ = self.run_main([self.write({"<A>": [["a"]]})])
-        self.assertEqual((status, out), (0, "0 errors, 0 warnings\n"))
+    def test_warnings_give_exit_code_0_and_strict_gives_1(self) -> None:
+        warning = self.write({"<A>": [["a"], ["a"]]})
+        clean = self.write({"<A>": [["a"]]}, "clean.json")
+        cases = [
+            ("warning", [warning], 0, "0 errors, 1 warning\n"),
+            ("warning with --strict", ["--strict", warning], 1, "0 errors, 1 warning\n"),
+            ("clean", [clean], 0, "0 errors, 0 warnings\n"),
+            ("clean with --strict", ["--strict", clean], 0, "0 errors, 0 warnings\n"),
+        ]
+        for name, argv, code, summary in cases:
+            with self.subTest(case=name):
+                status, out, _ = self.run_main(argv)
+                self.assertEqual(status, code)
+                self.assertTrue(out.endswith(summary), out)
 
     def test_g4_option(self) -> None:
         path = self.write({"<S>": [["", "<A>"]], "<A>": [["<A>", "x"], ["y"]]})

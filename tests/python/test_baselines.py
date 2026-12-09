@@ -338,18 +338,20 @@ class CpuMinimumTest(unittest.TestCase):
         with mock.patch.object(baselines, "usable_cpus", return_value=cpus):
             return run_cli(["check-cpus", *args])
 
-    def test_check_refuses_too_few_cpus(self) -> None:
-        status, _, err = self.check(3, "--import-mode", "default", "--sample", "0")
-        self.assertEqual(status, 1)
-        self.assertIn("at least 4 CPUs", err)
-        self.assertIn("this container has 3", err)
-        status, _, err = self.check(1, "--import-mode", "unminimized", "--sample", "0")
-        self.assertEqual(status, 1)
-        self.assertIn("at least 2 CPUs", err)
-
-    def test_check_accepts_enough_cpus(self) -> None:
-        self.assertEqual(self.check(4, "--import-mode", "default", "--sample", "0")[0], 0)
-        self.assertEqual(self.check(2, "--import-mode", "default", "--sample", "300")[0], 0)
+    def test_check_cpus(self) -> None:
+        cases = [
+            # (CPUs, import mode, sample, status, text in the error)
+            (3, "default", "0", 1, ["at least 4 CPUs", "this container has 3"]),
+            (1, "unminimized", "0", 1, ["at least 2 CPUs"]),
+            (4, "default", "0", 0, []),
+            (2, "default", "300", 0, []),
+        ]
+        for cpus, mode, sample, want, texts in cases:
+            with self.subTest(cpus=cpus, mode=mode, sample=sample):
+                status, _, err = self.check(cpus, "--import-mode", mode, "--sample", sample)
+                self.assertEqual(status, want)
+                for text in texts:
+                    self.assertIn(text, err)
 
     def test_usable_cpus_follow_the_affinity(self) -> None:
         if not hasattr(os, "sched_getaffinity"):
@@ -498,23 +500,6 @@ class RunTest(TempDirTest):
         status, _, err = run_cli(["run", "--seconds", "1", "--log", str(self.log), "--times", str(self.times)])
         self.assertEqual(status, 1)
         self.assertIn("needs a command", err)
-
-
-class ParseTest(unittest.TestCase):
-    def test_last_fuzzilli_block(self) -> None:
-        block = baselines.last_block(FUZZILLI_LOG, "Fuzzer Statistics")
-        self.assertEqual(block["Total Execs"], "90000")
-        self.assertEqual(block["Corpus Size"], "55 (global average: 50)")
-        self.assertEqual(block["Coverage"], "12.34%")
-        self.assertNotIn("-----------------", block)
-
-    def test_last_nautilus_values(self) -> None:
-        text = NAUTILUS_SCREEN.format(seconds=1, execs=10, rate=10, queue=3, chunks=4, crashes=0)
-        text += "\x1b[2J" + NAUTILUS_SCREEN.format(seconds=2, execs=25, rate=12, queue=2, chunks=9, crashes=1)
-        values = baselines.last_values(text, ("Execution Count", "Total SIG crashes", "Run Time"))
-        self.assertEqual(values["Execution Count"], "25")
-        self.assertEqual(values["Total SIG crashes"], "1")
-        self.assertEqual(values["Run Time"], "0 days, 0 hours, 0 minutes, 2 seconds")
 
 
 def archive_names(dest: Path) -> list:

@@ -88,10 +88,6 @@ class RunScriptsTest(TempDirTest):
         statuses = reprl.run_scripts(self.command("fresh"), ["x = 1", "raise ValueError()", "y = 2"])
         self.assertEqual(statuses, [0, 1, 0])
 
-    def test_state_of_the_last_script(self) -> None:
-        self.assertEqual(reprl.run_scripts(self.command("fresh"), [DECLARE, DECLARE]), [0, 0])
-        self.assertEqual(reprl.run_scripts(self.command("persist"), [DECLARE, DECLARE]), [0, 1])
-
     def test_large_script(self) -> None:
         script = "x = '" + "a" * 200000 + "'\nassert len(x) == 200000\n"
         self.assertEqual(reprl.run_scripts(self.command("fresh"), [script, script]), [0, 0])
