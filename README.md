@@ -168,10 +168,10 @@ They do not have to match the grammar.
 The mutator parses each seed when AFL++ loads it.
 What happens with a seed that the grammar does not cover depends on the kind of grammar:
 
-- **A JSON grammar:** the mutator keeps the bad part as a terminal node in the tree, so the seed does not lose much information. For example, `grammars/ruby.json` is a simplified Ruby grammar, so most real Ruby files have parse errors.
+- **A JSON grammar:** the parser keeps a bad part as a terminal node in the tree. But the lexer drops the text that no token of the grammar matches. For example, `grammars/ruby.json` is a small Ruby grammar, so the tree of a real Ruby file loses most of its text (see [ruby-seeds.md](doc/ruby-seeds.md#validity-of-the-outputs)).
 - **A `.g4` grammar:** a seed with a syntax error gets no tree, and the grammar mutator does not change it. The other AFL++ stages change it, unless `AFL_CUSTOM_MUTATOR_ONLY` is set. With `AFL_CUSTOM_MUTATOR_ONLY=1`, AFL++ does not fuzz this seed at all.
 
-For example, to use the test cases of the `mruby` project as seeds, clone it with `git clone https://github.com/mruby/mruby.git` and give `-i mruby/test/t` to `afl-fuzz`.
+For Ruby, [ruby-seeds.md](doc/ruby-seeds.md) gives a recipe that makes seeds from the tests and benchmarks of mruby 4.0.0.
 
 For JavaScript, [javascript-seeds.md](doc/javascript-seeds.md) gives a recipe that makes seeds from the test suites of JavaScript engines (test262, V8, and WebKit).
 
@@ -295,6 +295,7 @@ afl-fuzz -i seeds -o out -- /path/to/target @@
 - [customizing-grammars.md](doc/customizing-grammars.md): the JSON grammar format, ANTLR 4 grammars and their limits, and the parse time limit
 - [sample-fuzzing-targets.md](doc/sample-fuzzing-targets.md): build the sample targets `json-parser` and `mruby`
 - [javascript-seeds.md](doc/javascript-seeds.md): make JavaScript seeds from the test suites of JavaScript engines
+- [ruby-seeds.md](doc/ruby-seeds.md): make Ruby seeds from the tests and benchmarks of mruby
 - [harness-status.md](doc/harness-status.md): report the result of each run of the target to the mutator
 - [building-grammar-mutator.md](doc/building-grammar-mutator.md): the full build instructions, to fork the project, fix bugs, or contribute
 

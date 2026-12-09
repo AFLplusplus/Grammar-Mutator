@@ -601,7 +601,7 @@ def _run_one(argv: list[str], timeout: float) -> str:
 
 def run_filter(
     template: list[str],
-    shims: Path,
+    shims: Path | None,
     seeds_dir: Path,
     out_dir: Path,
     timeout: float,
@@ -610,7 +610,8 @@ def run_filter(
     """Copy the seeds that the engine runs in time to `out_dir`.
 
     `template` is the engine command. `{shims}` and `{seed}` in its
-    arguments become the shims path and the seed path.
+    arguments become the shims path and the seed path. Without a shims
+    file, `{shims}` becomes an empty text.
     """
     _check_folders(seeds_dir, out_dir)
     files = sorted(p for p in seeds_dir.rglob("*") if p.is_file() and _visible(p, seeds_dir))
@@ -620,7 +621,7 @@ def run_filter(
     def work(path: Path) -> str:
         if stop:
             return "failed"
-        values = {"shims": str(shims), "seed": str(path)}
+        values = {"shims": "" if shims is None else str(shims), "seed": str(path)}
         argv = [re.sub(r"\{(shims|seed)\}", lambda m: values[m.group(1)], arg) for arg in template]
         try:
             return _run_one(argv, timeout)
@@ -672,23 +673,42 @@ def _table(header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
+def engine_template(cmd: str) -> list[str]:
+    """Split the engine command of `filter --cmd`.
+
+    Stop with a CliError if the command is empty, has no `{seed}`, or names
+    an engine that cannot run.
+    """
+    try:
+        template = shlex.split(cmd)
+    except ValueError as err:
+        raise CliError(f"[-] Cannot split --cmd: {err}") from err
+    if not template:
+        raise CliError("[-] Empty --cmd")
+    if not any("{seed}" in arg for arg in template):
+        raise CliError("[-] --cmd has no {seed}")
+    if shutil.which(template[0]) is None:
+        raise CliError(f"[-] Cannot run {template[0]}")
+    return template
+
+
+def filter_report(summary: FilterSummary) -> str:
+    """Return the table of a filter run and one line for each crash."""
+    names = sorted(summary.seeds)
+    counters = (summary.seeds, summary.kept, summary.failed, summary.timed_out)
+    rows = [
+        [name, *(str(counter[name]) for counter in counters), str(len(summary.crashed.get(name, [])))] for name in names
+    ]
+    total = ["total"] + [str(sum(int(row[i]) for row in rows)) for i in range(1, 6)]
+    lines = [_table(["Suite", "Seeds", "Kept", "Failed", "Timeout", "Crash"], [*rows, total])]
+    for name in sorted(summary.crashed):
+        lines.extend(f"crash {name}: {file} ({summary.signals[file]})" for file in sorted(summary.crashed[name]))
+    return "\n".join(lines)
+
+
 def _filter(args: argparse.Namespace) -> int:
     _check_folders(args.seeds, args.out)
-    try:
-        template = shlex.split(args.cmd)
-    except ValueError as err:
-        print(f"[-] Cannot split --cmd: {err}", file=sys.stderr)
-        return 2
-    if not template:
-        print("[-] Empty --cmd", file=sys.stderr)
-        return 2
-    if not any("{seed}" in arg for arg in template):
-        print("[-] --cmd has no {seed}", file=sys.stderr)
-        return 2
-    engine = template[0]
-    if shutil.which(engine) is None:
-        print(f"[-] Cannot run {engine}", file=sys.stderr)
-        return 2
+    template = engine_template(args.cmd)
     shims = args.shims or args.seeds.parent / "shims.js"
     if not shims.is_file():
         print(f"[-] Cannot find the shims file {shims}", file=sys.stderr)
@@ -701,21 +721,7 @@ def _filter(args: argparse.Namespace) -> int:
         args.timeout,
         args.jobs,
     )
-    names = sorted(summary.seeds)
-    counters = (summary.seeds, summary.kept, summary.failed, summary.timed_out)
-    rows = [
-        [name, *(str(counter[name]) for counter in counters), str(len(summary.crashed.get(name, [])))] for name in names
-    ]
-    total = ["total"] + [str(sum(int(row[i]) for row in rows)) for i in range(1, 6)]
-    print(
-        _table(
-            ["Suite", "Seeds", "Kept", "Failed", "Timeout", "Crash"],
-            [*rows, total],
-        )
-    )
-    for name in sorted(summary.crashed):
-        for file in sorted(summary.crashed[name]):
-            print(f"crash {name}: {file} ({summary.signals[file]})")
+    print(filter_report(summary))
     return 0
 
 

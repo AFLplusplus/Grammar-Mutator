@@ -7,7 +7,13 @@
 # Usage: in-container.sh [--seconds N] [--runs LIST] [--new-seed-sets]
 #                        [--result DIR] [--env NAME=VALUE]...
 #                        [--repeat N] [--parallel MAP] [--dry-run]
-#        in-container.sh --validity [--result DIR]
+#                        [--ruby-seeds SET]
+#        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
+#        in-container.sh --fetch-only
+#
+# With --fetch-only, the script only downloads the JavaScript test suites
+# into the volume, and stops. run-campaign.sh runs this step with the
+# network, and the other steps with no network.
 #
 # With --validity, the script makes and checks the seeds as for a campaign,
 # and then runs the validity check in place of the fuzzing runs.
@@ -16,13 +22,17 @@
 # has the name <run>-<i>, for example js-status-2, for its result folder.
 #
 # With --dry-run, the script prints the plan of each run and stops: the
-# first lines of its run.txt, the target, the mutator library, the seeds, and
-# the mode. It needs no container. The tests use it.
+# first lines of its run.txt, the target, the mutator library, the seeds, the
+# mode, and the working folder of the target. It needs no container. The
+# tests use it.
 #
 # Without --parallel, the runs go one after another, and AFL++ picks the CPU
 # of each run. With --parallel, the runs go at the same time. MAP holds
 # run@cpu pairs (with the names of the repeats), separated by commas, for
 # example js-custom@1,js-mixed@4. run-campaign.sh makes MAP and checks it.
+#
+# SET is the Ruby seed set of the Ruby runs and of the validity check:
+# mruby (the default) or generated.
 set -eu
 
 seconds=14400
@@ -35,6 +45,8 @@ parallel=
 validity=no
 repeat=1
 dry_run=no
+ruby_seeds=mruby
+fetch_only=no
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -52,10 +64,16 @@ while [ $# -gt 0 ]; do
     --repeat) repeat=$2; shift ;;
     --dry-run) dry_run=yes ;;
     --validity) validity=yes ;;
+    --ruby-seeds) ruby_seeds=$2; shift ;;
+    --fetch-only) fetch_only=yes ;;
     *) die "unknown option $1" ;;
   esac
   shift
 done
+case "$ruby_seeds" in
+  mruby|generated) ;;
+  *) die "unknown Ruby seed set $ruby_seeds" ;;
+esac
 
 TOOLS=/opt/campaign
 # Run a module of the Python package of the campaign tools (the package
@@ -72,8 +90,12 @@ MRUBY_STATUS=/opt/harness/mruby-status
 QJS=/opt/quickjs-2788d71e/qjs
 QJS_STATUS=/opt/harness/qjs-status
 MRUBY=/opt/mruby-4.0.0/bin/mruby
+# The mruby source of the image. The Ruby seed recipe reads its tests and
+# benchmarks.
+MRUBY_SRC=/opt/mruby-4.0.0
 WORK=/work
 FETCH=$WORK/js-fetch
+RUBY_FETCH=$WORK/ruby-fetch
 SEEDS=$WORK/seeds
 LOGS=$WORK/logs
 
@@ -175,6 +197,17 @@ read_or_unknown() {
   echo "${value:-unknown}"
 }
 
+# The JavaScript seed recipe downloads the test suites only once for each
+# volume. Later fetch steps find the download and need no network.
+if [ "$fetch_only" = yes ]; then
+  mkdir -p "$LOGS"
+  log "download the JavaScript test suites"
+  rm -rf "${FETCH:?}/seeds"
+  step "${PY[@]}" -m grammar_mutator.seeds.javascript fetch "$FETCH" > "$LOGS/fetch.log" 2>&1 \
+    || { tail -20 "$LOGS/fetch.log"; die "the seed download failed"; }
+  exit 0
+fi
+
 # The selected runs in the run order
 selected=()
 for run in $RUN_ORDER; do
@@ -216,11 +249,20 @@ if [ -n "$parallel" ]; then
   done
 fi
 
+# The folder of the AFL++ output folders of this campaign
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+RUNS_DIR=$WORK/runs/$stamp
+
 # Set the plan of one run. RUN is the name of a repeat (see instances). The
 # function sets RUN_BASE (the run), RUN_SEEDS, RUN_LIBRARY, RUN_TARGET (the
-# command of afl-fuzz), and RUN_MODE (the AFL++ settings of the mode).
+# command of afl-fuzz), and RUN_MODE (the AFL++ settings of the mode). It
+# also sets RUN_DIR (the AFL++ output folder) and RUN_WORK (the working
+# folder of the target). Some seeds and outputs write files to the current
+# folder (see doc/ruby-seeds.md), so each run has its own working folder.
 plan_run() {
   RUN_BASE=${INSTANCE_RUN[$1]}
+  RUN_DIR=$RUNS_DIR/$1
+  RUN_WORK=$RUN_DIR/work
   RUN_MODE=()
   case "$RUN_BASE" in
     js-*)
@@ -281,6 +323,7 @@ if [ "$dry_run" = yes ]; then
     echo "target: ${RUN_TARGET[*]}"
     echo "library: $RUN_LIBRARY"
     echo "seeds_dir: $RUN_SEEDS"
+    echo "work_dir: $RUN_WORK"
     if [ "${#RUN_MODE[@]}" -gt 0 ]; then
       echo "mode: ${RUN_MODE[*]}"
     else
@@ -348,6 +391,14 @@ rm -rf "${FETCH:?}/seeds"
 step "${PY[@]}" -m grammar_mutator.seeds.javascript fetch "$FETCH" > "$LOGS/fetch.log" 2>&1 \
   || { tail -20 "$LOGS/fetch.log"; die "the seed download failed"; }
 
+# The Ruby seeds come from the tests and benchmarks of the mruby source in
+# the image. They are made again each time, as the JavaScript seeds.
+log "make the Ruby seeds from the mruby sources"
+rm -rf "${RUBY_FETCH:?}"
+step "${PY[@]}" -m grammar_mutator.seeds.ruby fetch --source "$MRUBY_SRC" "$RUBY_FETCH" \
+  > "$LOGS/ruby-fetch.log" 2>&1 \
+  || { tail -20 "$LOGS/ruby-fetch.log"; die "the Ruby seed recipe failed"; }
+
 if [ "$new_seed_sets" = yes ]; then
   new=$WORK/new-seed-sets
   rm -rf "${new:?}"
@@ -376,38 +427,58 @@ if [ "$new_seed_sets" = yes ]; then
   find "$new/qjs" -type f -exec basename {} \; \
     | LC_ALL=C sort > "$RESULT/seed-sets/quickjs.txt"
 
-  log "make the Ruby seeds"
-  /opt/gm-ruby/grammar_generator-ruby 100 1000 "$new/ruby" "$new/ruby-trees" 1 \
+  # The filter runs in its own folder, because some mruby tests write
+  # files to the current folder
+  log "keep the Ruby seeds that mruby runs"
+  mkdir -p "$new/ruby-cwd"
+  step env -C "$new/ruby-cwd" "${PY[@]}" -m grammar_mutator.seeds.ruby filter \
+    -j "$(nproc)" --cmd "$MRUBY {seed}" "$RUBY_FETCH/seeds" "$new/ruby-kept" \
+    > "$LOGS/ruby-filter.log" 2>&1 \
+    || { tail -20 "$LOGS/ruby-filter.log"; die "the Ruby seed filter failed"; }
+  find "$new/ruby-kept" -type f -exec basename {} \; \
+    | LC_ALL=C sort > "$RESULT/seed-sets/ruby.txt"
+
+  log "make the generated Ruby seeds"
+  /opt/gm-ruby/grammar_generator-ruby 100 1000 "$new/ruby-generated" "$new/ruby-trees" 1 \
     > "$LOGS/generator.log" 2>&1 \
     || { tail -20 "$LOGS/generator.log"; die "the Ruby seed generator failed"; }
-  cp -R "$new/ruby" "$RESULT/seed-sets/ruby"
+  cp -R "$new/ruby-generated" "$RESULT/seed-sets/ruby-generated"
 
   js_list=$RESULT/seed-sets/javascript.txt
   qjs_list=$RESULT/seed-sets/quickjs.txt
-  ruby_set=$RESULT/seed-sets/ruby
+  ruby_list=$RESULT/seed-sets/ruby.txt
+  generated_set=$RESULT/seed-sets/ruby-generated
   seed_sets=new
 else
   js_list=$TOOLS/seeds/javascript.txt
   qjs_list=$TOOLS/seeds/quickjs.txt
-  ruby_set=$TOOLS/seeds/ruby
+  ruby_list=$TOOLS/seeds/ruby.txt
+  generated_set=$TOOLS/seeds/ruby-generated
   seed_sets=committed
-  if [ ! -f "$js_list" ] || [ ! -f "$qjs_list" ] || [ ! -d "$ruby_set" ] \
+  if [ ! -f "$js_list" ] || [ ! -f "$qjs_list" ] || [ ! -f "$ruby_list" ] \
+     || [ ! -d "$generated_set" ] \
      || [ ! -f "$TOOLS/seeds/hashes.txt" ]; then
     die "no committed seed sets in campaign/seeds; use --new-seed-sets"
   fi
 fi
 
-log "select the seed sets"
+# The Ruby runs and the validity check use the Ruby set of --ruby-seeds in
+# $SEEDS/ruby. The campaign checks the hashes of both Ruby sets.
+log "select the seed sets (Ruby: $ruby_seeds)"
 collect select "$js_list" "$FETCH/seeds" "$SEEDS/js" > /dev/null
 collect select "$qjs_list" "$FETCH/seeds" "$SEEDS/qjs" > /dev/null
-rm -rf "${SEEDS:?}/ruby"
-cp -R "$ruby_set" "$SEEDS/ruby"
+collect select "$ruby_list" "$RUBY_FETCH/seeds" "$SEEDS/ruby-mruby" > /dev/null
+rm -rf "${SEEDS:?}/ruby-generated" "${SEEDS:?}/ruby"
+cp -R "$generated_set" "$SEEDS/ruby-generated"
+cp -R "$SEEDS/ruby-$ruby_seeds" "$SEEDS/ruby"
 cp "$FETCH/shims.js" "$SEEDS/shims.js"
-collect hashes "$SEEDS/js" "$SEEDS/ruby" "$SEEDS/shims.js" "$SEEDS/qjs" > "$WORK/hashes.txt"
+collect hashes "$SEEDS/js" "$SEEDS/ruby-mruby" "$SEEDS/ruby-generated" "$SEEDS/shims.js" \
+  "$SEEDS/qjs" > "$WORK/hashes.txt"
 if [ "$seed_sets" = new ]; then
   cp "$WORK/hashes.txt" "$RESULT/seed-sets/hashes.txt"
 elif ! collect check-hashes "$TOOLS/seeds/hashes.txt" \
-    "$SEEDS/js" "$SEEDS/ruby" "$SEEDS/shims.js" "$SEEDS/qjs"; then
+    "$SEEDS/js" "$SEEDS/ruby-mruby" "$SEEDS/ruby-generated" "$SEEDS/shims.js" \
+    "$SEEDS/qjs"; then
   # The seed names are the same, but the seed tool or shims.js changed the
   # content. A campaign with other seeds cannot be compared with the
   # baseline.
@@ -416,6 +487,7 @@ fi
 {
   cat "$WORK/hashes.txt"
   echo "seed_sets: $seed_sets"
+  echo "ruby_seeds: $ruby_seeds"
 } >> "$RESULT/versions.txt"
 
 # The settings of the validity check: the seeds for each target, the random
@@ -502,8 +574,6 @@ for pair in "${envs[@]}"; do
   log "mutator setting $pair"
 done
 
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
-RUNS_DIR=$WORK/runs/$stamp
 mkdir -p "$RUNS_DIR"
 
 # The JavaScript runs get the tree files of the seeds. The parse takes
@@ -527,11 +597,11 @@ start_run() {
   local run=$1 cpu=$2 out dest trees=0 path
   local -a bind=() tree_files=()
   plan_run "$run"
-  out=$RUNS_DIR/$run
+  out=$RUN_DIR
   dest=$RESULT/$run
   rm -rf "${dest:?}"
   # Each run has its own AFL_TMPDIR, because AFL++ writes .cur_input there
-  mkdir -p "$out/default" "$dest" "/afl-tmp/$run"
+  mkdir -p "$out/default" "$RUN_WORK" "$dest" "/afl-tmp/$run"
   if [ "${run%%-*}" = js ]; then
     cp -R "$js_trees" "$out/default/trees"
     trees=$(find "$out/default/trees" -type f | wc -l)
@@ -559,7 +629,7 @@ start_run() {
   fi
   # A custom mutator that hangs does not give control back to AFL++, so
   # SIGINT alone cannot stop the run. --kill-after sends SIGKILL then.
-  env AFL_CUSTOM_MUTATOR_LIBRARY="$RUN_LIBRARY" AFL_TMPDIR="/afl-tmp/$run" \
+  env -C "$RUN_WORK" AFL_CUSTOM_MUTATOR_LIBRARY="$RUN_LIBRARY" AFL_TMPDIR="/afl-tmp/$run" \
     "${RUN_MODE[@]}" \
     timeout --signal=INT --kill-after="$KILL_AFTER" \
     $((10#$seconds + GUARD_SECONDS)) \

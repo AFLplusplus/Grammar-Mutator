@@ -12,7 +12,8 @@ Usage: campaign/run-campaign.sh [options]
 Build the smoke campaign image, run the fuzzing runs in a container (one
 after another, or at the same time with --parallel), and write a result
 folder. With --validity, run the validity check of the mutator outputs in
-place of the fuzzing runs.
+place of the fuzzing runs. A first container downloads the JavaScript test
+suites into the volume. The container of the runs gets no network.
 
 Options:
   --seconds N      the time of each run in seconds (default: 14400)
@@ -38,6 +39,12 @@ Options:
                    the CPUs of the campaign container (docker run
                    --cpuset-cpus), for example 0-3
   --new-seed-sets  make new seed sets and write them to the result folder
+  --allow-network  give the container of the runs the default Docker
+                   network (default: no network)
+  --ruby-seeds SET the Ruby seed set of the Ruby runs and of the validity
+                   check: mruby (default; the tests and benchmarks of mruby
+                   4.0.0, campaign/seeds/ruby.txt) or generated (the seeds
+                   of the grammar generator, campaign/seeds/ruby-generated)
   --build-only     build the image and stop
   --jobs N         the number of parallel make jobs of the mutator builds
                    in the image (default: the number of CPUs)
@@ -119,6 +126,8 @@ runs=js-custom,js-mixed,ruby-custom,ruby-mixed
 ref=HEAD
 parallel=
 new_seed_sets=no
+ruby_seeds=mruby
+allow_network=no
 build_only=no
 volume=grammar-mutator-campaign
 out=
@@ -141,6 +150,8 @@ while [ $# -gt 0 ]; do
     --repeat) [ $# -ge 2 ] || die "--repeat needs a value"; repeat=$2; repeat_set=yes; run_options="$run_options --repeat"; shift ;;
     --cpuset-cpus) [ $# -ge 2 ] || die "--cpuset-cpus needs a value"; cpuset=$2; cpuset_set=yes; shift ;;
     --new-seed-sets) new_seed_sets=yes; run_options="$run_options --new-seed-sets" ;;
+    --ruby-seeds) [ $# -ge 2 ] || die "--ruby-seeds needs a value"; ruby_seeds=$2; shift ;;
+    --allow-network) allow_network=yes ;;
     --validity) validity=yes ;;
     --build-only) build_only=yes ;;
     --jobs) [ $# -ge 2 ] || die "--jobs needs a value"; jobs=$2; jobs_set=yes; shift ;;
@@ -161,6 +172,10 @@ fi
 
 case "$seconds" in
   ''|*[!0-9]*|0*) die "--seconds must be a whole number of seconds without a leading 0" ;;
+esac
+case "$ruby_seeds" in
+  mruby|generated) ;;
+  *) die "--ruby-seeds: unknown Ruby seed set $ruby_seeds (mruby or generated)" ;;
 esac
 if [ "$jobs_set" = yes ]; then
   case "$jobs" in
@@ -350,6 +365,12 @@ fi
 if [ "$new_seed_sets" = yes ]; then
   command_line="$command_line --new-seed-sets"
 fi
+if [ "$ruby_seeds" != mruby ]; then
+  command_line="$command_line --ruby-seeds $ruby_seeds"
+fi
+if [ "$allow_network" = yes ]; then
+  command_line="$command_line --allow-network"
+fi
 if [ "$volume" != grammar-mutator-campaign ]; then
   command_line="$command_line --volume $volume"
 fi
@@ -396,6 +417,7 @@ done
 if [ "$validity" = yes ]; then
   set -- --validity
 fi
+set -- "$@" --ruby-seeds "$ruby_seeds"
 
 # The container cannot see the CPU model of the host on all machines
 if [ "$(uname -s)" = Darwin ]; then
@@ -419,7 +441,19 @@ fi
 # to stop.
 trap 'echo "run-campaign.sh: stopping the campaign" >&2' INT HUP
 status=0
-docker run --rm --init ${cpuset:+--cpuset-cpus "$cpuset"} --stop-timeout 120 --name "$volume" \
+# The download of the test suites needs the network. The runs do not: a seed
+# or a mutated output must not reach the network. So the download runs in
+# its own container first.
+echo "[*] Download the test suites into the volume $volume"
+docker run --rm --init ${cpuset:+--cpuset-cpus "$cpuset"} --name "$volume" -v "$volume:/work" \
+  "$image" /opt/campaign/in-container.sh --fetch-only \
+  || status=$?
+network=none
+if [ "$allow_network" = yes ]; then
+  network=default
+fi
+[ "$status" -ne 0 ] || docker run --rm --init --network "$network" \
+  ${cpuset:+--cpuset-cpus "$cpuset"} --stop-timeout 120 --name "$volume" \
   -v "$volume:/work" -v "$out:/results/$name" \
   --tmpfs /afl-tmp:rw,size=256m \
   -e GM_DOCKER_CPUS="$(docker info --format '{{.NCPU}}')" \
