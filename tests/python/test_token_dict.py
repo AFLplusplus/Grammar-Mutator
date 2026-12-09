@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -113,6 +114,58 @@ class TokenDictTest(unittest.TestCase):
                 self.assertIn("token_dict:", err)
                 self.assertRegex(err, "not an ELF file|no .rodata section")
                 self.assertFalse((self.dir / "tokens.json").exists())
+
+    def test_a_broken_section_table_is_an_error(self) -> None:
+        # Each change breaks one value of a good 64-bit file. The tool stops
+        # with its own message and no traceback, and it writes no file.
+        good = make_elf({".rodata": b"\x00Math\x00", ".text": b"\x90"})
+        shoff = struct.unpack_from("<Q", good, 0x28)[0]
+        rodata = shoff + 64  # the header of the first section (index 1)
+        strtab = shoff + 3 * 64  # the section name table (index 3)
+
+        def patch(fmt: str, offset: int, *values: int) -> bytes:
+            data = bytearray(good)
+            struct.pack_into(fmt, data, offset, *values)
+            return bytes(data)
+
+        cases = {
+            "e_shoff outside the file": patch("<Q", 0x28, len(good)),
+            "e_shoff above 2^63": patch("<Q", 0x28, 2**63 + 5),
+            "e_shoff near 2^64": patch("<Q", 0x28, 2**64 - 8),
+            "no sections": patch("<H", 0x3C, 0),
+            "too many sections": patch("<H", 0x3C, 100),
+            "shentsize too small": patch("<H", 0x3A, 8),
+            "name table outside the table": patch("<H", 0x3E, 9),
+            "name offset outside the name table": patch("<I", rodata, 4000),
+            "section offset outside the file": patch("<Q", rodata + 24, len(good) + 1),
+            "section size outside the file": patch("<Q", rodata + 32, len(good)),
+            "name table size outside the file": patch("<Q", strtab + 32, len(good)),
+        }
+        path = self.dir / "target"
+        for name, data in cases.items():
+            with self.subTest(name):
+                path.write_bytes(data)
+                status, out, err = self.strings(path)
+                self.assertEqual((status, out), (1, ""))
+                self.assertTrue(err.startswith("token_dict: "), err)
+                self.assertFalse((self.dir / "tokens.json").exists())
+        # The unchanged file is good
+        path.write_bytes(good)
+        self.assertEqual(self.strings(path)[0], 0)
+
+    def test_sections_that_overlap_are_an_error(self) -> None:
+        # Two .rodata sections that both have the size of the file. With
+        # many such sections, the search would run many times.
+        good = make_elf({".rodata": b"\x00Math\x00", ".rodata.b": b"\x00clz32\x00"})
+        shoff = struct.unpack_from("<Q", good, 0x28)[0]
+        data = bytearray(good)
+        for index in (1, 2):
+            struct.pack_into("<QQ", data, shoff + index * 64 + 24, 0, len(good))
+        path = self.dir / "target"
+        path.write_bytes(bytes(data))
+        status, _out, err = self.strings(path)
+        self.assertEqual(status, 1)
+        self.assertIn("larger than the file", err)
 
     def test_a_name_in_a_longer_run_does_not_count(self) -> None:
         # The tool keeps whole runs: the text "name" of "a name:" is not a run

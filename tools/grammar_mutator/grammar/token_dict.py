@@ -65,32 +65,51 @@ class TokenDictError(Exception):
 
 def rodata_sections(data: bytes) -> list:
     """Return the bytes of each section of the ELF file DATA whose name
-    starts with .rodata. The header gives the class and the byte order."""
+    starts with .rodata. The header gives the class and the byte order. A
+    value of the section table that is outside the file is an error."""
     if len(data) < 20 or data[:4] != b"\x7fELF" or data[4] not in (1, 2) or data[5] not in (1, 2):
         raise TokenDictError("not an ELF file")
     wide = data[4] == 2
     end = ">" if data[5] == 2 else "<"
     # e_shoff, then e_shentsize, e_shnum, and e_shstrndx
     shoff_at, shentsize_at = (0x28, 0x3A) if wide else (0x20, 0x2E)
-    try:
-        (shoff,) = struct.unpack_from(f"{end}{'Q' if wide else 'I'}", data, shoff_at)
-        shentsize, shnum, shstrndx = struct.unpack_from(f"{end}HHH", data, shentsize_at)
-        # name, type, flags, address, offset, and size of each section
-        layout = f"{end}II" + ("QQQQ" if wide else "IIII")
-        fields = [struct.unpack_from(layout, data, shoff + index * shentsize) for index in range(shnum)]
-    except struct.error as exc:
-        raise TokenDictError("not an ELF file (the section headers are cut)") from exc
-    if not fields or shstrndx >= len(fields):
-        raise TokenDictError("not an ELF file (no section name table)")
-    names = data[fields[shstrndx][4] : fields[shstrndx][4] + fields[shstrndx][5]]
+    header_size = 0x40 if wide else 0x34
+    if len(data) < header_size:
+        raise TokenDictError("not an ELF file (the header is cut)")
+    (shoff,) = struct.unpack_from(f"{end}{'Q' if wide else 'I'}", data, shoff_at)
+    shentsize, shnum, shstrndx = struct.unpack_from(f"{end}HHH", data, shentsize_at)
+    # name, type, flags, address, offset, and size of each section
+    layout = f"{end}II" + ("QQQQ" if wide else "IIII")
+    if shnum == 0:
+        raise TokenDictError("not a usable ELF file (no sections)")
+    if shentsize < struct.calcsize(layout):
+        raise TokenDictError("not a usable ELF file (the section headers are too small)")
+    if shoff + shnum * shentsize > len(data):
+        raise TokenDictError("not a usable ELF file (the section headers are outside the file)")
+    if shstrndx >= shnum:
+        raise TokenDictError("not a usable ELF file (the section name table is not a section)")
+    fields = [struct.unpack_from(layout, data, shoff + index * shentsize) for index in range(shnum)]
+    names = section_bytes(data, fields[shstrndx])
     sections = []
-    for name, kind, _flags, _addr, offset, size in fields:
-        text = names[name : names.find(b"\x00", name)]
-        if text.startswith(b".rodata") and kind != SHT_NOBITS:
-            sections.append(data[offset : offset + size])
+    for field in fields:
+        name = field[0]
+        if name >= len(names) or names.find(b"\x00", name) < 0:
+            raise TokenDictError("not a usable ELF file (a section name is outside the name table)")
+        if names[name : names.find(b"\x00", name)].startswith(b".rodata") and field[1] != SHT_NOBITS:
+            sections.append(section_bytes(data, field))
     if not sections:
         raise TokenDictError("the file has no .rodata section")
+    if sum(len(section) for section in sections) > len(data):
+        raise TokenDictError("the .rodata sections are larger than the file (they overlap)")
     return sections
+
+
+def section_bytes(data: bytes, field: tuple) -> bytes:
+    """Return the bytes of the section with the header values FIELD."""
+    offset, size = field[4], field[5]
+    if offset + size > len(data):
+        raise TokenDictError("not a usable ELF file (a section is outside the file)")
+    return data[offset : offset + size]
 
 
 def printable_strings(data: bytes) -> set:
