@@ -18,13 +18,21 @@ Options:
   --seconds N      the time of each run in seconds (default: 14400)
   --runs LIST      the runs to do, separated by commas (default:
                    js-custom,js-mixed,ruby-custom,ruby-mixed). js-status
-                   is like js-custom, but its target is the sample harness
-                   campaign/harness/jerry-status.c
+                   and ruby-status are like js-custom and ruby-custom, but
+                   their targets are the sample harnesses
+                   campaign/harness/jerry-status.c and mruby-status.c
+  --repeat N       run each run N times (default: 1); repeat i of a run
+                   has the result folder <run>-<i>, for example js-status-2
   --ref REF        the git commit of the mutator (default: HEAD)
   --parallel CPUS  run the runs at the same time, each on its own CPU;
                    CPUS has one CPU number for each run, in the run order
                    js-custom, js-mixed, js-status, ruby-custom, ruby-mixed,
-                   separated by commas (for example 1,4,2,5)
+                   ruby-status, separated by commas (for example 1,4,2,5);
+                   with --repeat, one CPU for each repeat, the repeats of
+                   a run next to each other
+  --cpuset-cpus LIST
+                   the CPUs of the campaign container (docker run
+                   --cpuset-cpus), for example 0-3
   --new-seed-sets  make new seed sets and write them to the result folder
   --build-only     build the image and stop
   --jobs N         the number of parallel make jobs of the mutator builds
@@ -37,14 +45,18 @@ Options:
   --validity       run the validity check: write the outputs of each stage
                    for a fixed sample of seeds, run them in JerryScript and
                    mruby, and count the results (not with --runs,
-                   --seconds, --parallel, --env, or --new-seed-sets)
-  --env NAME=VALUE set a mutator setting for each run; NAME is one of
-                   RULES_MUTATION_STEPS, RANDOM_MUTATION_STEPS,
-                   RANDOM_RECURSIVE_MUTATION_STEPS, SPLICING_MUTATION_STEPS,
-                   TRIMMING_STEPS, PARSE_TIME_BUDGET_MS,
-                   PARSE_CACHE_STATES, OUTPUT_HASHES, RULES_MUTATION_ONCE,
-                   FUZZ_STEPS_MAX, CHUNK_STORE_MAX_MB, SPLICE_RARE_DONORS,
-                   SPLICE_MAX_NODES (once each)
+                   --seconds, --parallel, --env, --repeat, or
+                   --new-seed-sets)
+  --env NAME=VALUE set a mutator setting for each run (once each). These
+                   names take a whole number: RULES_MUTATION_STEPS,
+                   RANDOM_MUTATION_STEPS, RANDOM_RECURSIVE_MUTATION_STEPS,
+                   SPLICING_MUTATION_STEPS, TRIMMING_STEPS,
+                   PARSE_TIME_BUDGET_MS, PARSE_CACHE_STATES, OUTPUT_HASHES,
+                   RULES_MUTATION_ONCE, FUZZ_STEPS_MAX, CHUNK_STORE_MAX_MB,
+                   SPLICE_RARE_DONORS, SPLICE_MAX_NODES. These names take a
+                   word or a path in the container (letters, digits, and
+                   _ . / : + -): ALTERNATIVE_WEIGHTS, STAGE_WEIGHTS. A
+                   mutator that does not read a setting ignores it
   -h, --help       show this text
 EOF
 }
@@ -55,7 +67,8 @@ die() {
 }
 
 # The mutator settings of --env: NAME=VALUE pairs, separated by spaces. A
-# name and a value cannot hold a space.
+# name and a value cannot hold a space or a pattern character, because the
+# script splits the list into words.
 envs=
 
 add_env() {
@@ -63,17 +76,26 @@ add_env() {
   case "$name" in
     RULES_MUTATION_STEPS|RANDOM_MUTATION_STEPS|RANDOM_RECURSIVE_MUTATION_STEPS|\
     SPLICING_MUTATION_STEPS|TRIMMING_STEPS|PARSE_TIME_BUDGET_MS|\
-    PARSE_CACHE_STATES|OUTPUT_HASHES|RULES_MUTATION_ONCE|FUZZ_STEPS_MAX) ;;
-    CHUNK_STORE_MAX_MB|SPLICE_RARE_DONORS|SPLICE_MAX_NODES) ;;
+    PARSE_CACHE_STATES|OUTPUT_HASHES|RULES_MUTATION_ONCE|FUZZ_STEPS_MAX) kind=number ;;
+    CHUNK_STORE_MAX_MB|SPLICE_RARE_DONORS|SPLICE_MAX_NODES) kind=number ;;
+    # A word, or a path in the container
+    ALTERNATIVE_WEIGHTS|STAGE_WEIGHTS) kind=word ;;
     *) die "--env: $name is not a mutator setting" ;;
   esac
   case "$1" in
     *=*) ;;
     *) die "--env: $name needs a value (NAME=VALUE)" ;;
   esac
-  case "${1#*=}" in
-    ''|*[!0-9]*) die "--env: the value of $name must be a whole number" ;;
-  esac
+  if [ "$kind" = number ]; then
+    case "${1#*=}" in
+      ''|*[!0-9]*) die "--env: the value of $name must be a whole number" ;;
+    esac
+  else
+    case "${1#*=}" in
+      ''|*[!A-Za-z0-9_./:+-]*)
+        die "--env: the value of $name must be a word or a path (letters, digits, and _ . / : + -)" ;;
+    esac
+  fi
   case " $envs " in
     *" $name="*) die "--env: $name is set more than once" ;;
   esac
@@ -99,6 +121,10 @@ out=
 validity=no
 jobs=
 jobs_set=no
+repeat=1
+repeat_set=no
+cpuset=
+cpuset_set=no
 # The options that --validity cannot go with, as they were given
 run_options=
 
@@ -108,6 +134,8 @@ while [ $# -gt 0 ]; do
     --runs) [ $# -ge 2 ] || die "--runs needs a value"; runs=$2; run_options="$run_options --runs"; shift ;;
     --ref) [ $# -ge 2 ] || die "--ref needs a value"; ref=$2; shift ;;
     --parallel) [ $# -ge 2 ] && [ -n "$2" ] || die "--parallel needs a value"; parallel=$2; run_options="$run_options --parallel"; shift ;;
+    --repeat) [ $# -ge 2 ] || die "--repeat needs a value"; repeat=$2; repeat_set=yes; run_options="$run_options --repeat"; shift ;;
+    --cpuset-cpus) [ $# -ge 2 ] || die "--cpuset-cpus needs a value"; cpuset=$2; cpuset_set=yes; shift ;;
     --new-seed-sets) new_seed_sets=yes; run_options="$run_options --new-seed-sets" ;;
     --validity) validity=yes ;;
     --build-only) build_only=yes ;;
@@ -135,23 +163,55 @@ if [ "$jobs_set" = yes ]; then
     ''|*[!0-9]*|0*) die "--jobs must be a whole number greater than 0" ;;
   esac
 fi
+# The CPU list goes to docker run: only digits, commas, and dashes (no line
+# end, no space), in the form 0-3,5
+if [ "$cpuset_set" = yes ]; then
+  case "$cpuset" in
+    ''|*[!0-9,-]*) cpuset_ok=no ;;
+    *) cpuset_ok=yes ;;
+  esac
+  if [ "$cpuset_ok" = no ] \
+     || ! printf '%s\n' "$cpuset" | grep -Eqx '[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*'; then
+    die "--cpuset-cpus needs CPU numbers or ranges separated by commas, for example 0-3"
+  fi
+fi
+if [ "$repeat_set" = yes ]; then
+  case "$repeat" in
+    ''|*[!0-9]*|0*) die "--repeat must be a whole number greater than 0" ;;
+  esac
+fi
 for run in $(echo "$runs" | tr ',' ' '); do
   case "$run" in
-    js-custom|js-mixed|js-status|ruby-custom|ruby-mixed) ;;
+    js-custom|js-mixed|js-status|ruby-custom|ruby-mixed|ruby-status) ;;
     *) die "unknown run $run" ;;
   esac
 done
 
 # The selected runs in the run order, each once
 selected=
-for run in js-custom js-mixed js-status ruby-custom ruby-mixed; do
+for run in js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status; do
   case ",$runs," in
     *",$run,"*) selected="${selected:+$selected }$run" ;;
   esac
 done
 
-# --parallel gives the n-th CPU to the n-th selected run. The map holds
-# run@cpu pairs, for example js-custom@1,js-mixed@4.
+# The repeats of the selected runs, in the run order: the run names, or
+# <run>-1 to <run>-N with --repeat N. Each repeat has its own result folder.
+instances=
+for run in $selected; do
+  if [ "$repeat" -eq 1 ]; then
+    instances="${instances:+$instances }$run"
+  else
+    i=1
+    while [ "$i" -le "$repeat" ]; do
+      instances="${instances:+$instances }$run-$i"
+      i=$((i + 1))
+    done
+  fi
+done
+
+# --parallel gives the n-th CPU to the n-th repeat. The map holds run@cpu
+# pairs, for example js-custom@1,js-mixed@4.
 run_mode=sequential
 map=
 if [ -n "$parallel" ]; then
@@ -159,7 +219,7 @@ if [ -n "$parallel" ]; then
     die "--parallel needs CPU numbers separated by commas, for example 1,4,2,5"
   fi
   cpus=$(echo "$parallel" | tr ',' ' ')
-  n_runs=$(count_words "$selected")
+  n_runs=$(count_words "$instances")
   n_cpus=$(count_words "$cpus")
   if [ "$n_runs" -ne "$n_cpus" ]; then
     die "--parallel needs one CPU for each run (runs: $n_runs, CPUs: $n_cpus)"
@@ -172,7 +232,7 @@ if [ -n "$parallel" ]; then
     seen="$seen$cpu "
   done
   i=1
-  for run in $selected; do
+  for run in $instances; do
     map="${map:+$map,}$run@$(echo "$parallel" | cut -d, -f"$i")"
     i=$((i + 1))
   done
@@ -226,7 +286,8 @@ mkdir "$context/tools" "$context/tools/python" "$context/tools/harness"
 cp campaign/in-container.sh src/benchmark/platform.sh "$context/tools/"
 cp pyproject.toml uv.lock .python-version "$context/tools/python/"
 tar -cf - --exclude=__pycache__ tools | tar -xf - -C "$context/tools/python"
-cp campaign/harness/*.c include/grammar_mutator_status.h "$context/tools/harness/"
+cp campaign/harness/*.c campaign/harness/*.h include/grammar_mutator_status.h \
+  "$context/tools/harness/"
 if [ -d campaign/seeds ]; then
   cp -R campaign/seeds "$context/tools/seeds"
 fi
@@ -271,8 +332,14 @@ if [ "$validity" = yes ]; then
 else
   command_line="campaign/run-campaign.sh --seconds $seconds --runs $runs --ref $ref"
 fi
+if [ "$repeat" -ne 1 ]; then
+  command_line="$command_line --repeat $repeat"
+fi
 if [ -n "$parallel" ]; then
   command_line="$command_line --parallel $parallel"
+fi
+if [ -n "$cpuset" ]; then
+  command_line="$command_line --cpuset-cpus $cpuset"
 fi
 if [ "$new_seed_sets" = yes ]; then
   command_line="$command_line --new-seed-sets"
@@ -307,6 +374,9 @@ image_id=$(docker image inspect -f '{{.Id}}' "$image")
 } > "$out/versions.txt"
 
 set -- --seconds "$seconds" --runs "$runs"
+if [ "$repeat" -ne 1 ]; then
+  set -- "$@" --repeat "$repeat"
+fi
 if [ -n "$parallel" ]; then
   set -- "$@" --parallel "$map"
 fi
@@ -335,14 +405,14 @@ if [ "$validity" = yes ]; then
   result_files="README.md platform.txt versions.txt settings.txt"
 else
   echo "[*] Run the campaign; the result goes to $out"
-  result_files="README.md platform.txt versions.txt seed-sets $selected"
+  result_files="README.md platform.txt versions.txt seed-sets $instances"
 fi
 # A trap (not an ignored signal) lets Ctrl-C and a hangup reach "docker run",
 # which passes them to the container. The script then waits for the container
 # to stop.
 trap 'echo "run-campaign.sh: stopping the campaign" >&2' INT HUP
 status=0
-docker run --rm --init --stop-timeout 120 --name "$volume" \
+docker run --rm --init ${cpuset:+--cpuset-cpus "$cpuset"} --stop-timeout 120 --name "$volume" \
   -v "$volume:/work" -v "$out:/results/$name" \
   --tmpfs /afl-tmp:rw,size=256m \
   -e GM_DOCKER_CPUS="$(docker info --format '{{.NCPU}}')" \

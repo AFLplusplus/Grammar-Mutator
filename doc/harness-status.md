@@ -3,7 +3,7 @@ Harness Status
 
 A harness can tell the mutator how each run of the target ended.
 The input ran with no error, the parser of the target rejected it, or the run stopped at an error.
-The mutator counts these results for its fuzz outputs in the [statistics file](statistics-file.md).
+The mutator counts these results for its fuzz outputs in the [statistics file](statistics-file.md), in total and for each stage.
 The counts show how many outputs the target accepts, which coverage alone does not show.
 The mutator works the same way without a harness that reports. The counts then show "no report".
 
@@ -18,11 +18,11 @@ So the harness needs no file, no pipe, and no library of the mutator:
 1. `afl_custom_init` makes the segment before AFL++ starts the target. It puts the id of the segment in the environment variable `GRAMMAR_MUTATOR_STATUS_SHM_ID`. The target gets this variable from `afl-fuzz`.
 2. The harness attaches the segment once, with `gm_status_attach()`.
 3. At the end of each run, the harness writes the record with `gm_status_report()`.
-4. `afl_custom_post_run` reads the record after each run of the target, and counts the result.
+4. `afl_custom_post_run` reads the record after each run of the target, and counts the result. It counts the result also for the stage of the output (see [Results for Each Stage](statistics-file.md#results-for-each-stage)).
 5. The mutator then sets the result to `GM_RESULT_NONE`, so a run with no report reads as no report.
 
 AFL++ calls `afl_custom_post_run` from version 4.09c.
-With an older AFL++, all five counts stay 0.
+With an older AFL++, all five counts stay 0, and the counts of each stage also stay 0.
 The mutator counts only the runs of the fuzz outputs, not the calibration runs, the trim runs, or the runs of other AFL++ stages.
 A crash or a timeout before the report gives "no report". A report stays if the target crashes after it.
 
@@ -58,7 +58,16 @@ The record has these fields:
 | `error` | The error class. The harness defines the values; 0 means none. |
 | `stop` | The byte offset in the input where the run stopped, or `GM_STOP_NONE` if the harness does not know it. |
 
-## Sample Harness
+## Sample Harnesses
+
+The sample harnesses are in [campaign/harness/](../campaign/harness/).
+They share the code that reads an input file ([harness-common.h](../campaign/harness/harness-common.h)).
+The campaign image builds them and checks them with `python -m grammar_mutator.campaign.harness_check jerry|mruby HARNESS TARGET`.
+The check runs the harness on small files.
+It compares the record and the exit code with the expected values.
+It also compares the exit code with the exit code of the target.
+
+### JerryScript
 
 [campaign/harness/jerry-status.c](../campaign/harness/jerry-status.c) is a sample harness for JerryScript.
 It runs the files of its command line as the `jerry` shell does.
@@ -68,3 +77,28 @@ The line information of JerryScript makes this location exact only to the line.
 It can be in an earlier statement on the same line.
 In top-level code, it can be on an earlier line.
 The smoke campaign runs this harness in its `js-status` run (see [campaigns/README.md](campaigns/README.md)).
+
+### mruby
+
+[campaign/harness/mruby-status.c](../campaign/harness/mruby-status.c) is a sample harness for mruby 4.0.0.
+It runs a file as the `mruby` command runs its program file.
+More files run in order, each with its own top-level local variables, as the `-r` option of `mruby` loads them.
+An error or a call of `exit` in an earlier file ends the run with `GM_RESULT_OTHER`.
+For the last file, the results are:
+
+| Result | Error class | Stop offset | When |
+|---|---|---|---|
+| `GM_RESULT_SYNTAX` | 1 (`SyntaxError`) | The last byte that the lexer read when it found the first error | The mruby parser rejected the file |
+| `GM_RESULT_SYNTAX` | 3 (`ScriptError`) | `GM_STOP_NONE` | The code generation failed, for example for a method with 32 parameters ("too many formal arguments") |
+| `GM_RESULT_ERROR` | The class of the exception | The start of the line of the innermost frame in the file | The run stopped at an exception. A `SyntaxError` of `eval` at run time is also an error of the run. |
+| `GM_RESULT_OK` | 0 | The length of the file | The run ended with no exception |
+| `GM_RESULT_OK` | 0 | As for an exception | The run called `exit` (only with the mruby-exit gem) |
+
+The error class is the number of the exception class in the list at the top of the file.
+For example, 1 is `SyntaxError`, and 4 is `NoMethodError`.
+For a parse error, the stop offset is the bad token if the token has one byte.
+For a run error, mruby keeps only the line.
+`exit` needs the mruby-exit gem, which the default build of mruby 4.0.0 does not have.
+So in the campaign image, `exit` is an undefined method, and it gives `GM_RESULT_ERROR` with `NoMethodError`.
+The harness compiles with the flags of `mruby-config`, because the flags of the mruby build change its data structures.
+The smoke campaign runs this harness in its `ruby-status` run.

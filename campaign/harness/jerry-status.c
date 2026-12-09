@@ -38,6 +38,7 @@
 #include "jerryscript-ext/properties.h"
 
 #include "grammar_mutator_status.h"
+#include "harness-common.h"
 
 // The bytes of the file that runs now
 static const uint8_t *cur_src;
@@ -46,44 +47,6 @@ static const char    *cur_name;
 
 // The location of the last throw in the file that runs now, 0 if none
 static uint32_t throw_line, throw_column;
-
-// Read a whole file. Return NULL if it cannot be read.
-static uint8_t *read_file(const char *path, size_t *len) {
-
-  FILE *f = fopen(path, "rb");
-  if (!f) return NULL;
-  size_t   cap = 4096, n = 0;
-  uint8_t *buf = malloc(cap);
-  while (buf) {
-
-    n += fread(buf + n, 1, cap - n, f);
-    if (n < cap) break;
-    uint8_t *more = realloc(buf, cap * 2);
-    if (!more) {
-
-      free(buf);
-      buf = NULL;
-      break;
-
-    }
-
-    buf = more;
-    cap *= 2;
-
-  }
-
-  if (buf && ferror(f)) {
-
-    free(buf);
-    buf = NULL;
-
-  }
-
-  fclose(f);
-  *len = n;
-  return buf;
-
-}
 
 // The length of a line end at `p`, or 0 if there is none: LF, CR, CR LF,
 // U+2028, and U+2029
@@ -141,8 +104,7 @@ static uint32_t offset_of(const uint8_t *src, size_t len, uint32_t line,
 
   }
 
-  size_t off = (size_t)(p - src);
-  return off > UINT32_MAX - 1 ? UINT32_MAX - 1 : (uint32_t)off;
+  return stop_at((size_t)(p - src));
 
 }
 
@@ -340,7 +302,7 @@ int main(int argc, char **argv) {
   }
 
   jerry_value_free(jobs);
-  stop = cur_len > UINT32_MAX - 1 ? UINT32_MAX - 1 : (uint32_t)cur_len;
+  stop = stop_at(cur_len);
   code = 0;
 
 exit:

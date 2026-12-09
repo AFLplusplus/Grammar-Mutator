@@ -293,8 +293,8 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
 
 /* AFL++ calls this after each run of the target. Read the record and clear
   it for the next run, so that a run with no report reads as GM_RESULT_NONE,
-  error 0, and GM_STOP_NONE. If the run was of a fuzz output, count its result
-  and keep the record in `last_status`. */
+  error 0, and GM_STOP_NONE. If the run was of a fuzz output, count its result,
+  also for the stage of the output, and keep the record in `last_status`. */
 void afl_custom_post_run(my_mutator_t *data) {
 
   bool pending = data->status_pending;
@@ -318,8 +318,12 @@ void afl_custom_post_run(my_mutator_t *data) {
   data->last_status.error = error;
   data->last_status.stop = stop;
   ++data->status_counts[result];
+  // The last output is the output of this run
+  if (data->described_stage < MUTATOR_STAGE_COUNT)
+    ++data->stage_status_counts[data->described_stage][result];
   if (unlikely(data->stats))
-    mutator_stats_set_status(data->stats, data->status_counts);
+    mutator_stats_set_status(data->stats, data->status_counts,
+                             data->stage_status_counts);
 
 }
 
@@ -1337,7 +1341,8 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
            !output_hashes_add(data->output_hashes,
                               output_hash(data->fuzz_buf, mutated_size)))
     result = MUTATOR_OUTPUT_DUP;
-  if (unlikely(data->stats)) mutator_stats_count_output(data->stats, result);
+  if (unlikely(data->stats))
+    mutator_stats_count_output(data->stats, data->described_stage, result);
   if (result != MUTATOR_OUTPUT_RUN) {
 
     *out_buf = NULL;

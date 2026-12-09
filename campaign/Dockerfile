@@ -119,10 +119,12 @@ RUN cp -a /opt/gm-src /opt/gm-js \
 COPY tools/ /opt/campaign/
 RUN uv sync --project /opt/campaign/python --frozen --no-default-groups
 
-# The sample harness of the js-status run, from the campaign files of the
-# working tree. The JerryScript libraries of build-status have line
-# information, so the harness can report where a run stopped. The harness
-# check tests the status records.
+# The sample harnesses of the js-status and ruby-status runs come from the
+# campaign files of the working tree. So they do not depend on the mutator
+# commit. The JerryScript libraries of build-status have line information,
+# so the harness can report where a run stopped. The mruby harness uses the
+# flags of the mruby build (mruby-config). The harness check tests the
+# status records of each harness.
 RUN mkdir -p /opt/harness \
  && cd /opt/jerryscript-3.0.0 \
  && afl-clang-fast -O2 -I jerry-core/include -I jerry-ext/include \
@@ -131,5 +133,12 @@ RUN mkdir -p /opt/harness \
       build-status/lib/libjerry-ext.a build-status/lib/libjerry-core.a \
       build-status/lib/libjerry-port.a -lm \
  && uv run --project /opt/campaign/python --frozen --no-default-groups \
-      python -m grammar_mutator.campaign.harness_check \
-      /opt/harness/jerry-status build/bin/jerry
+      python -m grammar_mutator.campaign.harness_check jerry \
+      /opt/harness/jerry-status build/bin/jerry \
+ && config=/opt/mruby-4.0.0/bin/mruby-config \
+ && afl-clang-fast $("$config" --cflags) -I /opt/campaign/harness \
+      -o /opt/harness/mruby-status /opt/campaign/harness/mruby-status.c \
+      $("$config" --ldflags) $("$config" --libs) \
+ && uv run --project /opt/campaign/python --frozen --no-default-groups \
+      python -m grammar_mutator.campaign.harness_check mruby \
+      /opt/harness/mruby-status /opt/mruby-4.0.0/bin/mruby

@@ -338,6 +338,34 @@ def outputs_stats_line(unix: int, parses: int, outputs: int, dup: int, big: int)
     return clears_stats_line(unix, parses, 100, 1000, 0).rstrip("\n") + f", {outputs}, {dup}, {big}\n"
 
 
+STAGE_NAMES = ("rules", "random", "recursive", "splice")
+STAGE_HEADER = (
+    STATUS_HEADER.rstrip("\n")
+    + ", chunks, chunk_kb, full_adds, "
+    + ", ".join(f"{s}_{c}" for s in STAGE_NAMES for c in ("outputs", "ok", "syntax", "error", "other", "none"))
+    + "\n"
+)
+
+
+def stage_stats_line(unix: int, stages: list, outputs: int | None = None) -> str:
+    """A line with the stage columns.
+
+    STAGES has one (outputs, ok, syntax, error, other, none) tuple for each
+    stage. The totals are their sums; OUTPUTS sets another fuzz_outputs.
+    """
+    sums = [sum(stage[i] for stage in stages) for i in range(6)]
+    total = sums[0] if outputs is None else outputs
+    line = outputs_stats_line(unix, 0, total, 0, 0).rstrip("\n")
+    line += "".join(f", {value}" for value in sums[1:])
+    line += ", 10, 20, 0"
+    line += "".join(f", {value}" for stage in stages for value in stage)
+    return line + "\n"
+
+
+# The stage columns of a run with a harness: rules, random, recursive, splice
+STAGES = [(10, 4, 2, 1, 0, 1), (20, 5, 5, 5, 5, 0), (0, 0, 0, 0, 0, 0), (6, 1, 1, 1, 1, 1)]
+
+
 def run_text(name: str, **values) -> str:
     fields = {
         "run": name,
@@ -696,6 +724,136 @@ class ReportTest(TempDirTest):
     def test_run_order_has_js_status_after_js_mixed(self) -> None:
         order = list(report.RUN_ORDER)
         self.assertEqual(order.index("js-status"), order.index("js-mixed") + 1)
+        self.assertEqual(order.index("ruby-status"), order.index("ruby-mixed") + 1)
+
+    def test_stage_table(self) -> None:
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            STAGE_HEADER + stage_stats_line(0, [(0,) * 6] * 4) + stage_stats_line(100, STAGES),
+        )
+        out = self.render()
+        section = self.section(out, "Validity by stage")
+        self.assertIn(
+            "| Run | Stage | Outputs | Counted runs | OK | Syntax error | Error | Other | No report |",
+            section,
+        )
+        self.assertEqual(
+            self.row(out, "Validity by stage", "js-status", 0),
+            ["js-status", "rules", "10", "8", "50.0%", "25.0%", "12.5%", "0.0%", "12.5%"],
+        )
+        self.assertEqual(
+            self.row(out, "Validity by stage", "js-status", 1),
+            ["js-status", "random", "20", "20", "25.0%", "25.0%", "25.0%", "25.0%", "0.0%"],
+        )
+        # A stage with no run has no shares
+        self.assertEqual(
+            self.row(out, "Validity by stage", "js-status", 2),
+            ["js-status", "recursive", "0", "0", "n/a", "n/a", "n/a", "n/a", "n/a"],
+        )
+        self.assertEqual(self.row(out, "Validity by stage", "js-status", 3)[:4], ["js-status", "splice", "6", "5"])
+        self.assertIn("The sums over the stages are equal to the totals in each run.", section)
+        # The section comes after the finds and before the parse cache
+        self.assertLess(out.index("## Finds by stage"), out.index("## Validity by stage"))
+        self.assertLess(out.index("## Validity by stage"), out.index("## Parse cache"))
+
+    def test_stage_sums_that_differ_are_named(self) -> None:
+        self.make_run(
+            "ruby-status",
+            run_text("ruby-status"),
+            STAGE_HEADER + stage_stats_line(100, STAGES, outputs=37),
+        )
+        section = self.section(self.render(), "Validity by stage")
+        self.assertIn("The sums over the stages are not equal to the totals in: ruby-status.", section)
+        self.assertNotIn("in each run", section)
+
+    def test_no_stage_section_without_stage_columns(self) -> None:
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            STATUS_HEADER + status_stats_line(100, 9, 1, 0, 0, 0),
+        )
+        self.assertNotIn("## Validity by stage", self.render())
+
+    def test_stage_table_only_for_runs_with_a_report(self) -> None:
+        # The target of js-custom never reports: all runs count "no report"
+        no_report = [(10, 0, 0, 0, 0, 10), (5, 0, 0, 0, 0, 5), (0,) * 6, (0,) * 6]
+        self.make_run(
+            "js-custom",
+            run_text("js-custom"),
+            STAGE_HEADER + stage_stats_line(100, no_report),
+        )
+        self.assertNotIn("## Validity by stage", self.render())
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            STAGE_HEADER + stage_stats_line(100, STAGES),
+        )
+        section = self.section(self.render(), "Validity by stage")
+        self.assertNotIn("| js-custom |", section)
+        self.assertIn("| js-status |", section)
+
+    def test_run_order_with_repeats(self) -> None:
+        for name in ("ruby-status-2", "js-status-10", "js-status-2", "js-status-1", "ruby-status-1", "js-x-1"):
+            self.make_run(name, run_text(name))
+        out = self.render()
+        runs = [
+            line.split("|")[1].strip()
+            for line in self.section(out, "Runs").splitlines()
+            if line.startswith("| ") and not line.startswith("| Run")
+        ]
+        self.assertEqual(
+            runs,
+            [
+                "js-custom",
+                "js-status-1",
+                "js-status-2",
+                "js-status-10",
+                "ruby-mixed",
+                "ruby-status-1",
+                "ruby-status-2",
+                "js-x-1",
+            ],
+        )
+
+    def test_repeats_table(self) -> None:
+        for i, edges, execs in ((1, 100, 1000), (2, 300, 3000), (3, 200, 4000)):
+            name = f"js-status-{i}"
+            folder = self.make_run(
+                name,
+                run_text(name),
+                STAGE_HEADER + stage_stats_line(100, [(10, i, 10 - i, 0, 0, 0), (0,) * 6, (0,) * 6, (0,) * 6]),
+            )
+            write(folder / "fuzzer_stats", fuzzer_stats(edges_found=edges, execs_done=execs, run_time=10))
+        self.make_run("ruby-status-1", run_text("ruby-status-1"))
+        out = self.render()
+        section = self.section(out, "Repeats")
+        self.assertIn(
+            "| Run | Repeats | Edges (median) | Edges (lowest) | Edges (highest) |"
+            " Executions/s (median) | OK (median) |",
+            section,
+        )
+        self.assertEqual(
+            self.row(out, "Repeats", "js-status"),
+            ["js-status", "3", "200", "100", "300", "300.0", "20.0%"],
+        )
+        # A run with one repeat has no row
+        self.assertNotIn("| ruby-status |", section)
+        self.assertLess(out.index("## Runs"), out.index("## Repeats"))
+        self.assertLess(out.index("## Repeats"), out.index("## Coverage over time"))
+
+    def test_repeats_table_median_of_two_and_no_report(self) -> None:
+        for i, edges in ((1, 100), (2, 201)):
+            name = f"ruby-custom-{i}"
+            folder = self.make_run(name, run_text(name))
+            write(folder / "fuzzer_stats", fuzzer_stats(edges_found=edges))
+        self.assertEqual(
+            self.row(self.render(), "Repeats", "ruby-custom"),
+            ["ruby-custom", "2", "150.5", "100", "201", "100.0", "n/a"],
+        )
+
+    def test_no_repeats_section_without_repeats(self) -> None:
+        self.assertNotIn("## Repeats", self.render())
 
     def test_cache_clears_without_own_columns(self) -> None:
         header = STATS_HEADER.rstrip("\n") + ", cache_clears\n"
@@ -905,6 +1063,18 @@ class RunCampaignOptionsTest(TempDirTest):
                 ["--env", "TRIMMING_STEPS=1", "--env", "TRIMMING_STEPS=2"],
                 "TRIMMING_STEPS is set more than once",
             ),
+            # A setting that takes a word or a path: no space, no pattern
+            # character, not empty
+            (["--env", "STAGE_WEIGHTS="], "the value of STAGE_WEIGHTS must be a word or a path"),
+            (["--env", "STAGE_WEIGHTS=a b"], "the value of STAGE_WEIGHTS must be a word or a path"),
+            (["--env", "ALTERNATIVE_WEIGHTS=/x/*.json"], "the value of ALTERNATIVE_WEIGHTS must be a word or a path"),
+            (["--env", "ALTERNATIVE_WEIGHTS=$HOME"], "the value of ALTERNATIVE_WEIGHTS must be a word or a path"),
+            (
+                ["--env", "STAGE_WEIGHTS=a", "--env", "STAGE_WEIGHTS=adaptive"],
+                "STAGE_WEIGHTS is set more than once",
+            ),
+            # A numeric setting still needs a whole number
+            (["--env", "SPLICE_MAX_NODES=/x"], "the value of SPLICE_MAX_NODES must be a whole number"),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -919,6 +1089,7 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--parallel", "1"], "--parallel"),
             (["--env", "TRIMMING_STEPS=1"], "--env"),
             (["--new-seed-sets"], "--new-seed-sets"),
+            (["--repeat", "2"], "--repeat"),
         ]
         for args, name in cases:
             for argv in (["--validity", *args], [*args, "--validity"]):
@@ -945,6 +1116,11 @@ class RunCampaignOptionsTest(TempDirTest):
                 ["--runs", "js-custom,js-custom", "--parallel", "1,2"],
                 "--parallel needs one CPU for each run (runs: 1, CPUs: 2)",
             ),
+            # Each repeat of a run needs its own CPU
+            (
+                ["--runs", "js-custom", "--repeat", "3", "--parallel", "1,2"],
+                "--parallel needs one CPU for each run (runs: 3, CPUs: 2)",
+            ),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -965,6 +1141,45 @@ class RunCampaignOptionsTest(TempDirTest):
                 result = self.run_script(*args)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
+
+    def test_repeat_option_errors(self) -> None:
+        message = "--repeat must be a whole number greater than 0"
+        cases = [
+            (["--repeat"], "--repeat needs a value"),
+            (["--repeat", ""], message),
+            (["--repeat", "0"], message),
+            (["--repeat", "02"], message),
+            (["--repeat", "x"], message),
+        ]
+        for args, text in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(text, result.stderr)
+
+    def test_cpuset_option_errors(self) -> None:
+        message = "--cpuset-cpus needs CPU numbers or ranges separated by commas, for example 0-3"
+        cases = [
+            (["--cpuset-cpus"], "--cpuset-cpus needs a value"),
+            (["--cpuset-cpus", ""], message),
+            (["--cpuset-cpus", "a"], message),
+            (["--cpuset-cpus", "0-"], message),
+            (["--cpuset-cpus", "0,,1"], message),
+            # A second line or a space must not reach docker run as an option
+            (["--cpuset-cpus", "0\n--privileged"], message),
+            (["--cpuset-cpus", "0 --privileged"], message),
+            (["--cpuset-cpus", "--privileged\n0"], message),
+        ]
+        for args, text in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(text, result.stderr)
+
+    def test_ruby_status_run_accepted(self) -> None:
+        result = self.run_script("--runs", "ruby-status", "--repeat", "2", "--cpuset-cpus", "0-1,4")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
 
     def test_js_status_run_accepted(self) -> None:
         # The run is known, so the script stops at the repository check
@@ -1052,6 +1267,8 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/python/tools/grammar_mutator/campaign/harness_check.py",
             "tools/python/tools/grammar_mutator/seeds/shims.js",
             "tools/harness/jerry-status.c",
+            "tools/harness/mruby-status.c",
+            "tools/harness/harness-common.h",
             "tools/harness/grammar_mutator_status.h",
         ]:
             with self.subTest(path=path):
@@ -1150,6 +1367,12 @@ class RunCampaignEnvTest(TempDirTest):
 
     def test_fuzz_steps_max_reaches_the_container(self) -> None:
         self.check_env_reaches_the_container("FUZZ_STEPS_MAX=700")
+
+    def test_path_value_reaches_the_container(self) -> None:
+        self.check_env_reaches_the_container("ALTERNATIVE_WEIGHTS=/opt/gm-js/grammars/g4/javascript/w-1.json")
+
+    def test_word_value_reaches_the_container(self) -> None:
+        self.check_env_reaches_the_container("STAGE_WEIGHTS=adaptive")
 
     def check_env_reaches_the_container(self, setting: str) -> None:
         name, value = setting.split("=", 1)
@@ -1300,6 +1523,164 @@ class RunCampaignValidityTest(TempDirTest):
         self.assertEqual(self.default_folder_run(""), (0, False))
         self.assertEqual(self.default_folder_run("results-js.tsv"), (0, False))
         self.assertEqual(self.default_folder_run("settings.txt"), (0, True))
+
+
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and os.getuid() != 0,
+    "run-campaign.sh gives the files back only to a user other than root on Linux",
+)
+class RunCampaignRepeatTest(TempDirTest):
+    """run-campaign.sh --repeat and --cpuset-cpus with a fake docker."""
+
+    def run_campaign(self, *args: str) -> tuple:
+        """Run the script; return the docker calls and versions.txt."""
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER)
+        (bin_dir / "docker").chmod(0o755)
+        out = self.dir / "result"
+        for name in ["README.md", "js-status-1/run.txt", "ruby-status-2/run.txt", "js-status/run.txt"]:
+            write(out / name, "x\n")
+        log = self.dir / "docker.log"
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--seconds", "60", "--out", str(out), *args],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return log.read_text().splitlines(), (out / "versions.txt").read_text()
+
+    def test_repeats_reach_the_container(self) -> None:
+        calls, versions = self.run_campaign(
+            "--runs", "ruby-status,js-status", "--repeat", "2", "--parallel", "0,1,2,3", "--cpuset-cpus", "0-3"
+        )
+        runs = [c for c in calls if "in-container.sh" in c]
+        self.assertEqual(len(runs), 1, runs)
+        self.assertIn(" --runs ruby-status,js-status ", runs[0])
+        self.assertIn(" --repeat 2 ", runs[0])
+        # The CPUs go to the repeats in the run order
+        self.assertIn(" --parallel js-status-1@0,js-status-2@1,ruby-status-1@2,ruby-status-2@3", runs[0])
+        self.assertTrue(runs[0].startswith("run --rm --init --cpuset-cpus 0-3 "), runs[0])
+        command = [line for line in versions.splitlines() if line.startswith("command: ")]
+        self.assertEqual(len(command), 1)
+        self.assertIn(" --repeat 2", command[0])
+        self.assertIn(" --cpuset-cpus 0-3", command[0])
+        # The result folders of the repeats change owner; js-status is not
+        # a folder of this campaign
+        chowns = [c.split() for c in calls if " chown " in c]
+        self.assertEqual(len(chowns), 1, chowns)
+        self.assertEqual(
+            chowns[0][chowns[0].index("chown") + 3 :],
+            ["/result/README.md", "/result/versions.txt", "/result/js-status-1", "/result/ruby-status-2"],
+        )
+
+    def test_one_repeat_keeps_the_run_names(self) -> None:
+        calls, versions = self.run_campaign("--runs", "js-status", "--parallel", "5")
+        runs = [c for c in calls if "in-container.sh" in c]
+        self.assertEqual(len(runs), 1, runs)
+        self.assertNotIn("--repeat", runs[0])
+        self.assertNotIn("--cpuset-cpus", runs[0])
+        self.assertIn(" --parallel js-status@5", runs[0])
+        self.assertNotIn("--repeat", versions)
+
+
+def bash_has_maps() -> bool:
+    """True if bash has associative arrays (bash 4 and later)."""
+    try:
+        return subprocess.run(["bash", "-c", "declare -A x=()"], capture_output=True, check=False).returncode == 0
+    except OSError:
+        return False
+
+
+@unittest.skipUnless(bash_has_maps(), "in-container.sh needs bash 4 or later")
+class InContainerPlanTest(TempDirTest):
+    """The plan of the runs of in-container.sh (--dry-run): the names of the
+    repeats, the first lines of run.txt, the target, and the mode."""
+
+    def plan(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--dry-run", "--seconds", "60", *args],
+            cwd=self.dir,
+            env={k: v for k, v in os.environ.items() if not k.startswith("GM_")},
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    def runs(self, out: str) -> dict:
+        """The "key: value" lines of each run of the plan, by run name."""
+        runs = {}
+        for line in out.splitlines():
+            if line.startswith("== "):
+                current = runs.setdefault(line[3:], {})
+            else:
+                key, _, value = line.partition(": ")
+                current[key] = value
+        return runs
+
+    def test_repeats_targets_and_modes(self) -> None:
+        cpus = "js-status-1@1,js-status-2@2,ruby-mixed-1@3,ruby-mixed-2@4,ruby-status-1@5,ruby-status-2@6"
+        result = self.plan("--runs", "ruby-status,js-status,ruby-mixed", "--repeat", "2", "--parallel", cpus)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertEqual(
+            list(runs),
+            ["js-status-1", "js-status-2", "ruby-mixed-1", "ruby-mixed-2", "ruby-status-1", "ruby-status-2"],
+        )
+        status = runs["ruby-status-2"]
+        self.assertEqual(status["run"], "ruby-status-2")
+        self.assertEqual((status["repeat"], status["repeats"]), ("2", "2"))
+        self.assertEqual(status["cpu"], "6")
+        self.assertEqual(status["planned_seconds"], "60")
+        self.assertEqual(status["run_mode"], f"parallel {cpus}")
+        self.assertEqual(status["target"], "/opt/harness/mruby-status @@")
+        self.assertEqual(status["library"], "/opt/gm-ruby/libgrammarmutator-ruby.so")
+        self.assertEqual(status["seeds_dir"], "/work/seeds/ruby")
+        self.assertEqual(status["mode"], "AFL_CUSTOM_MUTATOR_ONLY=1")
+        self.assertEqual(runs["ruby-status-1"]["repeat"], "1")
+        mixed = runs["ruby-mixed-1"]
+        self.assertEqual(mixed["target"], "/opt/mruby-4.0.0/bin/mruby @@")
+        self.assertEqual(mixed["mode"], "mixed")
+        js = runs["js-status-1"]
+        self.assertEqual(js["target"], "/opt/harness/jerry-status /work/seeds/shims.js @@")
+        self.assertEqual(js["library"], "/opt/gm-js/libgrammarmutator-javascript.so")
+        self.assertEqual(js["mode"], "AFL_CUSTOM_MUTATOR_ONLY=1")
+
+    def test_one_repeat_keeps_the_run_names(self) -> None:
+        result = self.plan("--runs", "js-custom,ruby-custom")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertEqual(list(runs), ["js-custom", "ruby-custom"])
+        self.assertNotIn("repeat", runs["js-custom"])
+        self.assertEqual(runs["js-custom"]["cpu"], "any")
+        self.assertEqual(runs["js-custom"]["run_mode"], "sequential")
+        self.assertEqual(runs["js-custom"]["target"], "/opt/jerryscript-3.0.0/build/bin/jerry /work/seeds/shims.js @@")
+        self.assertEqual(runs["ruby-custom"]["mode"], "AFL_CUSTOM_MUTATOR_ONLY=1")
+
+    def test_errors(self) -> None:
+        cases = [
+            (["--runs", "ruby-status", "--repeat", "0"], "--repeat must be a whole number greater than 0"),
+            (
+                ["--runs", "js-status", "--repeat", "2", "--parallel", "js-status@1"],
+                "--parallel has no CPU for js-status-1",
+            ),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.plan(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
 
 
 # A fake docker that also writes the file FAKE_RESULT_FILE into the host

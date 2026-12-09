@@ -44,6 +44,9 @@ struct mutator_stats {
   uint64_t fuzz_outputs;              // the outputs of afl_custom_fuzz
   uint64_t dup_outputs, big_outputs;  // the dropped outputs, by reason
   uint64_t status[GM_RESULT_COUNT];   // the harness results, by GM_RESULT_*
+  // The outputs and the harness results of each stage
+  uint64_t stage_outputs[MUTATOR_STAGE_COUNT];
+  uint64_t stage_status[MUTATOR_STAGE_COUNT][GM_RESULT_COUNT];
 
 };
 
@@ -120,22 +123,25 @@ void mutator_stats_count_cache_clear(mutator_stats_t *stats) {
 
 }
 
-void mutator_stats_count_output(mutator_stats_t *stats,
+void mutator_stats_count_output(mutator_stats_t *stats, uint8_t stage,
                                 mutator_output_t result) {
 
   if (!stats) return;
 
   ++stats->fuzz_outputs;
+  if (stage < MUTATOR_STAGE_COUNT) ++stats->stage_outputs[stage];
   if (result == MUTATOR_OUTPUT_DUP) ++stats->dup_outputs;
   if (result == MUTATOR_OUTPUT_BIG) ++stats->big_outputs;
 
 }
 
-void mutator_stats_set_status(mutator_stats_t *stats,
-                              const uint64_t   counts[GM_RESULT_COUNT]) {
+void mutator_stats_set_status(
+    mutator_stats_t *stats, const uint64_t counts[GM_RESULT_COUNT],
+    const uint64_t stage_counts[MUTATOR_STAGE_COUNT][GM_RESULT_COUNT]) {
 
   if (!stats) return;
   memcpy(stats->status, counts, sizeof(stats->status));
+  memcpy(stats->stage_status, stage_counts, sizeof(stats->stage_status));
 
 }
 
@@ -154,7 +160,7 @@ static void write_line(mutator_stats_t *stats) {
   fprintf(stats->file,
           "%lld, %llu, %llu, %llu, %lld, %lld, %ld, %llu, %llu, %llu, %llu, "
           "%llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu, %llu, "
-          "%llu\n",
+          "%llu",
           (long long)time(NULL), (unsigned long long)stats->parses,
           (unsigned long long)stats->failed_parses,
           (unsigned long long)stats->limit_parses, parser_states, lexer_states,
@@ -174,6 +180,21 @@ static void write_line(mutator_stats_t *stats) {
           (unsigned long long)chunk_store_count(),
           (unsigned long long)(chunk_store_bytes() / 1024),
           (unsigned long long)chunk_store_full_adds());
+  // For each stage: the outputs, then ok, syntax, error, other, none
+  for (int s = 0; s < MUTATOR_STAGE_COUNT; ++s) {
+
+    const uint64_t *r = stats->stage_status[s];
+    fprintf(stats->file, ", %llu, %llu, %llu, %llu, %llu, %llu",
+            (unsigned long long)stats->stage_outputs[s],
+            (unsigned long long)r[GM_RESULT_OK],
+            (unsigned long long)r[GM_RESULT_SYNTAX],
+            (unsigned long long)r[GM_RESULT_ERROR],
+            (unsigned long long)r[GM_RESULT_OTHER],
+            (unsigned long long)r[GM_RESULT_NONE]);
+
+  }
+
+  fputc('\n', stats->file);
   fflush(stats->file);
 
 }
@@ -221,7 +242,12 @@ void mutator_stats_open(mutator_stats_t *stats, const char *instance_dir,
         "lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, "
         "trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, "
         "status_ok, status_syntax, status_error, status_other, status_none, "
-        "chunks, chunk_kb, full_adds\n",
+        "chunks, chunk_kb, full_adds, rules_outputs, rules_ok, rules_syntax, "
+        "rules_error, rules_other, rules_none, random_outputs, random_ok, "
+        "random_syntax, random_error, random_other, random_none, "
+        "recursive_outputs, recursive_ok, recursive_syntax, recursive_error, "
+        "recursive_other, recursive_none, splice_outputs, splice_ok, "
+        "splice_syntax, splice_error, splice_other, splice_none\n",
         stats->file);
   write_line(stats);
   stats->next_ns = now_ns + stats->interval_ns;
