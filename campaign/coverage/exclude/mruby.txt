@@ -1,0 +1,22 @@
+# The exclude list of the mruby 4.0.0 coverage build
+# (/opt/coverage/mruby/mruby). It names start code that runs the same way
+# for each test case of the campaign command line "mruby FILE". One
+# exception: a test case can start the coverage build itself as a child
+# process with IO.popen or system, and give it options. The child writes its
+# own profile, so other branches of the start code also count. The effect is
+# very small. The coverage reports give the totals of all code, and of the
+# code that this list does not name ("included").
+#
+# An entry is a path prefix: all code of the file or folder. Or it is a
+# file and a function name: one function of a file with other code. The
+# comment above each entry gives the reason. doc/coverage.md has the same
+# list.
+
+# The command line tool mruby: the option parser and the main function.
+# Only main branches on the result of the script (an exception, or a call
+# of exit).
+/opt/mruby-4.0.0/mrbgems/mruby-bin-mruby/
+# The sources that the mruby build generates: the gem initialization
+# functions (gem_init.c and one file for each gem). Each run calls them at
+# the start.
+/opt/coverage/mruby/build/

@@ -6,7 +6,8 @@ Another fuzzer counts its coverage in another way.
 Source coverage counts the lines, regions, and functions of the target sources that a corpus runs.
 One coverage build measures the corpus of each tool in the same way, so the results of two tools can be compared.
 
-This document tells what the coverage builds are, where they are, and how a coverage profile is made.
+This document tells what the coverage builds are and where they are.
+It also tells how a coverage profile and the coverage reports of a corpus are made.
 
 ## The Coverage Builds
 
@@ -66,6 +67,8 @@ python -m grammar_mutator.coverage.profile CORPUS PROFDATA [--timeout-ms N] [--j
 - `CORPUS` is a seed folder or an AFL++ queue folder. Folders and hidden files (for example `.state`) are not test cases.
 - `COMMAND` is the target command, as for `afl-fuzz`. `@@` stands for the path of the test case. The first word is the coverage binary.
 - The module replaces `PROFDATA`. It makes the folder of `PROFDATA` if necessary.
+- Each run reads a copy of its test case with a path of one length (see [Replay and Coverage Reports](#replay-and-coverage-reports)).
+- Each run has an empty working folder of its own, `/tmp/gm-coverage/slot-NN/work-<8 digits>`. Some test cases write and delete files in the current folder, for example the mruby file tests. So two runs at the same time must not share a folder.
 - Each run writes its own raw profile, `<index>-%p.profraw`: the index of the test case and the process id. The raw profiles go to a temporary folder next to `PROFDATA`.
 - After each 256 runs, the module merges the raw profiles into `PROFDATA`, and removes them. So the raw profiles of a large queue do not fill the disk.
 - The module skips the empty raw profiles. With `--failure-mode=all`, a raw profile that `llvm-profdata` cannot read gives a warning, not an error. The module shows the warning and counts these profiles (`unreadable profiles`).
@@ -109,3 +112,252 @@ For QuickJS, the command is `/opt/coverage/quickjs/qjs --script -I /work/seeds/s
 
 The campaign runs use `afl-fuzz -t 1000`, so a queue entry ran in less than 1 s in the campaign build.
 The default time limit of the module is 5000 ms, so that a slower coverage run does not stop at the limit.
+
+## Replay and Coverage Reports
+
+Coverage is measured outside the fuzzers.
+The same replay measures the corpus of each tool.
+Each test case runs once in the coverage build, with the command line of the campaign target.
+The module `grammar_mutator.coverage.replay` replays a corpus and writes the reports:
+
+```bash
+python -m grammar_mutator.coverage.replay run CORPUS OUT [--seeds DIR | --seeds-profile PROFDATA] \
+  [--exclude FILE] [--timeout-ms N] [--jobs N] [--llvm-profdata PATH] [--llvm-cov PATH] -- COMMAND...
+python -m grammar_mutator.coverage.replay diff BINARY A B [--names NAME_A NAME_B] [--exclude FILE] \
+  [--llvm-cov PATH] [--json FILE]
+python -m grammar_mutator.coverage.replay summary FOLDER
+```
+
+`run` replays the corpus `CORPUS` (a seed folder or an AFL++ queue) and writes these files to `OUT`:
+
+- `corpus.profdata`: the merged profile of the corpus.
+- `seeds.profdata`: the merged profile of the seed folder of `--seeds`.
+- `coverage.json`: the report for programs (see [The JSON Report](#the-json-report)).
+- `coverage.md`: the same report as Markdown, for persons.
+
+The module prints the totals of the corpus at the end.
+Each test case runs as in `grammar_mutator.coverage.profile` (see [How a Profile Is Made](#how-a-profile-is-made)).
+`COMMAND`, the time limit, the jobs, and the run results are the same.
+A run that stops at the time limit or at a signal writes no profile.
+The report gives the name and the result of each such run ("lost runs").
+It also counts the raw profiles that `llvm-profdata` cannot read ("unreadable profiles").
+A stage in which no run writes a readable profile has no coverage; that is not an error.
+
+A target can use the path of the test case.
+For example, mruby makes a symbol of the script name, and a short symbol takes another path in `symbol.c` than a long one.
+The names of queue entries and seeds have different lengths, and each tool names its files in another way.
+Also the length of the path can change the coverage: two replays of one JerryScript queue with paths of other lengths gave 4 other regions in the error printer.
+So each run reads a copy of the test case with a path of one length on each machine: `/tmp/gm-coverage/slot-NN/<8 digits>`.
+The path does not use `TMPDIR`.
+A slot (`slot-00` to `slot-99`) is the copy folder of one process.
+A process locks the first free slot with a lock file, so replays can run at the same time.
+A single replay gets `slot-00` on each machine.
+The process makes the slot folder at the start and removes it at the end.
+If a process stops before its end, the next process that locks the slot removes the old copies.
+The module `grammar_mutator.coverage.profile` makes the copies, so its profiles and the replay profiles can be compared.
+
+A target can still give other coverage in two replays of one corpus.
+For example, `jerry` seeds its random numbers (`Math.random`) with the time.
+A test case that prints a random number can then take another branch.
+Two replays of one JerryScript queue with other `TMPDIR` values differed by 1 region of 39,632, in `Number.prototype.toString`.
+
+### The Stages of a Queue
+
+AFL++ puts the stage that found a queue entry in the `op:` part of the file name.
+The replay groups the test cases by this label, as the campaign report does:
+
+- `seed`: a seed (`orig:` before the first `op:`). The original name can hold an `op:` part, for example if the seeds are the queue of an earlier run.
+- `gm-rules`, `gm-random`, `gm-recursive`, `gm-splice`: the stages of the mutator.
+- `ptrim`: the outputs of the trim of the custom mutator. AFL++ gives them this label, also in a run with only the custom mutator. The Markdown report adds a note to the label.
+- The AFL++ stages in mixed mode, for example `havoc`, `splice`, `flip1`, `arith8`, `int16`, and `quick`.
+- `other`: a name without `op:` and `orig:`, for example a file of a seed folder.
+
+Each stage gets its own profile.
+The profile of the corpus is the merge of the stage profiles, so each test case runs only once.
+For each stage, the report gives these values:
+
+| Value | Meaning |
+|---|---|
+| Entries | The test cases of the stage. |
+| Lost | The runs of the stage that wrote no profile. |
+| Regions, Functions | The covered regions and functions of the test cases of the stage. |
+| Unique regions | The covered regions that no other stage of the corpus covers. |
+| Regions above the seeds | The covered regions that the replay of the seed set does not cover. |
+
+A queue entry covers the code of its parent entry too.
+So the regions of two stages overlap much, and "Unique regions" is the better measure of what one stage adds.
+
+### Coverage above the Seeds
+
+With `--seeds` or `--seeds-profile`, the report compares the corpus with the seed set:
+
+- Above the seeds: the regions and functions that the corpus covers and the seed replay does not cover.
+- Only in the seeds: the regions and functions that the seed replay covers and the corpus does not cover.
+
+An AFL++ queue holds the seeds, so "only in the seeds" is near 0 for a queue of the same seed set.
+It is not always 0: after a successful trim, AFL++ writes the queue entry again, also a seed.
+The trim keeps the coverage of the campaign build (the AFL++ checksum), not the source coverage.
+The report measures the value.
+A seed that times out in the campaign build can still run in the coverage build, because the replay uses its own time limit.
+Replay the seed set once for each target, and give its profile to the replay of each queue with `--seeds-profile`.
+
+`diff` compares the profiles of two corpora `A` and `B` of one coverage build, for example the queues of two tools.
+It gives the covered regions and functions of both, of only `A`, and of only `B`, and the functions of each side.
+
+### Region Sets
+
+The totals of a report are the totals of `llvm-cov`.
+The difference between two corpora and the stage values need the set of covered regions.
+The module reads it from the functions of `llvm-cov export`:
+
+- A region is a code region of a function: its file, its start and end, and the start of its function.
+- The regions of one place in one function count each time. For example, a macro that a function expands two times gives two regions.
+- `llvm-cov` counts the function records with the same start in the same file as one function (the instantiations of one function). The module does the same.
+
+For example, JerryScript makes 61 dispatch routines of its built-in objects from one template (`ecma-builtin-internal-routines-template.inc.h`, line 173).
+They have one start, so `llvm-cov` counts them as one function.
+For the totals of such a function, `llvm-cov` takes the record with the most covered regions.
+A region set takes a region as covered if one record covers it.
+So the region count of a set can be higher than the `llvm-cov` total, but not lower.
+In the JerryScript exit check, the difference is 30 regions, all from these dispatch routines.
+The file of a region is the file of its function, as in the file totals of `llvm-cov`.
+
+### Excluded Code
+
+A coverage build also holds code that the campaign command line of the target cannot reach.
+Examples are the snapshot and debugger support of JerryScript, and the parts of the option parser for options.
+The report gives the totals, the difference, and the stages in two scopes:
+
+- `all`: all code of the coverage build.
+- `included`: the code that the exclude list of the target does not name.
+
+The exclude list of each target is a data file in [campaign/coverage/exclude](../campaign/coverage/exclude).
+An entry is a path prefix of the source file names in the `llvm-cov` output; a folder ends with `/`.
+An entry can also be a file and a function name, separated by spaces.
+Use it for a file that also holds code that a test case can reach.
+The function name has no file prefix: `llvm-cov` names a static function `<file>:<name>`, and the entry gives only `<name>`.
+A comment line above each entry gives the reason.
+Give the list with `--exclude`.
+The module warns about an entry that matches no file or function.
+
+The totals of the scope `included` are the `llvm-cov` file totals of the files that no path entry names.
+From these totals, the module removes the totals of each function that a function entry names.
+The lines of a function come from `llvm-cov report -show-functions`.
+
+An entry names only code that no test case can change, for one of these reasons:
+
+- No test case can reach the code through the campaign command line. The build turns the feature off, or only another option of the tool calls the code, or no code of the tool calls it.
+- For mruby only: the code is the start code of the command line tool, or start code that the build generates. It runs the same way for each test case. Only `main` of the tool branches on the result of the script (an exception, or a call of `exit`).
+
+One exception applies to both reasons.
+A test case can start the coverage build itself as a child process, and give it other options: `os.exec` in QuickJS, and `IO.popen` or `system` in mruby.
+The child writes its own raw profile (`%p` in the file name), so its coverage also counts.
+So an excluded entry, for example the help text of `qjs`, can get counts.
+The effect is very small.
+JerryScript has no function that starts a process.
+
+Code that only some test cases reach stays in the scope `included`, also outside the engine.
+Examples are the `print` handler of the JerryScript shell and its printer for an uncaught error.
+Another example is the port function that stops JerryScript when it has no memory.
+So the lists do not name all unreachable code.
+For example, most functions of the JerryScript C API (`jerryscript.c`) are not in the list; the shell does not call them.
+Change a list only with a reason for each entry, and change this table too.
+
+JerryScript (`/opt/jerryscript-3.0.0/` in front of each path; "file" means a path entry):
+
+| Path | Functions | Reason |
+|---|---|---|
+| `jerry-core/api/jerry-snapshot.c` | file | The snapshot API. The build has no snapshot support, and only the `--exec-snapshot` options call it. |
+| `jerry-core/api/jerry-debugger.c` | file | The debugger API. The build has no debugger, and only the `--debugger-wait-source` branch calls it. |
+| `jerry-core/api/jerry-module.c` | file | The module API. Only `jerryx_source_exec_module` (option `-m`) calls it. |
+| `jerry-core/api/jerryscript.c` | `jerry_module_link`, `jerry_module_evaluate`, `jerry_module_state` | Only `jerryx_source_exec_module` calls them. |
+| `jerry-core/api/jerryscript.c` | `jerry_module_on_state_changed`, `jerry_module_on_import_meta`, `jerry_module_request_count`, `jerry_module_request`, `jerry_module_namespace`, `jerry_module_on_import`, `jerry_native_module`, `jerry_native_module_get`, `jerry_native_module_set` | No code of `jerry` calls them. |
+| `jerry-ext/debugger/debugger-rp.c`, `debugger-serial.c`, `debugger-tcp.c`, `debugger-ws.c` | file | The debugger transports. Only `main_init_debugger` (option `--start-debug-server`) calls them. |
+| `jerry-ext/debugger/debugger-common.c` | `jerryx_debugger_after_connect` | Only `main_init_debugger` calls it. |
+| `jerry-ext/util/repl.c` | file | The REPL. `jerry` runs it only without a source file. |
+| `jerry-ext/util/test262.c` | file | The test262 host object. Only the option `--test262-object` registers it. |
+| `jerry-ext/util/sources.c` | `jerryx_source_exec_module`, `jerryx_source_exec_snapshot`, `jerryx_source_exec_stdin` | Only the options `-m`, `--exec-snapshot`, and `-` call them. |
+| `jerry-ext/util/handlers.c` | `jerryx_handler_source_received` | Only the `--debugger-wait-source` branch uses it. |
+| `jerry-ext/util/properties.c` | `jerryx_set_properties`, `jerryx_release_property_entry` | No code of `jerry` calls them. |
+| `jerry-port/common/jerry-port-io.c` | `jerry_port_line_read`, `jerry_port_line_free` | Only the REPL and the standard input source call them. |
+| `jerry-port/unix/jerry-port-unix-fs.c` | file | The path functions of the port. Only the module API calls them. |
+| `jerry-main/main-desktop.c` | `main_init_debugger` | Only the option `--start-debug-server` calls it. |
+| `jerry-main/arguments/cli.c` | `cli_change_opts`, `cli_consume_int`, `cli_help`, `cli_opt_usage`, `cli_print_pad`, `cli_print_help`, `cli_print_prefix` | The campaign command line has no options. `cli_change_opts` is for the snapshot tool, `cli_consume_int` reads the number of an option, and the others print the help. |
+| `jerry-main/arguments/options.c` | `check_feature`, `check_usage` | They check an option. |
+
+mruby:
+
+| Path | Functions | Reason |
+|---|---|---|
+| `/opt/mruby-4.0.0/mrbgems/mruby-bin-mruby/` | file | The command line tool `mruby`: the option parser and the main function. |
+| `/opt/coverage/mruby/build/` | file | The sources that the mruby build generates: the gem initialization functions. Each run calls them at the start. |
+
+QuickJS (`/opt/coverage/quickjs/src/` in front of each path).
+A test case can import the modules `std` and `os`, and it can start a worker.
+So the list names no code of these modules that a script can call:
+
+| Path | Functions | Reason |
+|---|---|---|
+| `qjs.c` | `help` | Only the option `-h` and an unknown option print the help. |
+| `qjs.c` | `js_trace_malloc_init`, `js_trace_malloc`, `js_trace_free`, `js_trace_realloc`, `js_trace_malloc_printf`, `js_trace_malloc_ptr_offset`, `js_trace_malloc_usable_size` | The memory trace allocator. Only the option `-T` uses it. |
+| `quickjs.c` | `JS_DetectModule` | With the option `--script`, `qjs` does not call it. |
+| `quickjs.c` | `JS_AddIntrinsicBigFloat`, `JS_AddIntrinsicBigDecimal`, `JS_AddIntrinsicOperators`, `JS_EnableBignumExt` | The bignum extensions. Only the options `--bignum` and `--qjscalc` add them. |
+| `quickjs.c` | `JS_SetMemoryLimit`, `JS_SetMaxStackSize` | Only the options `--memory-limit` and `--stack-size` set the limits. |
+| `quickjs.c` | `JS_ComputeMemoryUsage`, `JS_DumpMemoryUsage` | The memory usage dump. Only the option `-d` calls it. |
+| `quickjs-libc.c` | `js_std_eval_binary` | The bytecode loader of the REPL and of qjscalc. Only the option `-i`, a run with no file, and the option `--qjscalc` call it. |
+| `quickjs-libc.c` | `js_std_promise_rejection_tracker` | Only the option `--unhandled-rejection` installs it. |
+
+In the exit check of the replay, the queues cover no region of the excluded code above the seeds.
+
+### The Markdown Report
+
+`coverage.md` has these sections:
+
+- Runs: the test cases, the run results, and the unreadable profiles of the corpus and of the seeds.
+- Totals: the lines, regions, and functions of the corpus and of the seeds, in both scopes.
+- Above the seeds: the regions and functions above the seeds and only in the seeds, in both scopes.
+- Stages: one table for each scope (see [The Stages of a Queue](#the-stages-of-a-queue)).
+- Lost runs: the name and the result of each run that wrote no profile.
+- Files: the totals of each file, if a path entry excludes the file, and its regions above the seeds and only in the seeds.
+- Functions above the seeds, and functions only in the seeds.
+
+`summary` prints one table row for each subfolder of `FOLDER` with a `coverage.json`.
+
+### The JSON Report
+
+`coverage.json` is one JSON object.
+Other tools can read it, so its fields stay the same in one version.
+A change that removes or renames a field increments `version`.
+A pair is `{"covered": N, "count": N}`.
+A count of `null` means "no seeds".
+
+| Field | Value |
+|---|---|
+| `format` | `"grammar-mutator-coverage"` |
+| `version` | `1` |
+| `command` | The command of a run, with `@@`. |
+| `timeout_ms` | The time limit of a run. |
+| `exclude` | The entries of the exclude list, in its order. |
+| `corpus` | `files`: the test cases. `runs`: the count of each result (`ok`, `exit`, `timeout`, `signal`). `lost`: a list of `{"file", "result"}`. `unreadable`: the raw profiles that `llvm-profdata` cannot read. |
+| `seeds` | The same for the seed folder of `--seeds`, or `null`. |
+| `scopes` | `all` and `included`, each with the fields of the next table. |
+| `files` | A list with one object for each file, sorted by the file name: `file`, `excluded` (a path entry names the file), and the pairs `lines`, `regions`, and `functions`. |
+| `functions` | A list with one object for each function, sorted by the file, the line, and the column of the function start: `name`, `file`, `line`, `count` (the execution count), `excluded`, and the pair `regions`. |
+
+The fields of a scope:
+
+| Field | Value |
+|---|---|
+| `totals` | `corpus` and `seeds` (or `null`), each with the pairs `lines`, `regions`, and `functions` of the code of the scope. |
+| `above_seeds` | `{"regions": N, "functions": N}`, or `null`. |
+| `diff` | The difference between the corpus (`a`) and the seeds (`b`), or `null`. `regions` and `functions` have `both`, `only_a`, and `only_b`. `files` is a list of `{"file", "only_a", "only_b"}` of the regions. `functions_only_a` and `functions_only_b` are lists of `{"name", "file", "line"}`. |
+| `stages` | One object for each stage: `stage`, `entries`, `lost`, `regions`, `functions`, `unique_regions`, and `above_seeds` (or `null`). |
+
+`diff --json` writes an object with `format`, `version`, `a` and `b` (the names), `exclude`, and `scopes`, with one difference for each scope.
+
+### Replay a Campaign
+
+`campaign/run-campaign.sh --replay DIR` replays the queues of the campaign result `DIR` in the campaign image.
+Each run of a campaign keeps its queue in `queue.tar.gz`.
+The replay needs the seed sets of the campaign in `campaign/seeds`.
+See [campaigns/README.md](campaigns/README.md#replay-the-queues).

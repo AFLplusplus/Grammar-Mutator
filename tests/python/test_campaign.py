@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -130,6 +131,13 @@ class CollectTest(TempDirTest):
             collect.select_seeds(names, fetched, self.dir / "dest")
         self.assertIn("x.js", str(caught.exception))
 
+    def test_label_of_a_seed_from_an_earlier_queue(self) -> None:
+        # An AFL++ queue used as seeds: the name of the seed holds the "op:"
+        # of the earlier run after "orig:"
+        self.assertEqual(collect.label_of("id:000005,time:0,execs:0,orig:id:000123,src:000045,op:havoc,rep:4"), "seed")
+        self.assertEqual(collect.label_of("id:000006,src:000005,time:9,execs:99,op:gm-splice,+cov"), "gm-splice")
+        self.assertEqual(collect.label_of("seed.js"), "other")
+
     def test_count_labels(self) -> None:
         self.assertEqual(
             collect.count_labels(QUEUE_NAMES),
@@ -182,6 +190,32 @@ class CollectTest(TempDirTest):
                 "op.seed: 1",
             ],
         )
+
+    def test_collect_run_keeps_the_queue_files(self) -> None:
+        # The coverage replay needs the queue files: not the dot files of
+        # AFL++, and not the tree files of the mutator
+        instance = self.make_instance()
+        write(instance / "queue" / QUEUE_NAMES[1], "rules output")
+        write(instance / "queue" / ".state" / "auto_extras" / "x", "e")
+        write(instance / "trees" / QUEUE_NAMES[0], "tree")
+        dest = self.dir / "result" / "ruby-custom"
+        write(dest / "run.txt", "run: ruby-custom\n")
+        collect.collect_run(instance, dest, 0, self.make_log())
+        with tarfile.open(dest / "queue.tar.gz", "r:gz") as archive:
+            self.assertEqual(sorted(archive.getnames()), sorted(f"queue/{name}" for name in QUEUE_NAMES))
+            member = archive.extractfile(f"queue/{QUEUE_NAMES[1]}")
+            assert member is not None
+            self.assertEqual(member.read(), b"rules output")
+        self.assertEqual([p.name for p in dest.iterdir() if p.name.startswith(".")], [])
+
+    def test_queue_archives_stay_out_of_the_repository(self) -> None:
+        # The default result folder is in doc/campaigns
+        for path in ("doc/campaigns/2026-12-01/js-custom/queue.tar.gz", "doc/campaigns/x-2/ruby-mixed-3/queue.tar.gz"):
+            with self.subTest(path=path):
+                result = subprocess.run(
+                    ["git", "check-ignore", "-q", "--no-index", path], cwd=CAMPAIGN_DIR.parent, check=False
+                )
+                self.assertEqual(result.returncode, 0, f"{path} is not ignored")
 
     def test_collect_run_missing_instance(self) -> None:
         dest = self.dir / "result" / "js-custom"
@@ -1261,6 +1295,44 @@ class RunCampaignOptionsTest(TempDirTest):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
 
+    def campaign_result(self) -> Path:
+        """Write a campaign result with the queue of one run."""
+        folder = self.dir / "campaign"
+        write(folder / "versions.txt", "mutator_commit: x\n")
+        write(folder / "js-custom" / "queue.tar.gz", b"")
+        return folder
+
+    def test_replay_option_errors(self) -> None:
+        folder = str(self.campaign_result())
+        cases = [
+            (["--replay"], "--replay needs a value"),
+            (["--replay", folder, "--runs", "js-custom"], "--replay cannot go with --runs"),
+            (["--seconds", "60", "--replay", folder], "--replay cannot go with --seconds"),
+            (["--replay", folder, "--parallel", "1"], "--replay cannot go with --parallel"),
+            (["--replay", folder, "--env", "TRIMMING_STEPS=1"], "--replay cannot go with --env"),
+            (["--replay", folder, "--new-seed-sets"], "--replay cannot go with --new-seed-sets"),
+            # The replay replays the folders of the repeats of a campaign;
+            # it has no repeats of its own
+            (["--replay", folder, "--repeat", "2"], "--replay cannot go with --repeat"),
+            (["--replay", folder, "--validity"], "--replay cannot go with --validity"),
+            (["--replay", str(self.dir / "missing")], "no campaign result"),
+            (["--replay", str(self.dir)], "no campaign result"),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+        (self.dir / "campaign" / "js-custom" / "queue.tar.gz").unlink()
+        result = self.run_script("--replay", folder)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("no run folder", result.stderr)
+
+    def test_replay_option_accepted(self) -> None:
+        result = self.run_script("--replay", str(self.campaign_result()), "--cpuset-cpus", "0-3")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+
     def test_js_status_run_accepted(self) -> None:
         # The run is known, so the script stops at the repository check
         result = self.run_script("--runs", "js-status,js-custom", "--parallel", "1,2")
@@ -1364,6 +1436,9 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/harness/qjs-status.c",
             "tools/harness/grammar_mutator_status.h",
             "tools/seeds/quickjs.txt",
+            "tools/coverage-exclude/jerryscript.txt",
+            "tools/coverage-exclude/mruby.txt",
+            "tools/coverage-exclude/quickjs.txt",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(path in files, f"{path} is not in the build context")
@@ -1895,6 +1970,42 @@ class InContainerPlanTest(TempDirTest):
             with self.subTest(run=name):
                 self.assertEqual(run["work_dir"], f"/work/runs/{stamp}/{name}/work")
 
+    def test_replay_plan(self) -> None:
+        campaign = self.dir / "campaign"
+        write(campaign / "versions.txt", "ruby_seeds: mruby\n")
+        for run in ("js-status-2", "other-run", "qjs-custom", "ruby-mixed"):
+            write(campaign / run / "queue.tar.gz", b"")
+        # A folder with no queue archive and no run.txt is not a run
+        write(campaign / "coverage" / "README.md", "x\n")
+        result = self.plan("--replay", str(campaign))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertEqual(list(runs), ["js-status-2", "other-run", "qjs-custom", "ruby-mixed"])
+        self.assertEqual(
+            runs["js-status-2"],
+            {
+                "target": "js",
+                "exclude": "/opt/campaign/coverage-exclude/jerryscript.txt",
+                "command": "/opt/coverage/jerryscript/jerry /work/seeds/shims.js @@",
+            },
+        )
+        # qjs runs only its first file argument, so shims.js comes with -I
+        self.assertEqual(
+            runs["qjs-custom"],
+            {
+                "target": "qjs",
+                "exclude": "/opt/campaign/coverage-exclude/quickjs.txt",
+                "command": "/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@",
+            },
+        )
+        self.assertEqual(runs["ruby-mixed"]["command"], "/opt/coverage/mruby/mruby @@")
+        self.assertEqual(runs["other-run"], {"target": "none"})
+        # Each exclude list is a file of campaign/coverage/exclude
+        for name in ("js-status-2", "qjs-custom", "ruby-mixed"):
+            with self.subTest(run=name):
+                list_name = Path(runs[name]["exclude"]).name
+                self.assertTrue((CAMPAIGN_DIR / "coverage" / "exclude" / list_name).is_file())
+
     def test_qjs_runs(self) -> None:
         result = self.plan("--runs", "qjs-status,qjs-mixed,qjs-custom")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1924,6 +2035,131 @@ class InContainerPlanTest(TempDirTest):
                 result = self.plan(*args)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
+
+
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and os.getuid() != 0,
+    "run-campaign.sh gives the files back only to a user other than root on Linux",
+)
+class RunCampaignReplayTest(TempDirTest):
+    """run-campaign.sh --replay with a fake docker."""
+
+    def replay(self, *args: str, result_file: str = "", hashes: str | None = None, ruby_seeds: str = "mruby") -> tuple:
+        """Run --replay on a campaign result. Return the result, the docker calls, and the campaign folder.
+
+        The campaign has the seed hashes HASHES, by default those of
+        campaign/seeds/hashes.txt, and its Ruby runs used the Ruby seed set
+        RUBY_SEEDS.
+        """
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER_RESULT)
+        (bin_dir / "docker").chmod(0o755)
+        campaign = self.dir / "my campaign"
+        if hashes is None:
+            hashes = (CAMPAIGN_DIR / "seeds" / "hashes.txt").read_text(encoding="utf-8")
+        write(
+            campaign / "versions.txt",
+            "mutator_commit: x\n" + hashes + f"seed_sets: committed\nruby_seeds: {ruby_seeds}\n",
+        )
+        write(campaign / "ruby-custom" / "queue.tar.gz", b"")
+        log = self.dir / "docker.log"
+        log.write_text("")
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+            FAKE_RESULT_FILE=result_file,
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--replay", str(campaign), *args],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        return result, log.read_text().splitlines(), campaign
+
+    def test_replay_mounts_the_campaign_and_writes_to_its_coverage_folder(self) -> None:
+        result, calls, campaign = self.replay(result_file="README.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, runs)
+        self.assertIn(f" -v {campaign}:/campaign:ro ", runs[0])
+        self.assertIn(f" -v {campaign}/coverage:/results/coverage ", runs[0])
+        self.assertIn(" --network none ", runs[0])
+        self.assertTrue(
+            runs[0].endswith("in-container.sh --result /results/coverage --replay /campaign --ruby-seeds mruby"),
+            runs[0],
+        )
+        versions = (campaign / "coverage" / "versions.txt").read_text()
+        self.assertIn("run_mode: replay\n", versions)
+        command = [line for line in versions.splitlines() if line.startswith("command: ")]
+        self.assertEqual(command, ["command: campaign/run-campaign.sh --replay my campaign --ref HEAD"])
+        # The coverage tools and the exclude lists come from the working tree
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=CAMPAIGN_DIR, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        self.assertIn(f"tools_commit: {head}\n", versions)
+        # A second replay gets its own folder
+        result, calls, campaign = self.replay(result_file="README.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((campaign / "coverage-2" / "versions.txt").is_file())
+
+    def test_replay_needs_the_seeds_of_the_campaign(self) -> None:
+        # A campaign with other seed sets (for example --new-seed-sets), or
+        # one that stopped before its seeds: the replay stops at once
+        for hashes in ("seeds_javascript_sha256: 0\nseeds_ruby_sha256: 0\nshims_sha256: 0\n", ""):
+            with self.subTest(hashes=hashes):
+                result, calls, _campaign = self.replay(hashes=hashes)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("other seeds than campaign/seeds", result.stderr)
+                self.assertEqual([c for c in calls if c.startswith("build ")], [])
+
+    def test_replay_uses_the_ruby_seed_set_of_the_campaign(self) -> None:
+        # The default set is mruby: a campaign with the generated set needs
+        # --ruby-seeds generated, so that the seed replay uses its seeds
+        result, calls, _campaign = self.replay(ruby_seeds="generated")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("used the Ruby seed set generated, not mruby; give --ruby-seeds generated", result.stderr)
+        self.assertEqual([c for c in calls if c.startswith("run ")], [])
+        result, calls, _campaign = self.replay("--ruby-seeds", "generated", ruby_seeds="generated")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, calls)
+        self.assertTrue(runs[0].endswith(" --replay /campaign --ruby-seeds generated"), runs[0])
+
+    def test_replay_without_result_leaves_no_folder(self) -> None:
+        result, _calls, campaign = self.replay()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((campaign / "coverage").exists())
+        self.assertIn("no result", result.stderr)
+
+    def test_only_the_replay_files_change_owner(self) -> None:
+        out = self.dir / "out"
+        for name in ["README.md", "platform.txt", "js-custom/replay.log", "seeds-js/replay.log", "other/file.txt"]:
+            write(out / name, "x\n")
+        result, calls, _campaign = self.replay("--out", str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        chowns = [c.split() for c in calls if " chown " in c]
+        self.assertEqual(len(chowns), 1, chowns)
+        words = chowns[0]
+        self.assertEqual(
+            words[words.index("chown") :],
+            [
+                "chown",
+                "-R",
+                f"{os.getuid()}:{os.getgid()}",
+                "/result/README.md",
+                "/result/platform.txt",
+                "/result/versions.txt",
+                "/result/js-custom",
+                "/result/seeds-js",
+            ],
+        )
 
 
 # A fake docker that also writes the file FAKE_RESULT_FILE into the host

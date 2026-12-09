@@ -28,16 +28,18 @@ check-hashes
 select    Copy the seeds named in LIST (one name per line) from anywhere
           under FETCHED into DEST, flat. DEST is made again. Print the count.
 run       Copy the stats files of the AFL++ instance folder INSTANCE into
-          DEST, and add the exit code, the seeds that timed out (from the
-          afl-fuzz output LOG), and the queue, crash, and hang counts to
-          DEST/run.txt.
+          DEST, keep the queue files in DEST/queue.tar.gz, and add the exit
+          code, the seeds that timed out (from the afl-fuzz output LOG), and
+          the queue, crash, and hang counts to DEST/run.txt.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import sys
+import tarfile
 from pathlib import Path
 
 USAGE = (
@@ -52,6 +54,10 @@ USAGE = (
 
 # The files of an AFL++ instance folder that a result keeps
 STATS_FILES = ("fuzzer_stats", "plot_data", "grammar_mutator_stats")
+
+# The archive of the queue files in the result folder of a run. The coverage
+# replay reads it (doc/coverage.md).
+QUEUE_ARCHIVE = "queue.tar.gz"
 
 # The largest number of names in an error message
 NAMES_IN_ERROR = 5
@@ -165,22 +171,26 @@ def select_seeds(names_file: Path, fetched: Path, dest: Path) -> int:
     return len(names)
 
 
-def count_labels(names: list) -> dict:
-    """Count queue file names by their "op:" label.
+def label_of(name: str) -> str:
+    """Return the "op:" label of a queue file name: the stage that found it.
 
-    A name with "orig:" and no "op:" is a seed. Any other name without "op:"
-    counts as "other".
+    A name with "orig:" before the first "op:" is a seed: the original name
+    of a seed can hold an "op:" part, for example if the seeds are the queue
+    of an earlier run. Any other name without "op:" is "other".
     """
+    for part in name.split(","):
+        if part.startswith("orig:"):
+            return "seed"
+        if part.startswith("op:"):
+            return part[len("op:") :]
+    return "other"
+
+
+def count_labels(names: list) -> dict:
+    """Count queue file names by their "op:" label (see label_of)."""
     counts = {}
     for name in names:
-        label = "other"
-        for part in name.split(","):
-            if part.startswith("op:"):
-                label = part[len("op:") :]
-                break
-        else:
-            if any(part.startswith("orig:") for part in name.split(",")):
-                label = "seed"
+        label = label_of(name)
         counts[label] = counts.get(label, 0) + 1
     return counts
 
@@ -190,6 +200,20 @@ def entries(folder: Path) -> list:
     if not folder.is_dir():
         return []
     return [p.name for p in folder.iterdir() if p.is_file() and not p.name.startswith(".") and p.name != "README.txt"]
+
+
+def archive_queue(queue: Path, archive: Path) -> None:
+    """Write the test cases of the AFL++ queue folder QUEUE to ARCHIVE.
+
+    ARCHIVE is a gzip tar file with the members queue/<name>. It holds no dot
+    files (for example .state) and no tree files, because the coverage replay
+    needs only the test cases. The file appears only when it is complete.
+    """
+    partial = archive.with_name(f".{archive.name}.partial")
+    with tarfile.open(partial, "w:gz") as tar:
+        for name in sorted(entries(queue)):
+            tar.add(queue / name, arcname=f"queue/{name}", recursive=False)
+    os.replace(partial, archive)
 
 
 def seed_timeouts(log: Path) -> int | None:
@@ -202,7 +226,7 @@ def seed_timeouts(log: Path) -> int | None:
 
 
 def collect_run(instance: Path, dest: Path, exit_code: int, log: Path) -> None:
-    """Copy the stats files of INSTANCE to DEST, and add counts to run.txt.
+    """Copy the stats files and the queue of INSTANCE to DEST, and add counts to run.txt.
 
     LOG is the output of afl-fuzz. Without it, run.txt gets no seed_timeouts
     line.
@@ -219,6 +243,8 @@ def collect_run(instance: Path, dest: Path, exit_code: int, log: Path) -> None:
             if (instance / name).is_file():
                 shutil.copyfile(instance / name, dest / name)
         queue = entries(instance / "queue")
+        if (instance / "queue").is_dir():
+            archive_queue(instance / "queue", dest / QUEUE_ARCHIVE)
         lines.append(f"queue: {len(queue)}")
         lines.append(f"crashes: {len(entries(instance / 'crashes'))}")
         lines.append(f"hangs: {len(entries(instance / 'hangs'))}")

@@ -9,6 +9,7 @@
 #                        [--repeat N] [--parallel MAP] [--dry-run]
 #                        [--ruby-seeds SET]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
+#        in-container.sh --replay CAMPAIGN [--result DIR] [--ruby-seeds SET]
 #        in-container.sh --fetch-only
 #
 # With --fetch-only, the script only downloads the JavaScript test suites
@@ -23,8 +24,13 @@
 #
 # With --dry-run, the script prints the plan of each run and stops: the
 # first lines of its run.txt, the target, the mutator library, the seeds, the
-# mode, and the working folder of the target. It needs no container. The
-# tests use it.
+# mode, and the working folder of the target. With --replay, it prints the
+# replay plan of each run folder: the target, the exclude list, and the
+# command. It needs no container. The tests use it.
+#
+# With --replay, the script makes and checks the seeds as for a campaign.
+# Then it replays the seed sets and the queues of the campaign result folder
+# CAMPAIGN on the source coverage builds, and writes the coverage reports.
 #
 # Without --parallel, the runs go one after another, and AFL++ picks the CPU
 # of each run. With --parallel, the runs go at the same time. MAP holds
@@ -47,6 +53,7 @@ repeat=1
 dry_run=no
 ruby_seeds=mruby
 fetch_only=no
+replay=
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -66,6 +73,7 @@ while [ $# -gt 0 ]; do
     --validity) validity=yes ;;
     --ruby-seeds) ruby_seeds=$2; shift ;;
     --fetch-only) fetch_only=yes ;;
+    --replay) replay=$2; shift ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -93,6 +101,10 @@ MRUBY=/opt/mruby-4.0.0/bin/mruby
 # The mruby source of the image. The Ruby seed recipe reads its tests and
 # benchmarks.
 MRUBY_SRC=/opt/mruby-4.0.0
+# The source coverage builds and the exclude lists of the coverage reports
+# (doc/coverage.md)
+COVERAGE=/opt/coverage
+EXCLUDE=$TOOLS/coverage-exclude
 WORK=/work
 FETCH=$WORK/js-fetch
 RUBY_FETCH=$WORK/ruby-fetch
@@ -296,6 +308,47 @@ plan_run() {
   esac
 }
 
+# Set the replay plan of the run folder RUN. REPLAY_TARGET is the seed set in
+# $SEEDS, and REPLAY_LIST is the exclude list. REPLAY_CMD is the command line
+# of the campaign target, with the coverage build. Return 1 for a run with no
+# coverage build.
+replay_plan() {
+  case "$1" in
+    js-*)
+      REPLAY_TARGET=js
+      REPLAY_LIST=$EXCLUDE/jerryscript.txt
+      REPLAY_CMD=("$COVERAGE/jerryscript/jerry" "$SEEDS/shims.js" @@)
+      ;;
+    ruby-*)
+      REPLAY_TARGET=ruby
+      REPLAY_LIST=$EXCLUDE/mruby.txt
+      REPLAY_CMD=("$COVERAGE/mruby/mruby" @@)
+      ;;
+    qjs-*)
+      REPLAY_TARGET=qjs
+      REPLAY_LIST=$EXCLUDE/quickjs.txt
+      REPLAY_CMD=("$COVERAGE/quickjs/qjs" --script -I "$SEEDS/shims.js" @@)
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# The run folders of the campaign result $replay that have a queue archive,
+# in REPLAY_RUNS. A run folder without the archive gets a log line.
+replay_runs() {
+  local folder run
+  REPLAY_RUNS=()
+  for folder in "$replay"/*/; do
+    run=$(basename "$folder")
+    if [ -f "$folder/queue.tar.gz" ]; then
+      REPLAY_RUNS+=("$run")
+    elif [ -f "$folder/run.txt" ]; then
+      log "$run: no queue.tar.gz (the run failed, or it is older than the queue archive); skip it"
+    fi
+  done
+  [ "${#REPLAY_RUNS[@]}" -gt 0 ] || die "no run folder in $replay has queue.tar.gz"
+}
+
 # Print the first lines of the run.txt of one run: RUN is the name of a
 # repeat, CPU its CPU (or "any"), and SEEDS and TREES the counts
 run_header() {
@@ -315,6 +368,20 @@ run_header() {
   fi
 }
 
+if [ "$dry_run" = yes ] && [ -n "$replay" ]; then
+  replay_runs
+  for run in "${REPLAY_RUNS[@]}"; do
+    echo "== $run"
+    if replay_plan "$run"; then
+      echo "target: $REPLAY_TARGET"
+      echo "exclude: $REPLAY_LIST"
+      echo "command: ${REPLAY_CMD[*]}"
+    else
+      echo "target: none"
+    fi
+  done
+  exit 0
+fi
 if [ "$dry_run" = yes ]; then
   for run in "${instances[@]}"; do
     plan_run "$run"
@@ -481,7 +548,10 @@ elif ! collect check-hashes "$TOOLS/seeds/hashes.txt" \
     "$SEEDS/qjs"; then
   # The seed names are the same, but the seed tool or shims.js changed the
   # content. A campaign with other seeds cannot be compared with the
-  # baseline.
+  # baseline. A replay cannot make new seed sets.
+  if [ -n "$replay" ]; then
+    die "the seeds are not the committed seed sets; a replay needs the seed sets of the campaign"
+  fi
   die "the seeds are not the committed seed sets; make new seed sets with --new-seed-sets (this starts a new baseline)"
 fi
 {
@@ -558,8 +628,84 @@ validity_check() {
   log "the validity check is done"
 }
 
+# The time limit of one run of the coverage replay in ms. A queue entry ran
+# in less than 1 s (-t 1000) in the campaign build, and a coverage build can
+# be slower.
+REPLAY_TIMEOUT_MS=5000
+
+# Replay one corpus with the coverage module. The output folder gets the
+# output of the module in replay.log. The module runs in the empty folder
+# REPLAY_CWD, and each test case runs in an empty folder of its own (some
+# test cases write files to the current folder).
+replay_corpus() {
+  local name=$1 corpus=$2
+  shift 2
+  mkdir -p "$RESULT/$name"
+  step env -C "$REPLAY_CWD" "${PY[@]}" -m grammar_mutator.coverage.replay run "$corpus" "$RESULT/$name" \
+    --timeout-ms "$REPLAY_TIMEOUT_MS" "$@" > "$RESULT/$name/replay.log" 2>&1 \
+    || { tail -20 "$RESULT/$name/replay.log"; die "$name: the coverage replay failed"; }
+}
+
+# The coverage replay: replay the seed set of each target once, and then the
+# queue of each run of the campaign. The replay of a run uses the coverage
+# build and the command line of its target. The queues are extracted to the
+# volume, in replay/<stamp>. The result folder gets README.md only at the
+# end.
+replay_queues() {
+  local stamp dir run target list
+  local -a cmd=()
+  local -A replayed=()
+  # The campaign used the seeds that the steps above made: both Ruby sets
+  # and the QuickJS set, as in the check of the committed sets
+  collect check-hashes "$replay/versions.txt" "$SEEDS/js" "$SEEDS/ruby-mruby" \
+    "$SEEDS/ruby-generated" "$SEEDS/shims.js" "$SEEDS/qjs" \
+    || die "the seeds are not the seeds of the campaign in $replay"
+  replay_runs
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  dir=$WORK/replay/$stamp
+  REPLAY_CWD=$dir/cwd
+  mkdir -p "$dir" "$REPLAY_CWD"
+  for run in "${REPLAY_RUNS[@]}"; do
+    if ! replay_plan "$run"; then
+      log "$run: no coverage build for this run; skip it"
+      continue
+    fi
+    target=$REPLAY_TARGET
+    list=$REPLAY_LIST
+    cmd=("${REPLAY_CMD[@]}")
+    if [ -z "${replayed[$target]:-}" ]; then
+      log "$target: replay the seed set ($(find "$SEEDS/$target" -type f | wc -l) seeds)"
+      replay_corpus "seeds-$target" "$SEEDS/$target" --exclude "$list" -- "${cmd[@]}"
+      replayed[$target]=yes
+    fi
+    log "$run: replay the queue"
+    rm -rf "${dir:?}/$run"
+    mkdir -p "$dir/$run"
+    tar -xzf "$replay/$run/queue.tar.gz" -C "$dir/$run"
+    replay_corpus "$run" "$dir/$run/queue" \
+      --seeds-profile "$RESULT/seeds-$target/corpus.profdata" --exclude "$list" -- "${cmd[@]}"
+    rm -rf "${dir:?}/$run"
+  done
+  {
+    echo "# Coverage replay"
+    echo
+    echo "The seed sets and the queues of the campaign, replayed on the source coverage builds"
+    echo "(see doc/coverage.md in the Grammar-Mutator repository)."
+    echo "Each folder holds coverage.md, coverage.json, and the merged profile of one corpus."
+    echo "The columns above the seeds and the included columns leave out the excluded paths of the target."
+    echo
+    "${PY[@]}" -m grammar_mutator.coverage.replay summary "$RESULT"
+  } > "$RESULT/.README.md.partial"
+  mv "$RESULT/.README.md.partial" "$RESULT/README.md"
+  log "the coverage replay is done"
+}
+
 if [ "$validity" = yes ]; then
   validity_check
+  exit 0
+fi
+if [ -n "$replay" ]; then
+  replay_queues
   exit 0
 fi
 

@@ -1,0 +1,84 @@
+# The exclude list of the JerryScript v3.0.0 coverage build
+# (/opt/coverage/jerryscript/jerry). It names only code that no test case
+# can reach through the campaign command line "jerry shims.js FILE". The
+# campaign command line has no options. So for each entry, the build turns
+# the feature off, or only an option of jerry calls the code, or no code of
+# jerry calls it. The coverage reports give the totals of all code, and of
+# the code that this list does not name ("included").
+#
+# An entry is a path prefix: all code of the file or folder. Or it is a
+# file and a function name: one function of a file with other code. The
+# comment above each entry gives the reason. doc/coverage.md has the same
+# list.
+
+# The snapshot API. The build has no snapshot support, and only the
+# --exec-snapshot options of jerry call it.
+/opt/jerryscript-3.0.0/jerry-core/api/jerry-snapshot.c
+# The debugger API. The build has no debugger (JERRY_DEBUGGER is 0), and
+# only the --debugger-wait-source branch of jerry calls it.
+/opt/jerryscript-3.0.0/jerry-core/api/jerry-debugger.c
+# The module API (resolver and module cache). Only
+# jerryx_source_exec_module (option -m) calls it.
+/opt/jerryscript-3.0.0/jerry-core/api/jerry-module.c
+# The module functions of the C API. Only jerryx_source_exec_module calls
+# jerry_module_link, jerry_module_evaluate, and jerry_module_state. No code
+# of jerry calls the other functions.
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_module_link
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_module_evaluate
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_module_state
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_module_on_state_changed
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_module_on_import_meta
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_module_request_count
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_module_request
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_module_namespace
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_module_on_import
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_native_module
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_native_module_get
+/opt/jerryscript-3.0.0/jerry-core/api/jerryscript.c jerry_native_module_set
+# The debugger transports. Only main_init_debugger (option
+# --start-debug-server) calls them.
+/opt/jerryscript-3.0.0/jerry-ext/debugger/debugger-rp.c
+/opt/jerryscript-3.0.0/jerry-ext/debugger/debugger-serial.c
+/opt/jerryscript-3.0.0/jerry-ext/debugger/debugger-tcp.c
+/opt/jerryscript-3.0.0/jerry-ext/debugger/debugger-ws.c
+# Only main_init_debugger calls it. jerryx_debugger_is_reset of the same
+# file runs after each exception, so it stays.
+/opt/jerryscript-3.0.0/jerry-ext/debugger/debugger-common.c jerryx_debugger_after_connect
+# The REPL. jerry runs it only without a source file.
+/opt/jerryscript-3.0.0/jerry-ext/util/repl.c
+# The test262 host object. Only the option --test262-object registers it.
+/opt/jerryscript-3.0.0/jerry-ext/util/test262.c
+# The module, snapshot, and standard input sources. Only the options -m,
+# --exec-snapshot, and - call them. jerryx_source_exec_script and
+# jerryx_source_parse_script of the same file run each test case.
+/opt/jerryscript-3.0.0/jerry-ext/util/sources.c jerryx_source_exec_module
+/opt/jerryscript-3.0.0/jerry-ext/util/sources.c jerryx_source_exec_snapshot
+/opt/jerryscript-3.0.0/jerry-ext/util/sources.c jerryx_source_exec_stdin
+# The source handler of the debugger. Only the --debugger-wait-source branch
+# of jerry uses it.
+/opt/jerryscript-3.0.0/jerry-ext/util/handlers.c jerryx_handler_source_received
+# Property list helpers. No code of jerry calls them.
+/opt/jerryscript-3.0.0/jerry-ext/util/properties.c jerryx_set_properties
+/opt/jerryscript-3.0.0/jerry-ext/util/properties.c jerryx_release_property_entry
+# Line input. Only the REPL and the standard input source call it.
+/opt/jerryscript-3.0.0/jerry-port/common/jerry-port-io.c jerry_port_line_read
+/opt/jerryscript-3.0.0/jerry-port/common/jerry-port-io.c jerry_port_line_free
+# The path functions of the port. Only the module API (jerry-module.c)
+# calls them.
+/opt/jerryscript-3.0.0/jerry-port/unix/jerry-port-unix-fs.c
+# The debugger start. Only the option --start-debug-server calls it.
+/opt/jerryscript-3.0.0/jerry-main/main-desktop.c main_init_debugger
+# The option parser parts for options and help. The campaign command line
+# has no options. cli_change_opts is for the snapshot tool (another
+# program). cli_consume_int reads the number of an option. cli_help and its
+# helpers print the help (option -h or a usage error). check_feature and
+# check_usage check an option.
+/opt/jerryscript-3.0.0/jerry-main/arguments/cli.c cli_change_opts
+/opt/jerryscript-3.0.0/jerry-main/arguments/cli.c cli_consume_int
+/opt/jerryscript-3.0.0/jerry-main/arguments/cli.c cli_help
+/opt/jerryscript-3.0.0/jerry-main/arguments/cli.c cli_opt_usage
+/opt/jerryscript-3.0.0/jerry-main/arguments/cli.c cli_print_pad
+/opt/jerryscript-3.0.0/jerry-main/arguments/cli.c cli_print_help
+/opt/jerryscript-3.0.0/jerry-main/arguments/cli.c cli_print_prefix
+/opt/jerryscript-3.0.0/jerry-main/arguments/options.c check_feature
+/opt/jerryscript-3.0.0/jerry-main/arguments/options.c check_usage
