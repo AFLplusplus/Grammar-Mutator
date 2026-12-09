@@ -318,3 +318,29 @@ bool splicing_mutation(tree_t *tree, tree_edit_t *edit) {
   return true;
 
 }
+
+bool token_mutation(tree_t *tree, const token_list_t *list, tree_edit_t *edit) {
+
+  tree_edit_clear(edit);
+  if (unlikely(!tree) || !list->n_picks) return false;
+
+  // The node, then the source, then a text of the source
+  uint32_t e = list->picks[random_below(list->n_picks)];
+  uint32_t counts[TOKEN_SOURCES];
+  int      sources[TOKEN_SOURCES], n = 0;
+  token_candidate_counts(list, e, counts);
+  for (int s = 0; s < TOKEN_SOURCES; ++s)
+    if (counts[s]) sources[n++] = s;
+  int          source = sources[random_below((uint32_t)n)];
+  token_text_t text =
+      token_candidate(list, e, source, random_below(counts[source]));
+
+  ftree_t *out = &edit->scratch[0];
+  ftree_clear(out);
+  if (token_node_add(out, FT_NONE, list->entries[e].type, text) == FT_NONE ||
+      out->oom)
+    return false;
+  return tree_edit_add(edit, tree, list->entries[e].node, TREE_DONOR_SCRATCH, 0,
+                       0);
+
+}

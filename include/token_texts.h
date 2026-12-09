@@ -101,6 +101,78 @@ uint32_t token_dict_gen_hook(ftree_t *t, uint32_t parent, uint32_t type,
 uint32_t token_node_add(ftree_t *t, uint32_t parent, uint32_t type,
                         token_text_t text);
 
+// The sources of the candidate texts of a token node
+enum {
+
+  TOKEN_SOURCE_DICT = 0,    // the dictionary texts of its type
+  TOKEN_SOURCE_TREE = 1,    // the texts of the other token nodes of its type
+  TOKEN_SOURCE_NUMBER = 2,  // the boundary numbers, for a text of digits
+  TOKEN_SOURCES = 3
+
+};
+
+// The number of boundary numbers
+#define TOKEN_NUMBERS 17
+
+// One token node of a tree
+typedef struct {
+
+  uint32_t node;  // the token node
+  uint32_t type;
+  uint32_t off;  // the first byte of its text in the bytes of the tree
+  uint32_t len;  // the number of bytes of its text
+  uint32_t run;  // its text: the index in `runs`
+  // The texts of its type: the runs from `first_run` to `first_run + runs`
+  uint32_t first_run, type_runs;
+
+} token_entry_t;
+
+/*
+  The token nodes of a tree, for the steps of one pick. The entries are in
+  the order of their types and texts. A run is one text of one type: the
+  index of its first entry. The list reads the bytes of the tree, so the tree
+  and its bytes must not change while the list is in use.
+*/
+typedef struct {
+
+  const uint8_t *bytes;  // the bytes of the tree (data_buf)
+  token_entry_t *entries;
+  uint32_t       n;
+  uint32_t      *runs;
+  uint32_t       n_runs;
+  // The entries that have a candidate text
+  uint32_t *picks;
+  uint32_t  n_picks;
+  // The allocated sizes of the arrays
+  size_t cap, cap_runs, cap_picks;
+
+} token_list_t;
+
+// Set all fields to zero
+void token_list_init(token_list_t *l);
+
+// Free the arrays. Then call token_list_init.
+void token_list_free(token_list_t *l);
+
+/**
+ * Fill the list with the token nodes of a tree. Below a token node, the
+ * function finds no other token node. The data buffer and the byte offsets
+ * of the tree must be the ones that tree_to_buf gives.
+ * @return False if memory runs out. The list is then empty.
+ */
+bool token_list_build(token_list_t *l, const tree_t *tree);
+
+// Put into `counts` the number of candidate texts of the entry `e` from each
+// source (TOKEN_SOURCE_*). A text equal to the text of the entry does not
+// count.
+void token_candidate_counts(const token_list_t *l, uint32_t e,
+                            uint32_t counts[TOKEN_SOURCES]);
+
+// Return the candidate text `k` of the entry `e` from the source `source`
+// (k < the count of token_candidate_counts)
+token_text_t token_candidate(const token_list_t *l, uint32_t e, int source,
+                             uint32_t k);
+
 #ifdef __cplusplus
 
 }

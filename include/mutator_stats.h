@@ -76,18 +76,20 @@ typedef enum {
 } mutator_output_t;
 
 // The stage of a fuzz output, as afl_custom_describe gives it. The file
-// writes the columns of the stages in this order.
+// writes the columns of the first four stages in this order, then the stage
+// weights, and then the columns of the token stage.
 typedef enum {
 
   MUTATOR_STAGE_RULES,      // the rules mutation
   MUTATOR_STAGE_RANDOM,     // the random mutation
   MUTATOR_STAGE_RECURSIVE,  // the random recursive mutation
-  MUTATOR_STAGE_SPLICE      // the splicing mutation
+  MUTATOR_STAGE_SPLICE,     // the splicing mutation
+  MUTATOR_STAGE_TOKEN       // the token mutation
 
 } mutator_stage_t;
 
 // The number of stages
-#define MUTATOR_STAGE_COUNT 4
+#define MUTATOR_STAGE_COUNT 5
 
 // Count one output of afl_custom_fuzz for its stage (MUTATOR_STAGE_*). An
 // output of another stage value counts only in the total.

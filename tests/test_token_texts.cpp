@@ -321,6 +321,7 @@ class TokenTest : public ::testing::Test {
 };
 
 class TokenTexts : public TokenTest {};
+class TokenStage : public TokenTest {};
 class TokenDict : public TokenTest {};
 
 TEST_F(TokenTexts, ReadsTheDictionary) {
@@ -408,6 +409,374 @@ TEST_F(TokenTexts, ABadFileStops) {
       },
 
       testing::ExitedWithCode(1), "TOKEN_DICT");
+
+}
+
+TEST_F(TokenTexts, CandidatesOfANode) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  uint32_t type = number_type();
+  ASSERT_NE(type, 0u);
+  ASSERT_TRUE(token_dict_load(number_dict(type, {"1", "7"}).c_str()));
+  tree_t *tree = parsed(kNumbers);
+  ASSERT_NE(tree, nullptr);
+  vector<token> tokens = tokens_of(tree);
+  token_list_t  list;
+  token_list_init(&list);
+  ASSERT_TRUE(token_list_build(&list, tree));
+  ASSERT_EQ(list.n, tokens.size());
+
+  bool saw_one = false, saw_fraction = false;
+  for (uint32_t e = 0; e < list.n; ++e) {
+
+    const token_entry_t &entry = list.entries[e];
+    const token         *tok = nullptr;
+    for (const token &t : tokens)
+      if (t.node == entry.node) tok = &t;
+    ASSERT_NE(tok, nullptr);
+    SCOPED_TRACE(tok->text);
+
+    // The expected candidates of each source
+    set<string> want[TOKEN_SOURCES];
+    for (uint32_t i = 0; i < token_dict_count(tok->type); ++i) {
+
+      token_text_t t = token_dict_text(tok->type, i);
+      want[TOKEN_SOURCE_DICT].insert(string((const char *)t.text, t.len));
+
+    }
+
+    for (const token &t : tokens)
+      if (t.type == tok->type) want[TOKEN_SOURCE_TREE].insert(t.text);
+    if (all_digits(tok->text))
+      want[TOKEN_SOURCE_NUMBER].insert(kBoundary.begin(), kBoundary.end());
+    for (set<string> &w : want)
+      w.erase(tok->text);
+
+    uint32_t counts[TOKEN_SOURCES];
+    token_candidate_counts(&list, e, counts);
+    for (int s = 0; s < TOKEN_SOURCES; ++s) {
+
+      set<string> got;
+      for (uint32_t k = 0; k < counts[s]; ++k) {
+
+        token_text_t t = token_candidate(&list, e, s, k);
+        got.insert(string((const char *)t.text, t.len));
+
+      }
+
+      EXPECT_EQ(got.size(), counts[s]) << s;  // no repeated text
+      EXPECT_EQ(got, want[s]) << s;
+
+    }
+
+    if (tok->text == "1") {
+
+      saw_one = true;
+      EXPECT_EQ(want[TOKEN_SOURCE_DICT], set<string>({"7"}));
+      EXPECT_EQ(want[TOKEN_SOURCE_TREE].count("22"), 1u);
+      EXPECT_EQ(counts[TOKEN_SOURCE_NUMBER], TOKEN_NUMBERS - 1);
+
+    }
+
+    if (tok->text == "1.5") {
+
+      saw_fraction = true;
+      EXPECT_EQ(counts[TOKEN_SOURCE_NUMBER], 0u);
+
+    }
+
+  }
+
+  EXPECT_TRUE(saw_one);
+  EXPECT_TRUE(saw_fraction);
+  token_list_free(&list);
+  tree_free(tree);
+
+}
+
+TEST_F(TokenStage, ReplacesOneTokenText) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  uint32_t type = number_type();
+  ASSERT_NE(type, 0u);
+  const vector<string> dict = {"7", "1"};
+  string               entry = write_entry("x", kNumbers);
+  ASSERT_NO_FATAL_FAILURE(start_token_steps(number_dict(type, dict)));
+  tree_t *tree = parsed(kNumbers);
+  ASSERT_NE(tree, nullptr);
+  vector<token> tokens = tokens_of(tree);
+  tree_free(tree);
+
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
+  vector<string> outputs = fuzz(200);
+  bool           saw[TOKEN_SOURCES] = {false, false, false};
+  for (const string &out : outputs) {
+
+    ASSERT_FALSE(out.empty());
+    // The output is the input with the text of exactly one token replaced
+    // by a candidate text
+    bool found = false;
+    for (const token &tok : tokens) {
+
+      size_t end = tok.off + tok.text.size();
+      size_t tail = kNumbers.size() - end;
+      if (out.size() < tok.off + tail ||
+          out.compare(0, tok.off, kNumbers, 0, tok.off) != 0 ||
+          out.compare(out.size() - tail, tail, kNumbers, end, tail) != 0)
+        continue;
+      string text = out.substr(tok.off, out.size() - tok.off - tail);
+      if (text == tok.text) continue;
+      bool in_dict = tok.type == type &&
+                     std::find(dict.begin(), dict.end(), text) != dict.end();
+      bool in_tree = false;
+      for (const token &t : tokens)
+        if (t.type == tok.type && t.text == text) in_tree = true;
+      bool in_numbers = all_digits(tok.text) &&
+                        std::find(kBoundary.begin(), kBoundary.end(), text) !=
+                            kBoundary.end();
+      if (!in_dict && !in_tree && !in_numbers) continue;
+      found = true;
+      if (in_dict && !in_tree) saw[TOKEN_SOURCE_DICT] = true;
+      if (in_tree && !in_dict) saw[TOKEN_SOURCE_TREE] = true;
+      if (in_numbers && !in_dict && !in_tree) saw[TOKEN_SOURCE_NUMBER] = true;
+
+    }
+
+    EXPECT_TRUE(found) << out;
+
+  }
+
+  // The step picks the source first, so each source gives outputs
+  EXPECT_TRUE(saw[TOKEN_SOURCE_DICT]);
+  EXPECT_TRUE(saw[TOKEN_SOURCE_TREE]);
+  EXPECT_TRUE(saw[TOKEN_SOURCE_NUMBER]);
+  EXPECT_STREQ(afl_custom_describe(data, 64), "op:gm-token");
+
+}
+
+TEST_F(TokenStage, TheNewNodeHasTheParsedShape) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  uint32_t type = number_type();
+  ASSERT_NE(type, 0u);
+  string entry = write_entry("x", kNumbers);
+  ASSERT_NO_FATAL_FAILURE(
+      start_token_steps(number_dict(type, {"7", "9007199254740993"})));
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
+  for (int i = 0; i < 40; ++i) {
+
+    // Check the edit of each output before the next call
+    string out = fuzz(1)[0];
+    ASSERT_FALSE(out.empty());
+    SCOPED_TRACE(out);
+    // The new subtree is a token node with an unknown rule and one leaf
+    const tree_edit_t *edit = &data->out_edit;
+    ASSERT_EQ(edit->count, 1u);
+    const ftree_t *donor = &edit->scratch[edit->repl[0].slot];
+    ASSERT_EQ(donor->n, 2u);
+    EXPECT_TRUE(node_type_is_token[donor->nodes[0].type]);
+    EXPECT_EQ(donor->nodes[0].rule, RULE_ID_UNKNOWN);
+    EXPECT_EQ(donor->nodes[1].type, 0u);
+    EXPECT_EQ(donor->nodes[1].rule, 0u);
+
+    // The tree of the output is the tree that the parser gives for its bytes
+    tree_t *kept = tree_edit_apply(data->tree_cur, edit);
+    tree_t *again = parsed(out);
+    ASSERT_NE(kept, nullptr);
+    ASSERT_NE(again, nullptr);
+    ASSERT_TRUE(tree_to_buf(kept));
+    EXPECT_EQ(string((const char *)kept->data_buf, kept->data_len), out);
+    EXPECT_TRUE(tree_equal(kept, again));
+    tree_free(kept);
+    tree_free(again);
+
+  }
+
+}
+
+// The token steps of a pick are spread evenly over its steps, and the first
+// step is one. With 700 steps and 100 token steps, every seventh step is a
+// token step. The adaptive weights do not change this share.
+TEST_F(TokenStage, StepsAreSpreadOverThePick) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  string entry = write_entry("x", kNumbers);
+  for (const char *mode : {"fixed", "adaptive"}) {
+
+    SCOPED_TRACE(mode);
+    ASSERT_NO_FATAL_FAILURE(start({{"TOKEN_MUTATION_STEPS", "100"},
+                                   {"RANDOM_MUTATION_STEPS", "200"},
+                                   {"RANDOM_RECURSIVE_MUTATION_STEPS", "200"},
+                                   {"SPLICING_MUTATION_STEPS", "200"},
+                                   {"RULES_MUTATION_STEPS", "0"},
+                                   {"FUZZ_STEPS_MAX", "0"},
+                                   {"STAGE_WEIGHTS", mode}}));
+    ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
+    ASSERT_EQ(grammar_mutator_fuzz_steps(data), 700u);
+    vector<uint32_t> token_steps;
+    for (uint32_t k = 0; k < 700; ++k) {
+
+      data->described_stage = UINT8_MAX;
+      fuzz(1);
+      if (data->described_stage == MUTATOR_STAGE_TOKEN)
+        token_steps.push_back(k);
+
+    }
+
+    ASSERT_EQ(token_steps.size(), 100u);
+    for (uint32_t i = 0; i < token_steps.size(); ++i)
+      EXPECT_EQ(token_steps[i], 7 * i) << i;
+
+  }
+
+}
+
+TEST_F(TokenStage, NoCandidateGivesNoOutput) {
+
+  if (!token_keys_exist()) GTEST_SKIP() << kNoTokenKey;
+  // Each token of "[]" is the only one of its type, and it has no digits
+  string empty = write_entry("empty", "[]");
+  string one = write_entry("one", "[1]");
+  ASSERT_NO_FATAL_FAILURE(start_token_steps(""));
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)empty.c_str()), 1);
+  ASSERT_NE(data->tree_cur, nullptr);
+  for (const string &out : fuzz(20))
+    EXPECT_TRUE(out.empty()) << out;
+
+  // A number has the boundary numbers as candidates
+  ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)one.c_str()), 1);
+  for (const string &out : fuzz(20))
+    EXPECT_FALSE(out.empty());
+
+}
+
+// With the settings off, the outputs do not change. A JSON grammar ignores
+// the settings, with one warning.
+TEST_F(TokenStage, OffGivesTheSameOutputs) {
+
+  tree_t *tree = generated_tree(1, 100, 100, [](tree_t *t) {
+
+    if (!tree_to_buf(t) || t->data_len < 4) return false;
+    tree_t *p = tree_from_buf(t->data_buf, t->data_len);
+    tree_free(p);
+    return p != nullptr;
+
+  });
+
+  ASSERT_NE(tree, nullptr);
+  string entry =
+      write_entry("x", string((const char *)tree->data_buf, tree->data_len));
+  tree_free(tree);
+  string dict = token_keys_exist() ? number_dict(number_type(), {"7", "8"})
+                                   : write_file("dict.json", "{}");
+
+  vector<string> outputs[2];
+  string         err;
+  for (int run = 0; run < 2; ++run) {
+
+    vector<std::pair<string, string>> env;
+    if (run == 1 && token_keys_exist())
+      env = {{"TOKEN_DICT", dict},
+             {"TOKEN_DICT_PERCENT", "0"},
+             {"TOKEN_MUTATION_STEPS", "0"}};
+    if (run == 1 && !token_keys_exist())
+      env = {{"TOKEN_DICT", dict},
+             {"TOKEN_DICT_PERCENT", "100"},
+             {"TOKEN_MUTATION_STEPS", "50"}};
+    testing::internal::CaptureStderr();
+    start(env);
+    err = testing::internal::GetCapturedStderr();
+    ASSERT_NE(data, nullptr);
+    ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
+    outputs[run] = fuzz(300);
+    stop();
+
+  }
+
+  EXPECT_EQ(outputs[0], outputs[1]);
+  size_t real = 0;
+  for (const string &out : outputs[0])
+    if (!out.empty()) ++real;
+  EXPECT_GT(real, 200u);
+  if (!token_keys_exist()) {
+
+    size_t lines = 0;
+    for (char c : err)
+      if (c == '\n') ++lines;
+    EXPECT_EQ(lines, 1u) << err;
+    EXPECT_NE(err.find("TOKEN_DICT"), string::npos) << err;
+
+  } else {
+
+    EXPECT_EQ(err, "");
+
+  }
+
+}
+
+TEST_F(TokenStage, HasItsOwnStatisticsRow) {
+
+  bool   tokens = token_keys_exist();
+  string entry = write_entry("x", kNumbers);
+  setenv("GRAMMAR_MUTATOR_STATS_SECONDS", "3600", 1);
+  ASSERT_NO_FATAL_FAILURE(start_token_steps(""));
+  size_t outputs = 0;
+  if (tokens) {
+
+    ASSERT_EQ(afl_custom_queue_get(data, (const uint8_t *)entry.c_str()), 1);
+    for (const string &out : fuzz(30))
+      if (!out.empty()) ++outputs;
+    EXPECT_EQ(outputs, 30u);
+
+  } else {
+
+    // The stats file opens at the first entry
+    afl_custom_queue_get(data, (const uint8_t *)entry.c_str());
+
+  }
+
+  stop();
+
+  std::ifstream in(dir / "out" / "default" / MUTATOR_STATS_FILE_NAME);
+  string        header, line, last;
+  ASSERT_TRUE((bool)std::getline(in, header));
+  while (std::getline(in, line))
+    last = line;
+  // The token columns are the last columns
+  const string columns =
+      ", token_outputs, token_ok, token_syntax, token_error, token_other, "
+      "token_none";
+  ASSERT_GE(header.size(), columns.size());
+  EXPECT_EQ(header.substr(header.size() - columns.size()), columns);
+
+  vector<string> names, values;
+  for (const string *text : {&header, &last}) {
+
+    vector<string> &out = text == &header ? names : values;
+    size_t          start = text == &header ? 2 : 0;  // "# "
+    for (;;) {
+
+      size_t end = text->find(", ", start);
+      out.push_back(text->substr(start, end - start));
+      if (end == string::npos) break;
+      start = end + 2;
+
+    }
+
+  }
+
+  ASSERT_EQ(names.size(), values.size());
+  auto value = [&](const string &name) {
+
+    for (size_t i = 0; i < names.size(); ++i)
+      if (names[i] == name) return values[i];
+    return string("<none>");
+
+  };
+
+  EXPECT_EQ(value("token_outputs"), std::to_string(outputs));
+  EXPECT_EQ(value("fuzz_outputs"), std::to_string(outputs));
+  EXPECT_EQ(value("random_outputs"), "0");
 
 }
 

@@ -1189,6 +1189,35 @@ class ReportTest(TempDirTest):
         self.assertLess(out.index("## Finds by stage"), out.index("## Validity by stage"))
         self.assertLess(out.index("## Validity by stage"), out.index("## Parse cache"))
 
+    def test_stage_table_with_the_token_stage(self) -> None:
+        # The token columns come after the weights. The token stage gets a
+        # row, and the sums over the five stages are the totals.
+        token = (8, 2, 2, 0, 0, 0)
+        header = WEIGHT_HEADER.rstrip("\n") + "".join(
+            f", token_{c}" for c in ("outputs", "ok", "syntax", "error", "other", "none")
+        )
+
+        def line(unix: int, stages: list) -> str:
+            weights = ", 1000, 1000, 1000"
+            text = stage_stats_line(unix, stages).rstrip("\n")
+            # Move the token values of the last stage behind the weights
+            cut = text.rsplit(", ", 6)
+            return cut[0] + weights + "".join(f", {v}" for v in cut[1:]) + "\n"
+
+        self.make_run(
+            "js-status",
+            run_text("js-status"),
+            header + "\n" + line(0, [(0,) * 6] * 5) + line(100, [*STAGES, token]),
+        )
+        out = self.render()
+        self.assertEqual(
+            self.row(out, "Validity by stage", "js-status", 4),
+            ["js-status", "token", "8", "4", "50.0%", "50.0%", "0.0%", "0.0%", "0.0%"],
+        )
+        self.assertEqual(self.row(out, "Validity by stage", "js-status", 3)[:4], ["js-status", "splice", "6", "5"])
+        section = self.section(out, "Validity by stage")
+        self.assertIn("The sums over the stages are equal to the totals in each run.", section)
+
     def test_stage_table_of_a_resumed_run_sums_the_sessions(self) -> None:
         zero = stage_stats_line(0, [(0,) * 6] * 4)
         self.make_run(
@@ -1750,6 +1779,8 @@ class RunCampaignOptionsTest(TempDirTest):
                 (["--env", "POOL_FIRST_PERCENT=101x"], "the value of POOL_FIRST_PERCENT must be a whole number"),
                 (["--env", "REGEN_SIZE_FACTOR=1.5"], "the value of REGEN_SIZE_FACTOR must be a whole number"),
                 (["--env", "FUZZ_PICK_MS=1s"], "the value of FUZZ_PICK_MS must be a whole number"),
+                (["--env", "TOKEN_DICT_PERCENT=x"], "the value of TOKEN_DICT_PERCENT must be a whole number"),
+                (["--env", "TOKEN_DICT=/x/*.json"], f"the value of TOKEN_DICT {word_or_path}"),
                 # The campaign sets DONOR_DIR of each run itself
                 (
                     ["--donor-snippets", "--env", "DONOR_DIR=/x"],
@@ -2675,6 +2706,9 @@ class RunCampaignEnvTest(TempDirTest):
             "ALTERNATIVE_WEIGHTS=/opt/gm-js/grammars/g4/javascript/w-1.json",
             "STAGE_WEIGHTS=adaptive",
             "DONOR_DIR=/opt/gm-js/snippets/js",
+            "TOKEN_MUTATION_STEPS=100",
+            "TOKEN_DICT_PERCENT=50",
+            "TOKEN_DICT=/result/names.json",
         ]
         for setting in settings:
             with self.subTest(case=setting):

@@ -24,6 +24,27 @@
 
 #define MESSAGE "[grammar mutator] TOKEN_DICT: "
 
+// The boundary numbers of a token with a text of digits
+static const char *const numbers[TOKEN_NUMBERS] = {
+
+    "0",
+    "1",
+    "127",
+    "128",
+    "255",
+    "256",
+    "32767",
+    "32768",
+    "65535",
+    "65536",
+    "2147483647",
+    "2147483648",
+    "4294967295",
+    "4294967296",
+    "9007199254740991",
+    "9007199254740992",
+    "18446744073709551615"};
+
 // The dictionary: the texts of all types, in the order of their types and
 // bytes, with no repeated text. The texts of the type `t` are the entries
 // from dict_first[t] to dict_first[t + 1]. They point into dict_buf. NULL
@@ -294,5 +315,214 @@ uint32_t token_dict_gen_hook(ftree_t *t, uint32_t parent, uint32_t type,
   uint32_t     node = token_node_add(t, parent, type, text);
   if (node != FT_NONE) *consumed = (int)text.len;
   return node;
+
+}
+
+void token_list_init(token_list_t *l) {
+
+  memset(l, 0, sizeof(*l));
+
+}
+
+void token_list_free(token_list_t *l) {
+
+  free(l->entries);
+  free(l->runs);
+  free(l->picks);
+  token_list_init(l);
+
+}
+
+// The bytes of the tree for the sort of the entries (qsort has no context)
+static const uint8_t *sort_bytes;
+
+static int entry_cmp(const void *pa, const void *pb) {
+
+  const token_entry_t *a = pa, *b = pb;
+  if (a->type != b->type) return a->type < b->type ? -1 : 1;
+  int c = text_cmp(sort_bytes + a->off, a->len, sort_bytes + b->off, b->len);
+  if (c) return c;
+  return a->node < b->node ? -1 : a->node > b->node;
+
+}
+
+static token_text_t entry_text(const token_list_t *l, uint32_t e) {
+
+  token_text_t text = {l->bytes + l->entries[e].off, l->entries[e].len};
+  return text;
+
+}
+
+static bool is_digits(token_text_t text) {
+
+  if (!text.len) return false;
+  for (uint32_t i = 0; i < text.len; ++i)
+    if (text.text[i] < '0' || text.text[i] > '9') return false;
+  return true;
+
+}
+
+// The index of `text` in the dictionary texts of `type`, or UINT32_MAX
+static uint32_t dict_index(uint32_t type, token_text_t text) {
+
+  uint32_t lo = 0, hi = token_dict_count(type);
+  while (lo < hi) {
+
+    uint32_t     mid = lo + (hi - lo) / 2;
+    token_text_t d = token_dict_text(type, mid);
+    int          c = text_cmp(d.text, d.len, text.text, text.len);
+    if (!c) return mid;
+    if (c < 0)
+      lo = mid + 1;
+    else
+      hi = mid;
+
+  }
+
+  return UINT32_MAX;
+
+}
+
+// The index of `text` in the boundary numbers, or UINT32_MAX
+static uint32_t number_index(token_text_t text) {
+
+  for (uint32_t i = 0; i < TOKEN_NUMBERS; ++i)
+    if (strlen(numbers[i]) == text.len &&
+        memcmp(numbers[i], text.text, text.len) == 0)
+      return i;
+  return UINT32_MAX;
+
+}
+
+void token_candidate_counts(const token_list_t *l, uint32_t e,
+                            uint32_t counts[TOKEN_SOURCES]) {
+
+  const token_entry_t *entry = &l->entries[e];
+  token_text_t         text = entry_text(l, e);
+  counts[TOKEN_SOURCE_DICT] = token_dict_count(entry->type) -
+                              (dict_index(entry->type, text) != UINT32_MAX);
+  counts[TOKEN_SOURCE_TREE] = entry->type_runs - 1;
+  counts[TOKEN_SOURCE_NUMBER] =
+      is_digits(text) ? TOKEN_NUMBERS - (number_index(text) != UINT32_MAX) : 0;
+
+}
+
+token_text_t token_candidate(const token_list_t *l, uint32_t e, int source,
+                             uint32_t k) {
+
+  const token_entry_t *entry = &l->entries[e];
+  token_text_t         text = entry_text(l, e);
+  // Skip the text of the entry: the candidate k is the item k of the source,
+  // or the item k + 1 at or after the text of the entry
+  if (source == TOKEN_SOURCE_DICT) {
+
+    if (k >= dict_index(entry->type, text)) ++k;
+    return token_dict_text(entry->type, k);
+
+  }
+
+  if (source == TOKEN_SOURCE_TREE) {
+
+    if (k >= entry->run - entry->first_run) ++k;
+    return entry_text(l, l->runs[entry->first_run + k]);
+
+  }
+
+  if (k >= number_index(text)) ++k;
+  token_text_t number = {(const uint8_t *)numbers[k],
+                         (uint32_t)strlen(numbers[k])};
+  return number;
+
+}
+
+bool token_list_build(token_list_t *l, const tree_t *tree) {
+
+  const ftree_t *t = &tree->ft;
+  l->bytes = tree->data_buf;
+  l->n = l->n_runs = l->n_picks = 0;
+  for (uint32_t i = 0; i < t->n;) {
+
+    const fnode_t *f = &t->nodes[i];
+    if (!f->type || !node_type_is_token[f->type]) {
+
+      ++i;
+      continue;
+
+    }
+
+    token_entry_t *grown =
+        json_grow(l->entries, &l->cap, l->n, sizeof(token_entry_t));
+    if (!grown) goto oom;
+    l->entries = grown;
+    uint32_t end =
+        i + f->size < t->n ? t->nodes[i + f->size].byte_off : tree->data_len;
+    token_entry_t e = {i, f->type, f->byte_off, end - f->byte_off, 0, 0, 0};
+    l->entries[l->n++] = e;
+    i += f->size;
+
+  }
+
+  if (l->n) {
+
+    sort_bytes = l->bytes;
+    qsort(l->entries, l->n, sizeof(token_entry_t), entry_cmp);
+
+  }
+
+  // The runs, and the runs of the type of each entry
+  uint32_t type_start = 0;
+  for (uint32_t e = 0; e < l->n; ++e) {
+
+    token_entry_t *entry = &l->entries[e];
+    if (e && entry->type != l->entries[e - 1].type) type_start = l->n_runs;
+    token_text_t text = entry_text(l, e), last;
+    if (e) last = entry_text(l, l->runs[l->n_runs - 1]);
+    if (!e || entry->type != l->entries[e - 1].type ||
+        text_cmp(text.text, text.len, last.text, last.len)) {
+
+      uint32_t *runs =
+          json_grow(l->runs, &l->cap_runs, l->n_runs, sizeof(uint32_t));
+      if (!runs) goto oom;
+      l->runs = runs;
+      l->runs[l->n_runs++] = e;
+
+    }
+
+    entry->run = l->n_runs - 1;
+    entry->first_run = type_start;
+
+  }
+
+  // The number of runs of each type: the last entry of a type has the last
+  // run of the type
+  for (uint32_t e = l->n; e-- > 0;) {
+
+    token_entry_t *entry = &l->entries[e];
+    if (e + 1 < l->n && l->entries[e + 1].type == entry->type)
+      entry->type_runs = l->entries[e + 1].type_runs;
+    else
+      entry->type_runs = entry->run - entry->first_run + 1;
+
+  }
+
+  // The entries with a candidate
+  for (uint32_t e = 0; e < l->n; ++e) {
+
+    uint32_t counts[TOKEN_SOURCES];
+    token_candidate_counts(l, e, counts);
+    if (!counts[0] && !counts[1] && !counts[2]) continue;
+    uint32_t *picks =
+        json_grow(l->picks, &l->cap_picks, l->n_picks, sizeof(uint32_t));
+    if (!picks) goto oom;
+    l->picks = picks;
+    l->picks[l->n_picks++] = e;
+
+  }
+
+  return true;
+
+oom:
+  l->n = l->n_runs = l->n_picks = 0;
+  return false;
 
 }

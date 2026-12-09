@@ -585,7 +585,7 @@ TEST(HarnessStatusStats, FuzzOutputResultsReachStageColumns) {
   ASSERT_GT(runs, 10u);
 
   vector<string> fields = last_stats_fields(out_dir + "/grammar_mutator_stats");
-  ASSERT_EQ(fields.size(), 53u);
+  ASSERT_EQ(fields.size(), 59u);
   EXPECT_EQ(fields[12], to_string(total));  // fuzz_outputs
   uint64_t sums[GM_RESULT_COUNT] = {};
   size_t   stages_with_runs = 0;
@@ -601,7 +601,9 @@ TEST(HarnessStatusStats, FuzzOutputResultsReachStageColumns) {
 
     }
 
-    auto begin = fields.begin() + 23 + 6 * s;
+    // The token stage comes after the stage weights, pick_time_limits, and
+    // the two donor values
+    auto begin = fields.begin() + (s == MUTATOR_STAGE_TOKEN ? 53 : 23 + 6 * s);
     EXPECT_EQ(vector<string>(begin, begin + 6), want) << s;
     uint64_t got = 0;
     for (int r = 0; r < GM_RESULT_COUNT; ++r)

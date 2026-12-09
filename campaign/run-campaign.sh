@@ -174,10 +174,12 @@ Options:
                    PARSE_TIME_BUDGET_MS, PARSE_CACHE_STATES, OUTPUT_HASHES,
                    RULES_MUTATION_ONCE, FUZZ_STEPS_MAX, FUZZ_PICK_MS,
                    CHUNK_STORE_MAX_MB, SPLICE_RARE_DONORS, SPLICE_MAX_NODES,
-                   REGEN_SIZE_FACTOR, POOL_FIRST_PERCENT. These names
+                   REGEN_SIZE_FACTOR, POOL_FIRST_PERCENT,
+                   TOKEN_MUTATION_STEPS, TOKEN_DICT_PERCENT. These names
                    take a word or a path in the container (letters, digits,
                    and _ . / : + -):
-                   ALTERNATIVE_WEIGHTS, STAGE_WEIGHTS, DONOR_DIR. A mutator
+                   ALTERNATIVE_WEIGHTS, STAGE_WEIGHTS, DONOR_DIR, TOKEN_DICT.
+                   A mutator
                    that does not read a setting ignores it
   -h, --help       show this text
 EOF
@@ -201,9 +203,9 @@ add_env() {
     PARSE_CACHE_STATES|OUTPUT_HASHES|RULES_MUTATION_ONCE|FUZZ_STEPS_MAX) kind=number ;;
     CHUNK_STORE_MAX_MB|SPLICE_RARE_DONORS|SPLICE_MAX_NODES) kind=number ;;
     REGEN_SIZE_FACTOR|FUZZ_PICK_MS) kind=number ;;
-    POOL_FIRST_PERCENT) kind=number ;;
+    POOL_FIRST_PERCENT|TOKEN_MUTATION_STEPS|TOKEN_DICT_PERCENT) kind=number ;;
     # A word, or a path in the container
-    ALTERNATIVE_WEIGHTS|STAGE_WEIGHTS|DONOR_DIR) kind=word ;;
+    ALTERNATIVE_WEIGHTS|STAGE_WEIGHTS|DONOR_DIR|TOKEN_DICT) kind=word ;;
     *) die "--env: $name is not a mutator setting" ;;
   esac
   case "$1" in

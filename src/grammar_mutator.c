@@ -150,6 +150,12 @@ size_t regen_size_factor_from_env(void) {
 
 }
 
+size_t token_mutation_steps_from_env(void) {
+
+  return whole_number_from_env("TOKEN_MUTATION_STEPS", 0);
+
+}
+
 // Read the environment variable `name`: a whole number from 0 to 100. Unset
 // or empty gives `def`. Any other value gives a warning and `def`.
 static uint32_t percent_from_env(const char *name, uint32_t def) {
@@ -350,8 +356,10 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   data->fuzz_pick_ms = fuzz_pick_ms_from_env();
 
   // A bad dictionary stops the start
-  size_t token_steps = 0;
-  if (!token_texts_load_from_env(&token_steps, token_dict_percent_from_env()))
+  data->token_mutation_steps = token_mutation_steps_from_env();
+  token_list_init(&data->token_list);
+  if (!token_texts_load_from_env(&data->token_mutation_steps,
+                                 token_dict_percent_from_env()))
     exit(EXIT_FAILURE);
 
   // The configured weights. The fixed mode uses them as before.
@@ -475,6 +483,7 @@ void afl_custom_deinit(my_mutator_t *data) {
   map_deinit(&data->rules_done);
   mutator_stats_free(data->stats);
   status_close(data);
+  token_list_free(&data->token_list);
 
   free(data->fuzz_buf);
   free(data);
@@ -1306,6 +1315,9 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
   data->total_random_mutation_steps = 0;
   data->total_random_recursive_mutation_steps = 0;
   data->total_splicing_mutation_steps = 0;
+  data->total_token_mutation_steps = 0;
+  data->token_steps_pick = 0;
+  data->token_list_ready = false;
   if (!data->tree_cur) return 0;
 
   /* Compute the sizes again: the random and splicing stages pick a node with
@@ -1347,6 +1359,7 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
   }
 
   data->total_splicing_mutation_steps = default_splicing_mutation_steps;
+  data->total_token_mutation_steps = data->token_mutation_steps;
 
   // find `node` and `rule_id`
   data->cur_rules_mutation_node = FT_NONE;
@@ -1359,16 +1372,22 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
   }
 
   // The old step count. The sum stops at UINT32_MAX and at FUZZ_STEPS_MAX.
-  size_t   counts[4] = {data->total_rules_mutation_steps,
-                        data->total_random_mutation_steps,
-                        data->total_random_recursive_mutation_steps,
-                        data->total_splicing_mutation_steps};
+  size_t counts[5] = {
+
+      data->total_rules_mutation_steps, data->total_random_mutation_steps,
+      data->total_random_recursive_mutation_steps,
+      data->total_splicing_mutation_steps, data->total_token_mutation_steps};
   uint64_t total = 0;
-  for (int i = 0; i < 4; ++i)
+  for (int i = 0; i < 5; ++i)
     total += counts[i] < UINT32_MAX ? counts[i] : UINT32_MAX;
   if (data->fuzz_steps_max && total > data->fuzz_steps_max)
     total = data->fuzz_steps_max;
-  return total < UINT32_MAX ? (uint32_t)total : UINT32_MAX;
+  if (total > UINT32_MAX) total = UINT32_MAX;
+  // The token steps of the pick are at most its steps
+  if (data->total_token_mutation_steps > total)
+    data->total_token_mutation_steps = total;
+  data->pick_steps = total;
+  return (uint32_t)total;
 
 }
 
@@ -1410,6 +1429,20 @@ static int pick_fuzz_stage(my_mutator_t *data) {
 
 }
 
+/* Return true if the next fuzz step of the pick is a token step. The token
+  steps of the pick are spread evenly over the steps of the pick, and the
+  first step is one. The test makes no random draw, so the token steps do not
+  change the draws of the other stages, and the stage weights do not change
+  their share. */
+static bool token_step_due(const my_mutator_t *data) {
+
+  uint64_t n = data->total_token_mutation_steps, total = data->pick_steps;
+  if (data->token_steps_pick >= n) return false;
+  uint64_t k = data->pick_step;
+  return ((k + 1) * n + total - 1) / total > (k * n + total - 1) / total;
+
+}
+
 #ifdef FIXED_FUZZ_COUNT
 // AFL++ runs this many fuzz steps in the pick, not the energy of the entry
 uint32_t afl_custom_fuzz_count(my_mutator_t                          *data,
@@ -1429,9 +1462,11 @@ void afl_custom_splice_optout(__attribute__((unused)) my_mutator_t *data) {
 
 }
 
-// The labels of the stages 0 to 3 in the file names of the found cases
-static const char *const stage_labels[] = {"op:gm-rules", "op:gm-random",
-                                           "op:gm-recursive", "op:gm-splice"};
+// The labels of the stages 0 to 4 in the file names of the found cases
+static const char *const stage_labels[] = {
+
+    "op:gm-rules", "op:gm-random", "op:gm-recursive", "op:gm-splice",
+    "op:gm-token"};
 
 // AFL++ adds the result to the name of a case that the last output found, in
 // `queue/`, `crashes/`, or `hangs/`. Return NULL if there is no label. AFL++
@@ -1511,8 +1546,17 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   }
 
-  // After FUZZ_STEPS_MAX steps or FUZZ_PICK_MS ms, the pick gives no output
-  int stage = data->pick_limited || steps_done ? -1 : pick_fuzz_stage(data);
+  // After FUZZ_STEPS_MAX steps or FUZZ_PICK_MS ms, the pick gives no output.
+  // A token step comes when it is due, or when no other stage has a step.
+  int stage = -1;
+  if (!data->pick_limited && !steps_done) {
+
+    stage = token_step_due(data) ? MUTATOR_STAGE_TOKEN : pick_fuzz_stage(data);
+    if (stage < 0 && data->token_steps_pick < data->total_token_mutation_steps)
+      stage = MUTATOR_STAGE_TOKEN;
+
+  }
+
   if (stage < 0) {
 
     *out_buf = NULL;
@@ -1569,6 +1613,24 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
     case 3:
       // splicing mutation
       ok = splicing_mutation(tree, edit);
+      break;
+    case MUTATOR_STAGE_TOKEN:
+      // token mutation. The first token step of the pick finds the token
+      // nodes. A tree with no candidate text gives no output.
+      ++data->token_steps_pick;
+      if (!data->token_list_ready)
+        data->token_list_ready =
+            data->cur_bytes_ok && token_list_build(&data->token_list, tree);
+      if (!data->token_list_ready ||
+          !token_mutation(tree, &data->token_list, edit)) {
+
+        tree_edit_clear(edit);
+        *out_buf = NULL;
+        return 0;
+
+      }
+
+      ok = true;
       break;
     default:
       // pick_fuzz_stage gives no other value

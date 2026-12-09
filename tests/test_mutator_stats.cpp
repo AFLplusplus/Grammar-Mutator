@@ -52,19 +52,33 @@ static const char *kHeader =
     "recursive_ok, recursive_syntax, recursive_error, recursive_other, "
     "recursive_none, splice_outputs, splice_ok, splice_syntax, splice_error, "
     "splice_other, splice_none, random_weight, recursive_weight, "
-    "splice_weight, pick_time_limits, donor_files, donor_failed";
+    "splice_weight, pick_time_limits, donor_files, donor_failed, "
+    "token_outputs, "
+    "token_ok, token_syntax, token_error, token_other, token_none";
 // The number of values in a line
-static const size_t kColumns = 53;
+static const size_t kColumns = 59;
 // The first stage column, and the columns of each stage: outputs, ok,
 // syntax, error, other, none
 static const size_t kStageColumn = 23;
 static const size_t kStageWidth = 6;
 // The first of the three columns of the stage weights
 static const size_t kWeightColumn = 47;
+static const size_t kWeightEnd = kWeightColumn + STAGE_WEIGHTS_COUNT;
 // The column of pick_time_limits
 static const size_t kPickLimitColumn = 50;
 // The column of donor_files; donor_failed comes after it
-static const size_t   kDonorColumn = 51;
+static const size_t kDonorColumn = 51;
+// The first column of the token stage
+static const size_t kTokenColumn = 53;
+
+// The first column of a stage. The token stage comes after the donor columns.
+static size_t stage_column(size_t stage) {
+
+  return stage == MUTATOR_STAGE_TOKEN ? kTokenColumn
+                                      : kStageColumn + stage * kStageWidth;
+
+}
+
 static const uint64_t kSecond = 1000000000ull;
 
 // The lines of the file "path", without the line ends
@@ -326,6 +340,7 @@ static void stats_stage_act(mutator_stats_t *stats) {
   mutator_stats_count_output(stats, MUTATOR_STAGE_RECURSIVE,
                              MUTATOR_OUTPUT_DUP);
   mutator_stats_count_output(stats, MUTATOR_STAGE_SPLICE, MUTATOR_OUTPUT_BIG);
+  mutator_stats_count_output(stats, MUTATOR_STAGE_TOKEN, MUTATOR_OUTPUT_RUN);
   // A stage that does not exist counts only in fuzz_outputs
   mutator_stats_count_output(stats, MUTATOR_STAGE_COUNT, MUTATOR_OUTPUT_RUN);
   const uint64_t counts[GM_RESULT_COUNT] = {0, 0, 0, 0, 0};
@@ -334,7 +349,8 @@ static void stats_stage_act(mutator_stats_t *stats) {
       {1, 2, 3, 4, 5},
       {6, 7, 8, 9, 10},
       {11, 12, 13, 14, 15},
-      {16, 17, 18, 19, 20}};
+      {16, 17, 18, 19, 20},
+      {21, 22, 23, 24, 25}};
   mutator_stats_set_status(stats, counts, stages);
 
 }
@@ -344,14 +360,15 @@ static void stats_stage_check(const vector<string> &first,
 
   for (size_t i = kStageColumn; i < kColumns; ++i)
     EXPECT_EQ(first[i], "0") << i;
-  EXPECT_EQ(last[12], "5");  // fuzz_outputs
+  EXPECT_EQ(last[12], "6");  // fuzz_outputs
   const vector<vector<string>> want = {{"1", "2", "3", "4", "5", "1"},
                                        {"0", "7", "8", "9", "10", "6"},
                                        {"2", "12", "13", "14", "15", "11"},
-                                       {"1", "17", "18", "19", "20", "16"}};
+                                       {"1", "17", "18", "19", "20", "16"},
+                                       {"1", "22", "23", "24", "25", "21"}};
   for (size_t s = 0; s < MUTATOR_STAGE_COUNT; ++s) {
 
-    auto begin = last.begin() + kStageColumn + s * kStageWidth;
+    auto begin = last.begin() + stage_column(s);
     EXPECT_EQ(vector<string>(begin, begin + kStageWidth), want[s]) << s;
 
   }
@@ -379,12 +396,12 @@ static void stats_weight_act(mutator_stats_t *stats) {
 static void stats_weight_check(const vector<string> &first,
                                const vector<string> &last) {
 
-  EXPECT_EQ(vector<string>(first.begin() + kWeightColumn,
-                           first.begin() + kWeightColumn + 3),
-            vector<string>({"1000", "0", "7"}));
-  EXPECT_EQ(vector<string>(last.begin() + kWeightColumn,
-                           last.begin() + kWeightColumn + 3),
-            vector<string>({std::to_string(STAGE_WEIGHT_MAX), "1", "250"}));
+  EXPECT_EQ(
+      vector<string>(first.begin() + kWeightColumn, first.begin() + kWeightEnd),
+      vector<string>({"1000", "0", "7"}));
+  EXPECT_EQ(
+      vector<string>(last.begin() + kWeightColumn, last.begin() + kWeightEnd),
+      vector<string>({std::to_string(STAGE_WEIGHT_MAX), "1", "250"}));
 
 }
 
@@ -405,8 +422,9 @@ static void stats_pick_limit_check(const vector<string> &first,
   EXPECT_EQ(vector<string>(last.begin() + kWeightColumn,
                            last.begin() + kWeightColumn + 3),
             vector<string>({"0", "0", "0"}));
-  EXPECT_EQ(vector<string>(last.begin() + kDonorColumn, last.end()),
-            vector<string>({"0", "0"}));
+  EXPECT_EQ(
+      vector<string>(last.begin() + kDonorColumn, last.begin() + kTokenColumn),
+      vector<string>({"0", "0"}));
 
 }
 
@@ -427,10 +445,12 @@ static void stats_donor_act(mutator_stats_t *stats) {
 static void stats_donor_check(const vector<string> &first,
                               const vector<string> &last) {
 
-  EXPECT_EQ(vector<string>(first.begin() + kDonorColumn, first.end()),
+  EXPECT_EQ(vector<string>(first.begin() + kDonorColumn,
+                           first.begin() + kTokenColumn),
             vector<string>({"2", "1"}));
-  EXPECT_EQ(vector<string>(last.begin() + kDonorColumn, last.end()),
-            vector<string>({"5", "3"}));
+  EXPECT_EQ(
+      vector<string>(last.begin() + kDonorColumn, last.begin() + kTokenColumn),
+      vector<string>({"5", "3"}));
   EXPECT_EQ(last[kPickLimitColumn], "0");
 
 }
@@ -874,8 +894,7 @@ TEST_F(MutatorStatsMutator, FuzzCountsTheOutputsByReasonAndStage) {
   size_t stages_with_outputs = 0;
   for (size_t s = 0; s < MUTATOR_STAGE_COUNT; ++s) {
 
-    EXPECT_EQ(last[kStageColumn + s * kStageWidth], std::to_string(seen[s]))
-        << s;
+    EXPECT_EQ(last[stage_column(s)], std::to_string(seen[s])) << s;
     if (seen[s]) ++stages_with_outputs;
 
   }
@@ -936,14 +955,14 @@ TEST_F(MutatorStatsMutator, StageWeightsReachTheFile) {
     ASSERT_EQ(last.size(), kColumns);
     const string random = fixed ? "500000000" : "300";
     EXPECT_EQ(vector<string>(first.begin() + kWeightColumn,
-                             first.begin() + kWeightColumn + 3),
+                             first.begin() + kWeightEnd),
               vector<string>({random, "1000", "1000"}))
         << mode;
     if (fixed) {
 
       EXPECT_EQ(want, vector<uint64_t>({500000000, 1000, 1000}));
       EXPECT_EQ(vector<string>(last.begin() + kWeightColumn,
-                               last.begin() + kWeightColumn + 3),
+                               last.begin() + kWeightEnd),
                 vector<string>({random, "1000", "1000"}));
 
     } else {
@@ -951,7 +970,7 @@ TEST_F(MutatorStatsMutator, StageWeightsReachTheFile) {
       // Floors for the random and the random recursive mutation
       EXPECT_EQ(want, vector<uint64_t>({30, 100, 3000}));
       EXPECT_EQ(vector<string>(last.begin() + kWeightColumn,
-                               last.begin() + kWeightColumn + 3),
+                               last.begin() + kWeightEnd),
                 vector<string>({"30", "100", "3000"}));
 
     }

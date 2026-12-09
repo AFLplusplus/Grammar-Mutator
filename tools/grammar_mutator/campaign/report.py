@@ -183,6 +183,10 @@ OUTPUT_TEXT = (
 STAGES = ("rules", "random", "recursive", "splice")
 STAGE_PARTS = ("outputs", "ok", "syntax", "error", "other", "none")
 STAGE_COLUMNS = tuple(f"{stage}_{part}" for stage in STAGES for part in STAGE_PARTS)
+# The token stage is newer than the stage weights. A file with its columns
+# gives one more stage.
+TOKEN_STAGE = "token"
+TOKEN_COLUMNS = tuple(f"{TOKEN_STAGE}_{part}" for part in STAGE_PARTS)
 STAGE_HEADINGS = ["Run", "Stage", "Outputs", "Counted runs", "OK", "Syntax error", "Error", "Other", "No report"]
 STAGE_TEXT = (
     "The outputs of each stage of the mutator, and the runs of these outputs "
@@ -359,7 +363,8 @@ class StatsLine:
     status_error: int | None = None
     status_other: int | None = None
     status_none: int | None = None
-    # The values of STAGE_COLUMNS, in their order. parse_cache sets them.
+    # The values of STAGE_COLUMNS (and of TOKEN_COLUMNS if the file has them),
+    # in their order. parse_cache sets them.
     stages: tuple | None = field(default=None, init=False)
     # The values of WEIGHT_COLUMNS, in their order. parse_cache sets them.
     weights: tuple | None = field(default=None, init=False)
@@ -442,6 +447,8 @@ def parse_cache(path: Path) -> list:
     stages = [names.index(name) for name in STAGE_COLUMNS if name in names]
     if len(stages) != len(STAGE_COLUMNS):
         stages = []
+    elif all(name in names for name in TOKEN_COLUMNS):
+        stages += [names.index(name) for name in TOKEN_COLUMNS]
     weights = [names.index(name) for name in WEIGHT_COLUMNS if name in names]
     if len(weights) != len(WEIGHT_COLUMNS):
         weights = []
@@ -911,6 +918,11 @@ def status_row(run: Run) -> list | None:
     return [run.name, count(total), *(share(c, total) for c in counts)]
 
 
+def stage_names(values: tuple | list) -> tuple:
+    """The names of the stages of the stage values of a line."""
+    return (*STAGES, TOKEN_STAGE) if len(values) > len(STAGE_COLUMNS) else STAGES
+
+
 def stage_rows(run: Run) -> list:
     """The rows of the validity table of a run: one row for each stage. An
     empty list if its file has no stage columns or if no harness reported.
@@ -920,12 +932,13 @@ def stage_rows(run: Run) -> list:
         return []
     values = [sum(column) for column in zip(*(line.stages for line in ends))]
     width = len(STAGE_PARTS)
+    names = stage_names(values)
     # Each stage: outputs, ok, syntax, error, other, none
-    stages = [values[i * width : (i + 1) * width] for i in range(len(STAGES))]
+    stages = [values[i * width : (i + 1) * width] for i in range(len(names))]
     if not any(reported(values[1:]) for values in stages):
         return []
     rows = []
-    for name, values in zip(STAGES, stages):
+    for name, values in zip(names, stages):
         runs = sum(values[1:])
         rows.append([run.name, name, count(values[0]), count(runs), *(share(v, runs) for v in values[1:])])
     return rows
@@ -935,7 +948,7 @@ def stage_sums_equal(line: StatsLine) -> bool:
     """True if the sums over the stages of a line are its totals."""
     stages = line.stages or ()
     width = len(STAGE_PARTS)
-    sums = [sum(stages[i * width + part] for i in range(len(STAGES))) for part in range(width)]
+    sums = [sum(stages[i * width + part] for i in range(len(stage_names(stages)))) for part in range(width)]
     totals = [getattr(line, name) for name in ("fuzz_outputs", *STATUS_COLUMNS)]
     return sums == totals
 

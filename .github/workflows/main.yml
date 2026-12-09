@@ -201,6 +201,14 @@ jobs:
         REQUIRE_COVERAGE_TEST: 1
         COV_LLVM_BINDIR: /usr/lib/llvm-18/bin
       run: make -f GNUmakefile test-python
+    - name: Token stage tests
+      # The unit tests of the token texts and the token stage need a token
+      # key, so they run with a .g4 grammar: the JSON grammar is the smallest
+      # one. The other unit tests run with the JSON grammars.
+      if: matrix.build == 'make' && matrix.grammar == 'json'
+      run: |
+        make -C tests test_token_texts GRAMMAR_FILENAME=json
+        cd tests && ./test_token_texts
     - name: Compile with CMake
       if: matrix.build == 'cmake'
       run: |
