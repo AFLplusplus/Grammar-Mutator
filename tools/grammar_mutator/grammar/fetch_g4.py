@@ -10,13 +10,16 @@
 #
 """Fetch a sample .g4 grammar that the repository does not hold.
 
-Usage: python -m grammar_mutator.grammar.fetch_g4 [--dest DIR] NAME
+Usage: python -m grammar_mutator.grammar.fetch_g4 [--dest DIR] [--no-changes] NAME
 
 Some grammars of grammars-v4 have no license statement, so the repository
 does not hold their files. This module checks out the files of a grammar at
 a pinned grammars-v4 commit (with git) and checks the SHA-256 of each file.
-It writes the files only if all checks pass. If the files are already there
-with the pinned SHA-256, it downloads nothing.
+A grammar can have a short list of changes. The module applies them after
+the check, and then checks a second SHA-256 of each changed file. It writes
+the files only if all checks pass. If the files are already there with the
+pinned SHA-256, it downloads nothing. --no-changes writes the fetched files
+with no change, for a comparison.
 
 The default folder is the folder of the grammar in the repository (for
 example grammars/g4/ruby), relative to the current folder. Run the module
@@ -29,7 +32,7 @@ import argparse
 import hashlib
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
@@ -39,11 +42,23 @@ GRAMMARS_V4 = "https://github.com/antlr/grammars-v4"
 
 
 @dataclass(frozen=True)
+class Change:
+    """A change of a fetched file: replace `old` with `new`. `old` is one
+    line or a part of one line, and the file has it exactly one time."""
+
+    file: str
+    old: str
+    new: str
+
+
+@dataclass(frozen=True)
 class Grammar:
     commit: str  # the pinned grammars-v4 commit
     folder: str  # the folder of the grammar in grammars-v4
-    files: dict[str, str]  # file name -> SHA-256
+    files: dict[str, str]  # file name -> SHA-256 of the fetched file
     dest: str  # the folder of the grammar in this repository
+    changes: tuple[Change, ...] = ()  # applied after the SHA-256 check
+    changed: dict[str, str] = field(default_factory=dict)  # file name -> SHA-256 after the changes
 
 
 GRAMMARS: dict[str, Grammar] = {
@@ -65,22 +80,53 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def has_pinned_files(name: str, folder: Path) -> bool:
+def _pins(grammar: Grammar, changes: bool) -> dict[str, str]:
+    """Return the SHA-256 of each written file: of the changed file if
+    `changes` is True and the file has changes, else of the fetched file."""
+    if not changes:
+        return grammar.files
+    return {file: grammar.changed.get(file, digest) for file, digest in grammar.files.items()}
+
+
+def has_pinned_files(name: str, folder: Path, changes: bool = True) -> bool:
     """Return True if `folder` has each file of the grammar `name` with its
-    pinned SHA-256."""
-    grammar = GRAMMARS[name]
-    return all((folder / file).is_file() and _sha256(folder / file) == digest for file, digest in grammar.files.items())
+    pinned SHA-256 (with or without the changes)."""
+    pins = _pins(GRAMMARS[name], changes)
+    return all((folder / file).is_file() and _sha256(folder / file) == digest for file, digest in pins.items())
 
 
-def fetch(name: str, dest: Path) -> list[Path]:
+def apply_changes(grammar: Grammar, data: dict[str, bytes]) -> None:
+    """Apply the changes of `grammar` to the file contents in `data`, then
+    check the SHA-256 of each changed file. Stop with a message if an old
+    text is not one line or is not in its file exactly one time."""
+    for change in grammar.changes:
+        where = f"{grammar.folder}/{change.file}"
+        if "\n" in change.old:
+            raise SystemExit(f"[-] {where}: the old text {change.old!r} is not in one line")
+        text = data[change.file].decode()
+        count = text.count(change.old)
+        if count != 1:
+            raise SystemExit(f"[-] {where}: the old text {change.old!r} is there {count} times, not 1 time")
+        data[change.file] = text.replace(change.old, change.new).encode()
+    for file in sorted({change.file for change in grammar.changes}):
+        actual = hashlib.sha256(data[file]).hexdigest()
+        digest = grammar.changed.get(file)
+        if actual != digest:
+            raise SystemExit(
+                f"[-] {grammar.folder}/{file}: after the changes, the SHA-256 is {actual}, not the pinned {digest}"
+            )
+
+
+def fetch(name: str, dest: Path, changes: bool = True) -> list[Path]:
     """Write the files of the grammar `name` to `dest`. Return their paths.
 
     Stop with a message if a file is missing upstream or has another
-    SHA-256 than the pin. Then no file changes.
+    SHA-256 than the pin. Then no file changes. If `changes` is True, apply
+    the changes of the grammar after the check (see apply_changes).
     """
     grammar = GRAMMARS[name]
     paths = [dest / file for file in grammar.files]
-    if has_pinned_files(name, dest):
+    if has_pinned_files(name, dest, changes):
         return paths
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "grammars-v4"
@@ -94,6 +140,8 @@ def fetch(name: str, dest: Path) -> list[Path]:
             if actual != digest:
                 raise SystemExit(f"[-] {grammar.folder}/{file}: the SHA-256 is {actual}, not the pinned {digest}")
             data[file] = source.read_bytes()
+    if changes:
+        apply_changes(grammar, data)
     dest.mkdir(parents=True, exist_ok=True)
     for path in paths:
         part = path.with_name(path.name + ".part")
@@ -106,9 +154,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("name", choices=sorted(GRAMMARS), help="the grammar")
     parser.add_argument("--dest", type=Path, help="the folder of the files (default: the folder of the grammar)")
+    parser.add_argument("--no-changes", action="store_true", help="write the fetched files with no change")
     args = parser.parse_args(argv)
     dest = args.dest if args.dest is not None else Path(GRAMMARS[args.name].dest)
-    for path in fetch(args.name, dest):
+    for path in fetch(args.name, dest, changes=not args.no_changes):
         print(f"[+] {path}")
     return 0
 

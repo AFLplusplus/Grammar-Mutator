@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 from grammar_mutator.grammar import fetch_g4
-from grammar_mutator.grammar.fetch_g4 import Grammar
+from grammar_mutator.grammar.fetch_g4 import Change, Grammar
 
 LEXER = b"lexer grammar TLexer;\nA: 'a';\n"
 PARSER = b"parser grammar TParser;\noptions { tokenVocab = TLexer; }\ns: A;\n"
@@ -41,6 +41,16 @@ TEST_GRAMMAR = Grammar(
     dest="grammars/g4/t",
 )
 
+CHANGED_PARSER = PARSER.replace(b"s: A;", b"s: A+;")
+CHANGED_GRAMMAR = Grammar(
+    commit=TEST_GRAMMAR.commit,
+    folder="t",
+    files=TEST_GRAMMAR.files,
+    dest="grammars/g4/t",
+    changes=(Change("TParser.g4", "s: A;", "s: A+;"),),
+    changed={"TParser.g4": sha(CHANGED_PARSER)},
+)
+
 
 class FetchTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -52,7 +62,7 @@ class FetchTest(unittest.TestCase):
         patcher = mock.patch.object(fetch_g4, "fetch_repo", side_effect=self.fake_fetch_repo)
         patcher.start()
         self.addCleanup(patcher.stop)
-        grammars = mock.patch.dict(fetch_g4.GRAMMARS, {"t": TEST_GRAMMAR})
+        grammars = mock.patch.dict(fetch_g4.GRAMMARS, {"t": TEST_GRAMMAR, "c": CHANGED_GRAMMAR})
         grammars.start()
         self.addCleanup(grammars.stop)
 
@@ -97,6 +107,81 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
         self.assertEqual((self.dest / "TLexer.g4").read_bytes(), LEXER)
 
+    def with_change(self, old: str, new: str = "s: A+;") -> None:
+        grammar = Grammar(
+            commit=TEST_GRAMMAR.commit,
+            folder="t",
+            files=TEST_GRAMMAR.files,
+            dest="grammars/g4/t",
+            changes=(Change("TParser.g4", old, new),),
+            changed={"TParser.g4": sha(PARSER.replace(old.encode(), new.encode()))},
+        )
+        fetch_g4.GRAMMARS["c"] = grammar
+
+    def test_a_change_is_applied_after_the_hash_check(self) -> None:
+        # The upstream SHA-256 is for the fetched file, not for the changed file
+        fetch_g4.fetch("c", self.dest)
+        self.assertEqual((self.dest / "TParser.g4").read_bytes(), CHANGED_PARSER)
+        self.assertEqual((self.dest / "TLexer.g4").read_bytes(), LEXER)
+        # A wrong upstream file still fails, before the change
+        self.upstream["TParser.g4"] = CHANGED_PARSER
+        with self.assertRaises(SystemExit) as ctx:
+            fetch_g4.fetch("c", Path(self.tmp.name) / "other")
+        self.assertIn(sha(PARSER), str(ctx.exception))
+
+    def test_an_old_text_that_is_missing_fails(self) -> None:
+        self.with_change("s: B;")
+        with self.assertRaises(SystemExit) as ctx:
+            fetch_g4.fetch("c", self.dest)
+        self.assertIn("TParser.g4", str(ctx.exception))
+        self.assertIn("0 times", str(ctx.exception))
+        self.assertFalse((self.dest / "TParser.g4").exists())
+
+    def test_an_old_text_that_is_there_two_times_fails(self) -> None:
+        # The parser file has "T" in "TParser" and in "TLexer"
+        self.with_change("T", "U")
+        with self.assertRaises(SystemExit) as ctx:
+            fetch_g4.fetch("c", self.dest)
+        self.assertIn("2 times", str(ctx.exception))
+        self.assertFalse((self.dest / "TParser.g4").exists())
+
+    def test_an_old_text_with_a_line_break_fails(self) -> None:
+        self.with_change("}\ns: A;")
+        with self.assertRaises(SystemExit) as ctx:
+            fetch_g4.fetch("c", self.dest)
+        self.assertIn("line", str(ctx.exception))
+
+    def test_the_changed_file_has_its_own_hash(self) -> None:
+        wrong = Grammar(
+            commit=CHANGED_GRAMMAR.commit,
+            folder="t",
+            files=CHANGED_GRAMMAR.files,
+            dest="grammars/g4/t",
+            changes=CHANGED_GRAMMAR.changes,
+            changed={"TParser.g4": sha(PARSER)},
+        )
+        fetch_g4.GRAMMARS["c"] = wrong
+        with self.assertRaises(SystemExit) as ctx:
+            fetch_g4.fetch("c", self.dest)
+        self.assertIn(sha(CHANGED_PARSER), str(ctx.exception))
+        self.assertFalse((self.dest / "TParser.g4").exists())
+        # The local check uses the hash of the changed file
+        fetch_g4.GRAMMARS["c"] = CHANGED_GRAMMAR
+        fetch_g4.fetch("c", self.dest)
+        self.assertTrue(fetch_g4.has_pinned_files("c", self.dest))
+        self.assertFalse(fetch_g4.has_pinned_files("c", self.dest, changes=False))
+        fetch_g4.fetch("c", self.dest)
+        self.assertEqual(len(self.calls), 2)  # no download for the last fetch
+
+    def test_no_changes_writes_the_fetched_files(self) -> None:
+        status, _ = self.run_main(["--dest", str(self.dest), "--no-changes", "c"])
+        self.assertEqual(status, 0)
+        self.assertEqual((self.dest / "TParser.g4").read_bytes(), PARSER)
+        # A fetch with the changes replaces the files that have no change
+        fetch_g4.fetch("c", self.dest)
+        self.assertEqual((self.dest / "TParser.g4").read_bytes(), CHANGED_PARSER)
+        self.assertEqual(len(self.calls), 2)
+
     def run_main(self, argv: list[str]) -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -120,6 +205,9 @@ class FetchTest(unittest.TestCase):
         self.assertIn(ruby.commit, readme)
         for name, digest in ruby.files.items():
             self.assertIn(f"{digest}  {name}\n", readme)
+        for name, digest in ruby.changed.items():
+            self.assertIn(f"{digest}  {name}\n", readme)
+        self.assertEqual(set(ruby.changed), {change.file for change in ruby.changes})
         self.assertEqual(ruby.dest, "grammars/g4/ruby")
 
 
