@@ -1,0 +1,19 @@
+#!/bin/sh
+# Check a source coverage build: run the binary once with its arguments,
+# merge the profile, and print the totals line of "llvm-cov report". The
+# campaign image runs this check after each coverage build. The check fails
+# if a step fails, or if llvm-cov gives no totals line (for example, a binary
+# without coverage mapping).
+#
+# Usage: cov-check BINARY [ARGUMENT]...
+set -eu
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+LLVM_PROFILE_FILE="$dir/check.profraw" "$@" > /dev/null
+llvm-profdata merge -sparse -o "$dir/check.profdata" "$dir/check.profraw"
+# A file, not a pipe, so that "set -e" sees the exit status of llvm-cov
+llvm-cov report -instr-profile="$dir/check.profdata" "$1" > "$dir/report.txt"
+if ! grep '^TOTAL ' "$dir/report.txt"; then
+  echo "cov-check: llvm-cov gives no totals for $1" >&2
+  exit 1
+fi

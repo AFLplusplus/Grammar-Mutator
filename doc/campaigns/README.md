@@ -91,8 +91,9 @@ The targets are `jerry shims.js @@` (see
 `campaign/run-campaign.sh` does these steps:
 
 1. It builds the Docker image of `campaign/Dockerfile`. The image holds
-   AFL++ at a fixed commit, the three targets with AFL++ instrumentation, uv,
-   and two builds of the mutator. The mutator comes from one git commit
+   AFL++ at a fixed commit, the three targets with AFL++ instrumentation,
+   their source coverage builds (see [Coverage builds](#coverage-builds)),
+   uv, and two builds of the mutator. The mutator comes from one git commit
    (`--ref`, default `HEAD`), not from the working tree. The script warns if
    the working tree has changes. The campaign tools come from the working
    tree: the scripts, the Python package (`tools/grammar_mutator`), and the
@@ -220,6 +221,40 @@ fail, 12 time out, and 2 crash QuickJS:
 `jstests_stress_promise-inline-reaction.js` (SIGSEGV) and
 `test262_staging_sm_Proxy_proxy-no-receiver-overwrite.js` (SIGABRT).
 
+## Coverage builds
+
+The image also has a source coverage build of each target, with no AFL++
+instrumentation. A coverage build counts the lines, regions, and functions
+of the target sources that a corpus runs. The same build measures the
+corpus of each tool. [../coverage.md](../coverage.md) describes the builds
+and the profile steps.
+
+| Target | Coverage binary | Command |
+|---|---|---|
+| JerryScript v3.0.0 | `/opt/coverage/jerryscript/jerry` | `jerry shims.js @@` |
+| mruby 4.0.0 | `/opt/coverage/mruby/mruby` | `mruby @@` |
+| QuickJS 2021-03-27 | `/opt/coverage/quickjs/qjs` | `qjs --script -I shims.js @@` |
+
+Each build has the build options of its campaign binary. `llvm-profdata`
+and `llvm-cov` of the same LLVM are on the PATH of the image.
+
+To get the profile and the coverage totals of a seed set or a queue, run
+the module `grammar_mutator.coverage.profile` in the image. This command
+uses the JavaScript seeds of the campaign volume, and writes the profile to
+`coverage/js.profdata`:
+
+```bash
+docker run --rm -v grammar-mutator-campaign:/work:ro -v "$PWD/coverage:/out" \
+  grammar-mutator-campaign:<commit> \
+  uv run --project /opt/campaign/python --frozen --no-default-groups --quiet \
+  python -m grammar_mutator.coverage.profile /work/seeds/js /out/js.profdata \
+  -- /opt/coverage/jerryscript/jerry /work/seeds/shims.js @@
+```
+
+The module prints the run results and the covered lines, regions, and
+functions. Then `llvm-cov report` or `llvm-cov show` in the image reads the
+profile.
+
 ## Requirements
 
 - Docker. On macOS, Docker Desktop with 16 GB of memory. On a Linux host,
@@ -262,7 +297,7 @@ Options:
 | `--allow-network` | off | Give the container of the runs the default Docker network. By default, it has no network (see [How it works](#how-it-works)). |
 | `--ruby-seeds SET` | `mruby` | The Ruby seed set of the Ruby runs and of the validity check: `mruby` (`campaign/seeds/ruby.txt`) or `generated` (`campaign/seeds/ruby-generated/`). See [Seeds](#seeds). |
 | `--build-only` | off | Build the image and stop. |
-| `--jobs N` | the number of CPUs | The number of parallel make jobs of the mutator builds in the image. |
+| `--jobs N` | the number of CPUs | The number of parallel make jobs of the coverage builds and the mutator builds in the image. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. |
 | `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, or `--new-seed-sets`. |

@@ -297,6 +297,7 @@ afl-fuzz -i seeds -o out -- /path/to/target @@
 - [javascript-seeds.md](doc/javascript-seeds.md): make JavaScript seeds from the test suites of JavaScript engines
 - [ruby-seeds.md](doc/ruby-seeds.md): make Ruby seeds from the tests and benchmarks of mruby
 - [harness-status.md](doc/harness-status.md): report the result of each run of the target to the mutator
+- [coverage.md](doc/coverage.md): the source coverage builds of the campaign targets, and the coverage profile of a corpus
 - [building-grammar-mutator.md](doc/building-grammar-mutator.md): the full build instructions, to fork the project, fix bugs, or contribute
 
 ### How the Mutator Works

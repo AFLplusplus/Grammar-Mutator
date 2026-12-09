@@ -46,8 +46,9 @@ Options:
                    4.0.0, campaign/seeds/ruby.txt) or generated (the seeds
                    of the grammar generator, campaign/seeds/ruby-generated)
   --build-only     build the image and stop
-  --jobs N         the number of parallel make jobs of the mutator builds
-                   in the image (default: the number of CPUs)
+  --jobs N         the number of parallel make jobs of the coverage builds
+                   and the mutator builds in the image (default: the number
+                   of CPUs)
   --volume NAME    the Docker volume of the work data
                    (default: grammar-mutator-campaign)
   --out DIR        the result folder (default: doc/campaigns/<UTC date>,
@@ -299,16 +300,19 @@ image="grammar-mutator-campaign:$short"
 # The context folder holds the mutator commit and the tools of the working
 # tree. python/ holds the Python package: the campaign modules, the
 # JavaScript seed recipe, and the harness check. harness/ holds the harness
-# sources and the status header.
+# sources and the status header. coverage/ holds the compiler wrapper and the
+# check of the coverage builds.
 context=$(mktemp -d "${TMPDIR:-/tmp}/gm-campaign.XXXXXX")
 trap 'rm -rf "${context:?}"' EXIT
 git archive --format=tar -o "$context/mutator.tar" "$commit"
-mkdir "$context/tools" "$context/tools/python" "$context/tools/harness"
+mkdir "$context/tools" "$context/tools/python" "$context/tools/harness" \
+  "$context/tools/coverage"
 cp campaign/in-container.sh src/benchmark/platform.sh "$context/tools/"
 cp pyproject.toml uv.lock .python-version "$context/tools/python/"
 tar -cf - --exclude=__pycache__ tools | tar -xf - -C "$context/tools/python"
 cp campaign/harness/*.c campaign/harness/*.h include/grammar_mutator_status.h \
   "$context/tools/harness/"
+cp campaign/coverage/cov-clang campaign/coverage/cov-check "$context/tools/coverage/"
 if [ -d campaign/seeds ]; then
   cp -R campaign/seeds "$context/tools/seeds"
 fi

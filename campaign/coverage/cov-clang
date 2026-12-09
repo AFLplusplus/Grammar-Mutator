@@ -1,0 +1,19 @@
+#!/bin/sh
+# The compiler of the source coverage builds of the campaign targets (see
+# doc/coverage.md). It calls clang with the coverage flags, as afl-clang-fast
+# calls clang with the AFL++ flags. So a coverage build uses the commands of
+# the campaign build with only another compiler. Call it as cov-clang++ to
+# compile C++.
+#
+# COV_LLVM_BINDIR is the folder of clang. The default is the LLVM 18 of the
+# campaign image, which also builds AFL++.
+bindir=${COV_LLVM_BINDIR:-/usr/lib/llvm-18/bin}
+case "$0" in
+  *++) compiler=$bindir/clang++ ;;
+  *) compiler=$bindir/clang ;;
+esac
+# The coverage flags also go to the link step, where they add the profile
+# runtime. The link step does not use -fcoverage-mapping. So the warning about
+# unused arguments is off, as in afl-clang-fast.
+exec "$compiler" -Wno-unused-command-line-argument \
+  -fprofile-instr-generate -fcoverage-mapping "$@"

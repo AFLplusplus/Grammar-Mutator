@@ -1,12 +1,13 @@
 # The image of the smoke campaign: AFL++, the three targets with AFL++
-# instrumentation, and the mutator builds of one commit.
+# instrumentation, their source coverage builds, and the mutator builds of
+# one commit.
 #
 # campaign/run-campaign.sh makes the build context and builds this file. The
 # context holds mutator.tar (a "git archive" of the mutator commit) and tools/
 # (the campaign tools of the working tree). tools/ holds the scripts, the
-# Python package in python/, and the harness sources in harness/. Each part
-# has its own layer, so a campaign on a new commit builds only the last
-# layers again.
+# Python package in python/, the harness sources in harness/, and the
+# coverage scripts in coverage/. Each part has its own layer, so a campaign
+# on a new commit builds only the last layers again.
 
 # The base image is pinned by its digest, so that a rebuild after a Docker
 # reset gets the same base. run-campaign.sh records the compiler and package
@@ -105,14 +106,83 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55
      /uv /uvx /usr/local/bin/
 ENV UV_PYTHON_PREFERENCE=only-system
 
-# Layer 8: the mutator of one commit, built for ruby.json and for the
+# Layer 8: the source coverage builds of the targets, for the coverage
+# replay (doc/coverage.md). They have no AFL++ instrumentation. cov-clang
+# calls the clang of AFL++ with the coverage flags. So each build uses the
+# commands of its campaign build with only another compiler. The profile
+# runtime comes from the libclang-rt package of the installed clang version.
+# The package holds all sanitizer runtimes, so only the profile runtime is
+# kept. llvm-profdata and llvm-cov of the same LLVM go on the PATH. The
+# coverage scripts come after the apt step, so that a change of a script does
+# not run that step again.
+RUN apt-get update \
+ && cd /tmp \
+ && apt-get download "libclang-rt-18-dev=$(dpkg-query -W -f='${Version}' clang-18)" \
+ && dpkg-deb --fsys-tarfile libclang-rt-18-dev_*.deb \
+    | tar -x -C / --wildcards '*/libclang_rt.profile-*.a' \
+ && rm -rf /tmp/libclang-rt-18-dev_*.deb /var/lib/apt/lists/* \
+ && ln -s /usr/lib/llvm-18/bin/llvm-profdata /usr/lib/llvm-18/bin/llvm-cov \
+      /usr/local/bin/
+COPY tools/coverage/ /opt/coverage/bin/
+RUN ln -s cov-clang /opt/coverage/bin/cov-clang++
+
+# MAKE_JOBS is the number of parallel make jobs of the coverage builds and of
+# the mutator builds (default: the number of CPUs). It comes after the apt
+# step, so that a new value does not run that step again.
+ARG MAKE_JOBS
+
+# Each coverage build goes to /opt/coverage/<target>/, with the generated
+# sources that llvm-cov can show. llvm-cov reads the other sources from the
+# source folder of the campaign build, for example /opt/mruby-4.0.0. With
+# LLVM_PROFILE_FILE=/dev/null, the tools that a build runs write no profile.
+# cov-check runs the binary once and prints the totals of llvm-cov.
+#
+# JerryScript: the options of build/bin/jerry
+RUN cd /opt/jerryscript-3.0.0 \
+ && LLVM_PROFILE_FILE=/dev/null CC=/opt/coverage/bin/cov-clang \
+      python3 tools/build.py --toolchain= --profile=es.next --lto=off \
+      --stack-limit=15 --error-messages=on \
+      --builddir=/opt/coverage/jerryscript/build -j "${MAKE_JOBS:-$(nproc)}" \
+ && mv /opt/coverage/jerryscript/build/bin/jerry /opt/coverage/jerryscript/ \
+ && rm -rf /opt/coverage/jerryscript/build \
+ && /opt/coverage/bin/cov-check /opt/coverage/jerryscript/jerry --version
+
+# mruby: the default build configuration. MRUBY_BUILD_DIR and INSTALL_DIR
+# put the build in /opt/coverage/mruby, so the campaign build bin/mruby does
+# not change.
+RUN cd /opt/mruby-4.0.0 \
+ && LLVM_PROFILE_FILE=/dev/null CC=/opt/coverage/bin/cov-clang \
+      CXX=/opt/coverage/bin/cov-clang++ LD=/opt/coverage/bin/cov-clang \
+      MRUBY_BUILD_DIR=/opt/coverage/mruby/build \
+      INSTALL_DIR=/opt/coverage/mruby/bin rake -m -j"${MAKE_JOBS:-$(nproc)}" \
+ && cp /opt/coverage/mruby/build/host/bin/mruby /opt/coverage/mruby/ \
+ && rm -rf /opt/coverage/mruby/bin \
+ && find /opt/coverage/mruby/build -type f ! -name '*.c' ! -name '*.h' -delete \
+ && find /opt/coverage/mruby/build -type d -empty -delete \
+ && /opt/coverage/bin/cov-check /opt/coverage/mruby/mruby --version
+
+# QuickJS: the options of the campaign qjs. QuickJS builds in its source
+# folder, so the build runs in a copy with no files of the campaign build.
+# The copy keeps the sources that llvm-cov shows, also the generated repl.c
+# and qjscalc.c. "qjs -h" exits with 1, so cov-check runs a short script.
+RUN mkdir -p /opt/coverage/quickjs \
+ && cp -a /opt/quickjs-2788d71e /opt/coverage/quickjs/src \
+ && cd /opt/coverage/quickjs/src \
+ && make clean >/dev/null \
+ && LLVM_PROFILE_FILE=/dev/null make -j"${MAKE_JOBS:-$(nproc)}" \
+      CC=/opt/coverage/bin/cov-clang CONFIG_CLANG=y CONFIG_LTO= qjs \
+      >/tmp/quickjs-cov-build.log 2>&1 \
+    || { tail -40 /tmp/quickjs-cov-build.log; exit 1; } \
+ && mv qjs /opt/coverage/quickjs/ \
+ && rm -rf .obj qjsc /tmp/quickjs-cov-build.log \
+ && /opt/coverage/bin/cov-check /opt/coverage/quickjs/qjs -e 'print(1)'
+
+# Layer 9: the mutator of one commit, built for ruby.json and for the
 # JavaScript .g4 grammar. The JavaScript build reuses the ANTLR C++ runtime of
 # the ruby.json build. A commit with the Python package (pyproject.toml and
 # tools/grammar_mutator) runs its Python tools with uv. An older commit (1.6.0
 # and before) has the old scripts: "make deps" installs their packages into
-# .venv with pip. MAKE_JOBS is the number of parallel make jobs (default: the
-# number of CPUs).
-ARG MAKE_JOBS
+# .venv with pip.
 ADD mutator.tar /opt/gm-src/
 RUN cp -a /opt/gm-src /opt/gm-ruby \
  && cp /opt/antlr4-cpp-runtime-4.13.2-source.zip \
