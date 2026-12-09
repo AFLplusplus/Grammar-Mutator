@@ -4415,22 +4415,29 @@ class InContainerSeedsTest(TempDirTest):
         self.assertEqual(self.afl_calls()["ruby-custom"][0], "TOKEN_DICT=")
         self.assertNotIn("token_dict_texts", (self.result / "ruby-custom" / "run.txt").read_text())
 
-    def donor_files(self) -> None:
+    def donor_files(self, answer: str = "snippet") -> None:
         """Add fake status harnesses that answer as the reflection script
-        does (one snippet that runs, one that throws), and a fake afl-fuzz
-        that writes its DONOR_DIR and its command to afl-fuzz.log. Each
-        harness writes its arguments to harness.log."""
+        does, and a fake afl-fuzz that writes its DONOR_DIR and its command
+        to afl-fuzz.log. Each harness writes its arguments to harness.log.
+        ANSWER is "snippet" (one snippet that runs, one that throws), "none"
+        (no candidate), or "silent" (no line, exit code 1)."""
         for name, code in (("jerry-status", "Math.abs(1);"), ("mruby-status", "[1].max")):
-            lines = [
-                "@@POOL []",
-                f'@@TRY 0 {json.dumps(code)} "k"',
-                "@@KEEP 0",
-                f'@@TRY 1 {json.dumps(code + "x")} "k"',
-                "@@THROW 1",
-                "@@CANDIDATES 2",
-                "@@DONE",
-            ]
+            lines = {
+                "snippet": [
+                    "@@POOL []",
+                    f'@@TRY 0 {json.dumps(code)} "k"',
+                    "@@KEEP 0",
+                    f'@@TRY 1 {json.dumps(code + "x")} "k"',
+                    "@@THROW 1",
+                    "@@CANDIDATES 2",
+                    "@@DONE",
+                ],
+                "none": ["@@POOL []", "@@CANDIDATES 0", "@@DONE"],
+                "silent": [],
+            }[answer]
             body = "".join(f"echo '{line}'\n" for line in lines)
+            if answer == "silent":
+                body += "exit 1\n"
             path = self.dir / "opt" / "harness" / name
             write(path, f'#!/bin/sh\necho "{name} $*" >> "$FAKE_HARNESS_LOG"\n{body}')
             path.chmod(0o755)
@@ -4489,6 +4496,35 @@ class InContainerSeedsTest(TempDirTest):
         self.assertEqual(self.names(runs / "donor-snippets"), ["js"])
         self.assertEqual(self.afl_calls()["ruby-afl-dict"][0], "DONOR_DIR=")
         self.assertFalse((self.result / "donor-snippets-ruby.tar.gz").exists())
+
+    def test_failed_donor_snippets_stop_the_campaign(self) -> None:
+        # A harness that gives no line, and a harness that gives no snippet,
+        # stop the campaign before any run
+        for answer, message in (
+            ("silent", "js: the donor snippets failed"),
+            ("none", "js: the donor snippets tool made no snippet"),
+        ):
+            with self.subTest(answer=answer):
+                self.donor_files(answer)
+                shutil.rmtree(self.work, ignore_errors=True)
+                result = self.run_container("--runs", "js-status", "--seconds", "1", "--donor-snippets")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertFalse((self.dir / "afl-fuzz.log").exists())
+                self.assertFalse((self.result / "js-status").exists())
+                self.assertNotIn("donor_snippets_js", (self.result / "versions.txt").read_text())
+
+    def test_resume_writes_a_missing_donor_snippets_line(self) -> None:
+        # A stop after make.txt and before the line of versions.txt: the
+        # resume writes the line once
+        self.donor_files()
+        args = ("--runs", "ruby-custom", "--seconds", "1", "--donor-snippets")
+        self.container(*args)
+        versions = self.result / "versions.txt"
+        versions.write_text(versions.read_text().replace("donor_snippets_ruby: 1\n", ""))
+        self.container(*args, "--resume")
+        self.assertEqual(versions.read_text().count("donor_snippets_ruby: 1\n"), 1)
+        self.assertEqual(len((self.dir / "harness.log").read_text().splitlines()), 1)
 
     def test_resume_uses_the_donor_snippets_of_the_stopped_campaign(self) -> None:
         self.donor_files()

@@ -764,12 +764,17 @@ donor_folder() {
 # each line at once, so that the tool sees the probe that stopped it. The
 # snippets do not depend on a seed, on coverage, or on a result of a run.
 # The result folder gets the snippets as one archive and the summary, and
-# versions.txt gets the number of snippets.
+# versions.txt gets the number of snippets (once, also after a stop between
+# make.txt and the line). No snippet stops the campaign: the tool did not
+# work for this target.
 make_donor_snippets() {
   local folder target language cmd count arg
   folder=$(donor_folder "$1")
-  [ ! -f "$folder/make.txt" ] || return 0
   target=${1%%-*}
+  if [ -f "$folder/make.txt" ]; then
+    record_donor_snippets "$target" "$folder"
+    return 0
+  fi
   plan_run "$1"
   language=javascript
   if [ "$target" = ruby ]; then
@@ -790,13 +795,24 @@ make_donor_snippets() {
     || { cat "$folder/make.tmp"; die "$target: the donor snippets failed"; }
   # DONOR_DIR reads each file of its folder, so the summary goes next to it
   mv "$folder/snippets/summary.json" "$folder/summary.json"
+  count=$(sed -n 's/^snippets=//p' "$folder/make.tmp")
+  if [ "${count:-0}" = 0 ]; then
+    cat "$folder/make.tmp"
+    die "$target: the donor snippets tool made no snippet (see $folder)"
+  fi
   tar -czf "$RESULT/.donor-snippets-$target.tar.gz.partial" -C "$folder" snippets
   mv "$RESULT/.donor-snippets-$target.tar.gz.partial" "$RESULT/donor-snippets-$target.tar.gz"
   cp "$folder/summary.json" "$RESULT/donor-snippets-$target.json"
-  count=$(sed -n 's/^snippets=//p' "$folder/make.tmp")
-  echo "donor_snippets_$target: $count" >> "$RESULT/versions.txt"
   mv "$folder/make.tmp" "$folder/make.txt"
+  record_donor_snippets "$target" "$folder"
   log "$target: $count donor snippets"
+}
+
+# Write the line donor_snippets_<target> ($1) of versions.txt from make.txt
+# of the folder $2, if versions.txt does not have it
+record_donor_snippets() {
+  grep -q "^donor_snippets_$1: " "$RESULT/versions.txt" 2>/dev/null \
+    || echo "donor_snippets_$1: $(sed -n 's/^snippets=//p' "$2/make.txt")" >> "$RESULT/versions.txt"
 }
 
 # Set the plan of one run. RUN is the name of a repeat (see instances). The
