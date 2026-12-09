@@ -758,12 +758,12 @@ TEST_F(ChunkStoreTest, BytesMatchTheHeap) {
 
 }
 
-// The table grows nine times; each subtree keeps the id of its add, and a
-// second add of the same trees adds nothing. The table doubles when the need
-// is more than three quarters of the slots. A slot is 4 bytes (a chunk id; the
-// hashes are in an array with the chunks). At the growth from 8,192 to 16,384
-// slots no other array grows, so the bytes of the store grow by the new slots
-// only.
+// The table grows ten times (16 to 16,384 slots); each subtree keeps the id of
+// its add, and a second add of the same trees adds nothing. The table doubles
+// when the need is more than three quarters of the slots. A slot is 4 bytes (a
+// chunk id; the hashes are in an array with the chunks). At the growth from
+// 8,192 to 16,384 slots no other array grows, so the bytes of the store grow by
+// the new slots only.
 TEST_F(ChunkStoreTest, GrowthKeepsEveryId) {
 
   vector<tree_t *> trees;

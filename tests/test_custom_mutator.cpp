@@ -212,7 +212,7 @@ TEST_F(CustomMutatorTest, Fuzzing) {
   if (tree_recursion_edges_left(tree) > 0)
     expected_num += default_random_recursive_mutation_steps;
   EXPECT_EQ(num, expected_num);
-  // 200 calls are enough. Each call must give an output.
+  // 200 calls are enough. A call can drop its output.
   for (int i = 0; i < std::min(num, 200); ++i) {
 
     buf_size = afl_custom_fuzz(mutator->data, tree->data_buf, tree->data_len,

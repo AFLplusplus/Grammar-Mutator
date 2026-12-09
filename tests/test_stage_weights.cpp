@@ -190,6 +190,7 @@ TEST_F(StageWeightsTest, UpdateGivesTheWeightsOfTheRates) {
     double      expect[STAGE_WEIGHTS_COUNT];
     double      tolerance;   // of the expected weights
     double      draw_ratio;  // draw[0] / draw[1], or 0 for no check
+    double      exact[STAGE_WEIGHTS_COUNT];  // exact weights, 0: no check
 
   };
 
@@ -247,14 +248,16 @@ TEST_F(StageWeightsTest, UpdateGivesTheWeightsOfTheRates) {
        0,
        {100, 1500, 1500},
        2,
-       0},
+       0,
+       {100, 0, 0}},
       {"the floor of small weights",
        {5, 5, 5},
        {{1000, 0, 0, 0}, {1000, 30, 0, 0}, {1000, 0, 0, 0}},
        0,
        {0.5, 15, 0.5},
        1e-3,
-       0},
+       0,
+       {0.5, 15, 0.5}},
       {"a configured weight of 0 stays 0",
        {1000, 0, 3000},
        {{1000, 10, 50, 0}, {1000, 500, 900, 0}, {1000, 10, 50, 0}},
@@ -268,7 +271,8 @@ TEST_F(StageWeightsTest, UpdateGivesTheWeightsOfTheRates) {
        0,
        {1500, 1500, 100},
        2,
-       0},
+       0,
+       {0, 0, 100}},
       {"small weights adapt, 4/6 share",
        {1, 1, 1},
        {{1000, 40, 0, 0}, {1000, 10, 0, 0}, {1000, 10, 0, 0}},
@@ -308,6 +312,9 @@ TEST_F(StageWeightsTest, UpdateGivesTheWeightsOfTheRates) {
       EXPECT_NEAR(weight(i), r.expect[i], r.tolerance) << "stage " << i;
       // A configured weight of 0 stays exactly 0
       if (r.configured[i] == 0) EXPECT_EQ(w.current[i], 0u) << "stage " << i;
+      if (r.exact[i] != 0)
+        EXPECT_EQ(w.current[i], (uint64_t)(r.exact[i] * STAGE_WEIGHTS_ONE))
+            << "stage " << i;
 
     }
 

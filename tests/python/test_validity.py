@@ -56,8 +56,8 @@ case "$(head -n 1 "$f")" in
   ok) exit 0 ;;
   err) echo "Unhandled exception: ReferenceError: x is not defined [f:1:1]"; exit 1 ;;
   sleep) sleep 10 ;;
-  child) (sleep 0.8; touch "$f.alive") & sleep 10 ;;
-  orphan) (sleep 0.8; touch "$f.alive") & exit 0 ;;
+  child) (sleep 1; touch "$f.alive") & sleep 10 ;;
+  orphan) (sleep 1; touch "$f.alive") & exit 0 ;;
   segv) kill -SEGV $$ ;;
   bytes) printf '\377\000Unhandled exception: SyntaxError: y\n'; exit 1 ;;
   big) head -c 1048576 /dev/zero | tr '\0' 'a'; echo
@@ -275,7 +275,7 @@ class ClassifyDirTest(TempDirTest):
         self.assertEqual(rows[7][3], "Unhandled exception: Error: at [trim/s0000-00007:1:1]")
         # The children of the target die with it: after a timeout ("child")
         # and after a normal end ("orphan")
-        time.sleep(1.3)
+        time.sleep(1.5)
         self.assertEqual(sorted(p.name for p in out.rglob("*.alive")), [])
 
     def test_output_stays_in_memory(self) -> None:

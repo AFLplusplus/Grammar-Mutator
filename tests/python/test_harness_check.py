@@ -36,19 +36,27 @@ def run_cli(argv: list) -> tuple:
 
 class CommandTest(unittest.TestCase):
     def test_engine_commands(self) -> None:
-        # jerry runs its files in order
-        self.assertEqual(hc.TARGETS["jerry"].command("jerry", ["a.js", "b.js"]), ["jerry", "a.js", "b.js"])
-        # qjs runs only its first file argument. The earlier files must come
-        # with -I, and --script turns off the module detection of qjs.
-        self.assertEqual(
-            hc.TARGETS["qjs"].command("qjs", ["a.js", "b.js", "c.js"]),
-            ["qjs", "--script", "-I", "a.js", "-I", "b.js", "c.js"],
-        )
-        self.assertEqual(hc.TARGETS["qjs"].command("qjs", ["c.js"]), ["qjs", "--script", "c.js"])
-        # mruby runs one program file, so the check cannot compare the exit
-        # code of a case with more files
-        self.assertEqual(hc.TARGETS["mruby"].command("mruby", ["a.rb"]), ["mruby", "a.rb"])
-        self.assertIsNone(hc.TARGETS["mruby"].command("mruby", ["a.rb", "b.rb"]))
+        targets = hc.TARGETS
+        cases = [
+            # jerry runs its files in order
+            ("jerry in order", "jerry", ["a.js", "b.js"], ["jerry", "a.js", "b.js"]),
+            # qjs runs only its first file argument. The earlier files must
+            # come with -I, and --script turns off the module detection of qjs.
+            (
+                "qjs with -I for the earlier files",
+                "qjs",
+                ["a.js", "b.js", "c.js"],
+                ["qjs", "--script", "-I", "a.js", "-I", "b.js", "c.js"],
+            ),
+            ("qjs with one file", "qjs", ["c.js"], ["qjs", "--script", "c.js"]),
+            # mruby runs one program file, so the check cannot compare the exit
+            # code of a case with more files
+            ("mruby with one file", "mruby", ["a.rb"], ["mruby", "a.rb"]),
+            ("mruby with two files", "mruby", ["a.rb", "b.rb"], None),
+        ]
+        for name, engine, files, expected in cases:
+            with self.subTest(case=name):
+                self.assertEqual(targets[engine].command(engine, files), expected)
 
 
 class CliTest(unittest.TestCase):

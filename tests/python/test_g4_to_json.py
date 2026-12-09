@@ -346,14 +346,17 @@ class ConverterTest(unittest.TestCase):
             ),
             (
                 "no finite test case",
-                "",
+                None,
                 lambda: self.convert_text("grammar T;\ns : s 'a' ;\n"),
             ),
         ]
         for name, message, run in cases:
-            with self.subTest(case=name), self.assertRaises(G4Error) as caught:
-                run()
-            self.assertIn(message, str(caught.exception))
+            with self.subTest(case=name):
+                with self.assertRaises(G4Error) as caught:
+                    run()
+                # None: the row checks only the error type
+                if message is not None:
+                    self.assertIn(message, str(caught.exception))
 
     def test_declared_imaginary_token_is_not_an_error(self) -> None:
         rules = self.convert_text("""

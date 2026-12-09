@@ -256,14 +256,17 @@ class MainTest(unittest.TestCase):
     def test_warnings_give_exit_code_0_and_strict_gives_1(self) -> None:
         warning = self.write({"<A>": [["a"], ["a"]]})
         clean = self.write({"<A>": [["a"]]}, "clean.json")
-        status, out, _ = self.run_main([warning])
-        self.assertEqual(status, 0)
-        self.assertTrue(out.endswith("0 errors, 1 warning\n"), out)
-        status, out, _ = self.run_main(["--strict", warning])
-        self.assertEqual(status, 1)
-        self.assertTrue(out.endswith("0 errors, 1 warning\n"), out)
-        self.assertEqual(self.run_main([clean])[:2], (0, "0 errors, 0 warnings\n"))
-        self.assertEqual(self.run_main(["--strict", clean])[:2], (0, "0 errors, 0 warnings\n"))
+        cases = [
+            ("warning", [warning], 0, "0 errors, 1 warning\n"),
+            ("warning with --strict", ["--strict", warning], 1, "0 errors, 1 warning\n"),
+            ("clean", [clean], 0, "0 errors, 0 warnings\n"),
+            ("clean with --strict", ["--strict", clean], 0, "0 errors, 0 warnings\n"),
+        ]
+        for name, argv, code, summary in cases:
+            with self.subTest(case=name):
+                status, out, _ = self.run_main(argv)
+                self.assertEqual(status, code)
+                self.assertTrue(out.endswith(summary), out)
 
     def test_g4_option(self) -> None:
         path = self.write({"<S>": [["", "<A>"]], "<A>": [["<A>", "x"], ["y"]]})

@@ -748,7 +748,8 @@ TEST_F(MutatorStatsMutator, ParseCacheLimitClearsOrKeepsTheCache) {
     afl_custom_queue_new_entry(data, (const uint8_t *)x.c_str(), nullptr);
     stop();
 
-    size_t parser_states = 1, lexer_states = 1;
+    // A row that keeps the cache starts at 0, so a missing write fails
+    size_t parser_states = row.clears ? 1 : 0, lexer_states = parser_states;
     EXPECT_TRUE(tree_parser_cache_states(&parser_states, &lexer_states));
     if (row.clears) {
 
