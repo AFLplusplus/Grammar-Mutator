@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -26,7 +27,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from grammar_mutator.campaign import collect, report
+from grammar_mutator.campaign import baselines, collect, report
 
 CAMPAIGN_DIR = Path(__file__).resolve().parents[2] / "campaign"
 
@@ -45,6 +46,16 @@ def write(path: Path, data: str | bytes) -> None:
         path.write_bytes(data)
     else:
         path.write_text(data, encoding="utf-8")
+
+
+def write_queue_archive(path: Path) -> None:
+    """Write a queue archive with one test case, queue/id:000000."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = b"1;\n"
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("queue/id:000000")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
 
 
 def run_cli(module, argv: list) -> tuple:
@@ -942,8 +953,140 @@ class ReportTest(TempDirTest):
     def test_run_order_has_the_qjs_runs_after_the_ruby_runs(self) -> None:
         # The order of run-campaign.sh: a new run comes after the old ones
         order = list(report.RUN_ORDER)
-        self.assertEqual(order[-3:], ["qjs-custom", "qjs-mixed", "qjs-status"])
+        start = order.index("qjs-custom")
+        self.assertEqual(order[start : start + 3], ["qjs-custom", "qjs-mixed", "qjs-status"])
         self.assertLess(order.index("ruby-mixed"), order.index("qjs-custom"))
+
+    def test_run_order_has_the_other_fuzzers_last(self) -> None:
+        order = list(report.RUN_ORDER)
+        self.assertEqual(
+            order[order.index("qjs-status") + 1 :],
+            [
+                "js-afl-dict",
+                "js-nautilus",
+                "js-fuzzilli",
+                "js-fuzzilli-seeded",
+                "ruby-afl-dict",
+                "ruby-nautilus",
+                "qjs-afl-dict",
+                "qjs-nautilus",
+                "qjs-fuzzilli",
+                "qjs-fuzzilli-seeded",
+            ],
+        )
+
+    def make_tool_run(self, name: str, **values) -> Path:
+        """A run of Fuzzilli or Nautilus: run.txt and stats.txt, no AFL++ files."""
+        fields = {
+            "run": name,
+            "start_utc": "2026-12-07T00:00:00Z",
+            "planned_seconds": 600,
+            "seeds": 0,
+            "exit_code": 0,
+            "tool": "nautilus",
+            "stop": "deadline",
+            "fuzz_seconds": 600,
+            "execs": 60000,
+            "corpus": 321,
+            "crashes": 2,
+            "timeouts": 4,
+        }
+        fields.update(values)
+        folder = self.dir / name
+        write(folder / "run.txt", "".join(f"{key}: {value}\n" for key, value in fields.items()))
+        write(folder / "stats.txt", "Execution Count: 60000\n")
+        return folder
+
+    def test_other_fuzzers_table(self) -> None:
+        self.make_tool_run("js-nautilus")
+        self.make_tool_run(
+            "js-fuzzilli-seeded",
+            tool="fuzzilli",
+            seeds=5000,
+            seeds_compiled=4000,
+            seeds_imported=1500,
+            compile_seconds=400,
+            seed_import_seconds=7200,
+            fuzzilli_import_mode="unminimized",
+            import_seconds=300,
+            execs=90000,
+            tool_coverage="12.34%",
+        )
+        out = self.render()
+        table = self.section(out, "Other fuzzers")
+        self.assertIn(
+            "| Run | Tool | Start (UTC) | Planned | Import | Run time | Seeds | Compiled | Imported |"
+            " Executions | Executions/s | Corpus | Crashes | Timeouts | Tool coverage | Note |",
+            table,
+        )
+        self.assertEqual(
+            self.row(out, "Other fuzzers", "js-nautilus"),
+            [
+                "js-nautilus",
+                "nautilus",
+                "2026-12-07T00:00:00Z",
+                "0:10:00",
+                "n/a",
+                "0:10:00",
+                "0",
+                "n/a",
+                "n/a",
+                "60,000",
+                "100.0",
+                "321",
+                "2",
+                "4",
+                "n/a",
+                "",
+            ],
+        )
+        row = self.row(out, "Other fuzzers", "js-fuzzilli-seeded")
+        # The rate counts the import time: 90,000 / (300 + 600)
+        self.assertEqual(row[4:11], ["0:05:00", "0:10:00", "5,000", "4,000", "1,500", "90,000", "100.0"])
+        self.assertEqual(row[14:], ["12.34%", "seed compile 0:06:40; seed import 2:00:00; import mode unminimized"])
+        # The tool runs have no AFL++ files, so they are not in the AFL++ tables
+        for title in ("Runs", "Coverage over time", "Parse cache"):
+            self.assertNotIn("js-nautilus", self.section(out, title))
+        self.assertNotIn("js-nautilus", self.section(out, "Finds by stage"))
+
+    def test_other_fuzzers_notes(self) -> None:
+        self.make_tool_run("ruby-nautilus", exit_code=1, stop="exit", fuzz_seconds=100)
+        self.make_tool_run("qjs-fuzzilli-seeded", tool="fuzzilli", stop="start-limit", fuzz_seconds=0)
+        out = self.render()
+        self.assertEqual(self.row(out, "Other fuzzers", "ruby-nautilus")[-1], "stopped early; exit code 1; stop exit")
+        self.assertEqual(self.row(out, "Other fuzzers", "qjs-fuzzilli-seeded")[-1], "stopped early; stop start-limit")
+
+    def test_other_fuzzers_note_the_seed_sample_and_the_size_limit(self) -> None:
+        self.make_tool_run(
+            "qjs-fuzzilli-seeded",
+            tool="fuzzilli",
+            seeds=5423,
+            seeds_sampled=300,
+            seeds_compiled=290,
+            seeds_too_large=3,
+            max_instructions=10000,
+            seeds_imported=200,
+        )
+        row = self.row(self.render(), "Other fuzzers", "qjs-fuzzilli-seeded")
+        self.assertEqual(row[6:9], ["5,423", "290", "200"])
+        self.assertEqual(row[-1], "seed sample 300; 3 programs above 10,000 instructions left out")
+        self.make_tool_run("js-fuzzilli-seeded", tool="fuzzilli", seeds_too_large=1, max_instructions=10000)
+        row = self.row(self.render(), "Other fuzzers", "js-fuzzilli-seeded")
+        self.assertEqual(row[-1], "1 program above 10,000 instructions left out")
+
+    def test_other_fuzzers_note_another_commit_and_run_mode(self) -> None:
+        write(self.dir / "versions.txt", "mutator_commit: abc\nrun_mode: parallel js-nautilus@1\n")
+        self.make_tool_run("js-nautilus", mutator_commit="abc", run_mode="parallel js-nautilus@1")
+        self.make_tool_run("qjs-nautilus", mutator_commit="def", run_mode="sequential")
+        out = self.render()
+        self.assertEqual(self.row(out, "Other fuzzers", "js-nautilus")[-1], "")
+        self.assertEqual(self.row(out, "Other fuzzers", "qjs-nautilus")[-1], "mutator commit def; run mode sequential")
+
+    def test_afl_dict_run_is_an_afl_run(self) -> None:
+        self.make_run("js-afl-dict", run_text("js-afl-dict", tool="afl++", seed_trees=0))
+        out = self.render()
+        self.assertEqual(self.row(out, "Runs", "js-afl-dict")[0], "js-afl-dict")
+        self.assertNotIn("## Other fuzzers", out)
 
     def test_cache_clears_without_own_columns(self) -> None:
         header = STATS_HEADER.rstrip("\n") + ", cache_clears\n"
@@ -1180,6 +1323,9 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--env", "TRIMMING_STEPS=1"], "--env"),
             (["--new-seed-sets"], "--new-seed-sets"),
             (["--repeat", "2"], "--repeat"),
+            (["--fuzzilli-import-mode", "full"], "--fuzzilli-import-mode"),
+            (["--fuzzilli-seed-sample", "300"], "--fuzzilli-seed-sample"),
+            (["--fuzzilli-max-instructions", "0"], "--fuzzilli-max-instructions"),
         ]
         for args, name in cases:
             for argv in (["--validity", *args], [*args, "--validity"]):
@@ -1367,6 +1513,57 @@ class RunCampaignOptionsTest(TempDirTest):
         result = self.run_script("--runs", "qjs-custom,qjs-mixed,qjs-status", "--parallel", "1,2,3,4")
         self.assertIn("(runs: 3, CPUs: 4)", result.stderr)
 
+    def test_runs_of_the_other_fuzzers_accepted(self) -> None:
+        runs = [
+            "js-afl-dict",
+            "js-nautilus",
+            "js-fuzzilli",
+            "js-fuzzilli-seeded",
+            "ruby-afl-dict",
+            "ruby-nautilus",
+            "qjs-afl-dict",
+            "qjs-nautilus",
+            "qjs-fuzzilli",
+            "qjs-fuzzilli-seeded",
+        ]
+        cpus = ",".join(str(cpu) for cpu in range(len(runs)))
+        result = self.run_script("--runs", ",".join(runs), "--parallel", cpus)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+        result = self.run_script("--runs", "ruby-fuzzilli")
+        self.assertIn("unknown run ruby-fuzzilli", result.stderr)
+
+    def test_fuzzilli_seed_sample_option(self) -> None:
+        result = self.run_script("--runs", "js-fuzzilli-seeded", "--fuzzilli-seed-sample", "300")
+        self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+        for value in ("", "0", "030", "x"):
+            with self.subTest(value=value):
+                result = self.run_script("--fuzzilli-seed-sample", value)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("--fuzzilli-seed-sample must be a whole number greater than 0", result.stderr)
+
+    def test_fuzzilli_max_instructions_option(self) -> None:
+        for value in ("0", "5000"):
+            with self.subTest(value=value):
+                result = self.run_script("--runs", "js-fuzzilli-seeded", "--fuzzilli-max-instructions", value)
+                self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+        for value in ("", "05", "x"):
+            with self.subTest(value=value):
+                result = self.run_script("--fuzzilli-max-instructions", value)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("--fuzzilli-max-instructions must be a whole number", result.stderr)
+
+    def test_fuzzilli_import_mode_option(self) -> None:
+        for mode in ("default", "unminimized", "full"):
+            with self.subTest(mode=mode):
+                result = self.run_script("--runs", "js-fuzzilli-seeded", "--fuzzilli-import-mode", mode)
+                self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+        for args in (["--fuzzilli-import-mode"], ["--fuzzilli-import-mode", "minimized"]):
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("--fuzzilli-import-mode", result.stderr)
+
     def test_parallel_option_accepted(self) -> None:
         # CPU 0 is valid. The script passes the option checks and stops at
         # the repository check, because the test runs outside the repository.
@@ -1470,6 +1667,12 @@ class RunCampaignBuildTest(TempDirTest):
 
     def build(self, *args: str) -> tuple:
         """Return the "docker build" call and the files of the context."""
+        calls, files = self.builds(*args)
+        self.assertEqual(len(calls), 1, calls)
+        return calls[0], files
+
+    def builds(self, *args: str) -> tuple:
+        """Return all "docker build" calls and the files of the last context."""
         bin_dir = self.dir / "bin"
         write(bin_dir / "docker", FAKE_DOCKER_BUILD)
         (bin_dir / "docker").chmod(0o755)
@@ -1494,8 +1697,7 @@ class RunCampaignBuildTest(TempDirTest):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [line for line in log.read_text().splitlines() if line.startswith("build ")]
-        self.assertEqual(len(calls), 1, calls)
-        return calls[0], {line[2:] for line in files.read_text().splitlines() if line != "."}
+        return calls, {line[2:] for line in files.read_text().splitlines() if line != "."}
 
     def test_context_has_the_tools_of_the_working_tree(self) -> None:
         _, files = self.build()
@@ -1534,6 +1736,129 @@ class RunCampaignBuildTest(TempDirTest):
         self.assertIn(" --build-arg MAKE_JOBS=4 ", call)
         call, _ = self.build()
         self.assertNotIn("--build-arg", call)
+
+    def test_nautilus_and_fuzzilli_runs_build_the_image_of_the_other_fuzzers(self) -> None:
+        short = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=CAMPAIGN_DIR.parent,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        for run in ("js-nautilus", "qjs-fuzzilli-seeded"):
+            with self.subTest(run=run):
+                calls, files = self.builds("--runs", run, "--jobs", "4")
+                self.assertEqual(len(calls), 2, calls)
+                words = calls[1].split()
+                self.assertEqual(words[-1], "campaign/baselines")
+                self.assertIn("--build-arg MAKE_JOBS=4", calls[1])
+                self.assertIn(f"--build-arg BASE_IMAGE=grammar-mutator-campaign:{short}", calls[1])
+                self.assertIn("-f campaign/baselines/Dockerfile", calls[1])
+                self.assertIn(f"-t grammar-mutator-baselines:{short}", calls[1])
+                for path in (
+                    "fuzzilli/Package.resolved",
+                    "fuzzilli-parser/package.json",
+                    "fuzzilli-parser/package-lock.json",
+                    "old-forkserver.sh",
+                    "patches/qjs-reprl-new-context.patch",
+                ):
+                    self.assertIn(path, files)
+        # AFL++ with a dictionary needs only the campaign image
+        calls, _ = self.builds("--runs", "js-afl-dict,ruby-afl-dict")
+        self.assertEqual(len(calls), 1, calls)
+
+
+class CampaignFilesTest(unittest.TestCase):
+    """Checks that tie the files of the campaign together."""
+
+    @staticmethod
+    def tarball_pins(path: Path) -> dict:
+        """Return the SHA-256 of each tarball URL of a Dockerfile."""
+        text = path.read_text(encoding="utf-8")
+        pins = {}
+        for match in re.finditer(r"(https://\S+\.tar\.gz)\s.*?\b([0-9a-f]{64})\b", text, re.S):
+            pins[match.group(1)] = match.group(2)
+        return pins
+
+    def test_baselines_image_fetches_the_targets_of_the_campaign_image(self) -> None:
+        main = self.tarball_pins(CAMPAIGN_DIR / "Dockerfile")
+        baselines = self.tarball_pins(CAMPAIGN_DIR / "baselines" / "Dockerfile")
+        self.assertEqual(len(main), 3, main)
+        self.assertEqual(baselines, main)
+
+    def test_quickjs_fuzzilli_build_runs_each_script_in_a_new_context(self) -> None:
+        # Our patch comes after the QuickJS patch of Fuzzilli and before the
+        # build, and the REPRL check runs on both Fuzzilli builds
+        text = (CAMPAIGN_DIR / "baselines" / "Dockerfile").read_text(encoding="utf-8")
+        fuzzilli_patch = text.index("/opt/fuzzilli/Targets/QJS/Patches/*.patch")
+        our_patch = text.index("patch -p1 < /opt/baselines/patches/qjs-reprl-new-context.patch")
+        build = text.index("CC=clang-18 qjs")
+        check = text.index("grammar_mutator.campaign.reprl check")
+        self.assertLess(fuzzilli_patch, our_patch)
+        self.assertLess(our_patch, build)
+        self.assertLess(build, check)
+        self.assertIn('"/opt/fuzzilli-targets/quickjs-2788d71e/qjs --reprl"', text)
+        self.assertIn('"/opt/fuzzilli-targets/jerryscript-3.0.0/build/bin/jerry --reprl-fuzzilli"', text)
+        patch = (CAMPAIGN_DIR / "baselines" / "patches" / "qjs-reprl-new-context.patch").read_text(encoding="utf-8")
+        for line in ("+                ctx = JS_NewCustomContext(rt);", "+                JS_FreeContext(ctx);"):
+            self.assertIn(line, patch)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the fake uv runs on Linux")
+    def test_failed_reprl_check_of_any_build_stops_the_image_build(self) -> None:
+        # The check loop of the Dockerfile runs under sh. A failed check of
+        # the first build must stop it, also when the last check passes.
+        text = (CAMPAIGN_DIR / "baselines" / "Dockerfile").read_text(encoding="utf-8")
+        start = text.index("for command in")
+        end = text.index("done", text.index("grammar_mutator.campaign.reprl check")) + len("done")
+        loop = text[start:end].replace("\\\n", " ")
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "uv"
+            fake.write_text('#!/bin/sh\ncase "$*" in *jerry*) exit 1 ;; esac\nexit 0\n', encoding="utf-8")
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}")
+            result = subprocess.run(["sh", "-c", loop], env=env, capture_output=True, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0, loop)
+            fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            result = subprocess.run(["sh", "-c", loop], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_nautilus_builds_on_the_ubuntu_image_of_the_campaign_image(self) -> None:
+        # Nautilus links the Python library of the image of the runs
+        main = re.findall(r"^FROM (ubuntu:\S+)", (CAMPAIGN_DIR / "Dockerfile").read_text(), re.M)
+        baselines = re.findall(
+            r"^FROM (\S+) AS nautilus$", (CAMPAIGN_DIR / "baselines" / "Dockerfile").read_text(), re.M
+        )
+        self.assertEqual(len(main), 1)
+        self.assertEqual(baselines, main)
+
+    def test_import_limit_covers_the_full_default_import(self) -> None:
+        # A stopped parallel import keeps no program. So at the fewest CPUs
+        # that check-cpus allows, the import limit must hold the upper
+        # estimate of the full default import, with a margin of 25%.
+        text = (CAMPAIGN_DIR / "in-container.sh").read_text(encoding="utf-8")
+        limit = re.search(r"^IMPORT_LIMIT=(\d+)$", text, re.M)
+        assert limit is not None
+        self.assertGreaterEqual(int(limit.group(1)), 1.25 * baselines.DEFAULT_IMPORT_UPPER_HOURS * 3600)
+        self.assertEqual(baselines.cpu_minimum("default", 0), baselines.DEFAULT_IMPORT_CPUS)
+
+    def test_cpu_check_comes_before_the_first_work(self) -> None:
+        # A campaign with too few CPUs for the seeded Fuzzilli runs stops
+        # before it downloads, compiles, or imports anything
+        text = (CAMPAIGN_DIR / "in-container.sh").read_text(encoding="utf-8")
+        check = text.index("baselines check-cpus")
+        for step in ("platform.sh", "make the JavaScript seeds", "baselines compile", 'fuzzilli_import "'):
+            with self.subTest(step=step):
+                self.assertLess(check, text.index(step))
+
+    def test_run_orders_agree(self) -> None:
+        text = (CAMPAIGN_DIR / "in-container.sh").read_text(encoding="utf-8")
+        in_container = re.search(r'^RUN_ORDER="([^"]*)"', text, re.M)
+        assert in_container is not None
+        self.assertEqual(in_container.group(1).split(), list(report.RUN_ORDER))
+        text = (CAMPAIGN_DIR / "run-campaign.sh").read_text(encoding="utf-8")
+        loop = re.search(r"^for run in (js-custom .*?); do$", text, re.M | re.S)
+        assert loop is not None
+        self.assertEqual(loop.group(1).replace("\\", " ").split(), list(report.RUN_ORDER))
 
 
 @unittest.skipUnless(
@@ -2081,7 +2406,7 @@ class InContainerPlanTest(TempDirTest):
         campaign = self.dir / "campaign"
         write(campaign / "versions.txt", "ruby_seeds: mruby\n")
         for run in ("js-status-2", "other-run", "qjs-custom", "ruby-mixed"):
-            write(campaign / run / "queue.tar.gz", b"")
+            write_queue_archive(campaign / run / "queue.tar.gz")
         # A folder with no queue archive and no run.txt is not a run
         write(campaign / "coverage" / "README.md", "x\n")
         result = self.plan("--replay", str(campaign))
@@ -2133,6 +2458,65 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("the mutator commit has no Ruby .g4 grammar", result.stdout)
         self.assertEqual(self.runs(result.stdout)["ruby-custom"]["library"], f"{opt}/gm-ruby/libgrammarmutator-ruby.so")
+
+    def test_repeats_of_the_other_fuzzers_keep_their_kind(self) -> None:
+        # A repeat <run>-<i> has the kind of its run, so that the collect step
+        # of a Nautilus or Fuzzilli repeat reads the files of its tool
+        runs_arg = "js-custom,js-afl-dict,js-fuzzilli,js-fuzzilli-seeded,ruby-nautilus"
+        result = self.plan("--runs", runs_arg, "--repeat", "2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        kinds = {
+            "js-custom": "mutator",
+            "js-afl-dict": "afl-dict",
+            "js-fuzzilli": "fuzzilli",
+            "js-fuzzilli-seeded": "fuzzilli",
+            "ruby-nautilus": "nautilus",
+        }
+        for run, kind in kinds.items():
+            for i in (1, 2):
+                with self.subTest(run=f"{run}-{i}"):
+                    self.assertEqual(runs[f"{run}-{i}"]["kind"], kind)
+        self.assertEqual(runs["js-fuzzilli-2"]["seeds_dir"], "none")
+        self.assertEqual(runs["js-fuzzilli-seeded-2"]["seeds_dir"], "/work/seeds/js")
+        self.assertTrue(runs["ruby-nautilus-2"]["corpus_path"].endswith("/ruby-nautilus-2/workdir/outputs/queue"))
+        self.assertTrue(runs["js-fuzzilli-2"]["corpus_path"].endswith("/js-fuzzilli-2/corpus"))
+
+    def test_replay_plan_skips_a_queue_archive_with_no_queue(self) -> None:
+        # An empty Fuzzilli corpus of an older campaign gives an archive with
+        # no member. The replay skips that run and goes on with the others.
+        campaign = self.dir / "campaign"
+        write(campaign / "versions.txt", "ruby_seeds: mruby\n")
+        write(campaign / "js-fuzzilli" / "run.txt", "run: js-fuzzilli\n")
+        with tarfile.open(campaign / "js-fuzzilli" / "queue.tar.gz", "w:gz"):
+            pass
+        write(campaign / "js-custom" / "run.txt", "run: js-custom\n")
+        write_queue_archive(campaign / "js-custom" / "queue.tar.gz")
+        result = self.plan("--replay", str(campaign))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(self.runs(result.stdout)), ["js-custom"])
+        self.assertIn("js-fuzzilli: the queue archive holds no queue; skip it", result.stdout)
+
+    def test_dictionary_of_a_target_is_fixed(self) -> None:
+        # The Ruby dictionary is the union of ruby.json and the Ruby .g4
+        # grammar, also with --ruby-grammar json. An image with no .g4 build
+        # (an old commit) gives ruby.json alone.
+        opt = self.dir / "opt"
+        write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
+        write(opt / "gm-ruby-g4" / "grammars" / "g4_grammar.json", "{}")
+        union = f"{opt}/gm-ruby/grammars/ruby.json {opt}/gm-ruby-g4/grammars/g4_grammar.json"
+        for args in ([], ["--ruby-grammar", "json"]):
+            with self.subTest(args=args):
+                result = self.plan("--runs", "ruby-afl-dict,js-afl-dict,qjs-afl-dict", *args, opt=opt)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = self.runs(result.stdout)
+                self.assertEqual(runs["ruby-afl-dict"]["dictionary"], union)
+                self.assertEqual(runs["js-afl-dict"]["dictionary"], f"{opt}/gm-js/grammars/g4_grammar.json")
+                self.assertEqual(runs["qjs-afl-dict"]["dictionary"], f"{opt}/gm-js/grammars/g4_grammar.json")
+        shutil.rmtree(opt / "gm-ruby-g4")
+        result = self.plan("--runs", "ruby-afl-dict", opt=opt)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.runs(result.stdout)["ruby-afl-dict"]["dictionary"], f"{opt}/gm-ruby/grammars/ruby.json")
 
     def test_qjs_runs(self) -> None:
         result = self.plan("--runs", "qjs-status,qjs-mixed,qjs-custom")

@@ -1,0 +1,9 @@
+{
+  "name": "fuzzilli-parser",
+  "private": true,
+  "description": "The packages of the JavaScript parser of Fuzzilli, at fixed versions",
+  "dependencies": {
+    "@babel/parser": "7.29.15",
+    "protobufjs": "7.6.6"
+  }
+}

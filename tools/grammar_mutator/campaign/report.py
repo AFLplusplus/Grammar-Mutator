@@ -15,7 +15,9 @@ Usage: python -m grammar_mutator.campaign.report RESULT_DIR [--check]
 
 RESULT_DIR holds platform.txt, versions.txt, and one folder for each run.
 A run folder holds run.txt and the copied AFL++ files fuzzer_stats,
-plot_data, and grammar_mutator_stats. The script writes the tables between
+plot_data, and grammar_mutator_stats. A run of another fuzzer (Fuzzilli or
+Nautilus) has a "tool" line in run.txt and no AFL++ files; it gets its own
+table. The script writes the tables between
 two marker lines of RESULT_DIR/README.md. It does not change the text
 outside the markers. With --check, it writes nothing. It exits with 1 if the
 file differs.
@@ -51,6 +53,53 @@ RUN_ORDER = (
     "qjs-custom",
     "qjs-mixed",
     "qjs-status",
+    "js-afl-dict",
+    "js-nautilus",
+    "js-fuzzilli",
+    "js-fuzzilli-seeded",
+    "ruby-afl-dict",
+    "ruby-nautilus",
+    "qjs-afl-dict",
+    "qjs-nautilus",
+    "qjs-fuzzilli",
+    "qjs-fuzzilli-seeded",
+)
+
+# The tool of an AFL++ run. A run without a tool line is a run of AFL++ too.
+AFL_TOOL = "afl++"
+
+OTHER_HEADINGS = [
+    "Run",
+    "Tool",
+    "Start (UTC)",
+    "Planned",
+    "Import",
+    "Run time",
+    "Seeds",
+    "Compiled",
+    "Imported",
+    "Executions",
+    "Executions/s",
+    "Corpus",
+    "Crashes",
+    "Timeouts",
+    "Tool coverage",
+    "Note",
+]
+OTHER_TEXT = (
+    "The runs of the other fuzzers (doc/baselines.md of the mutator). "
+    "Compiled: the seeds that Fuzzilli's compiler turned into FuzzIL "
+    "programs (of the seed sample, if the note names one). Imported: the programs that the seed import of the campaign "
+    "kept. The note gives the times of the seed compile and of the seed "
+    "import; they do not count as run time. Import: the time in which a "
+    "seeded run imports the imported corpus again; the run time starts after "
+    "it. Executions: all executions of the tool in the run, also those of "
+    "its import; executions/s divides them by the import time plus the run "
+    "time. Corpus: the files that a "
+    "replay can run (Fuzzilli: the JavaScript files of its corpus; Nautilus: "
+    "its queue). Crashes: the crash files that the tool kept. Tool coverage: "
+    "the share of the edges of its own build that Fuzzilli found; it does not "
+    "compare with other tools."
 )
 
 # The name of the folder of one repeat of a run
@@ -231,7 +280,7 @@ REPORT = """\
 
 {runs}
 {repeats}
-## Coverage over time
+{other}## Coverage over time
 
 The edges that AFL++ found at each time of the run.
 
@@ -489,6 +538,21 @@ def rate(run: Run) -> float | None:
     return execs / seconds if execs is not None and seconds else None
 
 
+def version_notes(run: Run, versions: dict) -> list:
+    """The notes of a run of another mutator commit or of another run mode
+    than versions.txt."""
+    notes = []
+    commit = versions.get("mutator_commit")
+    run_commit = run.info.get("mutator_commit")
+    if run_commit and commit and run_commit != commit:
+        notes.append(f"mutator commit {run_commit}")
+    mode = versions.get("run_mode")
+    run_mode = run.info.get("run_mode")
+    if run_mode and mode and run_mode != mode:
+        notes.append(f"run mode {run_mode}")
+    return notes
+
+
 def run_rows(runs: list, versions: dict) -> list:
     """Return the rows of the runs table.
 
@@ -496,8 +560,6 @@ def run_rows(runs: list, versions: dict) -> list:
     commit or of another run mode gets a note. "Run one run again" writes
     versions.txt again, so the other runs can differ from it.
     """
-    commit = versions.get("mutator_commit")
-    mode = versions.get("run_mode")
     rows = []
     for run in runs:
         seconds = run_time(run)
@@ -518,12 +580,7 @@ def run_rows(runs: list, versions: dict) -> list:
         elif exit_code != 0:
             notes.append(f"exit code {exit_code}")
         notes += [f"bad {name}" for name in run.bad_files if name != "fuzzer_stats"]
-        run_commit = run.info.get("mutator_commit")
-        if run_commit and commit and run_commit != commit:
-            notes.append(f"mutator commit {run_commit}")
-        run_mode = run.info.get("run_mode")
-        if run_mode and mode and run_mode != mode:
-            notes.append(f"run mode {run_mode}")
+        notes += version_notes(run, versions)
         timeouts = number(run.info.get("seed_timeouts"))
         if timeouts:
             notes.append(f"{count(timeouts)} seeds timed out")
@@ -547,6 +604,82 @@ def run_rows(runs: list, versions: dict) -> list:
             ]
         )
     return rows
+
+
+def is_afl_run(run: Run) -> bool:
+    return run.info.get("tool", AFL_TOOL) == AFL_TOOL
+
+
+def other_rows(runs: list, versions: dict) -> list:
+    """Return the rows of the table of the other fuzzers."""
+    rows = []
+    for run in runs:
+        info = run.info
+        planned = number(info.get("planned_seconds"))
+        seconds = number(info.get("fuzz_seconds"))
+        imported = number(info.get("import_seconds"))
+        execs = number(info.get("execs"))
+        rate = NA
+        total = (seconds or 0) + (imported or 0)
+        if execs is not None and total:
+            rate = f"{execs / total:,.1f}"
+        notes = []
+        if seconds is None or (planned is not None and seconds + COVERAGE_SLACK < planned):
+            notes.append("stopped early")
+        exit_code = number(info.get("exit_code"))
+        if exit_code is None:
+            notes.append("no exit code")
+        elif exit_code != 0:
+            notes.append(f"exit code {exit_code}")
+        stop = info.get("stop")
+        if stop and stop != "deadline":
+            notes.append(f"stop {stop}")
+        sampled = number(info.get("seeds_sampled"))
+        if sampled is not None:
+            notes.append(f"seed sample {count(sampled)}")
+        too_large = number(info.get("seeds_too_large"))
+        if too_large is not None:
+            programs = "program" if too_large == 1 else "programs"
+            limit = count(number(info.get("max_instructions")))
+            notes.append(f"{count(too_large)} {programs} above {limit} instructions left out")
+        compiled = number(info.get("compile_seconds"))
+        if compiled is not None:
+            notes.append(f"seed compile {duration(compiled)}")
+        imported_seeds = number(info.get("seed_import_seconds"))
+        if imported_seeds is not None:
+            notes.append(f"seed import {duration(imported_seeds)}")
+        mode = info.get("fuzzilli_import_mode")
+        if mode and mode != "default":
+            notes.append(f"import mode {mode}")
+        notes += version_notes(run, versions)
+        rows.append(
+            [
+                run.name,
+                info.get("tool", NA),
+                info.get("start_utc", NA),
+                duration(planned),
+                duration(imported),
+                duration(seconds),
+                count(number(info.get("seeds"))),
+                count(number(info.get("seeds_compiled"))),
+                count(number(info.get("seeds_imported"))),
+                count(execs),
+                rate,
+                count(number(info.get("corpus"))),
+                count(number(info.get("crashes"))),
+                count(number(info.get("timeouts"))),
+                info.get("tool_coverage", NA),
+                "; ".join(notes),
+            ]
+        )
+    return rows
+
+
+def render_other(runs: list, versions: dict) -> str:
+    """Return the section of the other fuzzers, or nothing without such a run."""
+    if not runs:
+        return ""
+    return f"## Other fuzzers\n\n{table(OTHER_HEADINGS, other_rows(runs, versions))}\n\n{OTHER_TEXT}\n\n"
 
 
 def coverage_times(runs: list) -> list:
@@ -853,7 +986,9 @@ def render(folder: Path) -> str:
     folder = Path(folder)
     if not folder.is_dir():
         raise ReportError(f"{folder}: not a folder")
-    runs = load_runs(folder)
+    loaded = load_runs(folder)
+    runs = [run for run in loaded if is_afl_run(run)]
+    others = [run for run in loaded if not is_afl_run(run)]
     versions = {}
     if (folder / "versions.txt").is_file():
         versions = parse_key_values(folder / "versions.txt")
@@ -882,6 +1017,7 @@ def render(folder: Path) -> str:
             run_rows(runs, versions),
         ),
         repeats=render_repeats(runs),
+        other=render_other(others, versions),
         coverage=render_coverage(runs),
         finds=render_finds(runs),
         stages=render_stages(runs),

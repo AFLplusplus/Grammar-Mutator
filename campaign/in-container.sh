@@ -8,6 +8,9 @@
 #                        [--result DIR] [--env NAME=VALUE]...
 #                        [--repeat N] [--parallel MAP] [--dry-run]
 #                        [--ruby-seeds SET] [--ruby-grammar GRAMMAR]
+#                        [--fuzzilli-import-mode MODE]
+#                        [--fuzzilli-seed-sample N]
+#                        [--fuzzilli-max-instructions N]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
 #                        [--ruby-grammar GRAMMAR]
 #        in-container.sh --replay CAMPAIGN [--result DIR] [--ruby-seeds SET]
@@ -25,9 +28,9 @@
 #
 # With --dry-run, the script prints the plan of each run and stops: the
 # first lines of its run.txt, the target, the mutator library, the seeds, the
-# mode, and the working folder of the target. With --replay, it prints the
-# replay plan of each run folder: the target, the exclude list, and the
-# command. It needs no container. The tests use it.
+# mode, the working folder of the target, and the kind of the run. With
+# --replay, it prints the replay plan of each run folder: the target, the
+# exclude list, and the command. It needs no container. The tests use it.
 #
 # With --replay, the script makes and checks the seeds as for a campaign.
 # Then it replays the seed sets and the queues of the campaign result folder
@@ -103,6 +106,14 @@ ruby_seeds=mruby
 fetch_only=no
 replay=
 ruby_grammar=g4
+# The settings of the seed import of the seeded Fuzzilli runs:
+# - the corpus import mode of Fuzzilli;
+# - the size of a fixed sample of the seeds (0: all seeds);
+# - the largest seed program in FuzzIL instructions (0: no limit).
+# run-campaign.sh gives the defaults.
+fuzzilli_import_mode=default
+fuzzilli_seed_sample=0
+fuzzilli_max_instructions=0
 
 die() {
   echo "in-container.sh: $*" >&2
@@ -124,6 +135,9 @@ while [ $# -gt 0 ]; do
     --fetch-only) fetch_only=yes ;;
     --replay) replay=$2; shift ;;
     --ruby-grammar) ruby_grammar=$2; shift ;;
+    --fuzzilli-import-mode) fuzzilli_import_mode=$2; shift ;;
+    --fuzzilli-seed-sample) fuzzilli_seed_sample=$2; shift ;;
+    --fuzzilli-max-instructions) fuzzilli_max_instructions=$2; shift ;;
     *) die "unknown option $1" ;;
   esac
   shift
@@ -159,6 +173,23 @@ MRUBY_SRC=/opt/mruby-4.0.0
 # (doc/coverage.md)
 COVERAGE=/opt/coverage
 EXCLUDE=$TOOLS/coverage-exclude
+# The other fuzzers and their target builds, in the image of
+# campaign/baselines/Dockerfile (doc/baselines.md)
+FUZZILLI=/opt/fuzzilli/FuzzilliCli
+FUZZILTOOL=/opt/fuzzilli/FuzzILTool
+FUZZILLI_JERRY=/opt/fuzzilli-targets/jerryscript-3.0.0/build/bin/jerry
+FUZZILLI_QJS=/opt/fuzzilli-targets/quickjs-2788d71e/qjs
+NAUTILUS=/opt/nautilus/fuzzer
+NAUTILUS_CONFIG=/opt/nautilus/config.ron
+NAUTILUS_GRAMMARS=/opt/nautilus/grammars
+NAUTILUS_TARGET=/opt/nautilus-targets/old-forkserver.sh
+NAUTILUS_JERRY=/opt/nautilus-targets/jerryscript-3.0.0/build/bin/jerry
+NAUTILUS_QJS=/opt/nautilus-targets/quickjs-2788d71e/qjs
+NAUTILUS_MRUBY=/opt/nautilus-targets/mruby-4.0.0/bin/mruby
+# The log lines of Fuzzilli at the end of a corpus import (--importCorpus)
+# and at the end of an import of its storage folder (--resume)
+FUZZILLI_IMPORTED="Existing corpus import took"
+FUZZILLI_RESUMED="Corpus import after resume took"
 WORK=/work
 FETCH=$WORK/js-fetch
 RUBY_FETCH=$WORK/ruby-fetch
@@ -166,11 +197,25 @@ SEEDS=$WORK/seeds
 LOGS=$WORK/logs
 
 # The runs in their fixed order
-RUN_ORDER="js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status qjs-custom qjs-mixed qjs-status"
+RUN_ORDER="js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status qjs-custom qjs-mixed qjs-status
+js-afl-dict js-nautilus js-fuzzilli js-fuzzilli-seeded ruby-afl-dict ruby-nautilus
+qjs-afl-dict qjs-nautilus qjs-fuzzilli qjs-fuzzilli-seeded"
 
 # The time limit of the tree parse of the JavaScript seeds in seconds. A
 # seed without a tree file is parsed by the mutator instead.
 PARSE_LIMIT=3600
+
+# The time limits of the seeded Fuzzilli runs in seconds:
+# - the compile of the seeds to FuzzIL (once for each campaign);
+# - the corpus import of the programs (once for each target);
+# - the import of the imported corpus at the start of a run.
+# The import times do not count as run time. The step check-cpus stops a
+# campaign with too few CPUs for these limits (doc/baselines.md).
+COMPILE_LIMIT=3600
+IMPORT_LIMIT=86400
+RESUME_LIMIT=3600
+# The random seed of the sample of --fuzzilli-seed-sample
+FUZZILLI_SAMPLE_RNG_SEED=1
 
 # The time limit of a run is the planned time plus GUARD_SECONDS. timeout
 # counts from the start of afl-fuzz, but -V counts from the end of the dry
@@ -192,8 +237,10 @@ step_pid=
 # The process and the AFL++ output folder of each active run (by the name of
 # the repeat)
 declare -A RUN_PID=() RUN_OUT=()
-# The names of the repeats of the selected runs, in their order (set below)
+# The names of the repeats of the selected runs, in their order, and the run
+# and the repeat number of each name (set below)
 instances=()
+declare -A INSTANCE_RUN=() INSTANCE_REPEAT=()
 report_failed=no
 
 report() {
@@ -207,14 +254,39 @@ report() {
   fi
 }
 
-# Collect one run. Keep the end of the AFL++ output if the run failed.
+# The kind of a run or of a repeat (see instances): the mutator (custom,
+# mixed, status), AFL++ with a dictionary (afl-dict), Nautilus, or Fuzzilli.
+# A repeat <run>-<i> has the kind of its run (INSTANCE_RUN).
+run_kind() {
+  case "${INSTANCE_RUN[$1]:-$1}" in
+    *-afl-dict) echo afl-dict ;;
+    *-nautilus) echo nautilus ;;
+    *-fuzzilli|*-fuzzilli-seeded) echo fuzzilli ;;
+    *) echo mutator ;;
+  esac
+}
+
+# Collect one run. Keep the end of the output of the fuzzer if the run
+# failed.
 finish_run() {
-  local run=$1 out=$2 status=$3
-  collect run "$out/default" "$RESULT/$run" --exit-code "$status" \
-    --log "$out/afl-fuzz.log"
-  if [ "$status" -ne 0 ]; then
-    tail -n 30 "$out/afl-fuzz.log" > "$RESULT/$run/afl-fuzz-end.txt" 2>/dev/null || true
-  fi
+  local run=$1 out=$2 status=$3 kind
+  kind=$(run_kind "$run")
+  case "$kind" in
+    nautilus|fuzzilli)
+      "${PY[@]}" -m grammar_mutator.campaign.baselines collect "$kind" "$out" \
+        "$RESULT/$run" --exit-code "$status"
+      if [ "$status" -ne 0 ]; then
+        tail -n 30 "$out/tool.log" > "$RESULT/$run/tool-end.txt" 2>/dev/null || true
+      fi
+      ;;
+    *)
+      collect run "$out/default" "$RESULT/$run" --exit-code "$status" \
+        --log "$out/afl-fuzz.log"
+      if [ "$status" -ne 0 ]; then
+        tail -n 30 "$out/afl-fuzz.log" > "$RESULT/$run/afl-fuzz-end.txt" 2>/dev/null || true
+      fi
+      ;;
+  esac
 }
 
 # On Ctrl-C, "docker stop", or a hangup: stop the active step or the active
@@ -285,7 +357,6 @@ done
 case "$repeat" in
   ''|*[!0-9]*|0*) die "--repeat must be a whole number greater than 0" ;;
 esac
-declare -A INSTANCE_RUN=() INSTANCE_REPEAT=()
 for run in "${selected[@]}"; do
   if [ "$repeat" -eq 1 ]; then
     instances+=("$run")
@@ -319,16 +390,24 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 RUNS_DIR=$WORK/runs/$stamp
 
 # Set the plan of one run. RUN is the name of a repeat (see instances). The
-# function sets RUN_BASE (the run), RUN_SEEDS, RUN_LIBRARY, RUN_TARGET (the
-# command of afl-fuzz), and RUN_MODE (the AFL++ settings of the mode). It
-# also sets RUN_DIR (the AFL++ output folder) and RUN_WORK (the working
-# folder of the target). Some seeds and outputs write files to the current
-# folder (see doc/ruby-seeds.md), so each run has its own working folder.
+# function sets RUN_BASE (the run), RUN_KIND (see run_kind), RUN_SEEDS (or
+# "none"), RUN_LIBRARY, and RUN_TARGET (the command of the target). It also
+# sets RUN_MODE (the AFL++ settings of the mode), RUN_DIR (the output
+# folder), and RUN_WORK (the working folder of the target). RUN_CORPUS is
+# the corpus that a replay runs, in the volume. For the other fuzzers, it
+# sets RUN_DICT (the grammars of the dictionary), RUN_PROFILE and
+# RUN_FUZZILLI_TARGET (Fuzzilli), and RUN_GRAMMAR (Nautilus). The target of a
+# Nautilus run is the build of the same engine with the classic AFL
+# instrumentation. Some seeds and outputs write files to the current folder
+# (see doc/ruby-seeds.md), so each run has its own working folder.
 plan_run() {
   RUN_BASE=${INSTANCE_RUN[$1]}
+  RUN_KIND=$(run_kind "$1")
   RUN_DIR=$RUNS_DIR/$1
   RUN_WORK=$RUN_DIR/work
   RUN_MODE=()
+  RUN_PROFILE=
+  RUN_FUZZILLI_TARGET=
   case "$RUN_BASE" in
     js-*)
       RUN_SEEDS=$SEEDS/js
@@ -336,7 +415,13 @@ plan_run() {
       RUN_TARGET=("$JERRY" "$SEEDS/shims.js" @@)
       if [ "$RUN_BASE" = js-status ]; then
         RUN_TARGET=("$JERRY_STATUS" "$SEEDS/shims.js" @@)
+      elif [ "$RUN_KIND" = nautilus ]; then
+        RUN_TARGET=("$NAUTILUS_JERRY" "$SEEDS/shims.js" @@)
       fi
+      RUN_DICT=("$OPT/gm-js/grammars/g4_grammar.json")
+      RUN_PROFILE=jerryscript
+      RUN_FUZZILLI_TARGET=$FUZZILLI_JERRY
+      RUN_GRAMMAR=$NAUTILUS_GRAMMARS/javascript_new.py
       ;;
     ruby-*)
       RUN_SEEDS=$SEEDS/ruby
@@ -344,7 +429,18 @@ plan_run() {
       RUN_TARGET=("$MRUBY" @@)
       if [ "$RUN_BASE" = ruby-status ]; then
         RUN_TARGET=("$MRUBY_STATUS" @@)
+      elif [ "$RUN_KIND" = nautilus ]; then
+        RUN_TARGET=("$NAUTILUS_MRUBY" @@)
       fi
+      # The dictionary of a target is fixed: it does not follow
+      # --ruby-grammar. For Ruby, it is the union of ruby.json and of the
+      # Ruby .g4 grammar. A mutator commit without the .g4 grammar has no
+      # .g4 build, so ruby.json alone gives the dictionary.
+      RUN_DICT=("$OPT/gm-ruby/grammars/ruby.json")
+      if [ -f "$OPT/gm-ruby-g4/grammars/g4_grammar.json" ]; then
+        RUN_DICT+=("$OPT/gm-ruby-g4/grammars/g4_grammar.json")
+      fi
+      RUN_GRAMMAR=$NAUTILUS_GRAMMARS/ruby_custom.py
       ;;
     qjs-*)
       RUN_SEEDS=$SEEDS/qjs
@@ -352,12 +448,32 @@ plan_run() {
       RUN_TARGET=("$QJS" --script -I "$SEEDS/shims.js" @@)
       if [ "$RUN_BASE" = qjs-status ]; then
         RUN_TARGET=("$QJS_STATUS" "$SEEDS/shims.js" @@)
+      elif [ "$RUN_KIND" = nautilus ]; then
+        RUN_TARGET=("$NAUTILUS_QJS" --script -I "$SEEDS/shims.js" @@)
       fi
+      RUN_DICT=("$OPT/gm-js/grammars/g4_grammar.json")
+      RUN_PROFILE=qjs
+      RUN_FUZZILLI_TARGET=$FUZZILLI_QJS
+      RUN_GRAMMAR=$NAUTILUS_GRAMMARS/javascript_new.py
       ;;
   esac
   # The status runs are custom-only runs with a harness
   case "${RUN_BASE#*-}" in
     custom|status) RUN_MODE=(AFL_CUSTOM_MUTATOR_ONLY=1) ;;
+  esac
+  # Nautilus and the seedless Fuzzilli runs take no seeds
+  case "$RUN_KIND" in
+    mutator|afl-dict) RUN_CORPUS=runs/$stamp/$1/default/queue ;;
+    nautilus)
+      RUN_SEEDS=none
+      RUN_CORPUS=runs/$stamp/$1/workdir/outputs/queue
+      ;;
+    fuzzilli)
+      case "$RUN_BASE" in
+        *-fuzzilli) RUN_SEEDS=none ;;
+      esac
+      RUN_CORPUS=runs/$stamp/$1/corpus
+      ;;
   esac
 }
 
@@ -386,26 +502,32 @@ replay_plan() {
   esac
 }
 
-# The run folders of the campaign result $replay that have a queue archive,
-# in REPLAY_RUNS. A run folder without the archive gets a log line.
+# The run folders of the campaign result $replay that have a queue archive
+# with a queue, in REPLAY_RUNS. A run folder without the archive, or with an
+# archive that holds no queue (an empty corpus), gets a log line.
 replay_runs() {
   local folder run
   REPLAY_RUNS=()
   for folder in "$replay"/*/; do
     run=$(basename "$folder")
     if [ -f "$folder/queue.tar.gz" ]; then
-      REPLAY_RUNS+=("$run")
+      if tar -tzf "$folder/queue.tar.gz" 2>/dev/null | grep -q '^queue/.'; then
+        REPLAY_RUNS+=("$run")
+      else
+        log "$run: the queue archive holds no queue; skip it"
+      fi
     elif [ -f "$folder/run.txt" ]; then
       log "$run: no queue.tar.gz (the run failed, or it is older than the queue archive); skip it"
     fi
   done
-  [ "${#REPLAY_RUNS[@]}" -gt 0 ] || die "no run folder in $replay has queue.tar.gz"
+  [ "${#REPLAY_RUNS[@]}" -gt 0 ] || die "no run folder in $replay has a queue to replay"
 }
 
 # Print the first lines of the run.txt of one run: RUN is the name of a
-# repeat, CPU its CPU (or "any"), and SEEDS and TREES the counts
+# repeat, CPU its CPU (or "any"), SEEDS and TREES the counts, and CORPUS the
+# corpus that a replay runs
 run_header() {
-  local run=$1 cpu=$2 seed_count=$3 trees=$4
+  local run=$1 cpu=$2 seed_count=$3 trees=$4 corpus=$5
   echo "run: $run"
   echo "start_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "planned_seconds: $seconds"
@@ -415,6 +537,7 @@ run_header() {
   echo "cpu: $cpu"
   echo "mutator_commit: ${GM_MUTATOR_COMMIT:-unknown}"
   echo "image_id: ${GM_IMAGE_ID:-unknown}"
+  echo "corpus_path: $corpus"
   if [ "$repeat" -gt 1 ]; then
     echo "repeat: ${INSTANCE_REPEAT[$run]}"
     echo "repeats: $repeat"
@@ -439,11 +562,15 @@ if [ "$dry_run" = yes ]; then
   for run in "${instances[@]}"; do
     plan_run "$run"
     echo "== $run"
-    run_header "$run" "${RUN_CPU[$run]:-any}" - -
+    run_header "$run" "${RUN_CPU[$run]:-any}" - - "$RUN_CORPUS"
     echo "target: ${RUN_TARGET[*]}"
     echo "library: $RUN_LIBRARY"
     echo "seeds_dir: $RUN_SEEDS"
     echo "work_dir: $RUN_WORK"
+    echo "kind: $RUN_KIND"
+    if [ "$RUN_KIND" = afl-dict ]; then
+      echo "dictionary: ${RUN_DICT[*]}"
+    fi
     if [ "${#RUN_MODE[@]}" -gt 0 ]; then
       echo "mode: ${RUN_MODE[*]}"
     else
@@ -469,6 +596,25 @@ case " ${selected[*]} " in
   *" qjs-status "*)
     [ -x "$QJS_STATUS" ] ||
       die "qjs-status needs the harness $QJS_STATUS (campaign/harness/qjs-status.c)"
+    ;;
+esac
+# The kinds of the selected runs
+kinds=" "
+for run in "${selected[@]}"; do
+  kinds="$kinds$(run_kind "$run") "
+done
+case "$kinds" in
+  *" nautilus "*|*" fuzzilli "*)
+    [ -x "$NAUTILUS" ] && [ -x "$FUZZILLI" ] ||
+      die "the Nautilus and Fuzzilli runs need the image of campaign/baselines/Dockerfile"
+    ;;
+esac
+# The seed compile and the seed import of the seeded Fuzzilli runs need a
+# number of CPUs to end in their time limits. Stop before any work.
+case " ${selected[*]} " in
+  *"-fuzzilli-seeded "*)
+    "${PY[@]}" -m grammar_mutator.campaign.baselines check-cpus \
+      --import-mode "$fuzzilli_import_mode" --sample "$fuzzilli_seed_sample" || exit 1
     ;;
 esac
 
@@ -781,28 +927,106 @@ mkdir -p "$RUNS_DIR"
 # QuickJS seeds are a part of the JavaScript seeds, so the qjs runs use the
 # same trees.
 js_trees=$RUNS_DIR/js-trees
+for run in "${selected[@]}"; do
+  case "$(run_kind "$run"):$run" in
+    mutator:js-*|mutator:qjs-*)
+      log "parse the JavaScript seeds into trees"
+      step timeout "$PARSE_LIMIT" /opt/gm-js/grammar_parser-javascript \
+        "$SEEDS/js" "$js_trees.tmp" > "$RUNS_DIR/parse.log" 2>&1 || true
+      mkdir -p "$js_trees.tmp"
+      mv "$js_trees.tmp" "$js_trees"
+      break
+      ;;
+  esac
+done
+
+# The seeded Fuzzilli runs get the seeds as FuzzIL programs. The compile
+# runs once for each campaign: the QuickJS seeds are a part of the
+# JavaScript seeds. A seed runs after shims.js, so each program starts with
+# shims.js.
+fuzzilli_seeds=$RUNS_DIR/fuzzilli-seeds
 case " ${selected[*]} " in
-  *" js-"*|*" qjs-"*)
-    log "parse the JavaScript seeds into trees"
-    step timeout "$PARSE_LIMIT" /opt/gm-js/grammar_parser-javascript \
-      "$SEEDS/js" "$js_trees.tmp" > "$RUNS_DIR/parse.log" 2>&1 || true
-    mkdir -p "$js_trees.tmp"
-    mv "$js_trees.tmp" "$js_trees"
+  *"-fuzzilli-seeded "*)
+    log "compile the JavaScript seeds to FuzzIL programs"
+    step timeout "$COMPILE_LIMIT" "${PY[@]}" -m grammar_mutator.campaign.baselines compile \
+      "$SEEDS/js" "$SEEDS/shims.js" "$fuzzilli_seeds" --tool "$FUZZILTOOL" \
+      --jobs "$(nproc)" > "$RUNS_DIR/compile.log" 2>&1 \
+      || { tail -20 "$RUNS_DIR/compile.log"; die "the seed compile failed"; }
+    log "$(tail -n 1 "$RUNS_DIR/compile.log")"
     ;;
 esac
+
+# Import the FuzzIL programs of the seeds of a target (js or qjs) into
+# Fuzzilli, once for each campaign. The import uses all CPUs of the
+# container (the parallel import of Fuzzilli). Each seeded run of the target
+# then starts from a copy of the imported corpus.
+fuzzilli_imported=$RUNS_DIR/fuzzilli-import
+fuzzilli_import() {
+  local prefix=$1 seeds profile target dir jobs programs
+  local -a parallel=() select=()
+  case "$prefix" in
+    js) seeds=$SEEDS/js profile=jerryscript target=$FUZZILLI_JERRY ;;
+    qjs) seeds=$SEEDS/qjs profile=qjs target=$FUZZILLI_QJS ;;
+  esac
+  dir=$fuzzilli_imported/$prefix
+  mkdir -p "$dir"
+  # A fixed sample of the seeds (--fuzzilli-seed-sample), and the size limit
+  # of a seed program (--fuzzilli-max-instructions)
+  if [ "$fuzzilli_seed_sample" -gt 0 ]; then
+    select+=(--sample "$fuzzilli_seed_sample" --rng-seed "$FUZZILLI_SAMPLE_RNG_SEED")
+  fi
+  if [ "$fuzzilli_max_instructions" -gt 0 ]; then
+    select+=(--max-instructions "$fuzzilli_max_instructions")
+  fi
+  "${PY[@]}" -m grammar_mutator.campaign.baselines select "$fuzzilli_seeds/fzil" "$seeds" \
+    "$dir/programs" "${select[@]}" > "$dir/select.txt" \
+    || die "$prefix: the selection of the FuzzIL programs failed"
+  programs=$(find "$dir/programs" -name '*.fzil' | wc -l)
+  [ "$programs" -gt 0 ] || die "$prefix: no seed of the target compiled to FuzzIL"
+  jobs=$(nproc)
+  if [ "$jobs" -gt 1 ]; then
+    parallel=(--jobs="$jobs" --parallelImport)
+  fi
+  log "$prefix: import $programs FuzzIL programs into Fuzzilli ($fuzzilli_import_mode mode, $jobs jobs)"
+  step "${PY[@]}" -m grammar_mutator.campaign.baselines run --seconds "$IMPORT_LIMIT" \
+    --log "$dir/tool.log" --times "$dir/times.txt" --start-after "$FUZZILLI_IMPORTED" \
+    --start-limit "$IMPORT_LIMIT" --grace "$KILL_AFTER" -- \
+    stdbuf -oL "$FUZZILLI" --profile="$profile" --storagePath="$dir/storage" \
+    --importCorpus="$dir/programs" --corpusImportMode="$fuzzilli_import_mode" \
+    --shutdownAfterImport "${parallel[@]}" "$target" > "$dir/run.log" 2>&1 \
+    || { tail -20 "$dir/tool.log"; die "$prefix: the Fuzzilli import failed"; }
+  {
+    grep -v '^seeds:' "$dir/select.txt"
+    echo "compile_seconds: $(sed -n 's/^compile_seconds: //p' "$fuzzilli_seeds/compile.txt")"
+    echo "seed_import_seconds: $(sed -n 's/^import_seconds: //p' "$dir/times.txt")"
+    echo "seeds_imported: $(find "$dir/storage/corpus" -name '*.fzil' | wc -l)"
+    echo "fuzzilli_import_mode: $fuzzilli_import_mode"
+  } > "$dir/import.txt"
+  log "$prefix: the import kept $(sed -n 's/^seeds_imported: //p' "$dir/import.txt") programs in $(sed -n 's/^seed_import_seconds: //p' "$dir/import.txt") s"
+}
+for prefix in js qjs; do
+  case " ${selected[*]} " in
+    *" $prefix-fuzzilli-seeded "*) fuzzilli_import "$prefix" ;;
+  esac
+done
 
 # Start one run in the background. RUN is the name of a repeat (see
 # instances). CPU is a CPU number, or "any" to let AFL++ pick the CPU.
 start_run() {
-  local run=$1 cpu=$2 out dest trees=0 path
-  local -a bind=() tree_files=()
+  local run=$1 cpu=$2 out dest trees=0 path seed_count
+  local -a bind=() tree_files=() pin=() tool=() import=() dict=() run_env=()
   plan_run "$run"
   out=$RUN_DIR
   dest=$RESULT/$run
   rm -rf "${dest:?}"
   # Each run has its own AFL_TMPDIR, because AFL++ writes .cur_input there
-  mkdir -p "$out/default" "$RUN_WORK" "$dest" "/afl-tmp/$run"
-  if [ "${run%%-*}" = js ]; then
+  mkdir -p "$out" "$RUN_WORK" "$dest" "/afl-tmp/$run"
+  case "$RUN_KIND" in
+    mutator|afl-dict) mkdir -p "$out/default" ;;
+  esac
+  if [ "$RUN_KIND" != mutator ]; then
+    :
+  elif [ "${run%%-*}" = js ]; then
     cp -R "$js_trees" "$out/default/trees"
     trees=$(find "$out/default/trees" -type f | wc -l)
   elif [ "${run%%-*}" = qjs ]; then
@@ -818,23 +1042,83 @@ start_run() {
     fi
     trees=${#tree_files[@]}
   fi
-  run_header "$run" "$cpu" "$(find "$RUN_SEEDS" -type f | wc -l)" "$trees" \
-    > "$dest/run.txt"
+  # A seeded Fuzzilli run starts from a copy of the imported corpus of its
+  # target
+  case "$RUN_KIND:$RUN_BASE" in
+    fuzzilli:*-fuzzilli-seeded)
+      mkdir -p "$out/storage"
+      cp -R "$fuzzilli_imported/${run%%-*}/storage/corpus" "$out/storage/corpus"
+      cp "$fuzzilli_imported/${run%%-*}/import.txt" "$out/compile.txt"
+      ;;
+  esac
+  seed_count=0
+  if [ "$RUN_SEEDS" != none ]; then
+    seed_count=$(find "$RUN_SEEDS" -type f | wc -l)
+  fi
+  run_header "$run" "$cpu" "$seed_count" "$trees" "$RUN_CORPUS" > "$dest/run.txt"
 
   if [ "$cpu" = any ]; then
     log "$run: fuzz for $seconds s"
   else
     bind=(-b "$cpu")
+    pin=(taskset -c "$cpu")
     log "$run: fuzz for $seconds s on CPU $cpu"
   fi
-  # A custom mutator that hangs does not give control back to AFL++, so
-  # SIGINT alone cannot stop the run. --kill-after sends SIGKILL then.
-  env -C "$RUN_WORK" AFL_CUSTOM_MUTATOR_LIBRARY="$RUN_LIBRARY" AFL_TMPDIR="/afl-tmp/$run" \
-    "${RUN_MODE[@]}" \
-    timeout --signal=INT --kill-after="$KILL_AFTER" \
-    $((10#$seconds + GUARD_SECONDS)) \
-    afl-fuzz "${bind[@]}" -i "$RUN_SEEDS" -o "$out" -V "$seconds" -t 1000 \
-    -- "${RUN_TARGET[@]}" > "$out/afl-fuzz.log" 2>&1 &
+  case "$RUN_KIND" in
+    nautilus|fuzzilli)
+      if [ "$RUN_KIND" = nautilus ]; then
+        # Nautilus keeps its input file in TMPDIR. It uses the default
+        # settings of its config.ron for all that the command does not set.
+        mkdir -p "$out/workdir"
+        tool=(env TMPDIR="/afl-tmp/$run" "$NAUTILUS" -c "$NAUTILUS_CONFIG" -g "$RUN_GRAMMAR"
+              -o "$out/workdir" -- "$NAUTILUS_TARGET" "${RUN_TARGET[@]}")
+        import=()
+      else
+        # stdbuf makes Fuzzilli write each line at once, so that the run
+        # step sees the end of the import
+        tool=(stdbuf -oL "$FUZZILLI" --profile="$RUN_PROFILE" --storagePath="$out/storage")
+        if [ "$RUN_SEEDS" = none ]; then
+          import=()
+        else
+          tool+=(--resume)
+          import=(--start-after "$FUZZILLI_RESUMED" --start-limit "$RESUME_LIMIT")
+        fi
+        tool+=("$RUN_FUZZILLI_TARGET")
+      fi
+      # The tool runs in the working folder of the run, as AFL++ does
+      "${pin[@]}" env -C "$RUN_WORK" timeout --signal=INT --kill-after="$KILL_AFTER" \
+        $((10#$seconds + GUARD_SECONDS + RESUME_LIMIT)) \
+        "${PY[@]}" -m grammar_mutator.campaign.baselines run --seconds "$seconds" \
+        --log "$out/tool.log" --times "$out/times.txt" --grace "$KILL_AFTER" \
+        "${import[@]}" -- "${tool[@]}" > "$out/run.log" 2>&1 &
+      ;;
+    *)
+      if [ "$RUN_KIND" = afl-dict ]; then
+        # Plain AFL++ (no custom mutator) with the dictionary of the grammar
+        # of the mutator
+        "${PY[@]}" -m grammar_mutator.grammar.afl_dict "${RUN_DICT[@]}" \
+          "$out/grammar.dict" > "$out/dict.txt" 2>&1 \
+          || { cat "$out/dict.txt"; die "$run: the dictionary failed"; }
+        cp "$out/grammar.dict" "$dest/grammar.dict"
+        {
+          echo "tool: afl++"
+          echo "dictionary_tokens: $(cut -d' ' -f1 "$out/dict.txt")"
+          echo "dictionary_grammars: ${RUN_DICT[*]#"$OPT"/}"
+        } >> "$dest/run.txt"
+        dict=(-x "$out/grammar.dict")
+      else
+        run_env=(AFL_CUSTOM_MUTATOR_LIBRARY="$RUN_LIBRARY")
+      fi
+      # A custom mutator that hangs does not give control back to AFL++, so
+      # SIGINT alone cannot stop the run. --kill-after sends SIGKILL then.
+      env -C "$RUN_WORK" "${run_env[@]}" AFL_TMPDIR="/afl-tmp/$run" \
+        "${RUN_MODE[@]}" \
+        timeout --signal=INT --kill-after="$KILL_AFTER" \
+        $((10#$seconds + GUARD_SECONDS)) \
+        afl-fuzz "${bind[@]}" -i "$RUN_SEEDS" -o "$out" -V "$seconds" -t 1000 \
+        "${dict[@]}" -- "${RUN_TARGET[@]}" > "$out/afl-fuzz.log" 2>&1 &
+      ;;
+  esac
   RUN_PID[$run]=$!
   RUN_OUT[$run]=$out
 }

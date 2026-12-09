@@ -1,0 +1,34 @@
+--- a/qjs.c
++++ b/qjs.c
+@@ -625,6 +625,15 @@
+                     fprintf(stderr, "Unknown action: %u\n", action);
+                     _exit(-1);
+                 }
++                /* Grammar-Mutator campaign: run each script in a new
++                   context, so that the global declarations and changes of
++                   one script do not reach the next script. The JerryScript
++                   target of Fuzzilli starts its engine again for each script
++                   in the same way. */
++                JSContext *main_ctx = ctx;
++                ctx = JS_NewCustomContext(rt);
++                CHECK(ctx != NULL);
++                js_std_add_helpers(ctx, argc - optind, argv + optind);
+                 char *script_src = (char *)(js_malloc(ctx, script_size+1));
+ 
+                 char *ptr = script_src;
+@@ -645,6 +654,15 @@
+                     fprintf(stderr, "Failed to eval_buf reprl\n");
+                 }
+                 js_free(ctx, script_src);
++                /* A job keeps its context with no reference count, so run
++                   all jobs before the context goes away */
++                while (JS_IsJobPending(rt)) {
++                    JSContext *job_ctx;
++                    if (JS_ExecutePendingJob(rt, &job_ctx) < 0)
++                        js_std_dump_error(job_ctx);
++                }
++                JS_FreeContext(ctx);
++                ctx = main_ctx;
+                 fflush(stdout);
+                 fflush(stderr);
+                 // Send return code to parent and reset edge counters.
