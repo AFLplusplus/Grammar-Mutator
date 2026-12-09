@@ -276,6 +276,7 @@ All of them are optional.
 | `RULES_MUTATION_ONCE` | 1 | `1`: the rules mutation of an entry goes on in its next pick. `0`: it starts again at each pick. | [Rules Mutation](doc/mutations.md#rules-mutation) |
 | `ALTERNATIVE_WEIGHTS` | no file | The path of a JSON file that gives weights to alternatives of the grammar. The generator picks rules by weight, and the rules mutation skips rules of weight 0. | [alternative-weights.md](doc/alternative-weights.md) |
 | `FUZZ_STEPS_MAX` | 700 | The largest number of fuzz steps in one pick of an entry. `0` removes the limit. | [Fuzz Steps](doc/mutations.md#fuzz-steps) |
+| `FUZZ_PICK_MS` | 0 (off) | The longest wall time of one pick of an entry, in ms (0 to 3600000). After this time, the rest of the pick gives no output. | [Fuzz Steps](doc/mutations.md#fuzz-steps) |
 | `REGEN_SIZE_FACTOR` | 0 (off) | With a value F above 0, the limit of a new subtree is F × the bytes of the replaced node, from 32 to 1000. A forced rule can go above it. | [Sized Regeneration](doc/mutations.md#sized-regeneration) |
 | `TRIMMING_STEPS` | 30 | The largest number of trimming steps for each queue entry. `0` turns trimming off. | [Trimming](doc/mutations.md#trimming) |
 | `OUTPUT_HASHES` | 1048576 (8 MiB) | The number of output hashes that the duplicate check keeps. `0` turns the check off. | [Dropped Outputs](doc/mutations.md#dropped-outputs) |
