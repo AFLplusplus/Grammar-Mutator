@@ -124,7 +124,8 @@ The tool then does this:
 4. The next step starts after this candidate.
 
 So one bad call loses the work of at most one step, plus one start of the target.
-A target that loses its last lines at a stop (a full output buffer) still gives the right candidates, but it can make the rule skip the wrong probe.
+A target that loses its last lines at a stop (a full output buffer) still gives the right candidates, because the single runs find the candidate that stops it.
+But such a target can make the rule skip the wrong probe, and it needs more starts.
 
 The output of the target goes to files, so a child process that keeps the output open does not block the tool.
 After each start, the tool kills each process of the session of the target.
@@ -134,7 +135,7 @@ These cases are errors, and the tool stops with a message and the exit status 1:
 
 - The target gives no line before its first stop.
 - A start of one candidate alone prints the pool line, and then stops before the candidate: the script cannot make the candidates after it.
-- 20 starts of one candidate alone in a row show no line at their stop.
+- 20 starts in a row make no progress. A start makes progress if it shows a candidate past all earlier ones, gives the number of candidates, or adds a probe to the skip list. A probe that reaches the time limit for the first time gives no progress.
 - More than 1,000 probes stop the target.
 
 ## The Cut Rule

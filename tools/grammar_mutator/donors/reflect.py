@@ -67,10 +67,12 @@ DEFAULT_TIMEOUT = 5.0
 # The candidates of one start of the target. One stop loses the work of at
 # most one step, and the probes of each start take a small part of the time.
 STEP = 2000
-# The largest number of starts in a row whose output shows no line after
-# their stop, and the largest number of skipped probes. A broken target
-# reaches one of them, and the run stops with an error.
-MAX_BLIND_STARTS = 20
+# The largest number of starts in a row with no progress, and the largest
+# number of skipped probes. A start makes progress if it shows a candidate
+# past all earlier ones, gives the number of candidates, or adds a probe to
+# the skip list. A broken target reaches one of the limits, and the run
+# stops with an error.
+MAX_FRUITLESS_STARTS = 20
 MAX_SKIPPED_PROBES = 1000
 # The causes of a stop of the target
 STOP_CAUSES = ("crash", "abort", "timeout", "exit")
@@ -261,8 +263,10 @@ class Run:
     count: int | None = None
     # The probes that were the last line at a time-out once
     slow_probes: set[str] = field(default_factory=set)
-    # The starts alone in a row that showed no line for their candidate
-    blind: int = 0
+    # The highest candidate that a start showed, and the starts in a row
+    # with no progress
+    highest: int = -1
+    fruitless: int = 0
 
     def start(self, first: int, end: int) -> Output:
         """Start the target for the candidates first to end - 1, and keep
@@ -274,6 +278,19 @@ class Run:
                 self.results[index] = value
         if output.pool is not None:
             self.pool = output.pool
+        new_count = output.count is not None and self.count is None
+        new_candidate = bool(output.tries) and max(output.tries) > self.highest
+        if new_count or new_candidate:
+            self.fruitless = 0
+        else:
+            self.fruitless += 1
+            if self.fruitless > MAX_FRUITLESS_STARTS:
+                raise ReflectError(
+                    f"the target made no progress in {self.fruitless} starts in a row; "
+                    "give it output with no buffer (for example stdbuf -oL)"
+                )
+        if output.tries:
+            self.highest = max(self.highest, *output.tries)
         if output.count is not None:
             self.count = output.count
         return output
@@ -310,6 +327,7 @@ class Run:
             raise ReflectError(f"the target stopped in more than {MAX_SKIPPED_PROBES} probes")
         self.skip.append(label)
         self.probe_stops[output.cause or "exit"] += 1
+        self.fruitless = 0
         return True
 
     def alone(self, index: int) -> int:
@@ -325,21 +343,12 @@ class Run:
                 return index + 1
             if not self.probe_stop(output):
                 break
-        if index in output.tries:
-            self.blind = 0
-        elif output.pool is not None:
+        if index not in output.tries and output.pool is not None:
             # The script came past its probes, but it stopped before it made
             # the candidate: no start can reach the candidates after it
             raise ReflectError(
                 f"the target stopped before candidate {index} ({output.cause or 'no end line'}): {output.tail.strip()}"
             )
-        else:
-            self.blind += 1
-            if self.blind > MAX_BLIND_STARTS:
-                raise ReflectError(
-                    f"the target gave no line before its stop in {self.blind} starts in a row; "
-                    "give it output with no buffer (for example stdbuf -oL)"
-                )
         self.results.pop(index, None)
         self.stops[output.cause or "exit"] += 1
         return index + 1

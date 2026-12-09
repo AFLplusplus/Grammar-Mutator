@@ -26,6 +26,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -39,8 +40,10 @@ from grammar_mutator.donors import reflect
 # and keeps the candidate), "crash" (SIGSEGV), "abort" (SIGABRT), "hang", or
 # "exit" (exit code 3), or "late" (keeps the candidate, and exits with code 3
 # after the end line), or "break" (crashes when the engine makes the
-# candidate, before its @@TRY line, also before REFLECT_FROM). With "buffered", the engine writes its output at the
-# end, and a stop loses the last 3 lines, as a full stdio buffer does.
+# candidate, before its @@TRY line, also before REFLECT_FROM). With
+# "buffered", the engine writes its output at the end, and a stop loses the
+# last 3 lines, as a full stdio buffer does. A probe label "{start}" gets
+# the number of the start, so the label changes at each start.
 FAKE_ENGINE = r"""
 import json
 import os
@@ -84,7 +87,9 @@ def stop(kind):
     sys.exit(3)
 
 
+starts = len(open(os.environ["FAKE_STARTS"]).read().splitlines())
 for label, kind in spec.get("probes", []):
+    label = label.replace("{start}", str(starts))
     if label in skip:
         continue
     out("@@PROBE " + json.dumps(label))
@@ -247,14 +252,32 @@ class FakeEngineTest(unittest.TestCase):
         self.assertIn("gave no result", str(caught.exception))
         self.assertIn("hello", str(caught.exception))
 
+    def make_in_time(self, spec: dict, seconds: float = 60, **options) -> dict | Exception:
+        """Run make() with a time limit that fails the test. Return the
+        summary or the exception of the driver."""
+        result: list = []
+
+        def call() -> None:
+            try:
+                result.append(self.make(spec, **options))
+            except Exception as exc:  # noqa: BLE001
+                result.append(exc)
+
+        thread = threading.Thread(target=call, daemon=True)
+        thread.start()
+        thread.join(seconds)
+        if thread.is_alive():
+            self.fail(f"the driver did not end in {seconds} s")
+        return result[0]
+
     def test_a_stop_before_a_candidate_is_an_error(self) -> None:
         # The engine prints the pool, and then stops each time before it
         # reaches candidate 2. The run of candidate 2 alone shows it.
         candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(5)]
         candidates[2][2] = "break"
-        with self.assertRaises(reflect.ReflectError) as caught:
-            self.make({"candidates": candidates})
-        self.assertIn("before candidate 2", str(caught.exception))
+        caught = self.make_in_time({"candidates": candidates})
+        self.assertIsInstance(caught, reflect.ReflectError)
+        self.assertIn("before candidate 2", str(caught))
         self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "2 3"])
 
     def test_starts_with_no_line_have_a_limit(self) -> None:
@@ -262,11 +285,33 @@ class FakeEngineTest(unittest.TestCase):
         # it stopped. The driver stops after a fixed number of such starts.
         candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(5)]
         candidates[2][2] = "break"
-        with self.assertRaises(reflect.ReflectError) as caught:
-            self.make({"candidates": candidates, "buffered": True})
-        self.assertIn("gave no line", str(caught.exception))
+        caught = self.make_in_time({"candidates": candidates, "buffered": True})
+        self.assertIsInstance(caught, reflect.ReflectError)
+        self.assertIn("no progress", str(caught))
         starts = len(self.starts.read_text().splitlines())
-        self.assertLessEqual(starts, 2 * reflect.MAX_BLIND_STARTS + 10)
+        self.assertLessEqual(starts, reflect.MAX_FRUITLESS_STARTS + 10)
+
+    def test_many_stops_of_a_buffered_target_are_no_error(self) -> None:
+        # One candidate in three crashes the engine, and the engine loses its
+        # last lines at each crash. The run still ends, with the snippets of
+        # the engine that writes its lines at once.
+        candidates = [[f"a.f({i});", f"k{i}", "crash" if i % 3 == 2 else "keep"] for i in range(90)]
+        files = {}
+        for buffered in (False, True):
+            summary = self.make_in_time({"candidates": candidates, "buffered": buffered}, out=f"b{buffered}", step=8)
+            assert isinstance(summary, dict), summary
+            self.assertEqual(summary["snippets"], 60)
+            self.assertEqual(summary["left_out"]["crash"], 30)
+            files[buffered] = snippet_files(self.dir / f"b{buffered}")
+        self.assertEqual(files[True], files[False])
+
+    def test_probes_with_new_labels_at_each_time_out_have_a_limit(self) -> None:
+        # The label of the probe that hangs changes at each start, so the
+        # second time-out of a label never comes
+        spec = {"probes": [["p{start}", "hang"]], "candidates": [["a.f();", "a | f", "keep"]]}
+        caught = self.make_in_time(spec, timeout=0.2)
+        self.assertIsInstance(caught, reflect.ReflectError)
+        self.assertIn("no progress", str(caught))
 
     def test_a_child_of_the_target_does_not_block_the_driver(self) -> None:
         # The target leaves a child that holds its output open: once in its
