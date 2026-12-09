@@ -175,6 +175,8 @@ The limit for a replaced node is then min(1000, max(`minimal cost`, 32, F × `by
 `minimal cost` is the length of the shortest text that the grammar allows for the node type.
 Below the minimal cost, the generator builds a stored minimal tree and ignores the rule index.
 So the floor keeps the forced rule of the rules mutation.
+A forced rule can still cost more than the limit, and its children then get minimal trees.
+Each subtree reports the length of its text to its parent, also a minimal tree.
 The fixed floor of 32 bytes lets an empty node get a subtree.
 Without it, a node with no text and a minimal cost of 0 gets the limit 0, and only empty text fits.
 The random mutation then fails on such nodes, which are about 17% of the nonterminals of generated trees.

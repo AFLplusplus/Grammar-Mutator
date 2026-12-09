@@ -217,8 +217,9 @@ class CFuzzer(PyCompiledFuzzer):
         kid = self.k_to_id(k)
         result = []
         # A minimal tree also sets *consumed to the length of its text. A
-        # token text above its limit gives a negative limit to the next
-        # siblings, and each of them gets a minimal tree.
+        # token text above its limit, or a forced rule above its limit (with
+        # REGEN_SIZE_FACTOR), gives a negative limit to the next children.
+        # Each of them then gets a minimal tree.
         result.append(
             f"""
 uint32_t gen_node_{name}(ftree_t *t, uint32_t parent, int max_len,
