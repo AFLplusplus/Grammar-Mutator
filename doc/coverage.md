@@ -15,9 +15,16 @@ The campaign image ([campaign/Dockerfile](../campaign/Dockerfile)) has a source 
 
 | Target | Coverage binary | Sources | Build options |
 |---|---|---|---|
-| JerryScript v3.0.0 | `/opt/coverage/jerryscript/jerry` | `/opt/jerryscript-3.0.0` | the options of the campaign `jerry`: `--profile=es.next --lto=off --stack-limit=15 --error-messages=on` |
-| mruby 4.0.0 | `/opt/coverage/mruby/mruby` | `/opt/mruby-4.0.0`, and the generated sources in `/opt/coverage/mruby/build` | the default build configuration, as the campaign `mruby` |
+| JerryScript v3.0.0 | `/opt/coverage/jerryscript/jerry-status` | `/opt/coverage/jerryscript/src`, a copy of `/opt/jerryscript-3.0.0` with the blanked macro lines | the options of the status harness build (`build-status`): `--profile=es.next --lto=off --stack-limit=15 --error-messages=on --line-info=on --vm-throw=on --jerry-cmdline=off`, and the options of the proof file |
+| mruby 4.0.0 | `/opt/coverage/mruby/mruby-status` | `/opt/coverage/mruby/src`, a copy of `/opt/mruby-4.0.0`, with the generated sources in `src/build` | the default build configuration, as the status harness build, with the changes of [mruby.rb](../campaign/coverage/mruby.rb) and the proof file |
 | QuickJS 2021-03-27 (commit `2788d71e`) | `/opt/coverage/quickjs/qjs` | `/opt/coverage/quickjs/src`, a copy of `/opt/quickjs-2788d71e` with the generated `repl.c` and `qjscalc.c` | the options of the campaign `qjs`: `CONFIG_CLANG=y CONFIG_LTO=` |
+
+The JerryScript and mruby builds are the builds of the replay harness: the status harness ([campaign/harness](../campaign/harness)), linked with the engine libraries of a coverage build.
+The harness runs one file with the engine, as the `js-status` and `ruby-status` runs do.
+So the code of the shell (`jerry` or `mruby`), for example its option parser, is not in the build.
+The command line is the command line of the status run.
+The proof file of the target can change the build (see [Excluded Code](#excluded-code)).
+The QuickJS build is the build of the shell `qjs`.
 
 Each build uses clang source-based coverage (`-fprofile-instr-generate -fcoverage-mapping`).
 It has no AFL++ instrumentation.
@@ -40,14 +47,19 @@ The package holds all sanitizer runtimes (about 60 MB with its dependencies), so
 After each coverage build, [campaign/coverage/cov-check](../campaign/coverage/cov-check) runs the binary once and prints the totals line of `llvm-cov report`.
 `cov-check` fails if a step fails, or if `llvm-cov` gives no totals line (for example, for a binary without coverage mapping).
 So the image build stops if a coverage build gives no coverage data.
+With `--proofs`, `cov-check` also checks each proof of the proof file (see [Proofs](#proofs)).
+
+The image builds the JerryScript and mruby engines in layer 8, and links the harness in a late layer, after the harness sources.
+So a change of a harness links the harness again, but does not build the engines again.
 
 ### Adding a Target
 
-1. Build the target with the commands of its campaign build. Use `CC=/opt/coverage/bin/cov-clang` (and `cov-clang++` for C++) in place of `afl-clang-fast`.
+1. Build the engine with the commands of its status harness build. Use `CC=/opt/coverage/bin/cov-clang` (and `cov-clang++` for C++) in place of `afl-clang-fast`.
 2. Set `LLVM_PROFILE_FILE=/dev/null` for the build, so that the tools that the build runs write no profile.
-3. Build in a folder under `/opt/coverage/<target>/`. Do not change the campaign build.
-4. Keep the binary and the generated sources. Remove the other build files.
-5. Run `cov-check` on the binary.
+3. Build in a copy of the source folder under `/opt/coverage/<target>/`. Do not change the campaign build.
+4. Build the engine again with `gc-clang` for the proof "not linked" (see [Proofs](#proofs)).
+5. Link the harness with each build. Keep the binary, the libraries, and the generated sources.
+6. Run `cov-check --proofs` on the binary, and make the exclude list with `reachable not-linked`.
 
 ## How a Profile Is Made
 
@@ -85,7 +97,7 @@ docker run --rm -v grammar-mutator-campaign:/work:ro -v "$PWD/coverage:/out" \
   grammar-mutator-campaign:<commit> \
   uv run --project /opt/campaign/python --frozen --no-default-groups --quiet \
   python -m grammar_mutator.coverage.profile /work/seeds/js /out/js.profdata \
-  -- /opt/coverage/jerryscript/jerry /work/seeds/shims.js @@
+  -- /opt/coverage/jerryscript/jerry-status /work/seeds/shims.js @@
 ```
 
 The output has this form:
@@ -102,12 +114,12 @@ In the image, `llvm-cov` then reads the profile.
 For example, `report` gives the totals of each file, and `show` gives the counts of each line of one file:
 
 ```bash
-llvm-cov report -instr-profile=/out/js.profdata /opt/coverage/jerryscript/jerry
-llvm-cov show -instr-profile=/out/js.profdata /opt/coverage/jerryscript/jerry \
+llvm-cov report -instr-profile=/out/js.profdata /opt/coverage/jerryscript/jerry-status
+llvm-cov show -instr-profile=/out/js.profdata /opt/coverage/jerryscript/jerry-status \
   /opt/jerryscript-3.0.0/jerry-core/parser/js/js-lexer.c
 ```
 
-For mruby, the command is `/opt/coverage/mruby/mruby @@`, and the seed folder is `/work/seeds/ruby`.
+For mruby, the command is `/opt/coverage/mruby/mruby-status @@`, and the seed folder is `/work/seeds/ruby`.
 For QuickJS, the command is `/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@`, and the seed folder is `/work/seeds/qjs`.
 
 The campaign runs use `afl-fuzz -t 1000`, so a queue entry ran in less than 1 s in the campaign build.
@@ -224,74 +236,37 @@ The file of a region is the file of its function, as in the file totals of `llvm
 
 ### Excluded Code
 
-A coverage build also holds code that the campaign command line of the target cannot reach.
-Examples are the snapshot and debugger support of JerryScript, and the parts of the option parser for options.
+A coverage build can hold code that no test case can reach.
 The report gives the totals, the difference, and the stages in two scopes:
 
 - `all`: all code of the coverage build.
 - `included`: the code that the exclude list of the target does not name.
 
-The exclude list of each target is a data file in [campaign/coverage/exclude](../campaign/coverage/exclude).
-An entry is a path prefix of the source file names in the `llvm-cov` output; a folder ends with `/`.
+The exclude list of JerryScript and mruby is `/opt/coverage/<target>/exclude.txt`.
+The image build makes it, and a tool proves each entry (see [Proofs](#proofs)).
+Code with no proof stays in the count.
+QuickJS keeps a hand-written list, [campaign/coverage/exclude/quickjs.txt](../campaign/coverage/exclude/quickjs.txt).
+Give the list with `--exclude`.
+
+An entry of a list is a path prefix of the source file names in the `llvm-cov` output; a folder ends with `/`.
 An entry can also be a file and a function name, separated by spaces.
-Use it for a file that also holds code that a test case can reach.
 The function name has no file prefix: `llvm-cov` names a static function `<file>:<name>`, and the entry gives only `<name>`.
 A comment line above each entry gives the reason.
-Give the list with `--exclude`.
 The module warns about an entry that matches no file or function.
 With `--exclude-strict`, the replay fails instead (see "Strict replay" below).
+The replay of JerryScript and mruby is strict.
 
 The totals of the scope `included` are the `llvm-cov` file totals of the files that no path entry names.
 From these totals, the module removes the totals of each function that a function entry names.
 The lines of a function come from `llvm-cov report -show-functions`.
 
-An entry names only code that no test case can change, for one of these reasons:
+#### The Hand-Written QuickJS List
 
-- No test case can reach the code through the campaign command line. The build turns the feature off, or only another option of the tool calls the code, or no code of the tool calls it.
-- For mruby only: the code is the start code of the command line tool, or start code that the build generates. It runs the same way for each test case. Only `main` of the tool branches on the result of the script (an exception, or a call of `exit`).
-
-One exception applies to both reasons.
-A test case can start the coverage build itself as a child process, and give it other options: `os.exec` in QuickJS, and `IO.popen` or `system` in mruby.
-The child writes its own raw profile (`%p` in the file name), so its coverage also counts.
-So an excluded entry, for example the help text of `qjs`, can get counts.
+An entry of the QuickJS list names code that no test case can reach through the campaign command line `qjs --script -I shims.js FILE`: only another option of `qjs` calls the code.
+A test case can start the coverage build itself as a child process with `os.exec`, and give it other options.
+The child writes its own raw profile (`%p` in the file name), so an excluded entry, for example the help text of `qjs`, can get counts.
 The effect is very small.
-JerryScript has no function that starts a process.
-
-Code that only some test cases reach stays in the scope `included`, also outside the engine.
-Examples are the `print` handler of the JerryScript shell and its printer for an uncaught error.
-Another example is the port function that stops JerryScript when it has no memory.
-So the lists do not name all unreachable code.
-For example, most functions of the JerryScript C API (`jerryscript.c`) are not in the list; the shell does not call them.
-Change a list only with a reason for each entry, and change this table too.
-
-JerryScript (`/opt/jerryscript-3.0.0/` in front of each path; "file" means a path entry):
-
-| Path | Functions | Reason |
-|---|---|---|
-| `jerry-core/api/jerry-snapshot.c` | file | The snapshot API. The build has no snapshot support, and only the `--exec-snapshot` options call it. |
-| `jerry-core/api/jerry-debugger.c` | file | The debugger API. The build has no debugger, and only the `--debugger-wait-source` branch calls it. |
-| `jerry-core/api/jerry-module.c` | file | The module API. Only `jerryx_source_exec_module` (option `-m`) calls it. |
-| `jerry-core/api/jerryscript.c` | `jerry_module_link`, `jerry_module_evaluate`, `jerry_module_state` | Only `jerryx_source_exec_module` calls them. |
-| `jerry-core/api/jerryscript.c` | `jerry_module_on_state_changed`, `jerry_module_on_import_meta`, `jerry_module_request_count`, `jerry_module_request`, `jerry_module_namespace`, `jerry_module_on_import`, `jerry_native_module`, `jerry_native_module_get`, `jerry_native_module_set` | No code of `jerry` calls them. |
-| `jerry-ext/debugger/debugger-rp.c`, `debugger-serial.c`, `debugger-tcp.c`, `debugger-ws.c` | file | The debugger transports. Only `main_init_debugger` (option `--start-debug-server`) calls them. |
-| `jerry-ext/debugger/debugger-common.c` | `jerryx_debugger_after_connect` | Only `main_init_debugger` calls it. |
-| `jerry-ext/util/repl.c` | file | The REPL. `jerry` runs it only without a source file. |
-| `jerry-ext/util/test262.c` | file | The test262 host object. Only the option `--test262-object` registers it. |
-| `jerry-ext/util/sources.c` | `jerryx_source_exec_module`, `jerryx_source_exec_snapshot`, `jerryx_source_exec_stdin` | Only the options `-m`, `--exec-snapshot`, and `-` call them. |
-| `jerry-ext/util/handlers.c` | `jerryx_handler_source_received` | Only the `--debugger-wait-source` branch uses it. |
-| `jerry-ext/util/properties.c` | `jerryx_set_properties`, `jerryx_release_property_entry` | No code of `jerry` calls them. |
-| `jerry-port/common/jerry-port-io.c` | `jerry_port_line_read`, `jerry_port_line_free` | Only the REPL and the standard input source call them. |
-| `jerry-port/unix/jerry-port-unix-fs.c` | file | The path functions of the port. Only the module API calls them. |
-| `jerry-main/main-desktop.c` | `main_init_debugger` | Only the option `--start-debug-server` calls it. |
-| `jerry-main/arguments/cli.c` | `cli_change_opts`, `cli_consume_int`, `cli_help`, `cli_opt_usage`, `cli_print_pad`, `cli_print_help`, `cli_print_prefix` | The campaign command line has no options. `cli_change_opts` is for the snapshot tool, `cli_consume_int` reads the number of an option, and the others print the help. |
-| `jerry-main/arguments/options.c` | `check_feature`, `check_usage` | They check an option. |
-
-mruby:
-
-| Path | Functions | Reason |
-|---|---|---|
-| `/opt/mruby-4.0.0/mrbgems/mruby-bin-mruby/` | file | The command line tool `mruby`: the option parser and the main function. |
-| `/opt/coverage/mruby/build/` | file | The sources that the mruby build generates: the gem initialization functions. Each run calls them at the start. |
+Change the list only with a reason for each entry, and change this table too.
 
 QuickJS (`/opt/coverage/quickjs/src/` in front of each path).
 A test case can import the modules `std` and `os`, and it can start a worker.
@@ -312,15 +287,88 @@ In the exit check of the replay, the queues cover no region of the excluded code
 
 #### Proofs
 
-Each entry of a list needs a proof that a tool can check. A proof is one of these:
+A region leaves the count of JerryScript or mruby only through one of these proofs:
 
-- Not in the target: the file is not part of the build. The coverage report has no function of it, so this proof needs no list entry.
-- Not linked: a second build with one section for each function lets the linker remove the functions that nothing can reach. The linker prints each removed section.
-- Dead by a macro: the build turns the feature off, so the compiler removes the code. The coverage build holds no such code, so this proof needs no list entry.
-- Trap: the code stops the process, so no test case can continue after it.
+1. Not in the target. The coverage build is the build of the status harness, so the code of the shell is not in it. A build option of the proof file can also turn a feature off.
+2. Not linked. A second build of the same sources lets the linker remove each function that no kept code calls. The list of the removed functions is the proof.
+3. Dead by a macro. The body of an assert macro is `do { if (false) { ... } } while (0)` when the asserts are off. The build blanks the lines of the `if (false)` statement, so the coverage build does not hold its regions.
+4. Trap. The link replaces a function that only a switch of the shell can call with a function that stops the program.
 
-A list entry for code that the coverage build does not hold matches nothing, and a strict replay rejects it.
-The lists of the not linked proof are generated. Link the second build with `--gc-sections --print-gc-sections`, and keep the output. Then run:
+Each proof input is a line of the proof file of the target, [campaign/coverage/proofs](../campaign/coverage/proofs), with a comment line above it that gives the reason.
+The review of this file is the review of the count.
+A line has one of these forms:
+
+| Line | Proof | Change of the build | Check of `cov-check` |
+|---|---|---|---|
+| `option TEXT` | Not in the target | JerryScript: the compile flag `TEXT`. mruby: `--without-gem=NAME` leaves out the gem `NAME` ([mruby.rb](../campaign/coverage/mruby.rb)). | The build log holds `TEXT`. The JerryScript log is verbose, so it holds each compile command. `mruby.rb` writes the line `--without-gem=NAME` when it removes the gem, and stops if the build has no such gem. |
+| `macro NAME FILE A-B` | Dead by a macro | The lines `A` to `B` of `FILE` each become a lone backslash, so no other line moves. | See below. |
+| `trap NAME` | Trap | The image build writes `traps.c` with a function `__wrap_NAME` that calls `cov_trap` of [cov-trap.h](../campaign/coverage/cov-trap.h). The link option `-Wl,--wrap=NAME` sends each call of `NAME` to it, so the archive member of `NAME` is not linked. | The binary defines `__wrap_NAME` and does not define `NAME` (`nm --defined-only`). |
+
+The checks of a macro line prove that the change did what the line says:
+
+- In the original source (`/opt/<target>`), the lines are one `if (false)` (or `if (0)`) statement, with balanced braces, in a definition of `NAME` whose body is `do { STATEMENT } while (0)`. The condition is a constant, so the statement never runs.
+- The changed source has the same number of lines. Only the lines `A` to `B` are different, and each is a lone backslash. So the regions of all other code keep their positions.
+- The `llvm-cov export` output of the coverage build has no code region that starts or ends in these lines.
+- It has a region in another line of the definition (the `do` and the `while (0)`). So the build uses this definition, not another one (for example the definition with the asserts on).
+
+The `do` and `while (0)` regions stay, because they run each time that the code around them runs.
+JerryScript leaves variables and parameters that only an assert used, so its build turns off the warnings about unused code (`-Wno-unused -Wno-unused-parameter`).
+Warnings do not change the code.
+
+`cov_trap` writes the profile and stops the program with `abort`.
+The exclude list names `traps.c` and `cov-trap.h`.
+So a strict replay fails if a test case gets to a trap.
+In the build with no coverage flags, `__llvm_profile_write_file` is not defined, and the trap only stops the program.
+
+The tool fails when a proof names code that the build does not hold.
+For example, a macro line for a macro that no linked function uses fails, because the build has no region of the definition.
+
+#### The Second Build
+
+The proof "not linked" needs a second build of the same sources, options, and proof inputs, with no coverage flags.
+[cov-clang](../campaign/coverage/cov-clang), called as `gc-clang`, compiles it with `-ffunction-sections -Xclang -disable-llvm-passes`.
+The harness link adds `-Wl,--gc-sections -Wl,--print-gc-sections`, and keeps the output in `gc/link.log`.
+The mruby library of both builds is a thin archive, so the linker output names the folder of each object.
+Two mruby gems have a `class.c`, for example.
+
+Without the LLVM passes, nothing is inlined.
+So each call of the source stays a call in the object, and the linker removes a function only if no kept code calls it or takes its address.
+The optimizations of the coverage build can only remove calls.
+So a function that the coverage build can run is never in the list.
+With inlining, a function that only one file calls could be a part of its caller, and its own copy would go: the list would name code that runs.
+
+The function list of the coverage report and the kept functions of the second build agree.
+A replay of the test files in `tests/g4/corpus` on these builds gave these numbers:
+
+| | JerryScript | mruby |
+|---|---|---|
+| Functions of the coverage report | 2,015 | 2,736 |
+| Kept by the linker, and in the report | 1,802 | 2,554 |
+| Removed by the linker, and in the report (the list) | 199 | 74 |
+| Removed by the linker, and not in the report | 0 | 21 |
+| In the report, with no section in the second build | 14 | 108 |
+| Kept by the linker, and not in the report | 63 | 502 |
+
+The differences have these causes. None of them excludes code that the coverage build can run:
+
+- A function of a header (a static function of `khash.h`, an inline function of `value.h`): the report names the header, and the linker output names the object of the source file. `--functions` leaves out the 21 removed functions that the report does not hold, so they stay in the count.
+- A function that the source never calls (an unused static function): the second build does not emit it, but the report holds it with no count. It stays in the count.
+- The 61 dispatch routines of the JerryScript template: the report counts them as one function of the template header, and the second build names the files that include the template.
+- The harness and the traps: their objects are not below the build root, so the not-linked step skips them. They stay in the count.
+- mruby copies its headers to `src/build/host/include`, so the report can name a header two times.
+
+The image runs these steps for each target (see the late layer of [campaign/Dockerfile](../campaign/Dockerfile)):
+
+```bash
+cov-check --proofs PROOFS --source SRC --original ORIGINAL --build-log LOG BINARY FILE
+python -m grammar_mutator.coverage.replay run CHECK_FOLDER OUT -- BINARY @@
+python -m grammar_mutator.coverage.reachable not-linked gc/link.log SRC not-linked.txt \
+    --build-root gc --functions OUT/coverage.json
+```
+
+`exclude.txt` is `not-linked.txt` and, if the proof file has a trap, the entries of `traps.c` and `cov-trap.h`.
+
+#### The Not-Linked Step
 
 ```bash
 python -m grammar_mutator.coverage.reachable not-linked LINKER_LOG SOURCE_ROOT OUT \
