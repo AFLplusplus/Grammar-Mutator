@@ -91,16 +91,6 @@ if (NOT "${CMAKE_MATCH_1}" STREQUAL "${ANTLR_VERSION}")
   message(FATAL_ERROR "The ANTLR jar has version '${CMAKE_MATCH_1}', but the build needs ${ANTLR_VERSION}: ${ANTLR_JAR_LOCATION}")
 endif ()
 
-# Python
-find_program(PYTHON
-  NAMES "python3"
-  DOC "Python interpreter")
-if (NOT PYTHON)
-  message(FATAL_ERROR "Unable to find Python!")
-else ()
-  message(STATUS "Python: ${PYTHON}")
-endif ()
-
 # Generate "f1_c_fuzz.c" and "f1_c_fuzz.h"
 # Check the input grammar files. GRAMMAR_FILE is one .json file, or a list of
 # ANTLR 4 .g4 files (for example "/path/Lexer.g4;/path/Parser.g4").
@@ -141,22 +131,60 @@ endif ()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GRAMMAR_FILE})
 # Configure again when a script of the configure step changes. The configure
 # step runs the scripts and writes the generated files.
+set(GRAMMAR_TOOLS ${CMAKE_SOURCE_DIR}/tools/grammar_mutator/grammar)
 set(_configure_scripts
-  ${CMAKE_SOURCE_DIR}/grammars/f1_c_gen.py
-  ${CMAKE_SOURCE_DIR}/grammars/f1_common.py
-  ${CMAKE_SOURCE_DIR}/grammars/tree_file.py)
+  ${GRAMMAR_TOOLS}/f1_c_gen.py
+  ${GRAMMAR_TOOLS}/f1_common.py
+  ${GRAMMAR_TOOLS}/tree_file.py
+  ${CMAKE_SOURCE_DIR}/pyproject.toml
+  ${CMAKE_SOURCE_DIR}/uv.lock)
 if (_g4_file_count GREATER 0)
   list(APPEND _configure_scripts
-    ${CMAKE_SOURCE_DIR}/grammars/g4_to_json.py
-    ${CMAKE_SOURCE_DIR}/grammars/g4_c_gen.py
+    ${GRAMMAR_TOOLS}/g4_to_json.py
+    ${GRAMMAR_TOOLS}/g4_c_gen.py
     ${CMAKE_SOURCE_DIR}/grammars/antlr4/ANTLRv4Lexer.g4
     ${CMAKE_SOURCE_DIR}/grammars/antlr4/ANTLRv4Parser.g4
-    ${CMAKE_SOURCE_DIR}/grammars/antlr4/LexerAdaptor.py
-    ${CMAKE_SOURCE_DIR}/requirements.txt)
+    ${CMAKE_SOURCE_DIR}/grammars/antlr4/LexerAdaptor.py)
 else ()
-  list(APPEND _configure_scripts ${CMAKE_SOURCE_DIR}/grammars/f1_g4_translate.py)
+  list(APPEND _configure_scripts ${GRAMMAR_TOOLS}/f1_g4_translate.py)
 endif ()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_configure_scripts})
+
+# Python: the package grammar_mutator in tools/ (see pyproject.toml). With uv,
+# the build makes a Python environment in the build folder from uv.lock. A
+# JSON grammar build needs only the standard library. So with uv, it installs
+# only the package (no download), and without uv (or with -DUV=), python3
+# runs the package from tools/. A .g4 build also installs the ANTLR runtime
+# (the dependency group g4).
+find_program(UV NAMES uv DOC "uv, the Python package manager")
+if (UV)
+  set(GRAMMAR_VENV ${CMAKE_BINARY_DIR}/venv)
+  set(_uv_groups --no-default-groups)
+  if (_g4_file_count GREATER 0)
+    list(APPEND _uv_groups --group g4)
+  endif ()
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E env UV_PROJECT_ENVIRONMENT=${GRAMMAR_VENV}
+            ${UV} sync --project ${CMAKE_SOURCE_DIR} --frozen ${_uv_groups}
+    RESULT_VARIABLE result)
+  if (result)
+    message(FATAL_ERROR "Unable to make the Python environment with uv: ${result}")
+  endif ()
+  set(GRAMMAR_PYTHON ${GRAMMAR_VENV}/bin/python)
+  message(STATUS "Python: ${GRAMMAR_PYTHON} (uv: ${UV})")
+else ()
+  if (_g4_file_count GREATER 0)
+    message(FATAL_ERROR "A .g4 grammar needs uv. See https://docs.astral.sh/uv/")
+  endif ()
+  find_program(PYTHON
+    NAMES "python3"
+    DOC "Python interpreter")
+  if (NOT PYTHON)
+    message(FATAL_ERROR "Unable to find uv or python3!")
+  endif ()
+  set(GRAMMAR_PYTHON ${CMAKE_COMMAND} -E env PYTHONPATH=${CMAKE_SOURCE_DIR}/tools ${PYTHON})
+  message(STATUS "Python: ${PYTHON} (no uv)")
+endif ()
 
 if (NOT GRAMMAR_FILENAME)
   if (_g4_file_count GREATER 0)
@@ -178,23 +206,6 @@ endif ()
 # Generate files at configure time
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/f1/src ${CMAKE_BINARY_DIR}/f1/include)
 if (_g4_file_count GREATER 0)
-  # The Python tools (requirements.txt) in a virtual environment in the build
-  # folder
-  set(GRAMMAR_VENV ${CMAKE_BINARY_DIR}/venv)
-  if (NOT EXISTS ${GRAMMAR_VENV}/bin/python)
-    execute_process(
-      COMMAND ${PYTHON} -m venv ${GRAMMAR_VENV}
-      RESULT_VARIABLE result)
-    if (result)
-      message(FATAL_ERROR "Unable to create the Python virtual environment: ${result}")
-    endif ()
-  endif ()
-  execute_process(
-    COMMAND ${GRAMMAR_VENV}/bin/pip install --quiet -r ${CMAKE_SOURCE_DIR}/requirements.txt
-    RESULT_VARIABLE result)
-  if (result)
-    message(FATAL_ERROR "Unable to install the Python tools (requirements.txt): ${result}")
-  endif ()
   # The Python parser for .g4 files, from the ANTLR 4 meta-grammar
   execute_process(
     COMMAND ${Java_JAVA_EXECUTABLE} -jar ${ANTLR_JAR_LOCATION} -Dlanguage=Python3
@@ -212,7 +223,7 @@ if (_g4_file_count GREATER 0)
   set(GRAMMAR_JSON ${CMAKE_BINARY_DIR}/f1/grammar.json)
   set(PARSE_MAP ${CMAKE_BINARY_DIR}/f1/parse_map.json)
   execute_process(
-    COMMAND ${GRAMMAR_VENV}/bin/python ${CMAKE_SOURCE_DIR}/grammars/g4_to_json.py
+    COMMAND ${GRAMMAR_PYTHON} -m grammar_mutator.grammar.g4_to_json
             ${_start_option} --meta-dir ${CMAKE_BINARY_DIR}/antlr4_meta
             --parse-map ${PARSE_MAP} -o ${GRAMMAR_JSON} ${G4_FILES}
     RESULT_VARIABLE result)
@@ -240,7 +251,7 @@ if (_g4_file_count GREATER 0)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_support_files})
     if (EXISTS "${G4_SUPPORT_DIR}/transformGrammar.py")
       execute_process(
-        COMMAND ${GRAMMAR_VENV}/bin/python ${G4_SUPPORT_DIR}/transformGrammar.py
+        COMMAND ${GRAMMAR_PYTHON} ${G4_SUPPORT_DIR}/transformGrammar.py
         WORKING_DIRECTORY ${G4_WORK_DIR}
         RESULT_VARIABLE result)
       if (result)
@@ -253,7 +264,7 @@ if (_g4_file_count GREATER 0)
 else ()
   set(GRAMMAR_JSON ${GRAMMAR_FILE})
   execute_process(
-    COMMAND ${PYTHON} ${CMAKE_SOURCE_DIR}/grammars/f1_g4_translate.py ${GRAMMAR_JSON} ${CMAKE_BINARY_DIR}/f1
+    COMMAND ${GRAMMAR_PYTHON} -m grammar_mutator.grammar.f1_g4_translate ${GRAMMAR_JSON} ${CMAKE_BINARY_DIR}/f1
     RESULT_VARIABLE result
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
   if (result)
@@ -268,7 +279,7 @@ else ()
   set(G4_BUILD OFF)
 endif ()
 execute_process(
-  COMMAND ${PYTHON} ${CMAKE_SOURCE_DIR}/grammars/f1_c_gen.py ${GRAMMAR_JSON} ${CMAKE_BINARY_DIR}/f1
+  COMMAND ${GRAMMAR_PYTHON} -m grammar_mutator.grammar.f1_c_gen ${GRAMMAR_JSON} ${CMAKE_BINARY_DIR}/f1
   RESULT_VARIABLE result
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 if (result)

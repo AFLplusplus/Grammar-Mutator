@@ -1,8 +1,8 @@
 #!/bin/bash
 # Run the smoke campaign in the container. campaign/run-campaign.sh starts
 # this script. /work is the Docker volume of the work data. The result folder
-# on the host is mounted under its own name, so that report.py names a new
-# README.md after it.
+# on the host is mounted under its own name, so that the campaign report
+# names a new README.md after it.
 #
 # Usage: in-container.sh [--seconds N] [--runs LIST] [--new-seed-sets]
 #                        [--result DIR] [--env NAME=VALUE]...
@@ -47,9 +47,13 @@ while [ $# -gt 0 ]; do
 done
 
 TOOLS=/opt/campaign
+# Run a module of the Python package of the campaign tools (the package
+# grammar_mutator of the working tree, in $TOOLS/python). uv passes SIGINT
+# and SIGTERM to Python.
+PY=(uv run --project "$TOOLS/python" --frozen --no-default-groups --quiet python)
 JERRY=/opt/jerryscript-3.0.0/build/bin/jerry
-# The sample harness that reports the run status (js-status). An image of an
-# older commit has no harness.
+# The sample harness that reports the run status (js-status), from the
+# campaign files of the working tree
 JERRY_STATUS=/opt/harness/jerry-status
 MRUBY=/opt/mruby-4.0.0/bin/mruby
 WORK=/work
@@ -77,7 +81,7 @@ log() {
 }
 
 collect() {
-  python3 "$TOOLS/collect.py" "$@"
+  "${PY[@]}" -m grammar_mutator.campaign.collect "$@"
 }
 
 # The process of the long step that is active now
@@ -91,8 +95,8 @@ report() {
   if ! compgen -G "$RESULT/*/run.txt" > /dev/null; then
     return 0
   fi
-  if ! python3 "$TOOLS/report.py" "$RESULT"; then
-    echo "in-container.sh: report.py failed" >&2
+  if ! "${PY[@]}" -m grammar_mutator.campaign.report "$RESULT"; then
+    echo "in-container.sh: the campaign report failed" >&2
     report_failed=yes
   fi
 }
@@ -162,7 +166,7 @@ done
 case " ${selected[*]} " in
   *" js-status "*)
     [ -x "$JERRY_STATUS" ] ||
-      die "js-status needs the harness campaign/harness/jerry-status.c in the mutator commit"
+      die "js-status needs the harness $JERRY_STATUS (campaign/harness/jerry-status.c)"
     ;;
 esac
 
@@ -213,7 +217,7 @@ CPUFREQ=/sys/devices/system/cpu/cpu0/cpufreq
 # again from the download each time.
 log "make the JavaScript seeds from the test suites"
 rm -rf "${FETCH:?}/seeds"
-step python3 "$TOOLS/js-seed-tool/get_seeds.py" fetch "$FETCH" > "$LOGS/fetch.log" 2>&1 \
+step "${PY[@]}" -m grammar_mutator.seeds.javascript fetch "$FETCH" > "$LOGS/fetch.log" 2>&1 \
   || { tail -20 "$LOGS/fetch.log"; die "the seed download failed"; }
 
 if [ "$new_seed_sets" = yes ]; then
@@ -222,7 +226,7 @@ if [ "$new_seed_sets" = yes ]; then
   mkdir -p "$new/flat" "$RESULT/seed-sets"
 
   log "keep the JavaScript seeds that JerryScript runs"
-  step python3 "$TOOLS/js-seed-tool/get_seeds.py" filter --cmd "$JERRY {shims} {seed}" \
+  step "${PY[@]}" -m grammar_mutator.seeds.javascript filter --cmd "$JERRY {shims} {seed}" \
     "$FETCH/seeds" "$new/kept" > "$LOGS/filter.log" 2>&1 \
     || { tail -20 "$LOGS/filter.log"; die "the seed filter failed"; }
   find "$new/kept" -type f -exec cp -t "$new/flat" {} +
@@ -283,7 +287,7 @@ VALIDITY_STEPS=25
 VALIDITY_TRIMS=25
 VALIDITY_TIMEOUT_MS=1000
 
-# The validity check: for each target of validity.py, choose the seeds,
+# The validity check: for each target of the validity module, choose the seeds,
 # write the outputs of each stage, run each output in the target, and write
 # the results. The outputs stay in the volume, in validity/<stamp>. The
 # result folder gets the files only at the end, so a check that stops early
@@ -293,8 +297,8 @@ validity_check() {
   local -a targets=()
   local -A outputs_line=()
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
-  mapfile -t targets < <(python3 "$TOOLS/validity.py" targets)
-  [ "${#targets[@]}" -gt 0 ] || die "validity.py names no target"
+  mapfile -t targets < <("${PY[@]}" -m grammar_mutator.campaign.validity targets)
+  [ "${#targets[@]}" -gt 0 ] || die "the validity module names no target"
   for entry in "${targets[@]}"; do
     read -r target grammar <<< "$entry"
     # The seed set and the mutator build of a target have its name
@@ -305,7 +309,7 @@ validity_check() {
     dir=$WORK/validity/$stamp/$target
     mkdir -p "$dir"
     log "$target: choose $VALIDITY_SAMPLE seeds"
-    python3 "$TOOLS/validity.py" sample "$seeds" "$VALIDITY_SAMPLE" \
+    "${PY[@]}" -m grammar_mutator.campaign.validity sample "$seeds" "$VALIDITY_SAMPLE" \
       "$VALIDITY_RNG_SEED" "$dir/seeds" \
       || die "$target: the seed sample failed"
     log "$target: write the outputs of each stage"
@@ -316,7 +320,7 @@ validity_check() {
       || die "$target: the outputs mode printed no outputs line"
     outputs_line[$target]=$line
     log "$target: run each output in the target"
-    step python3 "$TOOLS/validity.py" classify "$target" "$dir/out" \
+    step "${PY[@]}" -m grammar_mutator.campaign.validity classify "$target" "$dir/out" \
       "$dir/results.tsv" --timeout-ms "$VALIDITY_TIMEOUT_MS" \
       --jerry "$JERRY" --shims "$SEEDS/shims.js" --mruby "$MRUBY" \
       || die "$target: the classify step failed"
@@ -337,7 +341,7 @@ validity_check() {
     done
     echo "work_folder: validity/$stamp"
   } > "$RESULT/settings.txt"
-  python3 "$TOOLS/validity.py" report "$RESULT" || die "the report failed"
+  "${PY[@]}" -m grammar_mutator.campaign.validity report "$RESULT" || die "the report failed"
   log "the validity check is done"
 }
 

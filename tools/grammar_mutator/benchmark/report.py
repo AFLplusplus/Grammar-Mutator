@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -11,8 +10,8 @@
 #
 """Write the generated part of the README.md of a benchmark result.
 
-Usage: report.py RESULT_DIR [--check]
-       report.py -h | --help
+Usage: python -m grammar_mutator.benchmark.report RESULT_DIR [--check]
+       python -m grammar_mutator.benchmark.report -h | --help
 
 RESULT_DIR holds the raw output files (*.txt) of benchmark-<name> and
 platform.sh. The script writes the tables between two marker lines of
@@ -154,7 +153,10 @@ CACHE_CLEARS_NOTE = (
 CACHE_WINDOW_QUARTER = "over the last quarter of the mutants"
 CACHE_WINDOW_FALLBACK = "over the last two records"
 
-USAGE = "usage: report.py RESULT_DIR [--check]\n       report.py -h | --help"
+USAGE = (
+    "usage: python -m grammar_mutator.benchmark.report RESULT_DIR [--check]\n"
+    "       python -m grammar_mutator.benchmark.report -h | --help"
+)
 
 PLACEHOLDER = "Write this section by hand."
 
@@ -181,18 +183,14 @@ class Record:
         try:
             return int(value)
         except ValueError:
-            raise ReportError(
-                f"{self.where}: '{key}={value}' is not a whole number"
-            ) from None
+            raise ReportError(f"{self.where}: '{key}={value}' is not a whole number") from None
 
     def number(self, key: str) -> float:
         value = self.text(key)
         try:
             return float(value)
         except ValueError:
-            raise ReportError(
-                f"{self.where}: '{key}={value}' is not a number"
-            ) from None
+            raise ReportError(f"{self.where}: '{key}={value}' is not a number") from None
 
 
 @dataclass
@@ -327,9 +325,7 @@ def build_run(path: Path, records: list) -> Run:
         elif rec.kind == "entry":
             entry = Entry(rec.text("name"), rec.integer("bytes"), rec.integer("nodes"))
             if entry.name in by_name:
-                raise ReportError(
-                    f"{rec.where}: entry '{entry.name}' is there more than once"
-                )
+                raise ReportError(f"{rec.where}: entry '{entry.name}' is there more than once")
             entries.append(entry)
             by_name[entry.name] = entry
         elif rec.kind in ("stage", "trim"):
@@ -339,20 +335,14 @@ def build_run(path: Path, records: list) -> Run:
             entry = by_name[name]
             if rec.kind == "trim":
                 if entry.trim_us is not None:
-                    raise ReportError(
-                        f"{rec.where}: the trim record of entry '{name}'"
-                        " is there more than once"
-                    )
+                    raise ReportError(f"{rec.where}: the trim record of entry '{name}' is there more than once")
                 entry.trim_us = rec.number("us_per_step")
                 continue
             stage = rec.text("stage")
             if stage not in STAGES:
                 raise ReportError(f"{rec.where}: unknown stage '{stage}'")
             if stage in entry.stages:
-                raise ReportError(
-                    f"{rec.where}: the {stage} stage of entry '{name}'"
-                    " is there more than once"
-                )
+                raise ReportError(f"{rec.where}: the {stage} stage of entry '{name}' is there more than once")
             rec.integer("steps")
             for key in ("us_per_output", "dup_pct", "same_pct"):
                 rec.number(key)
@@ -498,9 +488,7 @@ def load_result(folder: Path) -> Result:
         first = next((ln for ln in content.splitlines() if ln.strip()), "")
         if first.startswith("date:"):
             if platform_name is not None:
-                raise ReportError(
-                    f"{path.name}: second platform file (the first is {platform_name})"
-                )
+                raise ReportError(f"{path.name}: second platform file (the first is {platform_name})")
             platform_name = path.name
             result.platform = "\n".join(content.splitlines())
             continue
@@ -511,25 +499,19 @@ def load_result(folder: Path) -> Result:
         mode = head.text("mode")
         grammar = head.text("grammar")
         if mode not in ("run", "digest", "cache"):
-            raise ReportError(
-                f"{path.name}: the mode '{mode}' is not run, digest, or cache"
-            )
+            raise ReportError(f"{path.name}: the mode '{mode}' is not run, digest, or cache")
         for name in ("version", "system", "machine"):
             value = head.text(name)
             if name in shared and shared[name][0] != value:
                 raise ReportError(
-                    f"{path.name}: {name}={value} differs from"
-                    f" {name}={shared[name][0]} in {shared[name][1]}"
+                    f"{path.name}: {name}={value} differs from {name}={shared[name][0]} in {shared[name][1]}"
                 )
             shared.setdefault(name, (value, path.name))
         if head.fields.get("optimized") == "0":
             result.unoptimized.append(path.name)
         key = (grammar, mode)
         if key in seen:
-            raise ReportError(
-                f"{path.name}: the same grammar '{grammar}' and mode '{mode}'"
-                f" as {seen[key]}"
-            )
+            raise ReportError(f"{path.name}: the same grammar '{grammar}' and mode '{mode}' as {seen[key]}")
         seen[key] = path.name
         if mode == "run":
             result.runs.append(build_run(path, records))
@@ -538,9 +520,7 @@ def load_result(folder: Path) -> Result:
         else:
             result.caches.append(build_cache(path, records))
     if platform_name is None:
-        raise ReportError(
-            f"{folder}: no platform file (a file that starts with 'date:')"
-        )
+        raise ReportError(f"{folder}: no platform file (a file that starts with 'date:')")
     if not result.runs and not result.digests and not result.caches:
         raise ReportError(f"{folder}: no run, digest, or cache file")
     return result
@@ -616,12 +596,7 @@ SKIP_NOTE = (
 
 
 def has_skip(runs: list) -> bool:
-    return any(
-        "skip_pct" in rec.fields
-        for run in runs
-        for e in run.entries
-        for rec in e.stages.values()
-    )
+    return any("skip_pct" in rec.fields for run in runs for e in run.entries for rec in e.stages.values())
 
 
 def rate_rows(runs: list, skip: bool) -> list:
@@ -636,9 +611,7 @@ def rate_rows(runs: list, skip: bool) -> list:
                     continue
                 row += [rec.text("dup_pct"), rec.text("same_pct")]
                 if skip:
-                    row.append(
-                        rec.text("skip_pct") if "skip_pct" in rec.fields else MISSING
-                    )
+                    row.append(rec.text("skip_pct") if "skip_pct" in rec.fields else MISSING)
             rows.append(row)
     return rows
 
@@ -681,9 +654,7 @@ def size_rows(runs: list) -> list:
         for low, high, name in SIZE_BANDS:
             times = [s.parse_us for s in run.seeds_parsed if low <= s.bytes < high]
             if times:
-                rows.append(
-                    [run.grammar, name, count(len(times)), us(statistics.median(times))]
-                )
+                rows.append([run.grammar, name, count(len(times)), us(statistics.median(times))])
     return rows
 
 
@@ -838,12 +809,11 @@ def render(result: Result) -> str:
         rate_titles += [f"{title} dup %", f"{title} same %"]
         if skip:
             rate_titles.append(f"{title} skip %")
-    rates = table(["Grammar", "Entry"] + rate_titles, rate_rows(runs, skip), NO_RUN)
+    rates = table(["Grammar", "Entry", *rate_titles], rate_rows(runs, skip), NO_RUN)
     if skip:
         rates += "\n\n" + SKIP_NOTE
     warnings = "".join(
-        f"Warning: {name} comes from a build without optimization.\n\n"
-        for name in sorted(result.unoptimized)
+        f"Warning: {name} comes from a build without optimization.\n\n" for name in sorted(result.unoptimized)
     )
     return REPORT.format(
         platform=result.platform,
@@ -855,7 +825,7 @@ def render(result: Result) -> str:
         parse=render_parse(runs),
         cache=render_cache(caches),
         times=table(
-            ["Grammar", "Entry", "Bytes", "Nodes"] + stage_titles + ["Trim (µs/step)"],
+            ["Grammar", "Entry", "Bytes", "Nodes", *stage_titles, "Trim (µs/step)"],
             time_rows(runs),
             NO_RUN,
         ),
@@ -874,9 +844,7 @@ def render(result: Result) -> str:
     )
 
 
-def update_readme(
-    text: str | None, generated: str, title: str, where: str = "README.md"
-) -> str:
+def update_readme(text: str | None, generated: str, title: str, where: str = "README.md") -> str:
     """Put the generated part between the markers of the README text.
 
     TITLE is the name of the result folder. It names a new README.
@@ -888,10 +856,7 @@ def update_readme(
     starts = text.count(START_MARKER)
     ends = text.count(END_MARKER)
     if starts != 1 or ends != 1:
-        raise ReportError(
-            f"{where}: need exactly one start marker and one end marker"
-            f" (found {starts} and {ends})"
-        )
+        raise ReportError(f"{where}: need exactly one start marker and one end marker (found {starts} and {ends})")
     begin = text.index(START_MARKER)
     end = text.index(END_MARKER)
     if end < begin:
@@ -911,9 +876,7 @@ def read_readme(folder: Path) -> str | None:
 def expected_readme(folder: Path) -> str:
     folder = Path(folder)
     generated = render(load_result(folder))
-    return update_readme(
-        read_readme(folder), generated, folder.resolve().name, str(folder / "README.md")
-    )
+    return update_readme(read_readme(folder), generated, folder.resolve().name, str(folder / "README.md"))
 
 
 def check(folder: Path) -> bool:
@@ -928,11 +891,7 @@ def main(argv: list) -> int:
         return 0
     args = [a for a in argv if a != "--check"]
     checking = len(args) != len(argv)
-    if (
-        len(argv) - len(args) > 1
-        or len(args) != 1
-        or args[0].startswith("-")
-    ):
+    if len(argv) - len(args) > 1 or len(args) != 1 or args[0].startswith("-"):
         print(USAGE, file=sys.stderr)
         return 2
     folder = Path(args[0])

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -11,7 +10,7 @@
 #
 """Convert ANTLR 4 grammar (.g4) files into the JSON grammar format.
 
-The JSON grammar goes to f1_c_gen.py, which writes the test case generator.
+The JSON grammar goes to f1_c_gen, which writes the test case generator.
 The conversion does these steps:
 
 - It reads the .g4 files with the ANTLR 4 meta-grammar (grammars/antlr4).
@@ -33,11 +32,11 @@ The conversion does these steps:
 
 # The generated ANTLR parser has no type information, so the parse tree
 # contexts have the type Any.
-# ruff: noqa: ANN401
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import sys
 import unicodedata
@@ -47,8 +46,11 @@ from typing import TYPE_CHECKING, Any, Tuple, Union
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
+    from types import ModuleType
 
-META_DIR = Path(__file__).resolve().parent / "antlr4"
+# The ANTLR 4 meta-grammar and its LexerAdaptor.py in grammars/antlr4 of the
+# repository
+META_DIR = Path(__file__).resolve().parents[3] / "grammars" / "antlr4"
 # The default folder of the generated meta-grammar parser
 DEFAULT_META_PARSER_DIR = META_DIR / "generated"
 
@@ -340,19 +342,41 @@ def char_set_members(text: str) -> frozenset[str]:
 # ---------------------------------------------------------------------------
 
 
+def load_module(name: str, path: Path) -> ModuleType:
+    """Load the module `name` from the file `path` into sys.modules.
+
+    The generated lexer imports LexerAdaptor, and LexerAdaptor imports
+    ANTLRv4Parser, by their top-level names. So each module goes into
+    sys.modules under its top-level name. A module of the same name from
+    another file is loaded again.
+    """
+    module = sys.modules.get(name)
+    if module is not None and getattr(module, "__file__", None) == str(path):
+        return module
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        msg = f"cannot load the module {name} from {path}"
+        raise G4Error(msg)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        del sys.modules[name]
+        raise
+    return module
+
+
 def load_meta_parser(generated: Path) -> tuple[Any, Any]:
-    """Import the generated ANTLR 4 meta-grammar lexer and parser."""
+    """Load the generated ANTLR 4 meta-grammar lexer and parser."""
     if not (generated / "ANTLRv4Parser.py").exists():
         msg = f"the meta-grammar parser is missing in {generated}; build it first"
         raise G4Error(msg)
-    for path in (str(generated), str(META_DIR)):
-        if path not in sys.path:
-            sys.path.insert(0, path)
-    # The generated modules are on sys.path only from here.
-    from ANTLRv4Lexer import ANTLRv4Lexer  # noqa: PLC0415
-    from ANTLRv4Parser import ANTLRv4Parser  # noqa: PLC0415
-
-    return ANTLRv4Lexer, ANTLRv4Parser
+    # The order of the imports between the modules
+    parser = load_module("ANTLRv4Parser", generated / "ANTLRv4Parser.py")
+    load_module("LexerAdaptor", META_DIR / "LexerAdaptor.py")
+    lexer = load_module("ANTLRv4Lexer", generated / "ANTLRv4Lexer.py")
+    return lexer.ANTLRv4Lexer, parser.ANTLRv4Parser
 
 
 class SyntaxErrorCounter:
@@ -857,7 +881,7 @@ class JsonWriter:
             return result
         return [self.sequence(node, owner, in_parser=in_parser)]
 
-    def sequence(self, node: Node, owner: str, *, in_parser: bool) -> list[Symbol]:  # noqa: PLR0911
+    def sequence(self, node: Node, owner: str, *, in_parser: bool) -> list[Symbol]:
         if isinstance(node, Seq):
             symbols: list[Symbol] = []
             for item in node.items:
@@ -1016,9 +1040,7 @@ def clean(rules: dict[str, list[list[Symbol]]]) -> dict[str, list[list[Symbol]]]
             kept[k].append(alternative)
     reachable = reachable_keys(kept, START_KEY)
     result = {START_KEY: kept[START_KEY]}
-    for k, alternatives in kept.items():
-        if k in reachable and k != START_KEY:
-            result[k] = alternatives
+    result.update((k, alternatives) for k, alternatives in kept.items() if k in reachable and k != START_KEY)
     return result
 
 

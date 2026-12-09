@@ -2,11 +2,12 @@
 # Build and run the tests of the C++ matcher (tests/g4/matcher_test.cpp).
 # Usage: tests/g4/run_matcher_tests.sh [<test name>...]
 # Run it from the repository root after a build of a .g4 grammar. Set
-# BUILD_DIR for CMake. The script needs java, the ANTLR jar, the Python tools
-# of the build, and the ANTLR C++ runtime of the build.
+# BUILD_DIR for CMake. The script needs java, the ANTLR jar, the Python
+# environment of the build (.venv, or the venv folder of a CMake build), and
+# the ANTLR C++ runtime of the build.
 #
 # For each folder in tests/g4/grammars, the script makes the JSON grammar
-# (g4_to_json.py), the parse tables (g4_c_gen.py), and the C++ lexer and parser
+# (g4_to_json), the parse tables (g4_c_gen), and the C++ lexer and parser
 # (the jar), all in the C++ namespace t_<folder>. The .h and .cpp files of the
 # folder go with them. The test grammar "json" is grammars/g4/JSON.g4. Then
 # the script compiles the test program with the matcher, the tree code in
@@ -41,9 +42,9 @@ generate() {
     set -- "$src"/*.g4
   fi
   # shellcheck disable=SC2086 # $meta_option is empty or two words
-  "$python" "$root/grammars/g4_to_json.py" $meta_option \
+  "$python" -m grammar_mutator.grammar.g4_to_json $meta_option \
     --parse-map "$out/parse_map.json" -o "$out/grammar.json" "$@" > "$out/log" 2>&1
-  "$python" "$root/grammars/g4_c_gen.py" --grammar "$out/grammar.json" \
+  "$python" -m grammar_mutator.grammar.g4_c_gen --grammar "$out/grammar.json" \
     --parse-map "$out/parse_map.json" --namespace "t_$name" -o "$out" >> "$out/log" 2>&1
   java -jar "$jar" -Dlanguage=Cpp -package "t_$name" -no-listener -Xexact-output-dir \
     -o "$out" "$@" >> "$out/log" 2>&1

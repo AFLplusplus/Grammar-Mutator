@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -11,12 +10,13 @@
 #
 """The validity check of the mutator outputs.
 
-Usage: validity.py sample SEED_DIR COUNT RNG_SEED DEST
-       validity.py classify TARGET OUT_DIR RESULTS_TSV [--timeout-ms N]
-                   [--jobs N] [--jerry PATH] [--shims PATH] [--mruby PATH]
-       validity.py report RESULT_DIR [--check]
-       validity.py targets
-       validity.py -h | --help
+Usage: python -m grammar_mutator.campaign.validity sample SEED_DIR COUNT RNG_SEED DEST
+       python -m grammar_mutator.campaign.validity classify TARGET OUT_DIR RESULTS_TSV
+           [--timeout-ms N] [--jobs N] [--jerry PATH] [--shims PATH]
+           [--mruby PATH]
+       python -m grammar_mutator.campaign.validity report RESULT_DIR [--check]
+       python -m grammar_mutator.campaign.validity targets
+       python -m grammar_mutator.campaign.validity -h | --help
 
 sample    Copy COUNT seeds of SEED_DIR to DEST. The choice depends only on
           the names and RNG_SEED, so it is the same on each run.
@@ -38,6 +38,7 @@ timeout, and signal<N>.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import random
 import re
@@ -208,11 +209,13 @@ def run_output(cmd: list, timeout_ms: int, cwd: Path | None = None) -> tuple:
         cwd=cwd,
     )
     kept = bytearray()
+    stdout = proc.stdout
+    assert stdout is not None  # stdout=PIPE
 
     # Read all output, so that the target never waits for the pipe, but
     # keep only the first OUTPUT_LIMIT bytes. Nothing goes to a file.
     def drain() -> None:
-        fd = proc.stdout.fileno()
+        fd = stdout.fileno()
         while True:
             chunk = os.read(fd, 65536)
             if not chunk:
@@ -230,47 +233,32 @@ def run_output(cmd: list, timeout_ms: int, cwd: Path | None = None) -> tuple:
         timed_out = True
         returncode = None
     # Stop the process and the children that it started
-    try:
+    with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
     proc.wait()
     reader.join(timeout=READER_WAIT_S)
     if not reader.is_alive():
-        proc.stdout.close()
+        stdout.close()
     return returncode, timed_out, bytes(kept).decode("utf-8", errors="replace")
 
 
 def sample_seeds(seed_dir: Path, count: int, rng_seed: int, dest: Path) -> list:
     """Copy COUNT seeds to DEST. Return the chosen names, sorted."""
-    names = sorted(
-        p.name for p in seed_dir.iterdir() if p.is_file() and not p.name.startswith(".")
-    )
-    if count >= len(names):
-        chosen = names
-    else:
-        chosen = random.Random(rng_seed).sample(names, count)
+    names = sorted(p.name for p in seed_dir.iterdir() if p.is_file() and not p.name.startswith("."))
+    chosen = names if count >= len(names) else random.Random(rng_seed).sample(names, count)
     dest.mkdir(parents=True, exist_ok=True)
     for name in chosen:
         shutil.copyfile(seed_dir / name, dest / name)
     return sorted(chosen)
 
 
-def classify_dir(
-    target: str, out_dir: Path, results: Path, timeout_ms: int, jobs: int, paths: dict
-) -> None:
+def classify_dir(target: str, out_dir: Path, results: Path, timeout_ms: int, jobs: int, paths: dict) -> None:
     """Run each output of OUT_DIR/outputs.tsv and write the results file."""
-    entries = [
-        line.split("\t")
-        for line in (out_dir / "outputs.tsv").read_text(encoding="utf-8").splitlines()
-        if line
-    ]
+    entries = [line.split("\t") for line in (out_dir / "outputs.tsv").read_text(encoding="utf-8").splitlines() if line]
     # The target runs in OUT_DIR with the relative path of the output, so
     # that a message does not hold the folder. The tool paths must be
     # absolute for that.
-    merged = {
-        name: os.path.abspath(path) for name, path in {**DEFAULT_PATHS, **paths}.items()
-    }
+    merged = {name: os.path.abspath(path) for name, path in {**DEFAULT_PATHS, **paths}.items()}
 
     def run_one(entry: list) -> str:
         stage, rel = entry[0], entry[1]
@@ -415,8 +403,10 @@ def render_target(target: str, title: str, rows: list, settings: dict) -> str:
         not_written += f"; outputs that the mutator dropped: {made['dropped']}"
     parts = [
         f"## {title}",
-        f"Seeds: {made.get('seeds', NO_VALUE)}, with a tree: {made.get('trees', NO_VALUE)}. "
-        f"Outputs: {total:,} ({not_written}).",
+        (
+            f"Seeds: {made.get('seeds', NO_VALUE)}, with a tree: {made.get('trees', NO_VALUE)}. "
+            f"Outputs: {total:,} ({not_written})."
+        ),
         table(header, table_rows),
     ]
 
@@ -429,9 +419,7 @@ def render_target(target: str, title: str, rows: list, settings: dict) -> str:
     else:
         parts.append("No output gave a signal.")
 
-    errors = sorted(
-        (c for c in counts if is_error(c)), key=lambda c: (-counts[c], c)
-    )[:MESSAGE_CLASSES]
+    errors = sorted((c for c in counts if is_error(c)), key=lambda c: (-counts[c], c))[:MESSAGE_CLASSES]
     for cls in errors:
         messages = {}
         for row in outputs:
@@ -441,8 +429,7 @@ def render_target(target: str, title: str, rows: list, settings: dict) -> str:
         top = sorted(messages.items(), key=lambda item: (-item[1], item[0]))
         top = top[:MESSAGES_PER_CLASS]
         parts.append(
-            f"### Common messages: {cls}\n\n"
-            + table(["Count", "Message"], [[f"{n:,}", md_escape(m)] for m, n in top])
+            f"### Common messages: {cls}\n\n" + table(["Count", "Message"], [[f"{n:,}", md_escape(m)] for m, n in top])
         )
     return "\n\n".join(parts)
 
@@ -475,9 +462,7 @@ def expected_readme(folder: Path) -> str:
     block = f"{START_MARKER}\n\n{render(folder)}\n{END_MARKER}"
     path = folder / "README.md"
     if not path.exists():
-        return SKELETON.format(
-            title=folder.resolve().name, placeholder=PLACEHOLDER, block=block
-        )
+        return SKELETON.format(title=folder.resolve().name, placeholder=PLACEHOLDER, block=block)
     with open(path, encoding="utf-8", newline="") as handle:
         text = handle.read()
     if text.count(START_MARKER) != 1 or text.count(END_MARKER) != 1:
@@ -513,7 +498,7 @@ def update_readme(folder: Path, check: bool) -> int:
 
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(
-        prog="validity.py", description="The validity check of the mutator outputs."
+        prog="python -m grammar_mutator.campaign.validity", description="The validity check of the mutator outputs."
     )
     commands = parser.add_subparsers(dest="command", required=True)
 

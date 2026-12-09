@@ -24,24 +24,46 @@ on:
   pull_request:
 
 jobs:
-  # Always run. The unit tests of the benchmark report script, of the
-  # JavaScript seed tool, of the smoke campaign scripts, and of the validity
-  # check script run here. They also check that the committed benchmark,
-  # campaign, and validity results match the scripts.
+  # Always run. The unit tests of the benchmark report module, of the
+  # JavaScript seed recipe, of the smoke campaign modules, and of the validity
+  # check module run here. They also check that the committed benchmark,
+  # campaign, and validity results match the modules.
   # A pull request of only results skips the build jobs.
   benchmark-report:
     runs-on: ubuntu-24.04
 
     steps:
     - uses: actions/checkout@v4
-    - name: Test the benchmark report script
-      run: python3 -m unittest discover -s tests/python -p 'test_benchmark_report.py' -v
-    - name: Test the JavaScript seed tool
-      run: python3 -m unittest discover -s tests/python -p 'test_js_seeds.py' -v
-    - name: Test the smoke campaign scripts
-      run: python3 -m unittest discover -s tests/python -p 'test_campaign.py' -v
-    - name: Test the validity check script
-      run: python3 -m unittest discover -s tests/python -p 'test_validity.py' -v
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        version: "0.13.10"
+    - name: Test the benchmark report module
+      run: uv run --frozen python -m unittest discover -s tests/python -p 'test_benchmark_report.py' -v
+    - name: Test the JavaScript seed recipe
+      run: uv run --frozen python -m unittest discover -s tests/python -p 'test_js_seeds.py' -v
+    - name: Test the smoke campaign modules
+      run: uv run --frozen python -m unittest discover -s tests/python -p 'test_campaign.py' -v
+    - name: Test the validity check module
+      run: uv run --frozen python -m unittest discover -s tests/python -p 'test_validity.py' -v
+
+  # Always run. Check the format, the lint rules, and the types of the Python
+  # package (the settings are in pyproject.toml).
+  python-lint:
+    runs-on: ubuntu-24.04
+
+    steps:
+    - uses: actions/checkout@v4
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        version: "0.13.10"
+    - name: Check that uv.lock matches pyproject.toml
+      run: uv lock --check
+    - name: Check the format
+      run: uv run --frozen ruff format --check
+    - name: Check the lint rules
+      run: uv run --frozen ruff check
+    - name: Check the types
+      run: uv run --frozen ty check
 
   # Decide whether the change needs the build jobs. A pull request that changes
   # only documentation skips them. GitHub counts a skipped job as passed, so the
@@ -82,9 +104,9 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
+    - uses: astral-sh/setup-uv@v10.4.2
       with:
-        python-version-file: .python-version
+        version: "0.13.10"
     - name: Install the Python tools
       run: make -f GNUmakefile deps
     - name: Check the code format
@@ -108,9 +130,9 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
+    - uses: astral-sh/setup-uv@v10.4.2
       with:
-        python-version-file: .python-version
+        version: "0.13.10"
     - name: Install dependencies
       run: |
         bash .github/workflows/setup-deps.sh
@@ -186,13 +208,18 @@ jobs:
     - name: Benchmark program cache mode
       run: tests/benchmark/check_cache.sh "${{ matrix.grammar }}" "tests/g4/corpus/${{ matrix.grammar }}"
 
+  # The CMake build of a JSON grammar with uv: the build makes the Python
+  # environment in the build folder
   cmake-build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        version: "0.13.10"
     - name: Install dependencies
       run: |
         bash .github/workflows/setup-deps.sh
@@ -224,6 +251,8 @@ jobs:
 
   # The parse time limit of a JSON grammar build stops a slow parse. The test
   # grammar is ambiguous, so the parse time of a long list grows exponentially.
+  # The job does not install uv, so the CMake build runs the Python package
+  # with python3.
   json-parse-limit:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -247,19 +276,21 @@ jobs:
         VALGRIND="valgrind --leak-check=full --errors-for-leak-kinds=definite --error-exitcode=99" \
           BUILD_DIR=build tests/json/test_parse_limit.sh ambiguous
 
+  # The make build of a JSON grammar without uv, as AFL++ builds the mutator:
+  # UV= makes the build run the Python package with python3
   make-build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
     - name: Install dependencies
       run: |
         bash .github/workflows/setup-deps.sh
     - name: Compile
       run: |
-        make -f GNUmakefile ENABLE_TESTING=1 GRAMMAR_FILE=grammars/ruby.json ANTLR_JAR_LOCATION=./antlr-4.13.2-complete.jar -j$(nproc)
+        make -f GNUmakefile UV= ENABLE_TESTING=1 GRAMMAR_FILE=grammars/ruby.json ANTLR_JAR_LOCATION=./antlr-4.13.2-complete.jar -j$(nproc)
     - name: Unit testing
       run: |
         make -f GNUmakefile test

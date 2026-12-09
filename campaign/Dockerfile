@@ -3,8 +3,10 @@
 #
 # campaign/run-campaign.sh makes the build context and builds this file. The
 # context holds mutator.tar (a "git archive" of the mutator commit) and tools/
-# (the campaign scripts of the working tree). Each part has its own layer, so
-# a campaign on a new commit builds only the last two layers again.
+# (the campaign tools of the working tree). tools/ holds the scripts, the
+# Python package in python/, and the harness sources in harness/. Each part
+# has its own layer, so a campaign on a new commit builds only the last
+# layers again.
 
 # The base image is pinned by its digest, so that a rebuild after a Docker
 # reset gets the same base. run-campaign.sh records the compiler and package
@@ -78,42 +80,56 @@ RUN curl -fsSL -o /opt/antlr-4.13.2-complete.jar \
  && echo "0ed13668906e86dbc0dcddf30fdee68c10203dea4e83852b4edb810821bee3c4  /opt/antlr4-cpp-runtime-4.13.2-source.zip" \
     | sha256sum -c -
 
-# Layer 6: the mutator of one commit, built for ruby.json and for the
+# Layer 6: uv, from the official image, pinned by its digest. uv runs the
+# Python package of a mutator commit and the campaign tools with the python3
+# of the image.
+COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f \
+     /uv /uvx /usr/local/bin/
+ENV UV_PYTHON_PREFERENCE=only-system
+
+# Layer 7: the mutator of one commit, built for ruby.json and for the
 # JavaScript .g4 grammar. The JavaScript build reuses the ANTLR C++ runtime of
-# the ruby.json build.
+# the ruby.json build. A commit with the Python package (pyproject.toml and
+# tools/grammar_mutator) runs its Python tools with uv. An older commit (1.6.0
+# and before) has the old scripts: "make deps" installs their packages into
+# .venv with pip. MAKE_JOBS is the number of parallel make jobs (default: the
+# number of CPUs).
+ARG MAKE_JOBS
 ADD mutator.tar /opt/gm-src/
 RUN cp -a /opt/gm-src /opt/gm-ruby \
  && cp /opt/antlr4-cpp-runtime-4.13.2-source.zip \
       /opt/gm-ruby/third_party/antlr4-cpp-runtime/ \
  && cd /opt/gm-ruby \
- && make -j"$(nproc)" GRAMMAR_FILE=grammars/ruby.json \
+ && make -j"${MAKE_JOBS:-$(nproc)}" GRAMMAR_FILE=grammars/ruby.json \
       ANTLR_JAR_LOCATION=/opt/antlr-4.13.2-complete.jar \
  && test -f libgrammarmutator-ruby.so && test -x grammar_generator-ruby
 RUN cp -a /opt/gm-src /opt/gm-js \
  && cp -a /opt/gm-ruby/third_party/antlr4-cpp-runtime/. \
       /opt/gm-js/third_party/antlr4-cpp-runtime/ \
  && cd /opt/gm-js \
- && make deps \
- && make -j"$(nproc)" \
+ && if [ ! -f pyproject.toml ] || [ ! -d tools/grammar_mutator ]; then make deps; fi \
+ && make -j"${MAKE_JOBS:-$(nproc)}" \
       GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascript/JavaScriptParser.g4" \
       G4_SUPPORT_DIR=grammars/g4/javascript/Cpp \
       ANTLR_JAR_LOCATION=/opt/antlr-4.13.2-complete.jar \
  && test -f libgrammarmutator-javascript.so && test -x grammar_parser-javascript
 
-# The sample harness of the js-status run, if the commit has it. The
-# JerryScript libraries of build-status have line information, so the harness
-# can report where a run stopped. The test checks the status records.
-RUN if [ -f /opt/gm-src/campaign/harness/jerry-status.c ]; then \
-      mkdir -p /opt/harness \
-   && cd /opt/jerryscript-3.0.0 \
-   && afl-clang-fast -O2 -I jerry-core/include -I jerry-ext/include \
-        -I /opt/gm-src/include -o /opt/harness/jerry-status \
-        /opt/gm-src/campaign/harness/jerry-status.c \
-        build-status/lib/libjerry-ext.a build-status/lib/libjerry-core.a \
-        build-status/lib/libjerry-port.a -lm \
-   && python3 /opt/gm-src/campaign/harness/test_jerry_status.py \
-        /opt/harness/jerry-status build/bin/jerry; \
-    fi
-
-# The campaign tools of the working tree
+# The campaign tools of the working tree, and the environment of their
+# Python package
 COPY tools/ /opt/campaign/
+RUN uv sync --project /opt/campaign/python --frozen --no-default-groups
+
+# The sample harness of the js-status run, from the campaign files of the
+# working tree. The JerryScript libraries of build-status have line
+# information, so the harness can report where a run stopped. The harness
+# check tests the status records.
+RUN mkdir -p /opt/harness \
+ && cd /opt/jerryscript-3.0.0 \
+ && afl-clang-fast -O2 -I jerry-core/include -I jerry-ext/include \
+      -I /opt/campaign/harness -o /opt/harness/jerry-status \
+      /opt/campaign/harness/jerry-status.c \
+      build-status/lib/libjerry-ext.a build-status/lib/libjerry-core.a \
+      build-status/lib/libjerry-port.a -lm \
+ && uv run --project /opt/campaign/python --frozen --no-default-groups \
+      python -m grammar_mutator.campaign.harness_check \
+      /opt/harness/jerry-status build/bin/jerry

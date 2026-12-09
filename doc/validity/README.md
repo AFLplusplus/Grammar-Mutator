@@ -67,10 +67,11 @@ empty.
 ## What a result folder holds
 
 - `README.md`: the hand-written part (What it measured, Commands, Notes)
-  and the part that `campaign/validity.py report` writes between the two
-  markers. For each target, the generated part has a table of the classes
-  by stage, the seed and tree counts, the outputs that gave a signal, and
-  the most common messages of the three largest error classes.
+  and the part that the validity module (`grammar_mutator.campaign.validity
+  report`) writes between the two markers. For each target, the generated
+  part has a table of the classes by stage, the seed and tree counts, the
+  outputs that gave a signal, and the most common messages of the three
+  largest error classes.
 - `results-js.tsv`, `results-ruby.tsv`: one line for each output, with tab
   characters between the fields: the stage, the path of the output, the
   class, and the message.
@@ -88,7 +89,8 @@ error message.
 
 ## How to add a target
 
-Add one entry to the target table (`TARGETS`) of `campaign/validity.py`: the
+Add one entry to the target table (`TARGETS`) of the validity module
+(`tools/grammar_mutator/campaign/validity.py`): the
 command, the rule that reads an error name, the rule that removes the path
 from a message, the heading, and the grammar name. The campaign image must
 also have the target program, a seed set in `/work/seeds/<target>`, and the
@@ -107,7 +109,11 @@ mutator of the grammar in `/opt/gm-<target>`.
 - The timeouts depend on the speed of the computer.
 
 `make test-python` checks that the generated part of each committed result
-is what `campaign/validity.py report` writes.
+is what the validity module writes. To write the part again:
+
+```bash
+uv run python -m grammar_mutator.campaign.validity report doc/validity/<date>
+```
 
 ## Results
 

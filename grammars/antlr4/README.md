@@ -1,6 +1,7 @@
 # ANTLR 4 meta-grammar
 
-These files let `grammars/g4_to_json.py` read ANTLR 4 grammar (`.g4`) files.
+These files let `grammar_mutator.grammar.g4_to_json` (in
+`tools/grammar_mutator/grammar/`) read ANTLR 4 grammar (`.g4`) files.
 The build generates a Python parser from them with the ANTLR jar.
 
 The files come from [grammars-v4](https://github.com/antlr/grammars-v4/tree/master/antlr/antlr4),

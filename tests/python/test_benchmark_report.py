@@ -8,10 +8,13 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Unit tests for src/benchmark/report.py.
+"""Unit tests for grammar_mutator.benchmark.report.
 
 Run them with `make test-python`.
 """
+
+# The test data hold lines of benchmark output, and a line cannot wrap.
+# ruff: noqa: E501
 
 from __future__ import annotations
 
@@ -19,14 +22,11 @@ import contextlib
 import io
 import os
 import string
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "benchmark"))
-
-import report
+from grammar_mutator.benchmark import report
 
 PLATFORM = "date: 2026-11-27\nsystem: TestOS 1\ncpu: Test CPU\n"
 
@@ -142,9 +142,7 @@ class ReportTest(unittest.TestCase):
 
     def test_memory_table(self) -> None:
         out = self.render()
-        self.assertIn(
-            "| Grammar | Chunks | Trees | Fill time | Peak memory |", out
-        )
+        self.assertIn("| Grammar | Chunks | Trees | Fill time | Peak memory |", out)
         self.assertIn("| javascript | 365,859 | 1,013 | 22.9 s | 855,632 KB |", out)
         self.assertIn("| ruby | 2,302 | 300 | 1.2 s | 9,600 KB |", out)
 
@@ -219,9 +217,7 @@ class ReportTest(unittest.TestCase):
         self.assertIn("not a benchmark output", str(ctx.exception))
         (self.dir / "other.txt").unlink()
 
-        bad = RUBY_RUN.replace(
-            "stage entry=0 stage=rules steps=9", "stage entry=0 stage=rules steps=abc"
-        )
+        bad = RUBY_RUN.replace("stage entry=0 stage=rules steps=9", "stage entry=0 stage=rules steps=abc")
         write(self.dir, "ruby-run.txt", bad)
         with self.assertRaises(report.ReportError) as ctx:
             report.load_result(self.dir)
@@ -324,10 +320,7 @@ class ReportTest(unittest.TestCase):
         folders = [
             readme.parent
             for readme in sorted(root.glob("*/README.md"))
-            if any(
-                marker in readme.read_text(encoding="utf-8")
-                for marker in (report.START_MARKER, report.END_MARKER)
-            )
+            if any(marker in readme.read_text(encoding="utf-8") for marker in (report.START_MARKER, report.END_MARKER))
         ]
         self.assertTrue(folders, "no committed result has the report markers")
         for folder in folders:
@@ -361,8 +354,7 @@ class ReportTest(unittest.TestCase):
 
     def test_repeated_stage_and_trim(self) -> None:
         cases = {
-            "stage": "stage entry=0 stage=rules steps=9 us_per_output=9.0"
-            " avg_bytes=140 dup_pct=0.0 same_pct=0.0\n",
+            "stage": "stage entry=0 stage=rules steps=9 us_per_output=9.0 avg_bytes=140 dup_pct=0.0 same_pct=0.0\n",
             "trim": "trim entry=244 steps=10 us_per_step=0.5\n",
         }
         for kind, line in cases.items():
@@ -400,9 +392,7 @@ class ReportTest(unittest.TestCase):
         slow = RUBY_RUN.replace("optimized=1", "optimized=0", 1)
         write(self.dir, "ruby-run.txt", slow)
         out = self.render()
-        self.assertIn(
-            "Warning: ruby-run.txt comes from a build without optimization.", out
-        )
+        self.assertIn("Warning: ruby-run.txt comes from a build without optimization.", out)
         self.assertLess(out.index("## Runs"), out.index("Warning:"))
         self.assertLess(out.index("Warning:"), out.index("## Time per output"))
         self.assertIn("optimization.\n\n## Parse time", out)
@@ -413,16 +403,14 @@ class ReportTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(report.main(["-h"]), 0)
             self.assertEqual(report.main(["--help"]), 0)
-        self.assertIn("usage: report.py", out.getvalue())
+        self.assertIn("usage: python -m grammar_mutator.benchmark.report", out.getvalue())
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(report.main(["--bogus"]), 2)
             self.assertEqual(report.main([str(self.dir), "-x"]), 2)
-        self.assertIn("usage: report.py", err.getvalue())
+        self.assertIn("usage: python -m grammar_mutator.benchmark.report", err.getvalue())
 
-    @unittest.skipIf(
-        not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root user"
-    )
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a non-root user")
     def test_unreadable_readme(self) -> None:
         readme = self.dir / "README.md"
         write(self.dir, "README.md", HAND_TEXT)
@@ -568,18 +556,15 @@ class ReportTest(unittest.TestCase):
             out,
         )
         self.assertIn(
-            "| ruby | seeds | 20 | 25 | – | 422 | 1,000 KB | – | 6,336 KB"
-            " | 105 | 20 | 0 | 0 |",
+            "| ruby | seeds | 20 | 25 | – | 422 | 1,000 KB | – | 6,336 KB | 105 | 20 | 0 | 0 |",
             out,
         )
         self.assertIn(
-            "| ruby | mutants | 120 | 25 | 0 | 495 | 1,200 KB | 200 KB"
-            " | 7,120 KB | 235 | 40 | 60 | 0 |",
+            "| ruby | mutants | 120 | 25 | 0 | 495 | 1,200 KB | 200 KB | 7,120 KB | 235 | 40 | 60 | 0 |",
             out,
         )
         self.assertIn(
-            "| ruby | mutants | 320 | 26 | 1 | 515 | 1,500 KB | 300 KB"
-            " | 7,248 KB | 224 | 94 | 226 | 0 |",
+            "| ruby | mutants | 320 | 26 | 1 | 515 | 1,500 KB | 300 KB | 7,248 KB | 224 | 94 | 226 | 0 |",
             out,
         )
         self.assertLess(out.index("## Parse time"), out.index("## Parse cache"))
@@ -591,8 +576,7 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("skip %", out)
         self.assertNotIn("gave no output", out)
         skip_run = "\n".join(
-            line + " skip_pct=1.5" if line.startswith("stage ") else line
-            for line in RUBY_RUN.split("\n")
+            line + " skip_pct=1.5" if line.startswith("stage ") else line for line in RUBY_RUN.split("\n")
         )
         write(self.dir, "ruby-run.txt", skip_run)
         out = self.render()
@@ -621,8 +605,7 @@ class ReportTest(unittest.TestCase):
         out = self.render()
         self.assertIn("| µs per parse | Trees | Not UTF-8 | Stopped | Clears |", out)
         self.assertIn(
-            "| ruby | seeds | 20 | 25 | – | 422 | 1,000 KB | – | 6,336 KB"
-            " | 105 | 20 | 0 | 0 | 0 |",
+            "| ruby | seeds | 20 | 25 | – | 422 | 1,000 KB | – | 6,336 KB | 105 | 20 | 0 | 0 | 0 |",
             out,
         )
         self.assertIn(
@@ -663,14 +646,12 @@ class ReportTest(unittest.TestCase):
         out = self.render()
         # the row after a clear: no new parser states and no heap growth
         self.assertIn(
-            "| ruby | mutants | 320 | 3 | – | 50 | 900 KB | – | 7,248 KB"
-            " | 224 | 94 | 226 | 0 | 1 |",
+            "| ruby | mutants | 320 | 3 | – | 50 | 900 KB | – | 7,248 KB | 224 | 94 | 226 | 0 | 1 |",
             out,
         )
         # no clear in the window [320, 420]: a growth number
         self.assertIn(
-            "- ruby: heap growth over the last quarter of the mutants:"
-            " 10,000 KB per 10,000 parses.",
+            "- ruby: heap growth over the last quarter of the mutants: 10,000 KB per 10,000 parses.",
             out,
         )
         # a clear in the window: no growth number
@@ -687,8 +668,7 @@ class ReportTest(unittest.TestCase):
     def test_cache_growth_line(self) -> None:
         write(self.dir, "ruby-cache.txt", RUBY_CACHE)
         self.assertIn(
-            "- ruby: heap growth over the last quarter of the mutants:"
-            " 10,000 KB per 10,000 parses.\n",
+            "- ruby: heap growth over the last quarter of the mutants: 10,000 KB per 10,000 parses.\n",
             self.render(),
         )
 
@@ -745,8 +725,7 @@ class ReportTest(unittest.TestCase):
         write(self.dir, "ruby-cache.txt", seeds)
         out = self.render()
         self.assertIn(
-            "| ruby | seeds | 20 | 25 | – | 422 | 1,000 KB | – | 6,336 KB"
-            " | 105 | 20 | 0 | 0 |",
+            "| ruby | seeds | 20 | 25 | – | 422 | 1,000 KB | – | 6,336 KB | 105 | 20 | 0 | 0 |",
             out,
         )
         self.assertIn("heap growth over the last two records: –.\n", out)

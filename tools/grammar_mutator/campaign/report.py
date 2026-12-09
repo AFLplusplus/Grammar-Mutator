@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -11,8 +10,8 @@
 #
 """Write the generated part of the README.md of a smoke campaign result.
 
-Usage: report.py RESULT_DIR [--check]
-       report.py -h | --help
+Usage: python -m grammar_mutator.campaign.report RESULT_DIR [--check]
+       python -m grammar_mutator.campaign.report -h | --help
 
 RESULT_DIR holds platform.txt, versions.txt, and one folder for each run.
 A run folder holds run.txt and the copied AFL++ files fuzzer_stats,
@@ -32,7 +31,10 @@ from pathlib import Path
 START_MARKER = "<!-- report.py: start of the generated part -->"
 END_MARKER = "<!-- report.py: end of the generated part -->"
 
-USAGE = "usage: report.py RESULT_DIR [--check]\n       report.py -h | --help"
+USAGE = (
+    "usage: python -m grammar_mutator.campaign.report RESULT_DIR [--check]\n"
+    "       python -m grammar_mutator.campaign.report -h | --help"
+)
 
 # The runs of a campaign, in their run order. Other run folders follow in
 # name order.
@@ -139,8 +141,8 @@ NOTE = (
     "The heap is the heap of the whole `afl-fuzz` process. It includes the "
     "chunk store and the AFL++ test case cache, and it comes from glibc on "
     "Linux. The window of the growth values is the second half of the run "
-    "time. \"bad <file>\" means that the file has a line that the script "
-    "cannot read, so the report shows the file as missing. \"mutator commit\" "
+    'time. "bad <file>" means that the file has a line that the script '
+    'cannot read, so the report shows the file as missing. "mutator commit" '
     "names a run of another commit than versions.txt. Compare results only "
     "at the same versions, seeds, and platform."
 )
@@ -260,7 +262,7 @@ def parse_plot(path: Path) -> list:
         time_column = names.index("relative_time")
         edges_column = names.index("edges_found")
     except ValueError:
-        raise ReportError(f"{path}: no relative_time or edges_found column")
+        raise ReportError(f"{path}: no relative_time or edges_found column") from None
     points = []
     for number, line in enumerate(lines[1:], 2):
         if not line.strip():
@@ -269,7 +271,7 @@ def parse_plot(path: Path) -> list:
         try:
             points.append((int(cells[time_column]), int(cells[edges_column])))
         except (IndexError, ValueError):
-            raise ReportError(f"{path}:{number}: bad line")
+            raise ReportError(f"{path}:{number}: bad line") from None
     return points
 
 
@@ -282,7 +284,7 @@ def parse_cache(path: Path) -> list:
     try:
         pairs = [(field, names.index(name)) for field, name in CACHE_COLUMNS.items()]
     except ValueError:
-        raise ReportError(f"{path}: a column is missing")
+        raise ReportError(f"{path}: a column is missing") from None
     own = [(name, names.index(name)) for name in OWN_COLUMNS if name in names]
     if len(own) == len(OWN_COLUMNS):
         pairs += own
@@ -304,17 +306,13 @@ def parse_cache(path: Path) -> list:
         try:
             lines.append(StatsLine(**{name: int(cells[c]) for name, c in pairs}))
         except ValueError:
-            raise ReportError(f"{path}:{number}: bad line")
+            raise ReportError(f"{path}:{number}: bad line") from None
     return lines
 
 
 def load_run(folder: Path) -> Run:
     entries = parse_key_values(folder / "run.txt")
-    labels = {
-        key[len("op.") :]: int(value)
-        for key, value in entries.items()
-        if key.startswith("op.")
-    }
+    labels = {key[len("op.") :]: int(value) for key, value in entries.items() if key.startswith("op.")}
     info = {k: v for k, v in entries.items() if not k.startswith("op.")}
     run = Run(folder.name, info, labels, None)
     # A file of AFL++ or of the mutator can end in a partial line, for
@@ -420,9 +418,8 @@ def run_rows(runs: list, versions: dict) -> list:
                 notes.append("bad fuzzer_stats")
             else:
                 notes.append("no fuzzer_stats")
-        elif seconds is not None and planned is not None:
-            if seconds + COVERAGE_SLACK < planned:
-                notes.append("stopped early")
+        elif seconds is not None and planned is not None and seconds + COVERAGE_SLACK < planned:
+            notes.append("stopped early")
         exit_code = number(run.info.get("exit_code"))
         if exit_code is None:
             notes.append("no exit code")
@@ -491,8 +488,7 @@ def render_finds(runs: list) -> str:
     rows = []
     for label in labels:
         row = [label]
-        for run in runs:
-            row.append(count(run.labels.get(label, 0)) if run.labels else NA)
+        row.extend(count(run.labels.get(label, 0)) if run.labels else NA for run in runs)
         rows.append(row)
     return table(["Label"] + [run.name for run in runs], rows)
 
@@ -515,14 +511,13 @@ def cache_line_row(
     show_outputs: bool = False,
 ) -> list:
     if line is None:
-        return [run.name, which] + [NA] * (
-            7 + 4 * show_own + show_clears + 4 * show_outputs
-        )
+        return [run.name, which] + [NA] * (7 + 4 * show_own + show_clears + 4 * show_outputs)
     clears = [count(line.cache_clears)] if show_clears else []
     outputs = []
     if show_outputs:
         dropped = NA
-        if line.fuzz_outputs:
+        # The file has the three output columns or none of them
+        if line.fuzz_outputs and line.dup_outputs is not None and line.big_outputs is not None:
             share = (line.dup_outputs + line.big_outputs) * 100 / line.fuzz_outputs
             dropped = f"{share:.1f}%"
         outputs = [
@@ -584,9 +579,7 @@ def cache_growth_row(run: Run) -> list:
     # A clear makes the states and the heap drop
     cleared = (start.cache_clears or 0) != (last.cache_clears or 0)
     if parses >= MIN_WINDOW_PARSES and not cleared:
-        states = count(
-            per_10000(known(start.parser_states), known(last.parser_states), parses)
-        )
+        states = count(per_10000(known(start.parser_states), known(last.parser_states), parses))
         heap = kb(per_10000(known(start.heap_kb), known(last.heap_kb), parses))
     return [run.name, count(parses), states, heap, ref_states, ref_heap]
 
@@ -602,19 +595,13 @@ def status_row(run: Run) -> list | None:
     if total == last.status_none:
         return None
     shares = [f"{c * 100 / total:.1f}%" for c in counts]
-    return [run.name, count(total)] + shares
+    return [run.name, count(total), *shares]
 
 
 def render_cache(runs: list) -> tuple:
-    show_own = any(
-        line.pick_parses is not None for run in runs for line in run.cache or []
-    )
-    show_clears = any(
-        line.cache_clears is not None for run in runs for line in run.cache or []
-    )
-    show_outputs = any(
-        line.fuzz_outputs is not None for run in runs for line in run.cache or []
-    )
+    show_own = any(line.pick_parses is not None for run in runs for line in run.cache or [])
+    show_clears = any(line.cache_clears is not None for run in runs for line in run.cache or [])
+    show_outputs = any(line.fuzz_outputs is not None for run in runs for line in run.cache or [])
     flags = (show_own, show_clears, show_outputs)
     lines = []
     for run in runs:
@@ -699,9 +686,7 @@ def render(folder: Path) -> str:
     )
 
 
-def update_readme(
-    text: str | None, generated: str, title: str, where: str = "README.md"
-) -> str:
+def update_readme(text: str | None, generated: str, title: str, where: str = "README.md") -> str:
     """Put the generated part between the markers of the README text.
 
     TITLE is the name of the result folder. It names a new README.
@@ -713,10 +698,7 @@ def update_readme(
     starts = text.count(START_MARKER)
     ends = text.count(END_MARKER)
     if starts != 1 or ends != 1:
-        raise ReportError(
-            f"{where}: need exactly one start marker and one end marker"
-            f" (found {starts} and {ends})"
-        )
+        raise ReportError(f"{where}: need exactly one start marker and one end marker (found {starts} and {ends})")
     begin = text.index(START_MARKER)
     end = text.index(END_MARKER)
     if end < begin:

@@ -155,9 +155,25 @@ ifeq ($(BUILD),yes)
 
 endif
 
-PYTHON = python3
-# The stamp of the Python tools in .venv (see "make deps")
-VENV_STAMP = .venv/.requirements.stamp
+# The Python tools are the package grammar_mutator in tools/ (see
+# pyproject.toml). uv runs them in .venv with the versions of uv.lock. A JSON
+# grammar build needs only the standard library. So with uv, it installs only
+# the package (no download), and without uv, python3 runs the package from
+# tools/. Set UV= to use python3 when uv is installed. A .g4 build also
+# installs the ANTLR runtime (the dependency group g4).
+ifeq "$(origin UV)" "undefined"
+  UV := $(shell command -v uv 2> /dev/null)
+endif
+GRAMMAR_TOOLS = tools/grammar_mutator/grammar
+UV_RUN = "$(UV)" run --project "$(CURDIR)" --frozen
+ifneq "$(UV)" ""
+  PYTHON = $(UV_RUN) --no-default-groups python
+else
+  PYTHON = PYTHONPATH="$(CURDIR)/tools$${PYTHONPATH:+:$$PYTHONPATH}" python3
+endif
+G4_PYTHON = $(UV_RUN) --no-default-groups --group g4 python
+# Stop a target that needs uv (a .g4 build, test-python, deps)
+NEED_UV = $(if $(UV),,$(error This target needs uv. See https://docs.astral.sh/uv/))
 C_FLAGS_OPT =
 CXX_FLAGS_OPT =
 export C_FLAGS_OPT
@@ -174,9 +190,18 @@ GEN_FILES = \
 .PHONY: all
 all: build
 
-# Generation
-src/f1_c_fuzz.c include/f1_c_fuzz.h: grammars/f1_c_gen.py grammars/f1_common.py grammars/tree_file.py .grammar $(GRAMMAR_JSON)
-	$(PYTHON) grammars/f1_c_gen.py $(GRAMMAR_JSON) $(CURDIR)
+# Generation. f1_c_gen writes the header first and then the source file.
+# The rule of the header runs it: a rule with the two targets runs it twice
+# under make -j, and make 3.81 has no grouped targets. The rule of the source
+# file runs the generator only if the source file is missing.
+F1_GEN = $(PYTHON) -m grammar_mutator.grammar.f1_c_gen $(GRAMMAR_JSON) $(CURDIR)
+
+include/f1_c_fuzz.h: $(GRAMMAR_TOOLS)/f1_c_gen.py $(GRAMMAR_TOOLS)/f1_common.py \
+                     $(GRAMMAR_TOOLS)/tree_file.py .grammar $(GRAMMAR_JSON)
+	$(F1_GEN)
+
+src/f1_c_fuzz.c: include/f1_c_fuzz.h
+	@test -f $@ || $(F1_GEN)
 
 # The Python parser for .g4 files, from the ANTLR 4 meta-grammar. A build
 # finds the jar (ANTLR_JAR_LOCATION). "make test-python" does not, so it uses
@@ -189,11 +214,13 @@ $(META_PARSER): grammars/antlr4/ANTLRv4Lexer.g4 grammars/antlr4/ANTLRv4Parser.g4
 	     -Xexact-output-dir -o grammars/antlr4/generated $(filter %.g4,$^)
 
 ifneq "$(G4_FILES)" ""
-$(GRAMMAR_JSON): .grammar grammars/g4_to_json.py $(META_PARSER) $(VENV_STAMP) $(G4_FILES)
-	.venv/bin/python grammars/g4_to_json.py $(if $(GRAMMAR_START),--start $(GRAMMAR_START)) \
+# A .g4 build needs uv: g4_to_json needs the antlr4 package
+$(GRAMMAR_JSON): .grammar $(GRAMMAR_TOOLS)/g4_to_json.py $(META_PARSER) $(G4_FILES)
+	$(NEED_UV)
+	$(G4_PYTHON) -m grammar_mutator.grammar.g4_to_json $(if $(GRAMMAR_START),--start $(GRAMMAR_START)) \
 	     --parse-map $(PARSE_MAP) -o $@ $(G4_FILES)
 
-# g4_to_json.py writes the parse map with the JSON grammar
+# g4_to_json writes the parse map with the JSON grammar
 $(PARSE_MAP): $(GRAMMAR_JSON)
 	@test -f $@ || { echo "Missing $@. Run make clean."; exit 1; }
 
@@ -206,22 +233,22 @@ $(PARSE_MAP): $(GRAMMAR_JSON)
 # without a namespace. The target is the file that the recipe writes last.
 SHIM_GENERATED = lib/antlr4_shim/generated/g4_grammar.cpp
 $(SHIM_GENERATED): .grammar $(G4_FILES) $(if $(G4_SUPPORT_DIR),$(wildcard $(G4_SUPPORT_DIR)/*)) \
-                           $(GRAMMAR_JSON) $(PARSE_MAP) grammars/g4_c_gen.py $(VENV_STAMP)
+                           $(GRAMMAR_JSON) $(PARSE_MAP) $(GRAMMAR_TOOLS)/g4_c_gen.py
 	@$(MAKE) -C lib clean
 	rm -rf "$(G4_WORK_DIR)"
 	mkdir -p "$(G4_WORK_DIR)" lib/antlr4_shim/generated
 	cp $(G4_FILES) "$(G4_WORK_DIR)/"
 	$(if $(G4_SUPPORT_DIR),if [ -f "$(G4_SUPPORT_DIR)/transformGrammar.py" ]; then \
-	     (cd "$(G4_WORK_DIR)" && "$(CURDIR)/.venv/bin/python" "$(G4_SUPPORT_DIR)/transformGrammar.py"); fi)
+	     (cd "$(G4_WORK_DIR)" && $(PYTHON) "$(G4_SUPPORT_DIR)/transformGrammar.py"); fi)
 	$(if $(G4_SUPPORT_DIR),for f in "$(G4_SUPPORT_DIR)"/*.cpp "$(G4_SUPPORT_DIR)"/*.h; do \
 	     [ ! -f "$$f" ] || cp "$$f" lib/antlr4_shim/generated/ || exit 1; done)
 	java -jar $(ANTLR_JAR_LOCATION) -Dlanguage=Cpp -Xexact-output-dir \
 	     -o lib/antlr4_shim/generated "$(G4_WORK_DIR)"/*.g4
-	.venv/bin/python grammars/g4_c_gen.py --grammar $(GRAMMAR_JSON) --parse-map $(PARSE_MAP) \
+	$(PYTHON) -m grammar_mutator.grammar.g4_c_gen --grammar $(GRAMMAR_JSON) --parse-map $(PARSE_MAP) \
 	     --namespace g4build -o lib/antlr4_shim/generated
 else
-grammars/Grammar.g4: grammars/f1_g4_translate.py .grammar $(GRAMMAR_JSON)
-	$(PYTHON) grammars/f1_g4_translate.py $(GRAMMAR_JSON) ./grammars
+grammars/Grammar.g4: $(GRAMMAR_TOOLS)/f1_g4_translate.py $(GRAMMAR_TOOLS)/f1_common.py .grammar $(GRAMMAR_JSON)
+	$(PYTHON) -m grammar_mutator.grammar.f1_g4_translate $(GRAMMAR_JSON) ./grammars
 
 SHIM_GENERATED = lib/antlr4_shim/generated
 $(SHIM_GENERATED): grammars/Grammar.g4 .grammar
@@ -265,27 +292,26 @@ test:
 test_memcheck:
 	@$(MAKE) -C tests memcheck
 
-# Unit tests for the Python tools (grammars/g4_*.py). Some tests run the jar.
+# Unit tests for the Python tools (tests/python). Some tests run the jar.
 .PHONY: test-python
-test-python: $(VENV_STAMP) $(META_PARSER) $(META_ANTLR_JAR)
-	ANTLR_JAR=$(abspath $(META_ANTLR_JAR)) .venv/bin/python -m unittest discover -s tests/python
+test-python: $(META_PARSER) $(META_ANTLR_JAR)
+	$(NEED_UV)
+	ANTLR_JAR=$(abspath $(META_ANTLR_JAR)) $(UV_RUN) python -m unittest discover -s tests/python
 
-# Python tools in .venv. requirements.txt pins their versions. The stamp file
-# installs them again when requirements.txt changes.
-$(VENV_STAMP): requirements.txt
-	$(PYTHON) -m venv .venv
-	.venv/bin/pip install --quiet -r requirements.txt
-	@touch $@
-
+# The Python tools in .venv (the package and the dependency groups dev and
+# g4), with the versions of uv.lock. The uv commands of the other targets also
+# install them when necessary.
 .PHONY: deps
-deps: $(VENV_STAMP)
+deps:
+	$(NEED_UV)
+	"$(UV)" sync --project "$(CURDIR)" --frozen
 
 .PHONY: format-deps
 format-deps: deps
 
-# The clang-format major version from requirements.txt. Other major versions
+# The clang-format major version from pyproject.toml. Other major versions
 # give different output.
-CLANG_FORMAT_VERSION := $(shell sed -n 's/^clang-format==\([0-9][0-9]*\)\..*/\1/p' requirements.txt)
+CLANG_FORMAT_VERSION := $(shell sed -n 's/^ *"clang-format==\([0-9][0-9]*\)\..*/\1/p' pyproject.toml)
 
 # Download the ANTLR jar that matches ANTLR_VERSION into this folder. Build
 # scripts (for example AFL++'s build_grammar_mutator.sh) can use this target, so
@@ -296,16 +322,19 @@ antlr-jar: $(ANTLR_JAR)
 $(ANTLR_JAR):
 	wget -q -O $@.tmp https://www.antlr.org/download/$@ && mv $@.tmp $@
 
+# The format tool takes clang-format from .venv (uv installs it), else from
+# CLANG_FORMAT_BIN, clang-format-$(CLANG_FORMAT_VERSION), or clang-format.
+ifneq "$(UV)" ""
+  FORMAT_PYTHON = $(UV_RUN) python
+else
+  FORMAT_PYTHON = $(PYTHON)
+endif
+
 .PHONY: code-format
 code-format: export LLVM_VERSION = $(CLANG_FORMAT_VERSION)
 code-format:
-	./.custom-format.py -i src/*.c
-	./.custom-format.py -i src/benchmark/*.c
-	./.custom-format.py -i src/benchmark/*.h
-	./.custom-format.py -i tests/*.cpp
-	./.custom-format.py -i src/*.h
-	./.custom-format.py -i tests/*.h
-	./.custom-format.py -i include/*.h
+	$(FORMAT_PYTHON) -m grammar_mutator.format.custom_format -i \
+	     src/*.c src/benchmark/*.c src/benchmark/*.h tests/*.cpp src/*.h tests/*.h include/*.h
 
 .PHONY: clean
 clean:
@@ -314,7 +343,7 @@ clean:
 	@$(MAKE) -C tests $@
 	@$(MAKE) -C third_party $@
 	@rm -rf $(GEN_FILES)
-	@rm -rf grammars/__pycache__
+	@rm -rf grammars/__pycache__ grammars/antlr4/__pycache__
 	@# The files of older .g4 builds
 	@rm -rf src/grammar_parser-*.d grammars/g4_python
 	@rm -f grammar_generator-* libgrammarmutator-*.so grammar_parser-* src/grammar_parser-*
@@ -333,7 +362,7 @@ help:
 	@echo "clean: cleans everything compiled"
 	@echo "antlr-jar: downloads the ANTLR $(ANTLR_VERSION) jar into this folder"
 	@echo "code-format: format the code with clang-format $(CLANG_FORMAT_VERSION)"
-	@echo "deps: install the Python tools (requirements.txt) into .venv with pip"
+	@echo "deps: install the Python tools (uv.lock) into .venv with uv"
 	@echo "format-deps: same as deps"
 	@echo "help: shows help information"
 	@echo "=========================================="
@@ -350,6 +379,8 @@ help:
 	@echo "GRAMMAR_FILENAME - name that will be used in the naming of the generated grammar"
 	@echo "                   files, e.g. \"ruby\" => ./grammar_generator-ruby"
 	@echo "ANTLR_JAR_LOCATION - the path to ANTLR4 jar file"
+	@echo "UV - the uv program (default: uv from PATH). With UV= a JSON grammar build"
+	@echo "     runs the Python tools with python3."
 	@echo "=========================================="
 	@echo "e.g.: make ENABLE_TESTING=1 GRAMMAR_FILE=./grammars/ruby.json \\"
 	@echo "           ANTLR_JAR_LOCATION=./antlr-$(ANTLR_VERSION)-complete.jar"

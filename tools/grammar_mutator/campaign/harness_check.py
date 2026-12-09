@@ -1,8 +1,18 @@
-"""Check the sample harness jerry-status.
+#
+# american fuzzy lop++ - grammar mutator
+# --------------------------------------
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at:
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+"""Check the sample harness jerry-status (campaign/harness/jerry-status.c).
 
-Usage: test_jerry_status.py JERRY_STATUS JERRY
+Usage: python -m grammar_mutator.campaign.harness_check JERRY_STATUS JERRY
 
-The script makes a status segment as the mutator does, runs the harness on
+The module makes a status segment as the mutator does, runs the harness on
 small JavaScript files, and checks the record and the exit code. It also
 checks that the harness and the jerry shell give the same exit code. The
 campaign image runs it after the build of the harness. The exit code is 0 if
@@ -52,16 +62,18 @@ class Segment:
         libc.shmctl(self.id, IPC_RMID, None)
 
 
-failures = 0
+class Checker:
+    """Print the result of each check and count the failures."""
 
+    def __init__(self) -> None:
+        self.failures = 0
 
-def check(name: str, got, want) -> None:
-    global failures
-    if got != want:
-        failures += 1
-        print(f"FAIL {name}: got {got!r}, want {want!r}")
-    else:
-        print(f"ok   {name}")
+    def check(self, name: str, got: object, want: object) -> None:
+        if got != want:
+            self.failures += 1
+            print(f"FAIL {name}: got {got!r}, want {want!r}")
+        else:
+            print(f"ok   {name}")
 
 
 def write(folder: str, name: str, data: bytes) -> str:
@@ -72,8 +84,7 @@ def write(folder: str, name: str, data: bytes) -> str:
 
 
 def run(cmd: list, env: dict) -> int:
-    proc = subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL, timeout=30)
+    proc = subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False)
     return proc.returncode
 
 
@@ -82,10 +93,13 @@ def main(argv: list) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     harness, jerry = argv[1], argv[2]
+    checker = Checker()
+    check = checker.check
     seg = Segment()
     env = dict(os.environ, **{GM_STATUS_ENV: str(seg.id)})
     try:
         with tempfile.TemporaryDirectory() as tmp:
+
             def case(name: str, files: list, result: int, error: int, stop, code: int) -> None:
                 paths = [write(tmp, f"{name}-{i}.js", data) for i, data in enumerate(files)]
                 got_code = run([harness, *paths], env)
@@ -102,21 +116,18 @@ def main(argv: list) -> int:
             case("parse error", [text], SYNTAX, ERROR_SYNTAX, len(b"var a = 1;\nvar b = ("), 1)
 
             text = b"function f() {\n  null.p;\n}\nf();\n"
-            case("error in a function", [text], ERROR, ERROR_TYPE,
-                 text.index(b"null"), 1)
+            case("error in a function", [text], ERROR, ERROR_TYPE, text.index(b"null"), 1)
 
             # A parse error has an exact column, so it checks the count of
             # columns over characters of two and three bytes
             text = "var s = '\u00e9\u20ac'; var b = (;\n".encode()
-            case("multi-byte characters before the error", [text], SYNTAX, ERROR_SYNTAX,
-                 text.rindex(b";"), 1)
+            case("multi-byte characters before the error", [text], SYNTAX, ERROR_SYNTAX, text.rindex(b";"), 1)
 
             # A run error gets the first location that JerryScript keeps on
             # the line of the throw: here the "s" of the earlier statement
             # "var s = 1", not "null"
             text = b"function f() { var s = 1; null.p; }\nf();\n"
-            case("run error after a statement on the same line", [text], ERROR, ERROR_TYPE,
-                 text.index(b"s = 1"), 1)
+            case("run error after a statement on the same line", [text], ERROR, ERROR_TYPE, text.index(b"s = 1"), 1)
 
             # Two tabs go to columns 9 and 17 in JerryScript. A parse error has
             # an exact column, so this checks the tab model.
@@ -126,21 +137,23 @@ def main(argv: list) -> int:
             text = b"function f() {\r\n  null.p;\r\n}\r\nf();\r\n"
             case("CR LF line ends", [text], ERROR, ERROR_TYPE, text.index(b"null"), 1)
 
-            case("report on the last file", [b"var shim = 1;\n", b"function g() { zz; }\ng();\n"],
-                 ERROR, ERROR_REFERENCE, len(b"function g() { "), 1)
+            case(
+                "report on the last file",
+                [b"var shim = 1;\n", b"function g() { zz; }\ng();\n"],
+                ERROR,
+                ERROR_REFERENCE,
+                len(b"function g() { "),
+                1,
+            )
 
-            case("error in an earlier file", [b"zz;\n", b"print(1)\n"], OTHER,
-                 ERROR_REFERENCE, STOP_NONE, 1)
+            case("error in an earlier file", [b"zz;\n", b"print(1)\n"], OTHER, ERROR_REFERENCE, STOP_NONE, 1)
 
-            case("thrown value that is not an error", [b"throw 5;\n"], ERROR, ERROR_NONE,
-                 0, 1)
+            case("thrown value that is not an error", [b"throw 5;\n"], ERROR, ERROR_NONE, 0, 1)
 
-            case("rejected promise", [b"Promise.reject(1);\n"], OK, ERROR_NONE,
-                 len(b"Promise.reject(1);\n"), 0)
+            case("rejected promise", [b"Promise.reject(1);\n"], OK, ERROR_NONE, len(b"Promise.reject(1);\n"), 0)
 
             # Bytes that are not valid JavaScript text: a result, no crash
-            for name, data in (("NUL byte", b"var a = 1;\x00\n"),
-                               ("invalid UTF-8", b"var a = '\xff\xfe';\n")):
+            for name, data in (("NUL byte", b"var a = 1;\x00\n"), ("invalid UTF-8", b"var a = '\xff\xfe';\n")):
                 path = write(tmp, name.replace(" ", "-") + ".js", data)
                 code = run([harness, path], env)
                 result, _, stop = seg.read()
@@ -155,8 +168,8 @@ def main(argv: list) -> int:
             check("no channel: no record", seg.read()[0], NONE)
     finally:
         seg.close()
-    print(f"{failures} failures")
-    return 1 if failures else 0
+    print(f"{checker.failures} failures")
+    return 1 if checker.failures else 0
 
 
 if __name__ == "__main__":

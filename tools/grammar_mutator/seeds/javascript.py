@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 #
 # american fuzzy lop++ - grammar mutator
 # --------------------------------------
@@ -11,10 +10,10 @@
 #
 """Turn the test suites of JavaScript engines into JavaScript seeds.
 
-Usage: get_seeds.py fetch ...
-       get_seeds.py filter ...
-       get_seeds.py count ...
-       get_seeds.py -h | --help
+Usage: python -m grammar_mutator.seeds.javascript fetch ...
+       python -m grammar_mutator.seeds.javascript filter ...
+       python -m grammar_mutator.seeds.javascript count ...
+       python -m grammar_mutator.seeds.javascript -h | --help
 
 The subcommands are:
 
@@ -26,6 +25,7 @@ The subcommands are:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import os
 import re
@@ -44,22 +44,17 @@ from pathlib import Path
 _PREFIX_CHARS = frozenset("(,=;{}[!&|?:+->")
 # A runtime call also follows one of these keywords.
 _PREFIX_WORDS = frozenset(
-    "return typeof void throw await case in of new delete else do".split()
+    ["return", "typeof", "void", "throw", "await", "case", "in", "of", "new", "delete", "else", "do"]
 )
 # A `)` is a prefix only if it closes the `(` after one of these keywords.
 _CONTROL_WORDS = frozenset(("if", "while", "for"))
 # White space between a prefix and a runtime call: the WhiteSpace set of
 # JavaScript. It has U+FEFF (a byte order mark) and the Zs characters, such as
 # U+00A0 (no-break space).
-_SPACE = (
-    " \t\f\v\ufeff\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
-    "\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
-)
+_SPACE = " \t\f\v\ufeff\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
 _SPACE_OR_LINE = _SPACE + "\n\r"
 _NATIVE = re.compile(r"%([A-Za-z_$][A-Za-z0-9_$]*)\(")
-_WORD_CHARS = frozenset(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$"
-)
+_WORD_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$")
 
 
 def _starts_call(
@@ -131,7 +126,7 @@ def rewrite_natives(text: str) -> str:
         elif ch == "%":
             match = _NATIVE.match(text, i)
             if match and _starts_call(text, i, control_closes, last, member):
-                out.append('__v8native("%s")(' % match.group(1))
+                out.append(f'__v8native("{match.group(1)}")(')
                 opened.append(False)
                 last, member = "(", False
                 i = match.end()
@@ -231,9 +226,7 @@ _PHASE = re.compile(
     re.M,
 )
 _FLAGS_FLOW = re.compile(r"^[ \t]*flags:[ \t]*\[([^\]]*)\]", re.M)
-_FLAGS_BLOCK = re.compile(
-    r"^[ \t]*flags:[ \t]*\n((?:[ \t]+-[^\n]*\n?)+)", re.M
-)
+_FLAGS_BLOCK = re.compile(r"^[ \t]*flags:[ \t]*\n((?:[ \t]+-[^\n]*\n?)+)", re.M)
 
 
 def _front_matter(text: str) -> str:
@@ -252,11 +245,7 @@ def _flags(text: str) -> list[str]:
         return [f.strip() for f in flow.group(1).split(",") if f.strip()]
     block = _FLAGS_BLOCK.search(meta)
     if block:
-        return [
-            line.strip()[1:].strip()
-            for line in block.group(1).splitlines()
-            if line.strip()
-        ]
+        return [line.strip()[1:].strip() for line in block.group(1).splitlines() if line.strip()]
     return []
 
 
@@ -302,19 +291,17 @@ def drop_reason(suite: str, rel: str, data: bytes) -> str | None:
     return None
 
 
-_NAME_CHARS = frozenset(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
-)
+_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 
 
 def seed_name(suite: str, rel: str) -> str:
     """Return the seed file name of the file `rel` of `suite`."""
     raw = rel.encode("utf-8", errors="surrogateescape")
     safe = "".join(chr(b) if chr(b) in _NAME_CHARS else "_" for b in raw)
-    name = "%s_%s" % (suite, safe)
+    name = f"{suite}_{safe}"
     if len(name) > MAX_NAME_BYTES:
         digest = hashlib.sha1(raw).hexdigest()
-        tail = "_%s.js" % digest[:8]
+        tail = f"_{digest[:8]}.js"
         name = name[: MAX_NAME_BYTES - len(tail)] + tail
     return name
 
@@ -334,7 +321,7 @@ def unique_names(names: list[str]) -> list[str]:
             counts[name] += 1
             stem = name[:-3] if name.endswith(".js") else name
             ext = ".js" if name.endswith(".js") else ""
-            tail = "_%d%s" % (counts[name] + 1, ext)
+            tail = f"_{counts[name] + 1}{ext}"
             candidate = stem[: MAX_NAME_BYTES - len(tail)] + tail
         seen.add(candidate)
         result.append(candidate)
@@ -372,7 +359,7 @@ def _suite_files(root: Path, folders: tuple[str, ...]) -> list[str]:
 def _check_empty(folder: Path) -> None:
     """Stop with a CliError if `folder` exists and is not an empty folder."""
     if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
-        raise CliError("[-] %s is not an empty folder" % folder)
+        raise CliError(f"[-] {folder} is not an empty folder")
 
 
 def build_seeds(
@@ -393,7 +380,7 @@ def build_seeds(
             summary.files[suite] += 1
             data = (root / rel).read_bytes()
             reason = drop_reason(suite, rel, data)
-            if reason is None and "%s/%s" % (suite, rel) in exclude:
+            if reason is None and f"{suite}/{rel}" in exclude:
                 reason = "slow-parse"
             if reason:
                 dropped[reason] += 1
@@ -408,18 +395,16 @@ def build_seeds(
     return summary
 
 
-def write_summary(
-    path: Path, suites: tuple[Suite, ...], summary: BuildSummary
-) -> None:
+def write_summary(path: Path, suites: tuple[Suite, ...], summary: BuildSummary) -> None:
     """Write the counts of a build to a text file."""
     lines: list[str] = []
     for suite in suites:
-        lines.append("%s %s" % (suite.name, suite.commit))
-        lines.append("  files: %d" % summary.files[suite.name])
-        lines.append("  seeds: %d" % summary.seeds[suite.name])
+        lines.append(f"{suite.name} {suite.commit}")
+        lines.append(f"  files: {summary.files[suite.name]}")
+        lines.append(f"  seeds: {summary.seeds[suite.name]}")
         dropped = summary.dropped.get(suite.name, {})
         for reason, count in sorted(dropped.items()):
-            lines.append("  dropped %s: %d" % (reason, count))
+            lines.append(f"  dropped {reason}: {count}")
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -427,28 +412,23 @@ def write_summary(
 GIT_PROGRAM = "git"
 
 
-def _git(
-    work: Path, url: str, *args: str, capture: bool = False
-) -> subprocess.CompletedProcess:
+def _git(work: Path, url: str, *args: str, capture: bool = False) -> subprocess.CompletedProcess:
     """Run git in `work`. Stop with a short message if git cannot run."""
     try:
         return subprocess.run(
-            [GIT_PROGRAM, "-C", str(work)] + list(args),
+            [GIT_PROGRAM, "-C", str(work), *args],
             capture_output=capture,
             text=True,
+            check=False,
         )
     except OSError as err:
-        raise SystemExit(
-            "[-] Cannot run %s for %s: %s" % (GIT_PROGRAM, url, err)
-        )
+        raise SystemExit(f"[-] Cannot run {GIT_PROGRAM} for {url}: {err}") from err
 
 
 def _git_ok(work: Path, url: str, *args: str) -> None:
     """Run git in `work`. Stop with a short message if it fails."""
     if _git(work, url, *args).returncode != 0:
-        raise SystemExit(
-            "[-] git %s failed for %s" % (" ".join(args), url)
-        )
+        raise SystemExit("[-] git {} failed for {}".format(" ".join(args), url))
 
 
 def _head(work: Path, url: str) -> str:
@@ -459,9 +439,7 @@ def _head(work: Path, url: str) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def _is_checked_out(
-    work: Path, url: str, commit: str, paths: list[str]
-) -> bool:
+def _is_checked_out(work: Path, url: str, commit: str, paths: list[str]) -> bool:
     if _head(work, url) != commit:
         return False
     return all((work / path).exists() for path in paths)
@@ -491,9 +469,7 @@ def fetch_repo(url: str, commit: str, paths: list[str], work: Path) -> Path:
     _git_ok(work, url, "config", "core.sparseCheckout", "true")
     info = work / ".git" / "info"
     info.mkdir(exist_ok=True)
-    (info / "sparse-checkout").write_text(
-        "".join("/%s/\n" % path for path in paths)
-    )
+    (info / "sparse-checkout").write_text("".join(f"/{path}/\n" for path in paths))
     _git_ok(
         work,
         url,
@@ -509,44 +485,32 @@ def fetch_repo(url: str, commit: str, paths: list[str], work: Path) -> Path:
     # for every git version.
     missing = []
     for path in paths:
-        listing = _git(
-            work, url, "ls-tree", "-d", "FETCH_HEAD", "--", path, capture=True
-        )
+        listing = _git(work, url, "ls-tree", "-d", "FETCH_HEAD", "--", path, capture=True)
         if listing.returncode != 0:
-            raise SystemExit(
-                "[-] git ls-tree failed for %s" % url
-            )
+            raise SystemExit(f"[-] git ls-tree failed for {url}")
         if not listing.stdout.strip():
             missing.append(path)
     if missing:
-        raise SystemExit(
-            "[-] %s at %s: missing path %s" % (url, commit, ", ".join(missing))
-        )
+        raise SystemExit("[-] {} at {}: missing path {}".format(url, commit, ", ".join(missing)))
     _git_ok(work, url, "checkout", "-q", "--force", "FETCH_HEAD")
     head = _head(work, url)
     if not head:
-        raise SystemExit("[-] %s: cannot read HEAD" % url)
+        raise SystemExit(f"[-] {url}: cannot read HEAD")
     if head != commit:
-        raise SystemExit(
-            "[-] %s: HEAD is %s, not the pinned commit %s"
-            % (url, head, commit)
-        )
+        raise SystemExit(f"[-] {url}: HEAD is {head}, not the pinned commit {commit}")
     return work
 
 
 def _sparse_paths(suite: Suite) -> list[str]:
     """Return the repository paths that a suite needs."""
-    return [
-        suite.root if folder == "." else "%s/%s" % (suite.root, folder)
-        for folder in suite.folders
-    ]
+    return [suite.root if folder == "." else f"{suite.root}/{folder}" for folder in suite.folders]
 
 
 def _fetch(dest: Path) -> int:
     _check_empty(dest / "seeds")
     roots: dict[str, Path] = {}
     for suite in SUITES:
-        print("[*] fetching %s at %s" % (suite.name, suite.commit))
+        print(f"[*] fetching {suite.name} at {suite.commit}")
         work = dest / "src" / suite.name
         fetch_repo(suite.url, suite.commit, _sparse_paths(suite), work)
         roots[suite.name] = work / suite.root
@@ -588,16 +552,14 @@ class CliError(SystemExit):
 
 def _check_folders(seeds_dir: Path, out_dir: Path) -> None:
     if not seeds_dir.is_dir():
-        raise CliError("[-] %s is not a folder" % seeds_dir)
+        raise CliError(f"[-] {seeds_dir} is not a folder")
     _check_empty(out_dir)
 
 
 def _visible(path: Path, folder: Path) -> bool:
     """Return False for a path below `folder` with a part that starts with
     `.`, such as `.DS_Store`. Such a file is not a seed."""
-    return not any(
-        part.startswith(".") for part in path.relative_to(folder).parts
-    )
+    return not any(part.startswith(".") for part in path.relative_to(folder).parts)
 
 
 def _run_one(argv: list[str], timeout: float) -> str:
@@ -613,30 +575,26 @@ def _run_one(argv: list[str], timeout: float) -> str:
             start_new_session=True,
         )
     except OSError as err:
-        raise CliError("[-] Cannot run %s: %s" % (argv[0], err))
+        raise CliError(f"[-] Cannot run {argv[0]}: {err}") from err
     try:
         proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        try:
+        with contextlib.suppress(OSError):
             os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
         proc.communicate()
         return "timeout"
     # Stop the children that are still alive. communicate() has reaped the
     # engine, so in theory the system can give its group ID to a new group
     # before this call. The window is very small.
-    try:
+    with contextlib.suppress(OSError):
         os.killpg(proc.pid, signal.SIGKILL)
-    except OSError:
-        pass
     if proc.returncode == 0:
         return "ok"
     if proc.returncode < 0:
         try:
             name = signal.Signals(-proc.returncode).name
         except ValueError:
-            name = "signal %d" % -proc.returncode
+            name = f"signal {-proc.returncode}"
         return "crash:" + name
     return "failed"
 
@@ -655,11 +613,7 @@ def run_filter(
     arguments become the shims path and the seed path.
     """
     _check_folders(seeds_dir, out_dir)
-    files = sorted(
-        p
-        for p in seeds_dir.rglob("*")
-        if p.is_file() and _visible(p, seeds_dir)
-    )
+    files = sorted(p for p in seeds_dir.rglob("*") if p.is_file() and _visible(p, seeds_dir))
 
     stop: list[bool] = []
 
@@ -667,19 +621,14 @@ def run_filter(
         if stop:
             return "failed"
         values = {"shims": str(shims), "seed": str(path)}
-        argv = [
-            re.sub(r"\{(shims|seed)\}", lambda m: values[m.group(1)], arg)
-            for arg in template
-        ]
+        argv = [re.sub(r"\{(shims|seed)\}", lambda m: values[m.group(1)], arg) for arg in template]
         try:
             return _run_one(argv, timeout)
         except CliError:
             stop.append(True)
             raise
 
-    summary = FilterSummary(
-        Counter(), Counter(), Counter(), Counter(), {}
-    )
+    summary = FilterSummary(Counter(), Counter(), Counter(), Counter(), {})
     # map() cancels the queued runs when its result loop stops: after an
     # engine error from a run, or after Ctrl-C (KeyboardInterrupt) in the
     # main thread, which waits in that loop.
@@ -706,7 +655,7 @@ def run_filter(
 def count_by_suite(folder: Path) -> Counter:
     """Count the regular files under `folder` for each suite."""
     if not folder.is_dir():
-        raise CliError("[-] %s is not a folder" % folder)
+        raise CliError(f"[-] {folder} is not a folder")
     counts: Counter = Counter()
     for path in folder.rglob("*"):
         if path.is_file() and _visible(path, folder):
@@ -715,16 +664,10 @@ def count_by_suite(folder: Path) -> Counter:
 
 
 def _table(header: list[str], rows: list[list[str]]) -> str:
-    widths = [
-        max(len(row[i]) for row in [header] + rows)
-        for i in range(len(header))
-    ]
+    widths = [max(len(row[i]) for row in [header, *rows]) for i in range(len(header))]
     lines = []
-    for row in [header] + rows:
-        cells = [
-            cell.ljust(widths[0]) if i == 0 else cell.rjust(widths[i])
-            for i, cell in enumerate(row)
-        ]
+    for row in [header, *rows]:
+        cells = [cell.ljust(widths[0]) if i == 0 else cell.rjust(widths[i]) for i, cell in enumerate(row)]
         lines.append("  ".join(cells).rstrip())
     return "\n".join(lines)
 
@@ -734,7 +677,7 @@ def _filter(args: argparse.Namespace) -> int:
     try:
         template = shlex.split(args.cmd)
     except ValueError as err:
-        print("[-] Cannot split --cmd: %s" % err, file=sys.stderr)
+        print(f"[-] Cannot split --cmd: {err}", file=sys.stderr)
         return 2
     if not template:
         print("[-] Empty --cmd", file=sys.stderr)
@@ -744,11 +687,11 @@ def _filter(args: argparse.Namespace) -> int:
         return 2
     engine = template[0]
     if shutil.which(engine) is None:
-        print("[-] Cannot run %s" % engine, file=sys.stderr)
+        print(f"[-] Cannot run {engine}", file=sys.stderr)
         return 2
     shims = args.shims or args.seeds.parent / "shims.js"
     if not shims.is_file():
-        print("[-] Cannot find the shims file %s" % shims, file=sys.stderr)
+        print(f"[-] Cannot find the shims file {shims}", file=sys.stderr)
         return 2
     summary = run_filter(
         template,
@@ -759,33 +702,20 @@ def _filter(args: argparse.Namespace) -> int:
         args.jobs,
     )
     names = sorted(summary.seeds)
-    rows = []
-    for name in names:
-        rows.append(
-            [name]
-            + [
-                str(counter[name])
-                for counter in (
-                    summary.seeds,
-                    summary.kept,
-                    summary.failed,
-                    summary.timed_out,
-                )
-            ]
-            + [str(len(summary.crashed.get(name, [])))]
-        )
-    total = ["total"] + [
-        str(sum(int(row[i]) for row in rows)) for i in range(1, 6)
+    counters = (summary.seeds, summary.kept, summary.failed, summary.timed_out)
+    rows = [
+        [name, *(str(counter[name]) for counter in counters), str(len(summary.crashed.get(name, [])))] for name in names
     ]
+    total = ["total"] + [str(sum(int(row[i]) for row in rows)) for i in range(1, 6)]
     print(
         _table(
             ["Suite", "Seeds", "Kept", "Failed", "Timeout", "Crash"],
-            rows + [total],
+            [*rows, total],
         )
     )
     for name in sorted(summary.crashed):
         for file in sorted(summary.crashed[name]):
-            print("crash %s: %s (%s)" % (name, file, summary.signals[file]))
+            print(f"crash {name}: {file} ({summary.signals[file]})")
     return 0
 
 
@@ -793,14 +723,10 @@ def _count(args: argparse.Namespace) -> int:
     seeds = count_by_suite(args.seeds)
     trees: Counter = Counter()
     if args.trees is not None and not args.trees.is_dir():
-        raise CliError("[-] %s is not a folder" % args.trees)
+        raise CliError(f"[-] {args.trees} is not a folder")
     header = ["Suite", "Seeds"]
     if args.trees is not None:
-        trees = Counter(
-            suite_of(p.name)
-            for p in args.trees.iterdir()
-            if p.is_file() and not p.name.startswith(".")
-        )
+        trees = Counter(suite_of(p.name) for p in args.trees.iterdir() if p.is_file() and not p.name.startswith("."))
         header.append("Trees")
     rows = []
     for name in sorted(set(seeds) | set(trees)):
@@ -811,13 +737,14 @@ def _count(args: argparse.Namespace) -> int:
     total = ["total", str(sum(seeds.values()))]
     if args.trees is not None:
         total.append(str(sum(trees.values())))
-    print(_table(header, rows + [total]))
+    print(_table(header, [*rows, total]))
     return 0
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        description="Turn engine test suites into JavaScript seeds."
+        prog="python -m grammar_mutator.seeds.javascript",
+        description="Turn engine test suites into JavaScript seeds.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     fetch = sub.add_parser("fetch", help="download the suites, select seeds")
@@ -829,12 +756,8 @@ def main(argv: list[str]) -> int:
         help="engine command; {shims} and {seed} are placeholders",
     )
     filt.add_argument("--shims", type=Path, help="default: SEEDS/../shims.js")
-    filt.add_argument(
-        "--timeout", type=float, default=DEFAULT_TIMEOUT_S, metavar="S"
-    )
-    filt.add_argument(
-        "-j", "--jobs", type=int, default=os.cpu_count() or 1, metavar="N"
-    )
+    filt.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, metavar="S")
+    filt.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, metavar="N")
     filt.add_argument("seeds", type=Path, help="folder of seeds")
     filt.add_argument("out", type=Path, help="empty folder for kept seeds")
     count = sub.add_parser("count", help="count seeds for each suite")
