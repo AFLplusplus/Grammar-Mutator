@@ -407,7 +407,7 @@ class RunTest(TempDirTest):
 
     def test_tool_that_ignores_sigint_gets_sigkill(self) -> None:
         os.environ["IGNORE_INT"] = "1"
-        code, took, times = self.run_tool(1, grace=0)
+        code, took, times = self.run_tool(1, grace=1)
         self.assertEqual(code, 0)
         self.assertEqual(times["stop"], "deadline")
         self.assertEqual(times["tool_exit_code"], str(-signal.SIGKILL))
