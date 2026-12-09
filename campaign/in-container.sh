@@ -44,9 +44,10 @@
 # --resume, also the resume step of each run and the input and time of
 # afl-fuzz. With --replay, it prints the replay plan of each run folder:
 # the target, the exclude list, the exclude options, and the command. A dry
-# run changes no file and needs no container. The tests use it, with GM_WORK_DIR (the work folder,
-# default /work), GM_PYTHON (the Python of the campaign tools, default uv in
-# the image), and GM_OPT (the folder of the mutator builds, default /opt).
+# run changes no file and needs no container. The tests use it, with three
+# variables. GM_WORK_DIR is the work folder (default /work). GM_PYTHON is
+# the Python of the campaign tools (default: uv in the image). GM_OPT is the
+# folder of the mutator builds (default /opt).
 #
 # With --replay, the script makes and checks the seeds as for a campaign.
 # Then it replays the seed sets and the queues of the campaign result folder

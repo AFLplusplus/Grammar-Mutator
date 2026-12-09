@@ -50,7 +50,8 @@ So the image build stops if a coverage build gives no coverage data.
 With `--proofs`, `cov-check` also checks each proof of the proof file (see [Proofs](#proofs)).
 
 The image builds the JerryScript and mruby engines in layer 8, and links the harness in a late layer, after the harness sources.
-Layer 8 gets only the inputs of the engine builds: `cov-clang`, `mruby.rb`, and the option and macro lines of the proof files (`tools/coverage-build/` of the context).
+Layer 8 gets only the inputs of the engine builds, in `tools/coverage-build/` of the context.
+These inputs are `cov-clang`, `mruby.rb`, and the option and macro lines of the proof files.
 The other coverage files (`cov-check`, `cov-traps`, `cov-trap.h`, and the full proof files) come with the late layer, in `/opt/campaign/coverage`.
 So a change of a harness, a trap, a reason, or `cov-check` does not build the engines again.
 
@@ -310,11 +311,17 @@ A line has one of these forms:
 
 An option proof changes the program, not only the count.
 The status build keeps the feature, but the coverage build does not have it.
-So the replay of a test case that uses the feature runs in another way:
+So the replay of a test case that uses the feature runs in another way.
+Also, the start code of the feature leaves the count, and the status build runs it for each test case:
 
 - JerryScript: the coverage build gives a syntax error for a file with `import(`. No code of the file runs, so the replay loses all regions of this test case.
 - mruby: the socket classes are not defined. The replay of a script stops with an error at the first use of a socket class. The replay loses the regions after this point.
 - mruby: the build also leaves out the gem `mruby-error`, because only the socket gem needs it.
+- mruby: the start functions of the gems `mruby-socket`, `hal-posix-socket`, and `mruby-error` run at each start of the status build.
+  Their generated `gem_init.c` wrappers run too.
+  In a build with these gems, one run of a short script covers 487 of their 1,299 regions.
+  Most of them (473) are in `mrb_mruby_socket_gem_init`, which defines the socket classes and constants.
+  These 487 regions leave the count, and each test case covers them in the status build.
 
 In two local queues of the status harnesses (1,271 JavaScript and 1,053 Ruby test cases), no test case used `import(` or a socket class.
 To keep a feature in the count, remove its option line from the proof file.

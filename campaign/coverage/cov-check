@@ -12,7 +12,8 @@
 # grammar_mutator.coverage.proofs does these checks. COV_CHECK_PYTHON is the
 # Python that has the module (default: python3).
 #
-# Usage: cov-check [--proofs FILE --source DIR --original DIR] BINARY [ARGUMENT]...
+# Usage: cov-check [--proofs FILE --source DIR --original DIR]
+#            BINARY [ARGUMENT]...
 #
 # SOURCE is the source folder of the build (with the blanked lines), and
 # ORIGINAL is the source folder before the change.

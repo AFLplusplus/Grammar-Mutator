@@ -16,7 +16,10 @@
 # script can use the socket classes in the status build. In this build, the
 # classes are not defined, so the replay of such a script stops with an
 # error at the first use. The build also leaves out the gem mruby-error,
-# because only the socket gem needs it.
+# because only the socket gem needs it. The start code of these gems also
+# leaves the count: the status build runs it for each test case. One run
+# of a short script covers 487 of the 1,299 regions of these gems, most of
+# them (473) in mrb_mruby_socket_gem_init.
 option --without-gem=mruby-socket mrbgems/mruby-socket/
 
 # The code dump of "mruby -v" and of mrbc. Only a compile context with the
