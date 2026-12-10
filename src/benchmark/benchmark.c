@@ -667,15 +667,18 @@ typedef struct {
 
 } seed_info_t;
 
-static const char *const stage_names[] = {"rules", "random", "recursive",
-                                          "splice"};
+// The names of the stages, in the order of MUTATOR_STAGE_*
+static const char *const stage_names[MUTATOR_STAGE_COUNT] = {
+
+    "rules", "random", "recursive", "splice", "token"};
 
 // The stage that the last afl_custom_fuzz call picked, or -1 if it picked
 // none. The caller sets `cur_fuzzing_stage` to UINT8_MAX before the call. A
 // call whose mutation failed also counts toward its stage.
 static int call_stage(const my_mutator_t *data) {
 
-  return data->cur_fuzzing_stage < 4 ? data->cur_fuzzing_stage : -1;
+  return data->cur_fuzzing_stage < MUTATOR_STAGE_COUNT ? data->cur_fuzzing_stage
+                                                       : -1;
 
 }
 
@@ -687,9 +690,9 @@ static int call_stage(const my_mutator_t *data) {
 static bool measure_stages(my_mutator_t *data, const char *name,
                            uint32_t planned, uint64_t same) {
 
-  hash_set_t *sets[4] = {NULL};
+  hash_set_t *sets[MUTATOR_STAGE_COUNT] = {NULL};
   bool        ok = true;
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < MUTATOR_STAGE_COUNT; ++i) {
 
     sets[i] = hash_set_create();
     if (!sets[i]) {
@@ -701,9 +704,10 @@ static bool measure_stages(my_mutator_t *data, const char *name,
 
   }
 
-  size_t calls[4] = {0}, outputs[4] = {0}, total_bytes[4] = {0}, dups[4] = {0},
-         sames[4] = {0};
-  double us[4] = {0};
+  size_t calls[MUTATOR_STAGE_COUNT] = {0}, outputs[MUTATOR_STAGE_COUNT] = {0},
+         total_bytes[MUTATOR_STAGE_COUNT] = {0},
+         dups[MUTATOR_STAGE_COUNT] = {0}, sames[MUTATOR_STAGE_COUNT] = {0};
+  double us[MUTATOR_STAGE_COUNT] = {0};
   for (uint32_t k = 0; ok && k < planned; ++k) {
 
     if (stopped()) {
@@ -731,7 +735,7 @@ static bool measure_stages(my_mutator_t *data, const char *name,
 
   }
 
-  for (int i = 0; ok && i < 4; ++i) {
+  for (int i = 0; ok && i < MUTATOR_STAGE_COUNT; ++i) {
 
     if (calls[i] == 0) continue;
     size_t c = calls[i];
@@ -748,7 +752,7 @@ static bool measure_stages(my_mutator_t *data, const char *name,
 
   }
 
-  for (int i = 0; i < 4; ++i)
+  for (int i = 0; i < MUTATOR_STAGE_COUNT; ++i)
     if (sets[i]) hash_set_free(sets[i]);
   return ok;
 
@@ -1252,15 +1256,20 @@ typedef struct {
   FILE       *list;  // outputs.tsv
   size_t      seed_index;
   const char *seed_name;
-  size_t      counts[5];  // rules, random, recursive, splice, trim
-  size_t      empty;      // outputs of 0 bytes
-  size_t      dropped;    // fuzz calls without an output (a dropped output)
+  size_t      counts[MUTATOR_STAGE_COUNT + 1];  // the stages, then trim
+  size_t      empty;                            // outputs of 0 bytes
+  size_t      dropped;  // fuzz calls without an output (a dropped output)
   bool        ok;
 
 } outputs_t;
 
-static const char *const output_dirs[] = {"seed",      "rules",  "random",
-                                          "recursive", "splice", "trim"};
+// The output folders. The mode makes the last one (token) only with token
+// steps, so that a run without them gives the same folders as before.
+static const char *const output_dirs[] = {
+
+    "seed", "rules", "random", "recursive", "splice", "trim", "token"};
+#define OUTPUT_DIRS_ALWAYS 6
+#define OUTPUT_TRIM MUTATOR_STAGE_COUNT
 
 // Write one output to STAGE/s<seed index>-<index> and add its line to
 // outputs.tsv. Return false on an error.
@@ -1300,7 +1309,7 @@ static bool outputs_trim_rule(void *ctx, size_t step, const uint8_t *out,
   }
 
   if (o->ok && write_output(o, "trim", step, out, len))
-    ++o->counts[4];
+    ++o->counts[OUTPUT_TRIM];
   else
     o->ok = false;
   return false;
@@ -1327,10 +1336,11 @@ static void outputs_clean(const char *out_dir, bool made) {
 
 }
 
-// Make OUT_DIR and its stage folders. OUT_DIR must be missing or empty.
+// Make OUT_DIR and its stage folders, with the token folder if TOKEN. OUT_DIR
+// must be missing or empty.
 // MADE says if the mode made OUT_DIR. Return false (with a message) on an
 // error.
-static bool outputs_prepare(const char *out_dir, bool *made) {
+static bool outputs_prepare(const char *out_dir, bool *made, bool token) {
 
   DIR *dp = opendir(out_dir);
   if (dp) {
@@ -1361,7 +1371,7 @@ static bool outputs_prepare(const char *out_dir, bool *made) {
   }
 
   // OUT_DIR is empty now, so a failure can remove all stage folders
-  for (size_t i = 0; i < sizeof(output_dirs) / sizeof(output_dirs[0]); ++i) {
+  for (size_t i = 0; i < OUTPUT_DIRS_ALWAYS + token; ++i) {
 
     char *path = join_path(out_dir, output_dirs[i]);
     bool  ok = path && mkdir(path, 0755) == 0;
@@ -1454,14 +1464,14 @@ static int mode_outputs(const char *prog, int argc, char **argv) {
     return usage(prog);
   const char *out_dir = argv[argc - 1];
   bool        made = false;
-  if (!outputs_prepare(out_dir, &made)) return 1;
-
   bench_ctx_t ctx = {0};
   int         status = bench_open(&ctx, prog, false, argc - 1, argv);
+  if (status == 0 &&
+      !outputs_prepare(out_dir, &made, ctx.data->token_mutation_steps > 0))
+    status = 1;
   if (status != 0) {
 
     bench_close(&ctx);
-    outputs_clean(out_dir, made);
     return status;
 
   }
@@ -1518,9 +1528,14 @@ static int mode_outputs(const char *prog, int argc, char **argv) {
                trees);
   printf(
       "outputs seeds=%zu trees=%zu rules=%zu random=%zu recursive=%zu "
-      "splice=%zu trim=%zu empty=%zu dropped=%zu\n",
+      "splice=%zu ",
       ctx.seeds.count, trees, o.counts[0], o.counts[1], o.counts[2],
-      o.counts[3], o.counts[4], o.empty, o.dropped);
+      o.counts[3]);
+  // The token count only with token steps, as the token folder
+  if (ctx.data->token_mutation_steps)
+    printf("token=%zu ", o.counts[MUTATOR_STAGE_TOKEN]);
+  printf("trim=%zu empty=%zu dropped=%zu\n", o.counts[OUTPUT_TRIM], o.empty,
+         o.dropped);
   if (!stopped()) print_elapsed();
   fflush(stdout);
   status = 0;

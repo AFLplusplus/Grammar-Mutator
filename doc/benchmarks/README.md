@@ -117,7 +117,9 @@ benchmark-<name> outputs -s 1 -n 25 -t 25 SEED_DIR OUT_DIR
 
 For each seed with a tree, the mode writes the seed and its outputs in the
 folders `seed`, `rules`, `random`, `recursive`, `splice`, and `trim` of
-OUT_DIR. Each trim step fails, so each trim output is the seed with one
+OUT_DIR. With `TOKEN_MUTATION_STEPS`, the token stage also has a folder
+`token`, and the `outputs` record has a `token` count. The `run` mode then
+also prints a `token` stage record. Each trim step fails, so each trim output is the seed with one
 change. `OUT_DIR/outputs.tsv` has one line for each file: the stage, the
 path, the seed name, and the size in bytes. OUT_DIR must be missing or
 empty. The same options give the same files. The validity check uses this

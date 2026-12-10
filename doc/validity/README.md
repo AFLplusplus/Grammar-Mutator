@@ -22,7 +22,9 @@ For each target, the check:
 2. writes the outputs of the mutator with the `outputs` mode of the
    benchmark program (see [../benchmarks/README.md](../benchmarks/README.md)):
    up to 25 outputs of each mutation stage (`rules`, `random`, `recursive`,
-   `splice`) for each seed, and up to 25 trim steps. Each trim step fails,
+   `splice`) for each seed, and up to 25 trim steps. With
+   `--env TOKEN_MUTATION_STEPS=N`, the check also writes N token outputs for
+   each seed, and the report has a `token` row. Each trim step fails,
    so each trim output is the seed with one change. The seeds themselves are
    the `seed` row, as a reference;
 3. runs each output in the target with a time limit of 1 s (the `-t 1000`
