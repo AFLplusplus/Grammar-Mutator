@@ -76,6 +76,8 @@ COUNT_START = 2**31 - 1
 # known, adds a probe to the skip list, or tests a candidate alone (or leaves
 # it out). A start that is tried again after a time-out gives no progress. A
 # broken target reaches one of the limits, and the run stops with an error.
+# A probe that goes to the skip list after the first result starts the
+# collection again from candidate 0, at most MAX_SKIPPED_PROBES times.
 MAX_FRUITLESS_STARTS = 20
 MAX_SKIPPED_PROBES = 1000
 # The causes of a stop of the target
@@ -307,11 +309,12 @@ class Run:
             self.highest = max(self.highest, *output.tries)
         if output.count is not None:
             if output.count <= self.highest:
-                # The summary counts cannot add up. A skipped probe changed
-                # the candidates in the middle of the run.
+                # The skip list is the same (a skip starts the collection
+                # again), so the target made other candidates
                 raise ReflectError(
                     f"the target counted {output.count} candidates, but an earlier start showed candidate "
-                    f"{self.highest}; the tool needs a deterministic target"
+                    f"{self.highest}; the target is not deterministic. Run the tool again, or give a longer "
+                    "--timeout if a probe is slow"
                 )
             self.count = output.count
         return output
@@ -349,7 +352,19 @@ class Run:
         self.skip.append(label)
         self.probe_stops[output.cause or "exit"] += 1
         self.fruitless = 0
-        # A skipped probe can change the candidates, so count them again
+        # A skipped probe can change the candidates and their numbers. So
+        # drop the results, count the candidates again, and start again from
+        # candidate 0 (the callers see the longer skip list).
+        if self.results or any(self.stops.values()):
+            print(
+                f"[!] the probe {label!r} stopped the target in the middle of the run; "
+                "the tool starts again from candidate 0",
+                file=sys.stderr,
+            )
+        self.tries.clear()
+        self.results.clear()
+        self.stops = dict.fromkeys(STOP_CAUSES, 0)
+        self.highest = -1
         self.count = None
         return True
 
@@ -374,8 +389,10 @@ class Run:
     def alone(self, index: int) -> int:
         """Run the candidate index alone. Leave it out if it stops the
         target. Return the next candidate. A result of an earlier start
-        does not count."""
+        does not count. After a skipped probe, return 0: the collection
+        starts again."""
         self.results.pop(index, None)
+        skipped = len(self.skip)
         while True:
             output = self.start(index, index + 1)
             if output.count is not None and index >= output.count:
@@ -384,6 +401,8 @@ class Run:
                 self.fruitless = 0
                 return index + 1
             if self.probe_stop(output):
+                if len(self.skip) > skipped:
+                    return 0
                 continue
             if index in output.tries or output.pool is None:
                 break
@@ -413,7 +432,10 @@ class Run:
             if self.complete(output, first, end):
                 first = end
                 continue
+            skipped = len(self.skip)
             if self.probe_stop(output):
+                if len(self.skip) > skipped:
+                    first = 0
                 continue
             # The first candidate with no result stopped the target, or the
             # target lost the last lines. If each candidate has a result,

@@ -45,9 +45,11 @@ from grammar_mutator.donors import reflect
 # last 3 lines, as a full stdio buffer does. A probe label "{start}" gets
 # the number of the start, so the label changes at each start. With
 # "stray", the engine also prints a @@TRY line of a candidate outside the
-# range of the start. A probe with a third value N stops the engine only in
-# start N. With "after_skip", the engine has only the first "after_skip"
-# candidates when the skip list is not empty. With "slow_counts" (or
+# range of the start. A probe with a third value, a list of start numbers,
+# stops the engine only in these starts. A candidate with a fourth value, a
+# probe label, is gone when that probe is in the skip list. With "fewer"
+# [N, M], the engine has only the first M candidates from start N on. With
+# "slow_counts" (or
 # "slow_alone"), the first so many starts that count the candidates (or that
 # run one candidate) hang after the pool line.
 FAKE_ENGINE = r"""
@@ -100,7 +102,7 @@ for label, kind, *only in spec.get("probes", []):
     if label in skip:
         continue
     out("@@PROBE " + json.dumps(label))
-    if kind != "ok" and only in ([], [starts]):
+    if kind != "ok" and (not only or starts in only[0]):
         stop(kind)
 out("@@POOL []")
 counts = sum(1 for a, b in log if a == b)
@@ -109,11 +111,11 @@ if start == end and counts <= spec.get("slow_counts", 0):
     stop("hang")
 if end == start + 1 and alone <= spec.get("slow_alone", 0):
     stop("hang")
-candidates = spec["candidates"]
-if skip and "after_skip" in spec:
-    candidates = candidates[: spec["after_skip"]]
+candidates = [c for c in spec["candidates"] if len(c) < 4 or c[3] not in skip]
+if "fewer" in spec and starts >= spec["fewer"][0]:
+    candidates = candidates[: spec["fewer"][1]]
 late = False
-for i, (code, key, kind) in enumerate(candidates):
+for i, (code, key, kind, *_) in enumerate(candidates):
     if i >= end:
         break
     if kind == "break":
@@ -357,16 +359,47 @@ class FakeEngineTest(unittest.TestCase):
         self.assertIsInstance(caught, reflect.ReflectError)
         self.assertIn("no progress", str(caught))
 
-    def test_fewer_candidates_than_the_results_is_an_error(self) -> None:
-        # The probe stops the engine only in start 3, after the step of the
-        # candidates 0 to 2. With the probe skipped, the engine has 2
-        # candidates, but the driver kept the results of 3.
+    def test_a_probe_skipped_in_the_middle_starts_the_collection_again(self) -> None:
+        # The probe p reaches the time limit in starts 3 and 4, the second
+        # step, so it goes to the skip list in the middle of the run.
+        # Candidate 1 needs p, so the numbering changes. The driver drops its
+        # results and starts again from candidate 0.
+        candidates = [[f"a.f({i});", f"k{i}", "keep"] for i in range(7)]
+        candidates[1].append("p")
+        candidates[4][2] = "throw"
+        candidates[5][2] = "crash"
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            spec = {"probes": [["p", "hang", [3, 4]]], "candidates": candidates}
+            summary = self.make_in_time(spec, out="middle", timeout=0.5)
+        assert isinstance(summary, dict), summary
+        self.assertIn("'p'", err.getvalue())
+        self.assertIn("candidate 0", err.getvalue())
+        # After the restart, each candidate of the new numbering (6) runs
+        # once in a step; candidate 4 (the crash) runs once more alone
+        self.assertEqual(
+            self.starts.read_text().splitlines(),
+            [COUNT, "0 3", "3 6", "3 6", COUNT, "0 3", "3 6", "4 5", "5 8"],
+        )
+        self.assertEqual(summary["candidates"], 6)
+        self.assertEqual(summary["snippets"] + sum(summary["left_out"].values()), summary["candidates"])
+        self.assertEqual(summary["left_out"]["crash"], 1)
+        self.assertEqual(summary["left_out"]["error"], 1)
+        self.assertEqual(summary["probes_left_out"]["timeout"], 1)
+        # A run that skips p from the start gives the same files
+        reference = {"probes": [["p", "crash"]], "candidates": candidates}
+        self.make_in_time(reference, out="first")
+        self.assertEqual(snippet_files(self.dir / "middle"), snippet_files(self.dir / "first"))
+
+    def test_a_count_that_goes_down_is_an_error(self) -> None:
+        # From start 3 on, the engine has 2 candidates, with no skipped
+        # probe, after the driver kept the results of 3
         candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(6)]
-        spec = {"probes": [["p", "crash", 3]], "candidates": candidates, "after_skip": 2}
-        caught = self.make_in_time(spec)
+        caught = self.make_in_time({"candidates": candidates, "fewer": [3, 2]})
         self.assertIsInstance(caught, reflect.ReflectError)
         self.assertIn("counted 2 candidates, but an earlier start showed candidate 2", str(caught))
-        self.assertIn("deterministic", str(caught))
+        self.assertIn("not deterministic", str(caught))
+        self.assertIn("--timeout", str(caught))
 
     def test_a_candidate_outside_the_range_of_the_start_is_an_error(self) -> None:
         candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(5)]

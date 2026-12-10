@@ -139,6 +139,13 @@ A target that loses its last lines at a stop (a full output buffer) gives the sa
 The single runs find each candidate that stops it, but they need more starts.
 Such a target can make the rule skip the wrong probe.
 
+A skipped probe can change the candidates and their numbers.
+So if a probe goes to the skip list after the tool kept or left out a candidate, the tool drops all results.
+It writes a message that names the probe to standard error.
+Then it counts the candidates again and starts again from candidate 0.
+Thus all results come from one skip list.
+A slow probe on a busy machine can cause this. A longer `--timeout` prevents it.
+
 The output of the target goes to files, so a child process that keeps the output open does not block the tool.
 After each start, the tool kills each process of the session of the target.
 A child that starts its own session stays alive.
@@ -151,7 +158,7 @@ These cases are errors, and the tool stops with a message and the exit status 1:
 - The target stops outside a probe while it counts the candidates. A time-out is not an error here.
 - A start of one candidate alone prints the pool line, and then stops before the candidate. A time-out is not an error here.
 - A start prints a candidate outside its range (or past the number of candidates).
-- A count gives fewer candidates than an earlier start showed. A target that is not deterministic can do this.
+- A count gives fewer candidates than an earlier start with the same skip list showed. Only a target that is not deterministic does this.
 - 20 starts in a row make no progress. The next list gives the progress.
 - More than 1,000 probes stop the target.
 
@@ -165,7 +172,8 @@ A start makes progress if it does one of these:
 A first time-out at a probe gives no progress.
 A time-out that only starts the target again gives no progress.
 So a target that always hangs stops with an error after 21 such starts in a row.
-The number of candidates limits the single runs, so a broken target cannot loop with no end.
+The number of candidates limits the single runs of one pass over the candidates.
+The limit of 1,000 skipped probes limits the passes, so a broken target cannot loop with no end.
 
 ## The Cut Rule
 
