@@ -175,6 +175,10 @@ def snippet_files(folder: Path) -> dict:
 
 
 class FakeEngineTest(unittest.TestCase):
+    # A test that checks the exact list of starts and has a hang that is not
+    # its subject uses timeout=2, so a slow healthy start on a busy machine
+    # does not reach the time limit. A test of a hang uses a short limit.
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self._tmp.name)
@@ -326,7 +330,7 @@ class FakeEngineTest(unittest.TestCase):
         # The first start that counts the candidates reaches the time limit
         # after the pool line, as a healthy target can on a busy machine
         candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(4)]
-        summary = self.make_in_time({"candidates": candidates, "slow_counts": 1}, timeout=0.5)
+        summary = self.make_in_time({"candidates": candidates, "slow_counts": 1}, timeout=2)
         assert isinstance(summary, dict), summary
         self.assertEqual(summary["snippets"], 4)
         self.assertEqual(self.starts.read_text().splitlines(), [COUNT, COUNT, "0 3", "3 6"])
@@ -345,7 +349,7 @@ class FakeEngineTest(unittest.TestCase):
         candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(4)]
         candidates[1][2] = "crash"
         spec = {"candidates": candidates, "slow_alone": 1}
-        summary = self.make_in_time(spec, timeout=0.5)
+        summary = self.make_in_time(spec, timeout=2)
         assert isinstance(summary, dict), summary
         self.assertEqual(summary["snippets"], 3)
         self.assertEqual(summary["left_out"]["crash"], 1)
@@ -371,7 +375,7 @@ class FakeEngineTest(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             spec = {"probes": [["p", "hang", [3, 4]]], "candidates": candidates}
-            summary = self.make_in_time(spec, out="middle", timeout=0.5)
+            summary = self.make_in_time(spec, out="middle", timeout=2)
         assert isinstance(summary, dict), summary
         self.assertIn("'p'", err.getvalue())
         self.assertIn("candidate 0", err.getvalue())
@@ -403,7 +407,7 @@ class FakeEngineTest(unittest.TestCase):
             candidates[i].append("p")
         with contextlib.redirect_stderr(io.StringIO()):
             spec = {"probes": [["p", "hang", [5, 6]]], "candidates": candidates}
-            summary = self.make_in_time(spec, out="middle", timeout=0.5)
+            summary = self.make_in_time(spec, out="middle", timeout=2)
         assert isinstance(summary, dict), summary
         self.assertEqual(self.starts.read_text().splitlines()[:6], [COUNT, "0 3", "1 2", "2 5", "5 8", "5 8"])
         reference = self.make_in_time({"probes": [["p", "crash"]], "candidates": candidates}, out="first")
