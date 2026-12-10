@@ -46,7 +46,11 @@ The mutator keeps the name of the entry in a set, and it does not parse the entr
 
 The mutator stops a parse that takes too long, for JSON grammars and for `.g4` grammars.
 The limit is 50 × the token count × the median time per token of the earlier parses, and at least `PARSE_TIME_BUDGET_MS` (default 50 ms).
+The median uses the last 255 successful parses.
 The first 32 successful parses have no limit.
+The successful parses of the [donor files](chunk-store.md#donor-files) also count, and they come before the parses of the seeds.
+With 32 donor files that give a tree, the first seed already has a limit.
+With 255 or more, the limit of the first seed comes only from the parse speed of the donor files.
 A stopped parse gives no tree, and `limit_parses` counts it.
 An ambiguous grammar is a frequent cause of a slow parse.
 [customizing-grammars.md](customizing-grammars.md#parse-time-limit-and-ambiguous-grammars) explains the limit and how to find a slow rule.

@@ -64,6 +64,8 @@ So a file that changes during the start cannot block the start, and it cannot pa
 A file that becomes a folder, a FIFO, or a link after the folder read counts as failed.
 Limit: if a file gets shorter after the size check, the read past its new end stops AFL++ (SIGBUS), as for a queue entry.
 It parses each file with the parser of the build, with the [time limit](parsing.md#parse-time-limit) and the [parse cache](parsing.md#parse-cache) of the queue entries.
+Each donor file that gives a tree also goes into the parse speeds of the time limit.
+So with a large donor folder, the time limit of the first seeds comes from the parse speed of the donor files.
 A donor file adds its subtrees as a picked entry does (`chunk_store_keep_tree`).
 So the seen count of a new chunk is 1, and a donor file does not increase the seen count of a known chunk.
 Many donor files can have the same small subtrees, but these subtrees do not look like subtrees that many queue entries share.
