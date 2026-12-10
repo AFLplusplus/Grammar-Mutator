@@ -110,22 +110,25 @@ The target must write each line at once, for example with `stdbuf -oL`.
 
 ## The Restart Rule
 
-The candidates run in steps of 2,000.
 The lines before the script give the first candidate and the end of the step (`REFLECT_FROM`, `REFLECT_TO`), and the probes to skip (`REFLECT_SKIP`).
-Each step has the time limit `--timeout` (default 5 s).
+The first start only counts the candidates: the script makes each candidate, tests none, and prints `@@CANDIDATES`.
+Then the candidates run in steps of 2,000.
+Each start has the time limit `--timeout` (default 5 s).
 A step ends well if the target prints `@@DONE`, exits with code 0, and gives a result for each candidate of the step.
 
 Otherwise, the target stopped: a signal (`crash`, or `abort` for SIGABRT), the time limit (`timeout`), or an exit with no end line (`exit`).
 The tool then does this:
 
-1. If the last line is `@@PROBE`, the probe stopped the target. The tool adds it to the skip list and runs the step again. A skipped probe gives no receiver, or the arity -1. A slow step can reach the time limit just after a probe line, so a probe goes to the skip list only at its second time-out.
-2. Otherwise, the tool keeps the results of the step, and runs the first candidate with no result alone. If each candidate has a result, the stop came after the last one, and the tool runs the last one alone.
-3. If the candidate stops the target again, the tool leaves it out and counts its cause. If it ends well, the tool keeps its result.
-4. The next step starts after this candidate.
+1. If the last line is `@@PROBE`, the probe stopped the target. The tool adds it to the skip list and counts the candidates again. A skipped probe gives no receiver, or the arity -1.
+2. A slow step can reach the time limit just after a probe line. So a probe goes to the skip list only at its second time-out.
+3. Otherwise, the tool keeps the results of the step. It runs the first candidate with no result alone. If each candidate has a result, it runs the last one alone.
+4. If the candidate stops the target again, the tool leaves it out and counts its cause. If it ends well, the tool keeps its result.
+5. The next step starts after this candidate.
 
 So one bad call loses the work of at most one step, plus one start of the target.
-A target that loses its last lines at a stop (a full output buffer) still gives the right candidates, because the single runs find the candidate that stops it.
-But such a target can make the rule skip the wrong probe, and it needs more starts.
+A target that loses its last lines at a stop (a full output buffer) gives the same snippets.
+The single runs find each candidate that stops it, but they need more starts.
+Such a target can make the rule skip the wrong probe.
 
 The output of the target goes to files, so a child process that keeps the output open does not block the tool.
 After each start, the tool kills each process of the session of the target.
@@ -134,9 +137,21 @@ A child that starts its own session stays alive.
 These cases are errors, and the tool stops with a message and the exit status 1:
 
 - The target gives no line before its first stop.
-- A start of one candidate alone prints the pool line, and then stops before the candidate: the script cannot make the candidates after it.
-- 20 starts in a row make no progress. A start makes progress if it shows a candidate past all earlier ones, gives the number of candidates, or adds a probe to the skip list. A probe that reaches the time limit for the first time gives no progress.
+- The target stops outside a probe while it counts the candidates.
+- A start of one candidate alone prints the pool line, and then stops before the candidate.
+- A start prints a candidate outside its range (or past the number of candidates).
+- 20 starts in a row make no progress. The next list gives the progress.
 - More than 1,000 probes stop the target.
+
+A start makes progress if it does one of these:
+
+- It shows a candidate past all earlier candidates.
+- It gives the number of candidates for the first time.
+- It adds a probe to the skip list.
+- It tests one candidate alone, or it leaves that candidate out.
+
+A first time-out at a probe gives no progress.
+The number of candidates limits the single runs, so a broken target cannot loop with no end.
 
 ## The Cut Rule
 

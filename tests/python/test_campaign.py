@@ -4420,24 +4420,25 @@ class InContainerSeedsTest(TempDirTest):
         does, and a fake afl-fuzz that writes its DONOR_DIR and its command
         to afl-fuzz.log. Each harness writes its arguments to harness.log.
         ANSWER is "snippet" (one snippet that runs, one that throws), "none"
-        (no candidate), or "silent" (no line, exit code 1)."""
+        (no candidate), or "silent" (no line, exit code 1). The candidate
+        lines come only in the start that tests the candidates from 0, not
+        in the start that counts them."""
         for name, code in (("jerry-status", "Math.abs(1);"), ("mruby-status", "[1].max")):
-            lines = {
-                "snippet": [
-                    "@@POOL []",
-                    f'@@TRY 0 {json.dumps(code)} "k"',
-                    "@@KEEP 0",
-                    f'@@TRY 1 {json.dumps(code + "x")} "k"',
-                    "@@THROW 1",
-                    "@@CANDIDATES 2",
-                    "@@DONE",
-                ],
-                "none": ["@@POOL []", "@@CANDIDATES 0", "@@DONE"],
-                "silent": [],
+            tries = [
+                f'@@TRY 0 {json.dumps(code)} "k"',
+                "@@KEEP 0",
+                f'@@TRY 1 {json.dumps(code + "x")} "k"',
+                "@@THROW 1",
+            ]
+            body = {
+                "snippet": "echo '@@POOL []'\n"
+                "if grep -Eq 'REFLECT_FROM = 0;?$' \"$script\"; then\n"
+                + "".join(f"  echo '{line}'\n" for line in tries)
+                + "fi\necho '@@CANDIDATES 2'\necho '@@DONE'\n",
+                "none": "echo '@@POOL []'\necho '@@CANDIDATES 0'\necho '@@DONE'\n",
+                "silent": "exit 1\n",
             }[answer]
-            body = "".join(f"echo '{line}'\n" for line in lines)
-            if answer == "silent":
-                body += "exit 1\n"
+            body = "for script; do :; done\n" + body
             path = self.dir / "opt" / "harness" / name
             write(path, f'#!/bin/sh\necho "{name} $*" >> "$FAKE_HARNESS_LOG"\n{body}')
             path.chmod(0o755)
@@ -4465,8 +4466,9 @@ class InContainerSeedsTest(TempDirTest):
         self.assertEqual(self.names(runs / "donor-snippets"), ["js"])
         self.assertEqual((folder / "snippets" / "00000.js").read_text(), "Math.abs(1);\n")
         self.assertEqual(self.names(folder / "snippets"), ["00000.js"])
+        # Two starts: one counts the candidates, one tests them
         harness = (self.dir / "harness.log").read_text().splitlines()
-        self.assertEqual(len(harness), 1, harness)
+        self.assertEqual(len(harness), 2, harness)
         words = harness[0].split()
         self.assertEqual(words[:2], ["jerry-status", f"{self.work}/seeds/shims.js"])
         self.assertTrue(words[2].endswith("/step.js"), words)
@@ -4524,7 +4526,7 @@ class InContainerSeedsTest(TempDirTest):
         versions.write_text(versions.read_text().replace("donor_snippets_ruby: 1\n", ""))
         self.container(*args, "--resume")
         self.assertEqual(versions.read_text().count("donor_snippets_ruby: 1\n"), 1)
-        self.assertEqual(len((self.dir / "harness.log").read_text().splitlines()), 1)
+        self.assertEqual(len((self.dir / "harness.log").read_text().splitlines()), 2)
 
     def test_resume_uses_the_donor_snippets_of_the_stopped_campaign(self) -> None:
         self.donor_files()
@@ -4539,7 +4541,7 @@ class InContainerSeedsTest(TempDirTest):
         run_txt.write_text(run_txt.read_text().replace("finished: yes\n", ""))
         (self.dir / "afl-fuzz.log").unlink()
         self.container(*args, "--resume")
-        self.assertEqual(len((self.dir / "harness.log").read_text().splitlines()), 1)
+        self.assertEqual(len((self.dir / "harness.log").read_text().splitlines()), 2)
         self.assertEqual(self.afl_calls()["ruby-custom"][0], f"DONOR_DIR={folder}/snippets")
         self.assertEqual((self.result / "versions.txt").read_text().count("donor_snippets_ruby: 1\n"), 1)
 

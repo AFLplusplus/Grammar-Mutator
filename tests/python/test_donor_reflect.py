@@ -43,7 +43,9 @@ from grammar_mutator.donors import reflect
 # candidate, before its @@TRY line, also before REFLECT_FROM). With
 # "buffered", the engine writes its output at the end, and a stop loses the
 # last 3 lines, as a full stdio buffer does. A probe label "{start}" gets
-# the number of the start, so the label changes at each start.
+# the number of the start, so the label changes at each start. With
+# "stray", the engine also prints a @@TRY line of a candidate outside the
+# range of the start.
 FAKE_ENGINE = r"""
 import json
 import os
@@ -106,6 +108,8 @@ for i, (code, key, kind) in enumerate(candidates):
     if i < start:
         continue
     out(f"@@TRY {i} {json.dumps(code)} {json.dumps(key)}")
+    if spec.get("stray"):
+        out(f'@@TRY {end + 5} "x" "k"')
     if kind == "noise":
         out("abc", end="")
     late = late or kind == "late"
@@ -121,6 +125,10 @@ out("@@DONE")
 sys.stdout.write("".join(lines))
 sys.exit(3 if late else 0)
 """
+
+
+# The start that only counts the candidates: REFLECT_FROM and REFLECT_TO
+COUNT = f"{reflect.COUNT_START} {reflect.COUNT_START}"
 
 
 def run_cli(argv: list) -> tuple:
@@ -180,7 +188,7 @@ class FakeEngineTest(unittest.TestCase):
         self.assertEqual(summary["candidates"], 7)
         self.assertEqual(summary["snippets"], 6)
         # Steps of 3: the last step finds the end of the candidates
-        self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "3 6", "6 9"])
+        self.assertEqual(self.starts.read_text().splitlines(), [COUNT, "0 3", "3 6", "6 9"])
         self.assertFalse((self.dir / "out" / reflect.WORK_FOLDER).exists())
 
     def test_a_candidate_that_stops_the_engine_is_left_out(self) -> None:
@@ -195,7 +203,7 @@ class FakeEngineTest(unittest.TestCase):
                 self.assertEqual(summary["left_out"][kind], 1)
                 # The step stops at candidate 1, which runs again alone and
                 # stops again. The run goes on after it.
-                self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "1 2", "2 5", "5 8"])
+                self.assertEqual(self.starts.read_text().splitlines(), [COUNT, "0 3", "1 2", "2 5", "5 8"])
 
     def test_a_stop_after_the_last_result_blames_the_last_candidate(self) -> None:
         # Each candidate of the step has a result, but the engine fails at
@@ -206,7 +214,7 @@ class FakeEngineTest(unittest.TestCase):
         summary = self.make({"candidates": candidates})
         self.assertEqual(list(snippet_files(self.dir / "out").values()), [f"a.f({i});\n" for i in (0, 1, 3, 4)])
         self.assertEqual(summary["left_out"]["exit"], 1)
-        self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "2 3", "3 6"])
+        self.assertEqual(self.starts.read_text().splitlines(), [COUNT, "0 3", "2 3", "3 6"])
 
     def test_a_candidate_that_hangs_ends_at_the_time_limit(self) -> None:
         candidates = [["a.f(0);", "a | f", "keep"], ["a.g();", "a | g", "hang"], ["a.f(1);", "a | f", "keep"]]
@@ -232,7 +240,7 @@ class FakeEngineTest(unittest.TestCase):
         self.assertEqual(list(snippet_files(self.dir / "out").values()), ["a.f();\n"])
         self.assertEqual(summary["probes_left_out"], {"crash": 1, "abort": 0, "timeout": 0, "exit": 0})
         # The driver gives the probe to the next start in REFLECT_SKIP
-        self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "0 3"])
+        self.assertEqual(self.starts.read_text().splitlines(), [COUNT, COUNT, "0 3"])
 
     def test_a_probe_that_hangs_is_skipped_at_its_second_time_out(self) -> None:
         # A slow step can end just after a probe line, so the first time-out
@@ -241,7 +249,7 @@ class FakeEngineTest(unittest.TestCase):
         summary = self.make(spec, timeout=1)
         self.assertEqual(list(snippet_files(self.dir / "out").values()), ["a.f();\n"])
         self.assertEqual(summary["probes_left_out"]["timeout"], 1)
-        self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "0 3", "0 3"])
+        self.assertEqual(self.starts.read_text().splitlines(), [COUNT, COUNT, COUNT, "0 3"])
 
     def test_an_engine_that_never_answers_is_an_error(self) -> None:
         (self.dir / "silent.py").write_text("import sys\nprint('hello')\nsys.exit(1)\n")
@@ -270,26 +278,40 @@ class FakeEngineTest(unittest.TestCase):
             self.fail(f"the driver did not end in {seconds} s")
         return result[0]
 
-    def test_a_stop_before_a_candidate_is_an_error(self) -> None:
+    def test_a_stop_while_the_engine_makes_the_candidates_is_an_error(self) -> None:
         # The engine prints the pool, and then stops each time before it
-        # reaches candidate 2. The run of candidate 2 alone shows it.
+        # makes candidate 2. The first start, which only counts the
+        # candidates, shows it.
         candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(5)]
         candidates[2][2] = "break"
-        caught = self.make_in_time({"candidates": candidates})
-        self.assertIsInstance(caught, reflect.ReflectError)
-        self.assertIn("before candidate 2", str(caught))
-        self.assertEqual(self.starts.read_text().splitlines(), ["0 3", "2 3"])
+        for buffered, message in ((False, "while it made the candidates"), (True, "gave no result")):
+            with self.subTest(buffered=buffered):
+                caught = self.make_in_time({"candidates": candidates, "buffered": buffered})
+                self.assertIsInstance(caught, reflect.ReflectError)
+                self.assertIn(message, str(caught))
+                self.assertEqual(self.starts.read_text().splitlines(), [COUNT])
 
-    def test_starts_with_no_line_have_a_limit(self) -> None:
-        # The engine loses its lines at each stop, so no start shows where
-        # it stopped. The driver stops after a fixed number of such starts.
+    def test_crashes_in_a_row_are_no_error(self) -> None:
+        # A kept candidate, many crashing candidates, and a kept candidate,
+        # for an engine that writes each line at once and for one that loses
+        # its last lines at each crash
+        for crashes in (10, 12, 30):
+            candidates = [["a.f(0);", "k0", "keep"]]
+            candidates += [[f"a.g({i});", f"g{i}", "crash"] for i in range(crashes)]
+            candidates += [["a.f(1);", "k1", "keep"]]
+            for buffered in (False, True):
+                with self.subTest(crashes=crashes, buffered=buffered):
+                    out = f"c{crashes}{buffered}"
+                    summary = self.make_in_time({"candidates": candidates, "buffered": buffered}, out=out, step=8)
+                    assert isinstance(summary, dict), summary
+                    self.assertEqual(list(snippet_files(self.dir / out).values()), ["a.f(0);\n", "a.f(1);\n"])
+                    self.assertEqual(summary["left_out"]["crash"], crashes)
+
+    def test_a_candidate_outside_the_range_of_the_start_is_an_error(self) -> None:
         candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(5)]
-        candidates[2][2] = "break"
-        caught = self.make_in_time({"candidates": candidates, "buffered": True})
+        caught = self.make_in_time({"candidates": candidates, "stray": True})
         self.assertIsInstance(caught, reflect.ReflectError)
-        self.assertIn("no progress", str(caught))
-        starts = len(self.starts.read_text().splitlines())
-        self.assertLessEqual(starts, reflect.MAX_FRUITLESS_STARTS + 10)
+        self.assertIn("candidate 8 outside the range 0 to 2 of the start", str(caught))
 
     def test_many_stops_of_a_buffered_target_are_no_error(self) -> None:
         # One candidate in three crashes the engine, and the engine loses its
@@ -327,8 +349,9 @@ class FakeEngineTest(unittest.TestCase):
             "    os._exit(0)\n"
             f"open({str(child)!r}, 'w').write(str(pid))\n"
             "print('@@POOL []')\n"
-            'print(\'@@TRY 0 "a.f();" "a | f"\')\n'
-            "print('@@KEEP 0')\n"
+            "if 'REFLECT_FROM = 0;' in open(sys.argv[1]).read():\n"
+            '    print(\'@@TRY 0 "a.f();" "a | f"\')\n'
+            "    print('@@KEEP 0')\n"
             "print('@@CANDIDATES 1')\n"
             "print('@@DONE')\n"
         )

@@ -67,11 +67,14 @@ DEFAULT_TIMEOUT = 5.0
 # The candidates of one start of the target. One stop loses the work of at
 # most one step, and the probes of each start take a small part of the time.
 STEP = 2000
+# REFLECT_FROM and REFLECT_TO of a start that only counts the candidates: the
+# script makes each candidate, tests none, and prints @@CANDIDATES
+COUNT_START = 2**31 - 1
 # The largest number of starts in a row with no progress, and the largest
 # number of skipped probes. A start makes progress if it shows a candidate
-# past all earlier ones, gives the number of candidates, or adds a probe to
-# the skip list. A broken target reaches one of the limits, and the run
-# stops with an error.
+# past all earlier ones, gives the number of candidates, adds a probe to the
+# skip list, or tests a candidate alone (or leaves it out). A broken target
+# reaches one of the limits, and the run stops with an error.
 MAX_FRUITLESS_STARTS = 20
 MAX_SKIPPED_PROBES = 1000
 # The causes of a stop of the target
@@ -272,6 +275,15 @@ class Run:
         """Start the target for the candidates first to end - 1, and keep
         the results of the candidates of this range."""
         output = self.target.run(first, end, self.skip)
+        # A real script prints only the candidates of the range of the start
+        last = end if self.count is None else min(end, self.count)
+        for index in output.tries:
+            if first == COUNT_START:
+                raise ReflectError(f"the target printed candidate {index} in a start that tests no candidate")
+            if not first <= index < last:
+                raise ReflectError(
+                    f"the target printed candidate {index} outside the range {first} to {last - 1} of the start"
+                )
         for index, value in output.results.items():
             if first <= index < end:
                 self.tries[index] = output.tries[index]
@@ -328,7 +340,23 @@ class Run:
         self.skip.append(label)
         self.probe_stops[output.cause or "exit"] += 1
         self.fruitless = 0
+        # A skipped probe can change the candidates, so count them again
+        self.count = None
         return True
+
+    def count_candidates(self) -> None:
+        """Start the target to count the candidates, if the count is not
+        known. A stop outside a probe is an error: the script cannot make
+        all candidates."""
+        while self.count is None:
+            output = self.start(COUNT_START, COUNT_START)
+            if self.count is not None:
+                return
+            if not self.probe_stop(output):
+                raise ReflectError(
+                    f"the target stopped while it made the candidates ({output.cause or 'no end line'}): "
+                    f"{output.tail.strip()}"
+                )
 
     def alone(self, index: int) -> int:
         """Run the candidate index alone. Leave it out if it stops the
@@ -340,6 +368,7 @@ class Run:
             if output.count is not None and index >= output.count:
                 return index
             if self.complete(output, index, index + 1):
+                self.fruitless = 0
                 return index + 1
             if not self.probe_stop(output):
                 break
@@ -351,11 +380,15 @@ class Run:
             )
         self.results.pop(index, None)
         self.stops[output.cause or "exit"] += 1
+        self.fruitless = 0
         return index + 1
 
     def collect(self) -> None:
         first = 0
-        while self.count is None or first < self.count:
+        while True:
+            self.count_candidates()
+            if self.count is None or first >= self.count:
+                break
             end = first + self.step
             output = self.start(first, end)
             if self.complete(output, first, end):
