@@ -526,6 +526,49 @@ git, so a committed result has no queue. Keep the result folders with the
 archives on a local disk, for example outside the repository with `--out`.
 A replay folder is about 4 MB.
 
+## Compare the tools
+
+A campaign can run several tools on a target, with repeats. After the
+replay, one command compares the tools:
+
+```bash
+uv run python -m grammar_mutator.campaign.compare /path/to/campaign-result \
+  [--subject js-mixed,ruby-mixed] [--margin 1.0] [--json out.json]
+```
+
+The command reads `DIR/coverage/<run>-<i>/coverage.json` and prints
+Markdown. A campaign with no repeats has the folders `<run>`. If `DIR` holds
+more than one replay folder (`coverage`, `coverage-2`, and so on), the
+command reads the newest. If `DIR` holds none, it reads `DIR/<run>/` itself.
+The first line of the output names the folder that it read. The target of a
+run is the part of its name before the first `-`. The tool is the rest of the
+name, for example `mixed` or `afl-dict`. The subject is the `mixed` run of
+each target, unless `--subject` names other runs. The command exits with 1
+if a `--subject` run has no reports, or if two reports of one target do not
+give the same number of included regions.
+
+For each target, the report has:
+
+- A table with the regions of each run in the included scope, the median,
+  the lowest, and the highest run, and the median regions above the seeds.
+  The columns A12 and p compare the subject with the tool. A12 is the
+  Vargha-Delaney measure: the chance that a run of the subject covers more
+  than a run of the tool, with half weight for ties. p is the exact
+  two-sided Mann-Whitney U test p-value. It is `n/a` for more than 10 runs.
+  The row `seeds` gives the regions of the seed set (the folder
+  `seeds-<target>`). It is not a tool: it has no verdict and no list of files.
+- The reachable regions: the included total of the coverage build.
+- The verdict. It is `met` if every run of the subject
+  covers more regions than every run of each other tool, and the median of
+  the subject leads the best other median by at least `--margin` points of the
+  reachable regions. A target with fewer than 3 runs of the subject or of a
+  tool gets the line `no verdict: fewer than 3 runs of <tool>`.
+- For each other tool, the 20 files where it covers more than the subject.
+  For each function, the value is the highest covered regions in
+  a run of the tool minus the highest in a run of the subject. Only
+  positive values count. The table gives the sum for each file and its 3
+  largest functions.
+
 ## The Ruby grammar
 
 The image builds the Ruby mutator from two grammars: the Ruby `.g4`

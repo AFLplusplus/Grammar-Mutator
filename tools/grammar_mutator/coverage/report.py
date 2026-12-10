@@ -700,6 +700,11 @@ def format_diff(report: dict) -> str:
     return "\n".join(parts) + "\n"
 
 
+def read_reports(folder: Path) -> list:
+    """Return (path, report) for each FOLDER/*/coverage.json, sorted by path."""
+    return [(path, json.loads(path.read_text(encoding="utf-8"))) for path in sorted(folder.glob("*/coverage.json"))]
+
+
 def summary(folder: Path) -> str:
     """Return a Markdown table of the reports in the subfolders of FOLDER.
 
@@ -707,8 +712,7 @@ def summary(folder: Path) -> str:
     above the seeds count the included files.
     """
     rows = []
-    for path in sorted(folder.glob("*/coverage.json")):
-        report = json.loads(path.read_text(encoding="utf-8"))
+    for path, report in read_reports(folder):
         everything = report["scopes"]["all"]
         included = report["scopes"]["included"]
         above = included["above_seeds"]
