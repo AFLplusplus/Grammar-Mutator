@@ -1299,8 +1299,11 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
   }
 
   // The clock of the pick starts at its first call. A later round of the
-  // custom stage (mixed mode) does not start it again.
-  if (data->fuzz_pick_ms && !data->pick_limited) {
+  // custom stage (mixed mode) does not start it again. After FUZZ_STEPS_MAX
+  // steps, the pick has ended, so the clock is not read.
+  bool steps_done =
+      data->fuzz_steps_max && data->pick_step >= data->fuzz_steps_max;
+  if (data->fuzz_pick_ms && !data->pick_limited && !steps_done) {
 
     uint64_t now = grammar_mutator_clock_ns();
     if (!data->pick_clock_started) {
@@ -1321,10 +1324,7 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
   }
 
   // After FUZZ_STEPS_MAX steps or FUZZ_PICK_MS ms, the pick gives no output
-  int stage = data->pick_limited || (data->fuzz_steps_max &&
-                                     data->pick_step >= data->fuzz_steps_max)
-                  ? -1
-                  : pick_fuzz_stage(data);
+  int stage = data->pick_limited || steps_done ? -1 : pick_fuzz_stage(data);
   if (stage < 0) {
 
     *out_buf = NULL;

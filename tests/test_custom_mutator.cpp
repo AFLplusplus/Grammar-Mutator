@@ -3143,6 +3143,24 @@ TEST_F(PickTimeLimit, TrimCallsHaveNoLimit) {
 
 }
 
+TEST_F(PickTimeLimit, AStepLimitEndsThePickBeforeTheTimeLimit) {
+
+  // FUZZ_STEPS_MAX ends the pick after two steps. The later calls read no
+  // clock, so the time limit does not end (and count) this pick.
+  setenv("FUZZ_STEPS_MAX", "2", 1);
+  ASSERT_NO_FATAL_FAILURE(restart_with("100"));
+  unsetenv("FUZZ_STEPS_MAX");
+  ASSERT_TRUE(get());
+  EXPECT_GT(fuzz_once(), 0u);
+  EXPECT_GT(fuzz_once(), 0u);
+  uint64_t before = test_clock_ns;
+  for (int i = 0; i < 5; ++i)
+    EXPECT_EQ(fuzz_once(), 0u) << i;
+  EXPECT_EQ(test_clock_ns, before);
+  EXPECT_FALSE(mutator->data->pick_limited);
+
+}
+
 TEST_F(PickTimeLimit, BadValueGivesTheDefault) {
 
   testing::internal::CaptureStderr();

@@ -43,7 +43,9 @@ In the mixed mode, AFL++ calls the custom stage again for the same entry after e
 These later rounds do not start the clock again, so the limit is for the whole pick.
 The limit does not apply to trim calls.
 The next `afl_custom_queue_get` starts a new pick with a new clock.
-The statistics file counts the picks that the limit ended in `pick_time_limits`.
+After `FUZZ_STEPS_MAX` steps, the pick has ended, and the calls of the pick read no clock.
+Thus the time limit does not end a pick that the step limit ended first.
+The statistics file counts the picks that the time limit ended in `pick_time_limits`.
 A slow entry then takes about `FUZZ_PICK_MS` ms of fuzz time, plus the run of its last output.
 
 To give each pick the old fixed number of steps, build with `FIXED_FUZZ_COUNT=1` (CMake: `-DFIXED_FUZZ_COUNT=ON`).
