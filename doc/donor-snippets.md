@@ -43,7 +43,8 @@ The tool puts three lines before the script and runs the result in the target.
 The script finds the calls and tests each one in the target:
 
 1. It lists the global objects and functions (JavaScript) or the constants that are modules and classes (Ruby), in name order.
-2. It finds up to 3 receivers for each constructor or class. It tries the values of the argument pool, `new C(8)`, `new C([1, 2, 3])`, `new C("abc")`, `new C()`, calls with argument lists of the length of the constructor, and the static functions of the constructor. Two receivers that are the same in effect count once. JavaScript compares the type, `String(x)`, the number of own keys, and `length`, `byteLength`, and `size`. Ruby compares the class and `inspect`.
+2. It finds up to 3 receivers for each constructor or class. It tries the values of the argument pool, `new C(8)`, `new C([1, 2, 3])`, `new C("abc")`, and `new C()`.
+It also tries calls with argument lists of the length of the constructor, and the static functions of the constructor. Two receivers that are the same in effect count once. JavaScript compares the type, `String(x)`, the number of own keys, and `length`, `byteLength`, and `size`. Ruby compares the class and `inspect`.
 3. It adds values to the argument pool from what it found (see below).
 4. It makes the candidates: each function and each method of each prototype or class, on each receiver, with each argument list. A getter and a setter (JavaScript), and a call with a block (Ruby), are candidates too.
 5. It runs each candidate in a `try` or a `begin`/`rescue`, and prints the result.
@@ -51,13 +52,17 @@ The script finds the calls and tests each one in the target:
 The fixed argument pool is `0 1 -1 8 3.5 "abc" [1, 2, 3] {a: 1}`, a function, `null`, and `undefined` (JavaScript), and the same values with `:abc`, `(1..3)`, `nil`, `true`, `false`, and a proc (Ruby).
 The pool grows from the receivers:
 
-- JavaScript: a primitive of a type that the pool does not have (for example `8n` or `Symbol(8)`), an indexed object of a prototype that no global has (a typed array), a Proxy, and an iterator.
+- JavaScript: a primitive of a new type, an indexed object of a prototype that no global has, a Proxy, and an iterator.
+  Examples of a primitive are `8n` and `Symbol(8)`. The indexed object is a typed array.
   The Proxy comes from a global function without `prototype` that `new F(target, handler)` accepts. Its handler forwards each trap to the function of the same name of a global object, if the proxy calls at least 3 of them.
   The iterator comes from a method with a symbol key and no arguments, whose result has a `next` function. The methods of each new iterator prototype become candidates too.
-- Ruby: an integer of more than 64 bits, an enumerator (the first method of the array literal whose result is of a new class with `next`), and the first receiver of each class that includes a module of the array literal (for example `Set.new([1, 2, 3])`).
+- Ruby: an integer of more than 64 bits, an enumerator, and the first receiver of each class with a module of the array literal.
+  The enumerator is the result of the first method of the array literal that gives a new class with `next`.
+  An example of a receiver of a class with such a module is `Set.new([1, 2, 3])`.
 
 A function of length *n* gets the empty list and one list of *n* arguments for each pool value (at most 4 arguments).
-A function of length 0 (JavaScript), or a method of arity -1 (Ruby, all C methods of mruby), can take any count, so it gets lists of 1 and of 2 arguments.
+A function of length 0 (JavaScript), or a method of arity -1 (Ruby, all C methods of mruby), can take any count.
+So it gets lists of 1 and of 2 arguments.
 
 A Ruby call with a block uses the block `{ |x| x }` in the snippet.
 The test runs it with a block that raises an error after 10,000 calls, so an endless iterator stops as an error.
@@ -80,7 +85,8 @@ A call that stops the target is left out by the restart rule (see below).
 **Warning.** The script calls each function that it finds, with the values of the pool.
 So the target must be an engine build in a sandbox, for example a fuzzing harness in a container, as the campaign does.
 Do not use a full runtime on a host as the target, for example `node {script}`.
-There, a candidate such as `process.kill(-1, 8)` stops all processes of the user, and the functions of the file system and of the network are reachable.
+There, a candidate such as `process.kill(-1, 8)` stops all processes of the user.
+The functions of the file system and of the network are reachable too.
 To try the JavaScript script under node, use the wrapper of `tests/python/test_donor_reflect.py` (`NODE_WRAPPER`).
 It runs the script in a new `vm` context that has only the builtins of the language and `print`.
 
@@ -104,7 +110,8 @@ The script writes its results to standard output, one line each:
 
 A line can start with other text, because a candidate can print text with no newline.
 The status result of a harness does not matter (see [harness-status.md](harness-status.md)).
-So any target that runs a script file and lets the script print works, for example a shell of the engine or the status harness of the campaign.
+So any target that runs a script file and lets the script print works.
+Examples are a shell of the engine and the status harness of the campaign.
 The target gets an empty standard input, so a function that reads it does not block.
 The target must write each line at once, for example with `stdbuf -oL`.
 
@@ -194,7 +201,7 @@ The tool also prints them as `NAME=VALUE` lines.
 
 ## Limits
 
-- Reflection finds only builtin functions and their receivers. It finds no syntax forms, such as classes, generators, or `async` functions, so the snippets add nothing to the code of the parser and the interpreter loop.
+- Reflection finds only builtin functions and their receivers. It finds no syntax forms, such as classes, generators, or `async` functions. So the snippets add nothing to the code of the parser and the interpreter loop.
 - A target without reflection (for example without `Object.getOwnPropertyNames`, or without `instance_methods`) gives few snippets.
 - The arguments come from the small pool. A call that needs a special argument, such as a valid date string, often gives an error and is left out.
 - A snippet ran with no error after the earlier candidates of its step. It can depend on a change of an earlier candidate, but such cases are rare.
