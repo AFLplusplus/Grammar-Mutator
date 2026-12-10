@@ -357,6 +357,17 @@ class FakeEngineTest(unittest.TestCase):
         self.assertIsInstance(caught, reflect.ReflectError)
         self.assertIn("no progress", str(caught))
 
+    def test_fewer_candidates_than_the_results_is_an_error(self) -> None:
+        # The probe stops the engine only in start 3, after the step of the
+        # candidates 0 to 2. With the probe skipped, the engine has 2
+        # candidates, but the driver kept the results of 3.
+        candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(6)]
+        spec = {"probes": [["p", "crash", 3]], "candidates": candidates, "after_skip": 2}
+        caught = self.make_in_time(spec)
+        self.assertIsInstance(caught, reflect.ReflectError)
+        self.assertIn("counted 2 candidates, but an earlier start showed candidate 2", str(caught))
+        self.assertIn("deterministic", str(caught))
+
     def test_a_candidate_outside_the_range_of_the_start_is_an_error(self) -> None:
         candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(5)]
         caught = self.make_in_time({"candidates": candidates, "stray": True})

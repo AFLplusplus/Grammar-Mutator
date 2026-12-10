@@ -136,12 +136,15 @@ The output of the target goes to files, so a child process that keeps the output
 After each start, the tool kills each process of the session of the target.
 A child that starts its own session stays alive.
 
+The tool needs a deterministic target: each start must make the same probes and the same candidates.
+
 These cases are errors, and the tool stops with a message and the exit status 1:
 
 - The target gives no line before its first stop.
 - The target stops outside a probe while it counts the candidates. A time-out is not an error here.
 - A start of one candidate alone prints the pool line, and then stops before the candidate. A time-out is not an error here.
 - A start prints a candidate outside its range (or past the number of candidates).
+- A count gives fewer candidates than an earlier start showed. A target that is not deterministic can do this.
 - 20 starts in a row make no progress. The next list gives the progress.
 - More than 1,000 probes stop the target.
 

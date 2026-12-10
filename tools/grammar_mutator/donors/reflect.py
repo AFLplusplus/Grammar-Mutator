@@ -306,6 +306,13 @@ class Run:
         if output.tries:
             self.highest = max(self.highest, *output.tries)
         if output.count is not None:
+            if output.count <= self.highest:
+                # The summary counts cannot add up. A skipped probe changed
+                # the candidates in the middle of the run.
+                raise ReflectError(
+                    f"the target counted {output.count} candidates, but an earlier start showed candidate "
+                    f"{self.highest}; the tool needs a deterministic target"
+                )
             self.count = output.count
         return output
 
