@@ -129,7 +129,9 @@ The tool then does this:
 1. If the last line is `@@PROBE`, the probe stopped the target. The tool adds it to the skip list and counts the candidates again. A skipped probe gives no receiver, or the arity -1.
 2. A slow step can reach the time limit just after a probe line. So a probe goes to the skip list only at its second time-out.
    Two more time-outs only start the target again.
-   One is a time-out of a start that counts the candidates. The other is a time-out of a start of one candidate, before that candidate.
+   One is a time-out of a start that counts the candidates.
+   The other is a time-out of a start of one candidate, after the pool line and before that candidate.
+   A time-out of such a start with no line at all leaves the candidate out as `timeout`.
 3. Otherwise, the tool keeps the results of the step. It runs the first candidate with no result alone. If each candidate has a result, it runs the last one alone.
 4. If the candidate stops the target again, the tool leaves it out and counts its cause. If it ends well, the tool keeps its result.
 5. The next step starts after this candidate.
