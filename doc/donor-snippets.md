@@ -121,6 +121,8 @@ The tool then does this:
 
 1. If the last line is `@@PROBE`, the probe stopped the target. The tool adds it to the skip list and counts the candidates again. A skipped probe gives no receiver, or the arity -1.
 2. A slow step can reach the time limit just after a probe line. So a probe goes to the skip list only at its second time-out.
+   Two more time-outs only start the target again.
+   One is a time-out of a start that counts the candidates. The other is a time-out of a start of one candidate, before that candidate.
 3. Otherwise, the tool keeps the results of the step. It runs the first candidate with no result alone. If each candidate has a result, it runs the last one alone.
 4. If the candidate stops the target again, the tool leaves it out and counts its cause. If it ends well, the tool keeps its result.
 5. The next step starts after this candidate.
@@ -137,8 +139,8 @@ A child that starts its own session stays alive.
 These cases are errors, and the tool stops with a message and the exit status 1:
 
 - The target gives no line before its first stop.
-- The target stops outside a probe while it counts the candidates.
-- A start of one candidate alone prints the pool line, and then stops before the candidate.
+- The target stops outside a probe while it counts the candidates. A time-out is not an error here.
+- A start of one candidate alone prints the pool line, and then stops before the candidate. A time-out is not an error here.
 - A start prints a candidate outside its range (or past the number of candidates).
 - 20 starts in a row make no progress. The next list gives the progress.
 - More than 1,000 probes stop the target.
@@ -146,11 +148,13 @@ These cases are errors, and the tool stops with a message and the exit status 1:
 A start makes progress if it does one of these:
 
 - It shows a candidate past all earlier candidates.
-- It gives the number of candidates for the first time.
+- It gives the number of candidates when the tool does not know it. This occurs at the first start, and at the first count after each skipped probe.
 - It adds a probe to the skip list.
 - It tests one candidate alone, or it leaves that candidate out.
 
 A first time-out at a probe gives no progress.
+A time-out that only starts the target again gives no progress.
+So a target that always hangs stops with an error after 21 such starts in a row.
 The number of candidates limits the single runs, so a broken target cannot loop with no end.
 
 ## The Cut Rule

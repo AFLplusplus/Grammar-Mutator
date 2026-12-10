@@ -45,7 +45,11 @@ from grammar_mutator.donors import reflect
 # last 3 lines, as a full stdio buffer does. A probe label "{start}" gets
 # the number of the start, so the label changes at each start. With
 # "stray", the engine also prints a @@TRY line of a candidate outside the
-# range of the start.
+# range of the start. A probe with a third value N stops the engine only in
+# start N. With "after_skip", the engine has only the first "after_skip"
+# candidates when the skip list is not empty. With "slow_counts" (or
+# "slow_alone"), the first so many starts that count the candidates (or that
+# run one candidate) hang after the pool line.
 FAKE_ENGINE = r"""
 import json
 import os
@@ -89,16 +93,25 @@ def stop(kind):
     sys.exit(3)
 
 
-starts = len(open(os.environ["FAKE_STARTS"]).read().splitlines())
-for label, kind in spec.get("probes", []):
+log = [line.split() for line in open(os.environ["FAKE_STARTS"]).read().splitlines()]
+starts = len(log)
+for label, kind, *only in spec.get("probes", []):
     label = label.replace("{start}", str(starts))
     if label in skip:
         continue
     out("@@PROBE " + json.dumps(label))
-    if kind != "ok":
+    if kind != "ok" and only in ([], [starts]):
         stop(kind)
 out("@@POOL []")
+counts = sum(1 for a, b in log if a == b)
+alone = sum(1 for a, b in log if int(b) == int(a) + 1)
+if start == end and counts <= spec.get("slow_counts", 0):
+    stop("hang")
+if end == start + 1 and alone <= spec.get("slow_alone", 0):
+    stop("hang")
 candidates = spec["candidates"]
+if skip and "after_skip" in spec:
+    candidates = candidates[: spec["after_skip"]]
 late = False
 for i, (code, key, kind) in enumerate(candidates):
     if i >= end:
@@ -306,6 +319,43 @@ class FakeEngineTest(unittest.TestCase):
                     assert isinstance(summary, dict), summary
                     self.assertEqual(list(snippet_files(self.dir / out).values()), ["a.f(0);\n", "a.f(1);\n"])
                     self.assertEqual(summary["left_out"]["crash"], crashes)
+
+    def test_a_slow_count_start_is_tried_again(self) -> None:
+        # The first start that counts the candidates reaches the time limit
+        # after the pool line, as a healthy target can on a busy machine
+        candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(4)]
+        summary = self.make_in_time({"candidates": candidates, "slow_counts": 1}, timeout=0.5)
+        assert isinstance(summary, dict), summary
+        self.assertEqual(summary["snippets"], 4)
+        self.assertEqual(self.starts.read_text().splitlines(), [COUNT, COUNT, "0 3", "3 6"])
+
+    def test_a_count_start_that_always_hangs_is_an_error(self) -> None:
+        candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(4)]
+        caught = self.make_in_time({"candidates": candidates, "slow_counts": 1000}, timeout=0.2)
+        self.assertIsInstance(caught, reflect.ReflectError)
+        self.assertIn("no progress", str(caught))
+        self.assertIn("timeout", str(caught))
+        self.assertEqual(len(self.starts.read_text().splitlines()), reflect.MAX_FRUITLESS_STARTS + 1)
+
+    def test_a_slow_single_run_is_tried_again(self) -> None:
+        # Candidate 1 stops the step. Its first start alone reaches the time
+        # limit after the pool line, before the candidate.
+        candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(4)]
+        candidates[1][2] = "crash"
+        spec = {"candidates": candidates, "slow_alone": 1}
+        summary = self.make_in_time(spec, timeout=0.5)
+        assert isinstance(summary, dict), summary
+        self.assertEqual(summary["snippets"], 3)
+        self.assertEqual(summary["left_out"]["crash"], 1)
+        self.assertEqual(summary["left_out"]["timeout"], 0)
+        self.assertEqual(self.starts.read_text().splitlines(), [COUNT, "0 3", "1 2", "1 2", "2 5"])
+
+    def test_a_single_run_that_always_hangs_is_an_error(self) -> None:
+        candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(4)]
+        candidates[1][2] = "crash"
+        caught = self.make_in_time({"candidates": candidates, "slow_alone": 1000}, timeout=0.2)
+        self.assertIsInstance(caught, reflect.ReflectError)
+        self.assertIn("no progress", str(caught))
 
     def test_a_candidate_outside_the_range_of_the_start_is_an_error(self) -> None:
         candidates = [[f"a.f({i});", "a | f", "keep"] for i in range(5)]

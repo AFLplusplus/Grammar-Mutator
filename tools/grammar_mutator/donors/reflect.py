@@ -72,9 +72,10 @@ STEP = 2000
 COUNT_START = 2**31 - 1
 # The largest number of starts in a row with no progress, and the largest
 # number of skipped probes. A start makes progress if it shows a candidate
-# past all earlier ones, gives the number of candidates, adds a probe to the
-# skip list, or tests a candidate alone (or leaves it out). A broken target
-# reaches one of the limits, and the run stops with an error.
+# past all earlier ones, gives the number of candidates when it is not
+# known, adds a probe to the skip list, or tests a candidate alone (or leaves
+# it out). A start that is tried again after a time-out gives no progress. A
+# broken target reaches one of the limits, and the run stops with an error.
 MAX_FRUITLESS_STARTS = 20
 MAX_SKIPPED_PROBES = 1000
 # The causes of a stop of the target
@@ -266,8 +267,8 @@ class Run:
     count: int | None = None
     # The probes that were the last line at a time-out once
     slow_probes: set[str] = field(default_factory=set)
-    # The highest candidate that a start showed, and the starts in a row
-    # with no progress
+    # The highest candidate that a start showed or that the tool left out,
+    # and the starts in a row with no progress
     highest: int = -1
     fruitless: int = 0
 
@@ -298,8 +299,9 @@ class Run:
             self.fruitless += 1
             if self.fruitless > MAX_FRUITLESS_STARTS:
                 raise ReflectError(
-                    f"the target made no progress in {self.fruitless} starts in a row; "
-                    "give it output with no buffer (for example stdbuf -oL)"
+                    f"the target made no progress in {self.fruitless} starts in a row "
+                    f"(the last stop: {output.cause or 'no end line'}); give it output with no buffer "
+                    f"(for example stdbuf -oL), or a longer time limit: {output.tail.strip()}"
                 )
         if output.tries:
             self.highest = max(self.highest, *output.tries)
@@ -352,6 +354,10 @@ class Run:
             output = self.start(COUNT_START, COUNT_START)
             if self.count is not None:
                 return
+            if output.cause == "timeout" and (output.last is None or output.last[0] != "PROBE"):
+                # A slow start: try again. The limit of the starts with no
+                # progress stops a target that always hangs.
+                continue
             if not self.probe_stop(output):
                 raise ReflectError(
                     f"the target stopped while it made the candidates ({output.cause or 'no end line'}): "
@@ -370,16 +376,22 @@ class Run:
             if self.complete(output, index, index + 1):
                 self.fruitless = 0
                 return index + 1
-            if not self.probe_stop(output):
+            if self.probe_stop(output):
+                continue
+            if index in output.tries or output.pool is None:
                 break
-        if index not in output.tries and output.pool is not None:
             # The script came past its probes, but it stopped before it made
-            # the candidate: no start can reach the candidates after it
-            raise ReflectError(
-                f"the target stopped before candidate {index} ({output.cause or 'no end line'}): {output.tail.strip()}"
-            )
+            # the candidate. A slow start is tried again (the limit of the
+            # starts with no progress applies). After another stop, no start
+            # can reach the candidates after it.
+            if output.cause != "timeout":
+                raise ReflectError(
+                    f"the target stopped before candidate {index} ({output.cause or 'no end line'}): "
+                    f"{output.tail.strip()}"
+                )
         self.results.pop(index, None)
         self.stops[output.cause or "exit"] += 1
+        self.highest = max(self.highest, index)
         self.fruitless = 0
         return index + 1
 
