@@ -16,7 +16,8 @@ The entry gets its tree in one of three ways:
 
 The mutator then writes the tree file of the entry and adds its subtrees to the [chunk store](chunk-store.md).
 The [donor files](chunk-store.md#donor-files) of `DONOR_DIR` are not queue entries.
-The mutator parses them at the start, with the same time limit and parse cache, but the parse values of the statistics file do not count them.
+The mutator parses them at the start, with the same time limit and parse cache.
+The parse values of the statistics file do not count them.
 When AFL++ picks the entry later, the mutator reads the tree file again.
 If the tree file is not there, the mutator parses the entry again, and `pick_parses` counts it.
 

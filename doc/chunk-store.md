@@ -81,7 +81,8 @@ It leaves out the rest of the files, and they also count as failed.
 When donor parses pass the time limit, the mutator prints one warning with their number.
 This warning is not the warning of the queue entries.
 
-At the end, the mutator prints one line with the folder, the two counts, the time, the number of chunks, and the memory of the store.
+At the end, the mutator prints one line.
+The line gives the folder, the two counts, the time, the number of chunks, and the memory of the store.
 In this line, `parse failures` is the part of the failed files that the parser rejected or stopped.
 `donor_files` and `donor_failed` in the [statistics file](statistics-file.md) show the two counts.
 The parses of the donor files do not count in `parses` and the other parse values.

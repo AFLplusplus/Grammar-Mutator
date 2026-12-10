@@ -61,7 +61,7 @@ Each line after it holds these values:
 | `random_weight`, `recursive_weight`, `splice_weight` | The weights of the random, random recursive, and splicing mutations. See [Stage Weights](#stage-weights). |
 | `pick_time_limits` | The picks that `FUZZ_PICK_MS` ended. A pick counts once. The value stays 0 with no limit. |
 | `donor_files` | The donor files of `DONOR_DIR` that gave their subtrees to the chunk store. See [Donor Files](chunk-store.md#donor-files). |
-| `donor_failed` | The donor files that the chunk store did not get: an empty file, a file above 1 MiB, a file that the mutator cannot read, a file that gives no tree, or a file after the store became full |
+| `donor_failed` | The donor files that the chunk store did not get. These are empty files, files above 1 MiB, files that the mutator cannot read, and files that give no tree. Also the files after the store became full count. |
 
 `parses` is the sum of `pick_parses` and `new_parses`.
 
