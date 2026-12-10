@@ -391,6 +391,29 @@ class FakeEngineTest(unittest.TestCase):
         self.make_in_time(reference, out="first")
         self.assertEqual(snippet_files(self.dir / "middle"), snippet_files(self.dir / "first"))
 
+    def test_a_restart_keeps_nothing_of_the_dropped_numbering(self) -> None:
+        # Before the skip, the driver leaves out candidate 1 (a crash) and
+        # keeps candidates 0, 2, 3, and 4. The probe p reaches the time limit
+        # in starts 5 and 6. Without p, the candidates 1, 4, 5, 6, and 7 are
+        # gone: the final numbering has 4 candidates, no crash, and other
+        # code at the numbers 1 to 3.
+        candidates = [[f"a.f({i});", f"k{i}", "keep"] for i in range(9)]
+        candidates[1][2] = "crash"
+        for i in (1, 4, 5, 6, 7):
+            candidates[i].append("p")
+        with contextlib.redirect_stderr(io.StringIO()):
+            spec = {"probes": [["p", "hang", [5, 6]]], "candidates": candidates}
+            summary = self.make_in_time(spec, out="middle", timeout=0.5)
+        assert isinstance(summary, dict), summary
+        self.assertEqual(self.starts.read_text().splitlines()[:6], [COUNT, "0 3", "1 2", "2 5", "5 8", "5 8"])
+        reference = self.make_in_time({"probes": [["p", "crash"]], "candidates": candidates}, out="first")
+        assert isinstance(reference, dict), reference
+        self.assertEqual(snippet_files(self.dir / "middle"), snippet_files(self.dir / "first"))
+        self.assertEqual(list(snippet_files(self.dir / "middle").values()), [f"a.f({i});\n" for i in (0, 2, 3, 8)])
+        for name in ("candidates", "snippets", "left_out"):
+            self.assertEqual(summary[name], reference[name], name)
+        self.assertEqual(summary["snippets"] + sum(summary["left_out"].values()), summary["candidates"])
+
     def test_a_count_that_goes_down_is_an_error(self) -> None:
         # From start 3 on, the engine has 2 candidates, with no skipped
         # probe, after the driver kept the results of 3
