@@ -2274,6 +2274,7 @@ echo "$*" >> "$FAKE_DOCKER_LOG"
 if [ "$1" = build ]; then
   for context; do :; done
   (cd "$context" && find . -print) > "$FAKE_CONTEXT_LIST"
+  if [ -n "${FAKE_CONTEXT_COPY:-}" ]; then cp -R "$context/tools" "$FAKE_CONTEXT_COPY"; fi
 fi
 exit 0
 """
@@ -2303,7 +2304,9 @@ class RunCampaignBuildTest(TempDirTest):
             TMPDIR=str(self.dir),
             FAKE_DOCKER_LOG=str(log),
             FAKE_CONTEXT_LIST=str(files),
+            FAKE_CONTEXT_COPY=str(self.dir / "context-tools"),
         )
+        shutil.rmtree(self.dir / "context-tools", ignore_errors=True)
         result = subprocess.run(
             ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--build-only", *args],
             cwd=CAMPAIGN_DIR.parent,
@@ -2341,13 +2344,42 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/harness/qjs-status.c",
             "tools/harness/grammar_mutator_status.h",
             "tools/seeds/quickjs.txt",
-            "tools/coverage-exclude/jerryscript.txt",
-            "tools/coverage-exclude/mruby.txt",
             "tools/coverage-exclude/quickjs.txt",
+            "tools/coverage-build/cov-clang",
+            "tools/coverage-build/mruby.rb",
+            "tools/coverage-build/proofs/jerryscript.txt",
+            "tools/coverage-build/proofs/mruby.txt",
+            "tools/coverage/cov-check",
+            "tools/coverage/cov-traps",
+            "tools/coverage/cov-trap.h",
+            "tools/coverage/proofs/jerryscript.txt",
+            "tools/coverage/proofs/mruby.txt",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(path in files, f"{path} is not in the build context")
         self.assertEqual([f for f in files if "__pycache__" in f], [])
+
+    def test_engine_layer_gets_only_the_lines_that_change_the_engine(self) -> None:
+        # The engine builds of layer 8 copy tools/coverage-build/: the
+        # compiler, the mruby config, and only the option and macro lines.
+        # A change of a trap, of a reason, or of cov-check does not build the
+        # engines again. The late layer reads the full proof files.
+        self.build()
+        tools = self.dir / "context-tools"
+        for target in ("jerryscript", "mruby"):
+            with self.subTest(target=target):
+                full = (CAMPAIGN_DIR / "coverage" / "proofs" / f"{target}.txt").read_text(encoding="utf-8")
+                engine = (tools / "coverage-build" / "proofs" / f"{target}.txt").read_text(encoding="utf-8")
+                wanted = [line for line in full.splitlines() if line.startswith(("option ", "macro "))]
+                self.assertTrue(wanted)
+                self.assertEqual(engine.splitlines(), wanted)
+                self.assertEqual((tools / "coverage" / "proofs" / f"{target}.txt").read_text(encoding="utf-8"), full)
+        self.assertEqual(
+            sorted(path.name for path in (tools / "coverage-build").iterdir()), ["cov-clang", "mruby.rb", "proofs"]
+        )
+        dockerfile = (CAMPAIGN_DIR / "Dockerfile").read_text(encoding="utf-8")
+        copies = re.findall(r"^COPY (tools/\S*) ", dockerfile, re.M)
+        self.assertEqual(copies, ["tools/coverage-build/", "tools/"])
 
     def test_jobs_reaches_the_build(self) -> None:
         call, _ = self.build("--jobs", "4")
@@ -2431,6 +2463,36 @@ class CampaignFilesTest(unittest.TestCase):
         for match in re.finditer(r"(https://\S+\.tar\.gz)\s.*?\b([0-9a-f]{64})\b", text, re.S):
             pins[match.group(1)] = match.group(2)
         return pins
+
+    def test_coverage_build_of_jerryscript_uses_the_options_of_the_status_build(self) -> None:
+        # The coverage build links the status harness, so it must build the
+        # engine as the build of the status harness does. It can only add
+        # compile flags (the proof options and the warnings of the blanked
+        # macros), and the folder and job options.
+        text = (CAMPAIGN_DIR / "Dockerfile").read_text(encoding="utf-8").replace("\\\n", " ")
+        calls = [call.split("&&")[0].split() for call in text.split("tools/build.py")[1:]]
+        status = [call for call in calls if "--builddir=build-status" in call]
+        coverage = [call for call in calls if any(word.startswith("--builddir=/opt/coverage/") for word in call)]
+        self.assertEqual((len(status), len(coverage)), (1, 1), calls)
+
+        def options(call: list) -> set:
+            return {word for word in call if word.startswith("--") and not word.startswith("--builddir=")}
+
+        added = options(coverage[0]) - options(status[0])
+        self.assertTrue(options(status[0]) <= options(coverage[0]), options(status[0]) - options(coverage[0]))
+        self.assertEqual({word for word in added if not word.startswith("--compile-flag=")}, set(), added)
+
+    def test_coverage_build_of_mruby_uses_the_default_config_of_the_status_build(self) -> None:
+        # The status harness links the mruby of build_config/default.rb. The
+        # coverage config loads that file, and then changes only the archive
+        # form and the gems of the proof file, so the two cannot differ in
+        # another setting.
+        text = (CAMPAIGN_DIR / "coverage" / "mruby.rb").read_text(encoding="utf-8")
+        code = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+        self.assertEqual(code[0], "load File.join(MRUBY_ROOT, 'build_config', 'default.rb')")
+        self.assertEqual(set(re.findall(r"\bconf\.(\w+)", text)), {"archiver", "gems"})
+        self.assertIn("conf.archiver.archive_options = 'rcsT %{outfile} %{objs}'", code)
+        self.assertIn("ENV.fetch('COV_GEMS_OFF', '')", text)
 
     def test_baselines_image_fetches_the_targets_of_the_campaign_image(self) -> None:
         main = self.tarball_pins(CAMPAIGN_DIR / "Dockerfile")
@@ -3459,7 +3521,8 @@ class InContainerPlanTest(TempDirTest):
             with self.subTest(run=name):
                 self.assertEqual(run["work_dir"], f"/work/runs/{stamp}/{name}/work")
 
-    def test_replay_plan(self) -> None:
+    def replay_plan(self) -> dict:
+        """Return the dry run replay plan of a campaign with a JerryScript, a QuickJS, and an mruby run."""
         campaign = self.dir / "campaign"
         write(campaign / "versions.txt", "ruby_seeds: mruby\n")
         for run in ("js-status-2", "other-run", "qjs-custom", "ruby-mixed"):
@@ -3470,32 +3533,109 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         runs = self.runs(result.stdout)
         self.assertEqual(list(runs), ["js-status-2", "other-run", "qjs-custom", "ruby-mixed"])
+        return runs
+
+    def test_replay_plan_uses_the_harness_and_the_generated_list(self) -> None:
+        runs = self.replay_plan()
+        # JerryScript and mruby: the coverage build of the status harness, with
+        # the command line of the status run and the list that the image build makes
         self.assertEqual(
             runs["js-status-2"],
             {
                 "target": "js",
-                "exclude": "/opt/campaign/coverage-exclude/jerryscript.txt",
-                "command": "/opt/coverage/jerryscript/jerry /work/seeds/shims.js @@",
+                "exclude": "/opt/coverage/jerryscript/exclude.txt",
+                "options": "--exclude /opt/coverage/jerryscript/exclude.txt --exclude-strict",
+                "command": "/opt/coverage/jerryscript/jerry-status /work/seeds/shims.js @@",
                 "timeout_ms": "5000",
             },
         )
-        # qjs runs only its first file argument, so shims.js comes with -I
+        self.assertEqual(
+            runs["ruby-mixed"],
+            {
+                "target": "ruby",
+                "exclude": "/opt/coverage/mruby/exclude.txt",
+                "options": "--exclude /opt/coverage/mruby/exclude.txt --exclude-strict",
+                "command": "/opt/coverage/mruby/mruby-status @@",
+                "timeout_ms": "5000",
+            },
+        )
+        # QuickJS keeps the shell build and its exclude list. qjs runs only its
+        # first file argument, so shims.js comes with -I.
         self.assertEqual(
             runs["qjs-custom"],
             {
                 "target": "qjs",
                 "exclude": "/opt/campaign/coverage-exclude/quickjs.txt",
+                "options": "--exclude /opt/campaign/coverage-exclude/quickjs.txt",
                 "command": "/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@",
                 "timeout_ms": "5000",
             },
         )
-        self.assertEqual(runs["ruby-mixed"]["command"], "/opt/coverage/mruby/mruby @@")
+        self.assertTrue((CAMPAIGN_DIR / "coverage" / "exclude" / "quickjs.txt").is_file())
         self.assertEqual(runs["other-run"], {"target": "none"})
-        # Each exclude list is a file of campaign/coverage/exclude
-        for name in ("js-status-2", "qjs-custom", "ruby-mixed"):
+        # The hand-written lists of JerryScript and mruby are gone
+        self.assertFalse((CAMPAIGN_DIR / "coverage" / "exclude" / "jerryscript.txt").exists())
+        self.assertFalse((CAMPAIGN_DIR / "coverage" / "exclude" / "mruby.txt").exists())
+
+    def test_replay_is_strict(self) -> None:
+        # The replay of the proved lists fails if a corpus covers excluded
+        # code. The hand-written QuickJS list keeps the warnings.
+        runs = self.replay_plan()
+        for name in ("js-status-2", "ruby-mixed"):
             with self.subTest(run=name):
-                list_name = Path(runs[name]["exclude"]).name
-                self.assertTrue((CAMPAIGN_DIR / "coverage" / "exclude" / list_name).is_file())
+                self.assertEqual(runs[name]["options"], f"--exclude {runs[name]['exclude']} --exclude-strict")
+        self.assertEqual(runs["qjs-custom"]["options"], f"--exclude {runs['qjs-custom']['exclude']}")
+
+    def test_replay_calls_pass_the_exclude_options(self) -> None:
+        # The real replay step (replay_queues of in-container.sh) with a fake
+        # Python: each replay call of the seeds and of the queues gets the
+        # exclude options of the plan
+        text = (CAMPAIGN_DIR / "in-container.sh").read_text(encoding="utf-8")
+
+        def function(name: str) -> str:
+            start = text.index(f"\n{name}() {{\n") + 1
+            return text[start : text.index("\n}\n", start) + 3]
+
+        log = self.dir / "python.log"
+        fake = self.dir / "python"
+        fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\n', encoding="utf-8")
+        fake.chmod(0o755)
+        for target in ("js", "ruby", "qjs"):
+            write(self.dir / "seeds" / target / "seed", "1\n")
+        for run in ("js-custom", "ruby-custom", "qjs-custom"):
+            write_queue_archive(self.dir / "campaign" / run / "queue.tar.gz")
+        script = "\n".join(
+            [
+                "set -eu",
+                f"COVERAGE=/opt/coverage EXCLUDE=/opt/campaign/coverage-exclude SEEDS={self.dir}/seeds",
+                f"WORK={self.dir}/work RESULT={self.dir}/result replay={self.dir}/campaign REPLAY_TIMEOUT_MS=5000",
+                f"PY=({fake})",
+                "log() { :; }",
+                'die() { echo "$*" >&2; exit 1; }',
+                'step() { "$@"; }',
+                "collect() { :; }",
+                "replay_runs() { REPLAY_RUNS=(js-custom ruby-custom qjs-custom); }",
+                *(function(name) for name in ("replay_plan", "replay_corpus", "replay_queues")),
+                "replay_queues",
+            ]
+        )
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [line for line in log.read_text().splitlines() if "coverage.replay run" in line]
+        self.assertEqual(len(calls), 6, calls)
+        strict = {
+            "js": "--exclude /opt/coverage/jerryscript/exclude.txt --exclude-strict -- "
+            "/opt/coverage/jerryscript/jerry-status",
+            "ruby": "--exclude /opt/coverage/mruby/exclude.txt --exclude-strict -- /opt/coverage/mruby/mruby-status",
+            "qjs": "--exclude /opt/campaign/coverage-exclude/quickjs.txt -- /opt/coverage/quickjs/qjs",
+        }
+        for target, options in strict.items():
+            with self.subTest(target=target):
+                mine = [call for call in calls if f"/seeds-{target} " in call or f"/{target}-custom " in call]
+                self.assertEqual(len(mine), 2, calls)
+                for call in mine:
+                    self.assertIn(" --timeout-ms 5000 ", call)
+                    self.assertIn(f" {options} ", f"{call} ")
 
     def test_replay_time_limit_follows_the_afl_timeout_of_the_campaign(self) -> None:
         # The replay gives each queue entry 5 times the afl-fuzz -t of the
@@ -4340,15 +4480,41 @@ class InContainerSeedsTest(TempDirTest):
         # before the option
         self.assertFalse((self.work / "seeds" / "js-qjs").exists())
 
-    def test_replay_profiles_the_seed_subset(self) -> None:
+    def replay_seed_subset(self, versions: str = "") -> list:
+        """Replay a campaign with one js-custom queue and --seed-count 2. Return the calls of the fake Python.
+
+        VERSIONS is more lines of the versions.txt of the campaign.
+        """
         campaign = self.dir / "campaign"
-        write(campaign / "versions.txt", "".join(f"{k}: {v}\n" for k, v in self.hashes.items()))
+        write(campaign / "versions.txt", "".join(f"{k}: {v}\n" for k, v in self.hashes.items()) + versions)
         write_queue_archive(campaign / "js-custom" / "queue.tar.gz")
-        self.container("--replay", str(campaign), "--ruby-grammar", "json", "--seed-count", "2")
+        return self.container("--replay", str(campaign), "--ruby-grammar", "json", "--seed-count", "2")
+
+    def test_replay_profiles_the_seed_subset(self) -> None:
+        self.replay_seed_subset()
         # The check of the seeds of the campaign sees the full sets, and the
         # seed profile comes from the subset
         self.assertEqual((self.result / "seeds-js" / "corpus.txt").read_text().split(), ["b.js", "d.js"])
         self.assertEqual((self.result / "js-custom" / "corpus.txt").read_text().split(), ["id:000000"])
+
+    def test_container_replay_of_a_seed_subset_is_strict_with_the_campaign_time_limit(self) -> None:
+        # The path from in-container.sh on. run-campaign.sh reads seed_count
+        # of the result folder and gives --seed-count to the container (see
+        # RunCampaignReplayTest). The container reads afl_timeout_ms itself.
+        # Both replay calls (the seed subset and the queue) get the strict
+        # options and 5 times the afl-fuzz -t of the campaign.
+        calls = self.replay_seed_subset("afl_timeout_ms: 2000\n")
+        replays = [call.split() for call in calls if call.startswith("-m grammar_mutator.coverage.replay run ")]
+        self.assertEqual(len(replays), 2, replays)
+        self.assertEqual(replays[0][3], str(self.work / "seeds" / "js"))
+        options = (
+            "--exclude /opt/coverage/jerryscript/exclude.txt --exclude-strict -- /opt/coverage/jerryscript/jerry-status"
+        )
+        for words in replays:
+            with self.subTest(corpus=words[3]):
+                call = f" {' '.join(words)} "
+                self.assertIn(" --timeout-ms 10000 ", call)
+                self.assertIn(f" {options} ", call)
 
     def test_tree_parse_and_compile_get_the_quickjs_seeds_of_a_subset(self) -> None:
         # The subset of the QuickJS set can hold a seed that the JavaScript
@@ -4478,6 +4644,7 @@ class RunCampaignReplayTest(TempDirTest):
         seed_count: str | None = None,
         seed_max_bytes: str | None = None,
         token_dict: str | None = None,
+        afl_timeout_ms: str | None = None,
     ) -> tuple:
         """Run --replay on a campaign result. Return the result, the docker calls, and the campaign folder.
 
@@ -4499,7 +4666,8 @@ class RunCampaignReplayTest(TempDirTest):
             + f"seed_sets: committed\nruby_seeds: {ruby_seeds}\n"
             + (f"seed_count: {seed_count}\n" if seed_count is not None else "")
             + (f"seed_max_bytes: {seed_max_bytes}\n" if seed_max_bytes is not None else "")
-            + (f"token_dict: {token_dict}\n" if token_dict is not None else ""),
+            + (f"token_dict: {token_dict}\n" if token_dict is not None else "")
+            + (f"afl_timeout_ms: {afl_timeout_ms}\n" if afl_timeout_ms is not None else ""),
         )
         write(campaign / "ruby-custom" / "queue.tar.gz", b"")
         log = self.dir / "docker.log"
@@ -4625,6 +4793,24 @@ class RunCampaignReplayTest(TempDirTest):
         runs = [c for c in calls if "in-container.sh --result" in c]
         self.assertNotIn("--seed-max-bytes", runs[0])
         self.assertIn("seed_max_bytes: none\n", (campaign / "coverage" / "versions.txt").read_text())
+
+    def test_replay_gives_the_container_the_seed_values_and_the_campaign_folder(self) -> None:
+        # The path up to in-container.sh of the strict replay of a seed
+        # subset: run-campaign.sh gives both seed values of the result
+        # folder to the container, with no option. The container reads the
+        # time limit from versions.txt in the read-only /campaign, so
+        # run-campaign.sh gives no --afl-timeout.
+        result, calls, campaign = self.replay(
+            result_file="README.md", seed_count="2", seed_max_bytes="1", afl_timeout_ms="2000"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, calls)
+        self.assertIn(f" -v {campaign}:/campaign:ro ", runs[0])
+        self.assertIn(" --replay /campaign ", runs[0])
+        self.assertIn(" --seed-count 2 ", f"{runs[0]} ")
+        self.assertIn(" --seed-max-bytes 1 ", f"{runs[0]} ")
+        self.assertNotIn("--afl-timeout", runs[0])
 
     def test_replay_with_another_seed_max_bytes_stops(self) -> None:
         for seed_max_bytes, limit, old in ((None, "100", "none"), ("none", "100", "none"), ("5000", "250", "5000")):

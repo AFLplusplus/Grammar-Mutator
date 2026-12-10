@@ -1,0 +1,24 @@
+# The proofs of the excluded code of the JerryScript v3.0.0 coverage build
+# (/opt/coverage/jerryscript/jerry-status). This build links the status
+# harness, so the code of the jerry shell is not in it. Each line below
+# changes the build, and cov-check checks the change when the image is
+# built (see doc/coverage.md). The comment above a line gives the reason.
+# The review of this file is the review of the count.
+#
+# option TEXT PATH: a compile flag of the engine build (--compile-flag=TEXT
+# of tools/build.py). PATH is a source file or folder of the feature. The
+# check: the original source holds PATH, and the coverage build holds no
+# region of PATH.
+# macro NAME FILE A-B: the lines A to B of FILE are the "if (false)"
+# statement of the macro NAME. The build changes each of these lines to a
+# lone backslash, so that no other line moves.
+
+# The module system. The harness runs each file as a script, not as a
+# module. Note: a script can call import(). The status build then runs
+# module code, but this build gives a syntax error for the file.
+option -DJERRY_MODULE_SYSTEM=0 jerry-core/ecma/base/ecma-module.c
+
+# The asserts. The build has JERRY_NDEBUG, so the body of JERRY_ASSERT is
+# "do { if (false) { JERRY_UNUSED (x); } } while (0)". The "if (false)"
+# statement never runs.
+macro JERRY_ASSERT jerry-core/jrt/jrt.h 95-98

@@ -5,12 +5,26 @@
 # the campaign build with only another compiler. Call it as cov-clang++ to
 # compile C++.
 #
+# Called as gc-clang (or gc-clang++), it compiles the second build of the
+# proof "not linked". This build has no coverage flags, one section for each
+# function, and no LLVM passes. Without the passes, nothing is inlined. So
+# a call in the source stays a call to the function. The linker then
+# removes a function only if no kept code calls it or takes its address.
+#
 # COV_LLVM_BINDIR is the folder of clang. The default is the LLVM 18 of the
 # campaign image, which also builds AFL++.
 bindir=${COV_LLVM_BINDIR:-/usr/lib/llvm-18/bin}
 case "$0" in
   *++) compiler=$bindir/clang++ ;;
   *) compiler=$bindir/clang ;;
+esac
+case "${0##*/}" in
+  gc-*)
+    # The flags come last, so that no -O flag of the build turns the
+    # passes on again
+    exec "$compiler" -Wno-unused-command-line-argument "$@" \
+      -ffunction-sections -Xclang -disable-llvm-passes
+    ;;
 esac
 # The coverage flags also go to the link step, where they add the profile
 # runtime. The link step does not use -fcoverage-mapping. So the warning about

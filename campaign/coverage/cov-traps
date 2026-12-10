@@ -1,0 +1,31 @@
+#!/bin/sh
+# Write the traps of a proof file (see doc/coverage.md): for each line
+# "trap NAME", OUT gets a function __wrap_NAME that calls cov_trap of
+# cov-trap.h. The script prints the link option -Wl,--wrap=NAME of each
+# trap. Compile OUT with -I and the folder of cov-trap.h, and link it with
+# the printed options. A proof file with no trap gives a file with no
+# function and prints nothing.
+#
+# The script does not read the proof lines. The Python module
+# grammar_mutator.coverage.proofs reads them and prints the trap names.
+# It stops on a line with a wrong form. Then the script writes no OUT and
+# prints no option. COV_CHECK_PYTHON is the Python that has the module
+# (default: python3), as for cov-check.
+#
+# Usage: cov-traps PROOFS OUT
+set -eu
+# No pathname expansion of the names
+set -f
+proofs=$1 out=$2
+names=$("${COV_CHECK_PYTHON:-python3}" -m grammar_mutator.coverage.proofs \
+  traps "$proofs")
+{
+  echo "/* The traps of $proofs, made by cov-traps */"
+  echo '#include "cov-trap.h"'
+  for name in $names; do
+    echo "void __wrap_$name(void) { cov_trap(\"$name\"); }"
+  done
+} > "$out"
+for name in $names; do
+  echo "-Wl,--wrap=$name"
+done

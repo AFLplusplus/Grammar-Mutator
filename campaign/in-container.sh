@@ -51,8 +51,8 @@
 # of the first start. With --resume, also the resume step of each run and
 # the input and time of afl-fuzz. With --replay, it prints the replay plan
 # of each run folder. The plan has the target, the exclude list, the
-# command, and the time limit of one replay run. A dry run changes no file
-# and needs no container.
+# exclude options, the command, and the time limit of one replay run. A dry
+# run changes no file and needs no container.
 #
 # The tests set these variables, for a dry run and for a run outside the
 # image:
@@ -436,8 +436,8 @@ MRUBY=/opt/mruby-4.0.0/bin/mruby
 # The mruby source of the image. The Ruby seed recipe reads its tests and
 # benchmarks.
 MRUBY_SRC=/opt/mruby-4.0.0
-# The source coverage builds and the exclude lists of the coverage reports
-# (doc/coverage.md)
+# The source coverage builds (doc/coverage.md). The folder of each JerryScript
+# and mruby build holds its exclude list. EXCLUDE holds the QuickJS list.
 COVERAGE=/opt/coverage
 EXCLUDE=$TOOLS/coverage-exclude
 # The other fuzzers and their target builds, in the image of
@@ -879,27 +879,34 @@ afl_command() {
 
 # Set the replay plan of the run folder RUN. REPLAY_TARGET is the seed set in
 # $SEEDS, and REPLAY_LIST is the exclude list. REPLAY_CMD is the command line
-# of the campaign target, with the coverage build. Return 1 for a run with no
-# coverage build.
+# of the coverage build. REPLAY_OPTIONS holds the exclude options of the
+# replay. JerryScript and mruby use the coverage build of the status
+# harness, with the command line of the status run. Their list holds the
+# proved exclusions that the image build makes, and their replay is strict.
+# QuickJS uses the coverage build of qjs and its hand-written list. Return 1
+# for a run with no coverage build.
 replay_plan() {
+  local strict=(--exclude-strict)
   case "$1" in
     js-*)
       REPLAY_TARGET=js
-      REPLAY_LIST=$EXCLUDE/jerryscript.txt
-      REPLAY_CMD=("$COVERAGE/jerryscript/jerry" "$SEEDS/shims.js" @@)
+      REPLAY_LIST=$COVERAGE/jerryscript/exclude.txt
+      REPLAY_CMD=("$COVERAGE/jerryscript/jerry-status" "$SEEDS/shims.js" @@)
       ;;
     ruby-*)
       REPLAY_TARGET=ruby
-      REPLAY_LIST=$EXCLUDE/mruby.txt
-      REPLAY_CMD=("$COVERAGE/mruby/mruby" @@)
+      REPLAY_LIST=$COVERAGE/mruby/exclude.txt
+      REPLAY_CMD=("$COVERAGE/mruby/mruby-status" @@)
       ;;
     qjs-*)
       REPLAY_TARGET=qjs
       REPLAY_LIST=$EXCLUDE/quickjs.txt
       REPLAY_CMD=("$COVERAGE/quickjs/qjs" --script -I "$SEEDS/shims.js" @@)
+      strict=()
       ;;
     *) return 1 ;;
   esac
+  REPLAY_OPTIONS=(--exclude "$REPLAY_LIST" "${strict[@]}")
 }
 
 # The run folders of the campaign result $replay that have a queue archive
@@ -971,6 +978,7 @@ if [ "$dry_run" = yes ] && [ -n "$replay" ]; then
     if replay_plan "$run"; then
       echo "target: $REPLAY_TARGET"
       echo "exclude: $REPLAY_LIST"
+      echo "options: ${REPLAY_OPTIONS[*]}"
       echo "command: ${REPLAY_CMD[*]}"
       echo "timeout_ms: $REPLAY_TIMEOUT_MS"
     else
@@ -1440,8 +1448,8 @@ replay_corpus() {
 # volume, in replay/<stamp>. The result folder gets README.md only at the
 # end.
 replay_queues() {
-  local stamp dir run target list
-  local -a cmd=()
+  local stamp dir run target
+  local -a cmd=() options=()
   local -A replayed=()
   replay_runs
   log "the time limit of one replay run is $REPLAY_TIMEOUT_MS ms"
@@ -1455,11 +1463,11 @@ replay_queues() {
       continue
     fi
     target=$REPLAY_TARGET
-    list=$REPLAY_LIST
+    options=("${REPLAY_OPTIONS[@]}")
     cmd=("${REPLAY_CMD[@]}")
     if [ -z "${replayed[$target]:-}" ]; then
       log "$target: replay the seed set ($(find "$SEEDS/$target" -type f | wc -l) seeds)"
-      replay_corpus "seeds-$target" "$SEEDS/$target" --exclude "$list" -- "${cmd[@]}"
+      replay_corpus "seeds-$target" "$SEEDS/$target" "${options[@]}" -- "${cmd[@]}"
       replayed[$target]=yes
     fi
     log "$run: replay the queue"
@@ -1467,7 +1475,7 @@ replay_queues() {
     mkdir -p "$dir/$run"
     tar -xzf "$replay/$run/queue.tar.gz" -C "$dir/$run"
     replay_corpus "$run" "$dir/$run/queue" \
-      --seeds-profile "$RESULT/seeds-$target/corpus.profdata" --exclude "$list" -- "${cmd[@]}"
+      --seeds-profile "$RESULT/seeds-$target/corpus.profdata" "${options[@]}" -- "${cmd[@]}"
     rm -rf "${dir:?}/$run"
   done
   {

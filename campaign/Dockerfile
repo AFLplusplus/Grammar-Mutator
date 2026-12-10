@@ -112,9 +112,13 @@ ENV UV_PYTHON_PREFERENCE=only-system
 # commands of its campaign build with only another compiler. The profile
 # runtime comes from the libclang-rt package of the installed clang version.
 # The package holds all sanitizer runtimes, so only the profile runtime is
-# kept. llvm-profdata and llvm-cov of the same LLVM go on the PATH. The
-# coverage scripts come after the apt step, so that a change of a script does
-# not run that step again.
+# kept. llvm-profdata and llvm-cov of the same LLVM go on the PATH.
+# tools/coverage-build/ holds the inputs of the engine builds: the compiler
+# wrapper, the mruby config, and the option and macro lines of the proof
+# files. It comes after the apt step, so a change does not run that step
+# again. The other coverage files (tools/coverage/) come with the late
+# layer. So a change of a trap, a reason, or cov-check does not build the
+# engines again.
 RUN apt-get update \
  && cd /tmp \
  && apt-get download "libclang-rt-18-dev=$(dpkg-query -W -f='${Version}' clang-18)" \
@@ -123,48 +127,83 @@ RUN apt-get update \
  && rm -rf /tmp/libclang-rt-18-dev_*.deb /var/lib/apt/lists/* \
  && ln -s /usr/lib/llvm-18/bin/llvm-profdata /usr/lib/llvm-18/bin/llvm-cov \
       /usr/local/bin/
-COPY tools/coverage/ /opt/coverage/bin/
-RUN ln -s cov-clang /opt/coverage/bin/cov-clang++
+COPY tools/coverage-build/ /opt/coverage/bin/
+RUN cd /opt/coverage/bin \
+ && ln -s cov-clang cov-clang++ && ln -s cov-clang gc-clang && ln -s cov-clang gc-clang++
 
 # MAKE_JOBS is the number of parallel make jobs of the coverage builds and of
 # the mutator builds (default: the number of CPUs). It comes after the apt
 # step, so that a new value does not run that step again.
 ARG MAKE_JOBS
 
-# Each coverage build goes to /opt/coverage/<target>/, with the generated
-# sources that llvm-cov can show. llvm-cov reads the other sources from the
-# source folder of the campaign build, for example /opt/mruby-4.0.0. With
+# The coverage builds of JerryScript and mruby are the builds of the status
+# harnesses. This layer builds the engine libraries two times. The first
+# build uses cov-clang (in cov/ or src/build/). The second build uses
+# gc-clang for the proof "not linked" (in gc/). The late layer links the
+# harness. Each build uses the engine options of the status harness build
+# and the proof lines of its target (/opt/coverage/bin/proofs). The build
+# runs in a copy of the source folder, /opt/coverage/<target>/src. In this
+# copy, the build blanks the lines of each macro proof. llvm-cov reads the
+# sources there. With
 # LLVM_PROFILE_FILE=/dev/null, the tools that a build runs write no profile.
-# cov-check runs the binary once and prints the totals of llvm-cov.
 #
-# JerryScript: the options of build/bin/jerry
-RUN cd /opt/jerryscript-3.0.0 \
- && LLVM_PROFILE_FILE=/dev/null CC=/opt/coverage/bin/cov-clang \
-      python3 tools/build.py --toolchain= --profile=es.next --lto=off \
-      --stack-limit=15 --error-messages=on \
-      --builddir=/opt/coverage/jerryscript/build -j "${MAKE_JOBS:-$(nproc)}" \
- && mv /opt/coverage/jerryscript/build/bin/jerry /opt/coverage/jerryscript/ \
- && rm -rf /opt/coverage/jerryscript/build \
- && /opt/coverage/bin/cov-check /opt/coverage/jerryscript/jerry --version
+# JerryScript: the options of build-status. Each option proof adds a compile
+# flag. The blanked asserts leave variables and parameters that only an
+# assert used, so the warnings about unused code are off. Warnings do not
+# change the code.
+RUN cov=/opt/coverage/jerryscript \
+ && proofs=/opt/coverage/bin/proofs/jerryscript.txt \
+ && mkdir -p "$cov" \
+ && cp -a /opt/jerryscript-3.0.0 "$cov/src" \
+ && rm -rf "$cov/src/build" "$cov/src/build-status" \
+ && sed -n 's/^macro //p' "$proofs" | while read -r name file lines; do \
+      sed -i "${lines%-*},${lines#*-}s/.*/\\\\/" "$cov/src/$file" || exit 1; \
+    done \
+ && set -- $(sed -n 's/^option \([^ ]*\) .*/--compile-flag=\1/p' "$proofs") \
+ && cd "$cov/src" \
+ && for kind in cov gc; do \
+      LLVM_PROFILE_FILE=/dev/null CC=/opt/coverage/bin/$kind-clang \
+        python3 tools/build.py --toolchain= --profile=es.next --lto=off \
+        --stack-limit=15 --error-messages=on --line-info=on --vm-throw=on \
+        --jerry-cmdline=off --compile-flag=-Wno-unused \
+        --compile-flag=-Wno-unused-parameter "$@" \
+        --builddir=/opt/coverage/jerryscript/$kind -j "${MAKE_JOBS:-$(nproc)}" \
+        > "$cov/$kind.log" 2>&1 \
+        || { tail -40 "$cov/$kind.log"; exit 1; }; \
+    done
 
-# mruby: the default build configuration. MRUBY_BUILD_DIR and INSTALL_DIR
-# put the build in /opt/coverage/mruby, so the campaign build bin/mruby does
-# not change.
-RUN cd /opt/mruby-4.0.0 \
- && LLVM_PROFILE_FILE=/dev/null CC=/opt/coverage/bin/cov-clang \
-      CXX=/opt/coverage/bin/cov-clang++ LD=/opt/coverage/bin/cov-clang \
-      MRUBY_BUILD_DIR=/opt/coverage/mruby/build \
-      INSTALL_DIR=/opt/coverage/mruby/bin rake -m -j"${MAKE_JOBS:-$(nproc)}" \
- && cp /opt/coverage/mruby/build/host/bin/mruby /opt/coverage/mruby/ \
- && rm -rf /opt/coverage/mruby/bin \
- && find /opt/coverage/mruby/build -type f ! -name '*.c' ! -name '*.h' -delete \
- && find /opt/coverage/mruby/build -type d -empty -delete \
- && /opt/coverage/bin/cov-check /opt/coverage/mruby/mruby --version
+# mruby: the default build configuration with the changes of mruby.rb. Each
+# option proof leaves out a gem. The coverage build is in src/build, so that
+# the generated sources of the build are in the source folder. The build in
+# gc/build has the same folders below build/, so that the not-linked step
+# finds the generated source of each object. INSTALL_DIR keeps the build
+# from the bin folder of the source.
+RUN cov=/opt/coverage/mruby \
+ && proofs=/opt/coverage/bin/proofs/mruby.txt \
+ && mkdir -p "$cov" \
+ && cp -a /opt/mruby-4.0.0 "$cov/src" \
+ && rm -rf "$cov/src/build" "$cov/src/bin" \
+ && sed -n 's/^macro //p' "$proofs" | while read -r name file lines; do \
+      sed -i "${lines%-*},${lines#*-}s/.*/\\\\/" "$cov/src/$file" || exit 1; \
+    done \
+ && { ! grep '^option ' "$proofs" | grep -v '^option --without-gem='; } \
+ && gems=$(sed -n 's/^option --without-gem=\([^ ]*\) .*/\1/p' "$proofs") \
+ && cd "$cov/src" \
+ && for kind in cov gc; do \
+      dir=$cov/src/build; [ "$kind" = cov ] || dir=$cov/gc/build; \
+      LLVM_PROFILE_FILE=/dev/null MRUBY_CONFIG=/opt/coverage/bin/mruby.rb \
+        COV_GEMS_OFF="$gems" CC=/opt/coverage/bin/$kind-clang \
+        CXX=/opt/coverage/bin/$kind-clang++ LD=/opt/coverage/bin/$kind-clang \
+        MRUBY_BUILD_DIR="$dir" INSTALL_DIR="/tmp/mruby-$kind" \
+        rake -m -j"${MAKE_JOBS:-$(nproc)}" > "$cov/$kind.log" 2>&1 \
+        || { tail -40 "$cov/$kind.log"; exit 1; }; \
+      rm -rf "/tmp/mruby-$kind"; \
+    done
 
 # QuickJS: the options of the campaign qjs. QuickJS builds in its source
 # folder, so the build runs in a copy with no files of the campaign build.
 # The copy keeps the sources that llvm-cov shows, also the generated repl.c
-# and qjscalc.c. "qjs -h" exits with 1, so cov-check runs a short script.
+# and qjscalc.c. The late layer checks the build with cov-check.
 RUN mkdir -p /opt/coverage/quickjs \
  && cp -a /opt/quickjs-2788d71e /opt/coverage/quickjs/src \
  && cd /opt/coverage/quickjs/src \
@@ -174,8 +213,7 @@ RUN mkdir -p /opt/coverage/quickjs \
       >/tmp/quickjs-cov-build.log 2>&1 \
     || { tail -40 /tmp/quickjs-cov-build.log; exit 1; } \
  && mv qjs /opt/coverage/quickjs/ \
- && rm -rf .obj qjsc /tmp/quickjs-cov-build.log \
- && /opt/coverage/bin/cov-check /opt/coverage/quickjs/qjs -e 'print(1)'
+ && rm -rf .obj qjsc /tmp/quickjs-cov-build.log
 
 # Layer 9: the mutator of one commit, built for ruby.json, for the JavaScript
 # .g4 grammar, and for the Ruby .g4 grammar. The .g4 builds reuse the ANTLR
@@ -261,3 +299,76 @@ RUN cd /opt/quickjs-2788d71e \
  && uv run --project /opt/campaign/python --frozen --no-default-groups \
       python -m grammar_mutator.campaign.harness_check \
       qjs /opt/harness/qjs-status ./qjs
+
+# The coverage builds of the js-status and ruby-status harnesses, from the
+# harness sources of the working tree and the engine libraries of layer 8
+# (doc/coverage.md). Each harness is linked two times. The coverage build
+# goes to /opt/coverage/<target>/. The build with gc-clang goes to gc/. The
+# linker writes the removed sections to gc/link.log. cov-check runs the
+# coverage build once and checks each proof. A replay of one file gives the
+# functions of the coverage build. The not-linked step then writes
+# not-linked.txt from the linker output. exclude.txt, the list of the
+# replay, is not-linked.txt and the files of the traps. The coverage files
+# of the late layer are in /opt/campaign/coverage.
+RUN cov=/opt/coverage/jerryscript \
+ && py=/opt/campaign/python/.venv/bin/python \
+ && flags="-O2 -I $cov/src/jerry-core/include -I $cov/src/jerry-ext/include -I /opt/campaign/harness" \
+ && libs="lib/libjerry-ext.a lib/libjerry-core.a lib/libjerry-port.a" \
+ && cd "$cov/cov" \
+ && /opt/coverage/bin/cov-clang $flags -o "$cov/jerry-status" /opt/campaign/harness/jerry-status.c \
+      $libs -lm \
+ && cd "$cov/gc" \
+ && /opt/coverage/bin/gc-clang $flags -o jerry-status /opt/campaign/harness/jerry-status.c \
+      $libs -lm -Wl,--gc-sections -Wl,--print-gc-sections 2> link.log \
+    || { tail -20 link.log; exit 1; } \
+ && mkdir /tmp/check-js \
+ && echo 'var check = 1;' > /tmp/check-js/check.js \
+ && COV_CHECK_PYTHON=$py /opt/campaign/coverage/cov-check \
+      --proofs /opt/campaign/coverage/proofs/jerryscript.txt --source "$cov/src" \
+      --original /opt/jerryscript-3.0.0 "$cov/jerry-status" /tmp/check-js/check.js \
+ && "$py" -m grammar_mutator.coverage.replay run /tmp/check-js /tmp/check-js-out \
+      -- "$cov/jerry-status" @@ \
+ && "$py" -m grammar_mutator.coverage.reachable not-linked link.log "$cov/src" \
+      "$cov/not-linked.txt" --build-root "$cov/gc" --functions /tmp/check-js-out/coverage.json \
+ && cp "$cov/not-linked.txt" "$cov/exclude.txt" \
+ && rm -rf /tmp/check-js /tmp/check-js-out
+
+# mruby: the harness uses the flags of the build (mruby-config). cov-traps
+# writes traps.c with one function for each trap of the proof file, and
+# prints the link options that send the calls of the function to it (--wrap).
+# cov-traps gets the trap names from grammar_mutator.coverage.proofs.
+RUN cov=/opt/coverage/mruby \
+ && bin=/opt/campaign/coverage \
+ && proofs=$bin/proofs/mruby.txt \
+ && py=/opt/campaign/python/.venv/bin/python \
+ && wraps=$(COV_CHECK_PYTHON=$py "$bin/cov-traps" "$proofs" "$cov/traps.c") \
+ && config=$cov/src/build/host/bin/mruby-config \
+ && /opt/coverage/bin/cov-clang $("$config" --cflags) -I /opt/campaign/harness \
+      -I "$bin" -o "$cov/mruby-status" /opt/campaign/harness/mruby-status.c \
+      "$cov/traps.c" $wraps $("$config" --ldflags) $("$config" --libs) \
+ && config=$cov/gc/build/host/bin/mruby-config \
+ && cd "$cov/gc" \
+ && /opt/coverage/bin/gc-clang $("$config" --cflags) -I /opt/campaign/harness \
+      -I "$bin" -o mruby-status /opt/campaign/harness/mruby-status.c \
+      "$cov/traps.c" $wraps $("$config" --ldflags) $("$config" --libs) \
+      -Wl,--gc-sections -Wl,--print-gc-sections 2> link.log \
+    || { tail -20 link.log; exit 1; } \
+ && mkdir /tmp/check-rb \
+ && echo 'check = 1' > /tmp/check-rb/check.rb \
+ && COV_CHECK_PYTHON=$py "$bin/cov-check" --proofs "$proofs" \
+      --source "$cov/src" --original /opt/mruby-4.0.0 "$cov/mruby-status" /tmp/check-rb/check.rb \
+ && "$py" -m grammar_mutator.coverage.replay run /tmp/check-rb /tmp/check-rb-out \
+      -- "$cov/mruby-status" @@ \
+ && "$py" -m grammar_mutator.coverage.reachable not-linked link.log "$cov/src" \
+      "$cov/not-linked.txt" --build-root "$cov/gc" --functions /tmp/check-rb-out/coverage.json \
+ && { cat "$cov/not-linked.txt"; \
+      if [ -n "$wraps" ]; then \
+        echo "# trap: the program stops in a trap of proofs/mruby.txt"; \
+        echo "$cov/traps.c"; \
+        echo "$bin/cov-trap.h"; \
+      fi; } > "$cov/exclude.txt" \
+ && rm -rf /tmp/check-rb /tmp/check-rb-out
+
+# The check of the QuickJS coverage build. "qjs -h" exits with 1, so
+# cov-check runs a short script.
+RUN /opt/campaign/coverage/cov-check /opt/coverage/quickjs/qjs -e 'print(1)'
