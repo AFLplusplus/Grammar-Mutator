@@ -179,8 +179,7 @@ Options:
                    take a word or a path in the container (letters, digits,
                    and _ . / : + -):
                    ALTERNATIVE_WEIGHTS, STAGE_WEIGHTS, DONOR_DIR, TOKEN_DICT.
-                   A mutator
-                   that does not read a setting ignores it
+                   A mutator that does not read a setting ignores it
   -h, --help       show this text
 EOF
 }
