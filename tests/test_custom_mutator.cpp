@@ -3005,6 +3005,7 @@ class PickTimeLimit : public RulesStageTest {
 
     grammar_mutator_clock_ns = parse_budget_now_ns;
     unsetenv("FUZZ_PICK_MS");
+    unsetenv("FUZZ_STEPS_MAX");
     unsetenv("GRAMMAR_MUTATOR_STATS_SECONDS");
     RulesStageTest::TearDown();
 
@@ -3149,7 +3150,6 @@ TEST_F(PickTimeLimit, AStepLimitEndsThePickBeforeTheTimeLimit) {
   // clock, so the time limit does not end (and count) this pick.
   setenv("FUZZ_STEPS_MAX", "2", 1);
   ASSERT_NO_FATAL_FAILURE(restart_with("100"));
-  unsetenv("FUZZ_STEPS_MAX");
   ASSERT_TRUE(get());
   EXPECT_GT(fuzz_once(), 0u);
   EXPECT_GT(fuzz_once(), 0u);
