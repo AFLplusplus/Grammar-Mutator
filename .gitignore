@@ -74,3 +74,5 @@ antlr-*.jar
 # The queue archives of the campaign results (campaign/run-campaign.sh).
 # They are large, so the results keep them only on the local disk.
 doc/campaigns/*/*/queue.tar.gz
+# The crash archives of the campaign results stay private
+doc/campaigns/*/*/crashes.tar.gz

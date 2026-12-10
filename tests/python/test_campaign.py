@@ -16,7 +16,9 @@ Run them with `make test-python`.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -26,6 +28,9 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from elf_helpers import make_elf
 
 from grammar_mutator.campaign import baselines, collect, report
 
@@ -142,6 +147,129 @@ class CollectTest(TempDirTest):
             collect.select_seeds(names, fetched, self.dir / "dest")
         self.assertIn("x.js", str(caught.exception))
 
+    def test_subset_takes_the_first_files_in_hash_order(self) -> None:
+        # The SHA-256 of b"c" starts with 2e7d, of b"b" with 3e23, and of
+        # b"a" with ca97. The file with the highest hash has the middle name
+        # and is written first, so an order by name (either way) or by
+        # write time gives another subset.
+        src = self.dir / "src"
+        write(src / "m.js", "a")
+        write(src / "a.js", "c")
+        write(src / "z.js", "b")
+        dest = self.dir / "dest"
+        write(dest / "old.js", "old")
+        status, out, err = run_cli(collect, ["subset", str(src), str(dest), "2"])
+        self.assertEqual((status, out), (0, "2\n"), err)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["a.js", "z.js"])
+        self.assertEqual((dest / "a.js").read_text(), "c")
+        # A larger count holds the smaller subset
+        collect.subset_seeds(src, dest, 1)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["a.js"])
+
+    def test_subset_of_a_larger_count_is_the_whole_set(self) -> None:
+        src = self.dir / "src"
+        for name in ("x.rb", "y.rb", "z.rb"):
+            write(src / name, name)
+        dest = self.dir / "dest"
+        self.assertEqual(collect.subset_seeds(src, dest, 50), 3)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["x.rb", "y.rb", "z.rb"])
+        self.assertEqual(collect.subset_seeds(src, dest, 3), 3)
+
+    def test_subset_breaks_a_tie_by_name(self) -> None:
+        src = self.dir / "src"
+        write(src / "b.js", "same")
+        write(src / "a.js", "same")
+        write(src / "c.js", "other")
+        dest = self.dir / "dest"
+        # b"same" has a lower hash (0967...) than b"other" (d9298a...)
+        self.assertEqual(collect.subset_seeds(src, dest, 1), 1)
+        self.assertEqual([p.name for p in dest.iterdir()], ["a.js"])
+        collect.subset_seeds(src, dest, 2)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["a.js", "b.js"])
+
+    def sized_seeds(self) -> Path:
+        """A folder with files of 10, 50, and 51 bytes. The file of 51 bytes
+        is first in the hash order, and the file of 10 bytes is last."""
+        src = self.dir / "sized"
+        by_hash = sorted(
+            (hashlib.sha256(bytes([i]) * size).hexdigest(), i, size) for i in range(40) for size in (10, 50, 51)
+        )
+        first = next(item for item in by_hash if item[2] == 51)
+        middle = next(item for item in by_hash if item[2] == 50 and item[0] > first[0])
+        last = next(item for item in reversed(by_hash) if item[2] == 10 and item[0] > middle[0])
+        for name, (_, i, size) in (("big.js", first), ("mid.js", middle), ("tiny.js", last)):
+            write(src / name, bytes([i]) * size)
+        return src
+
+    def test_subset_max_bytes_leaves_out_the_large_files(self) -> None:
+        src = self.sized_seeds()
+        dest = self.dir / "dest"
+        left = self.dir / "left.txt"
+        status, out, err = run_cli(
+            collect, ["subset", str(src), str(dest), "all", "--max-bytes", "50", "--left-out", str(left)]
+        )
+        self.assertEqual((status, out), (0, "2\n"), err)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["mid.js", "tiny.js"])
+        self.assertEqual(left.read_text(), "big.js\n")
+        # The limit is "at most": the file of 50 bytes stays, at 49 it goes,
+        # in the hash order
+        collect.subset_seeds(src, dest, None, 49, left)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["tiny.js"])
+        self.assertEqual(left.read_text(), "big.js\nmid.js\n")
+
+    def test_subset_max_bytes_applies_before_the_count(self) -> None:
+        # big.js is first in the hash order. With the limit, it does not use
+        # the place of the count.
+        src = self.sized_seeds()
+        dest = self.dir / "dest"
+        self.assertEqual(collect.subset_seeds(src, dest, 1), 1)
+        self.assertEqual([p.name for p in dest.iterdir()], ["big.js"])
+        self.assertEqual(collect.subset_seeds(src, dest, 1, 50), 1)
+        self.assertEqual([p.name for p in dest.iterdir()], ["mid.js"])
+        self.assertEqual(collect.subset_seeds(src, dest, 5, 50), 2)
+
+    def test_subset_without_the_limit_is_as_before(self) -> None:
+        src = self.sized_seeds()
+        dest = self.dir / "dest"
+        left = self.dir / "left.txt"
+        self.assertEqual(collect.subset_seeds(src, dest, 2), 2)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["big.js", "mid.js"])
+        # All means no count. --left-out writes no file without a limit.
+        status, out, err = run_cli(collect, ["subset", str(src), str(dest), "all", "--left-out", str(left)])
+        self.assertEqual((status, out), (0, "3\n"), err)
+        self.assertEqual(len(list(dest.iterdir())), 3)
+        self.assertFalse(left.exists())
+
+    def test_subset_max_bytes_errors(self) -> None:
+        src = self.sized_seeds()
+        dest = self.dir / "dest"
+        # A limit that leaves no seed has its own exit status
+        status, _, err = run_cli(collect, ["subset", str(src), str(dest), "all", "--max-bytes", "9"])
+        self.assertEqual(status, 3)
+        self.assertIn("no seed has at most 9 bytes", err)
+        self.assertFalse(dest.exists())
+        # No record of the left-out names when the check fails
+        left = self.dir / "left.txt"
+        status, _, err = run_cli(
+            collect, ["subset", str(src), str(dest), "all", "--max-bytes", "9", "--left-out", str(left)]
+        )
+        self.assertEqual(status, 3)
+        self.assertFalse(left.exists())
+        status, _, err = run_cli(collect, ["subset", str(src), str(dest), "all", "--max-bytes", "1073741825"])
+        self.assertEqual(status, 1)
+        self.assertIn("is not a whole number from 1 to 1073741824", err)
+        for args in (
+            ["--max-bytes", "0"],
+            ["--max-bytes", "x"],
+            ["--max-bytes", "-5"],
+            ["--max-bytes"],
+            ["--other", "1"],
+        ):
+            with self.subTest(args=args):
+                status, _, err = run_cli(collect, ["subset", str(src), str(dest), "all", *args])
+                self.assertEqual(status, 1, err)
+                self.assertFalse(dest.exists())
+
     def test_label_of_a_seed_from_an_earlier_queue(self) -> None:
         # An AFL++ queue used as seeds: the name of the seed holds the "op:"
         # of the earlier run after "orig:"
@@ -242,6 +370,69 @@ class CollectTest(TempDirTest):
         lines = (dest / "run.txt").read_text(encoding="utf-8").splitlines()
         self.assertIn("crashes: 3", lines)
         self.assertIn("hangs: 1", lines)
+
+    def test_result_keeps_the_crash_files(self) -> None:
+        # The crash files stay private in the result folder: an archive with
+        # the crash files of the run and of the backups of a resume, without
+        # the README.txt of AFL++
+        instance = self.make_instance()
+        write(instance / "crashes" / "id:000001,sig:06,src:000002", "c2")
+        write(instance / "crashes.2026-12-07-01:02:03" / "id:000000,sig:11,src:000003", "c3")
+        write(instance / "crashes.2026-12-07-01:02:03" / "README.txt", "readme")
+        dest = self.dir / "result" / "js-mixed"
+        collect.collect_run(instance, dest, 0, self.make_log())
+        with tarfile.open(dest / "crashes.tar.gz", "r:gz") as archive:
+            self.assertEqual(
+                sorted(archive.getnames()),
+                [
+                    "crashes/crashes.2026-12-07-01:02:03/id:000000,sig:11,src:000003",
+                    "crashes/id:000000,sig:11,src:000001",
+                    "crashes/id:000001,sig:06,src:000002",
+                ],
+            )
+            member = archive.extractfile("crashes/id:000001,sig:06,src:000002")
+            assert member is not None
+            self.assertEqual(member.read(), b"c2")
+        # A run with no crash file has no archive
+        for path in (instance / "crashes").iterdir():
+            path.unlink()
+        shutil.rmtree(instance / "crashes.2026-12-07-01:02:03")
+        dest = self.dir / "result" / "js-custom"
+        collect.collect_run(instance, dest, 0, self.make_log())
+        self.assertFalse((dest / "crashes.tar.gz").exists())
+        # The archives stay out of the repository
+        result = subprocess.run(
+            ["git", "check-ignore", "-q", "--no-index", "doc/campaigns/2026-12-09/js-mixed-2/crashes.tar.gz"],
+            cwd=CAMPAIGN_DIR.parent,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, "crashes.tar.gz is not ignored")
+
+    def test_failed_crash_archive_keeps_the_counts(self) -> None:
+        # A full disk or a crash file that is gone must not cost run.txt its
+        # exit code and counts
+        instance = self.make_instance()
+        dest = self.dir / "result" / "js-mixed"
+        write(dest / "run.txt", "run: js-mixed\n")
+        add = tarfile.TarFile.add
+
+        def add_or_fail(tar: tarfile.TarFile, name: Path, arcname: str, recursive: bool = True) -> None:
+            if arcname.startswith("crashes/"):
+                raise OSError(28, "No space left on device")
+            add(tar, name, arcname=arcname, recursive=recursive)
+
+        err = io.StringIO()
+        with mock.patch.object(tarfile.TarFile, "add", add_or_fail), contextlib.redirect_stderr(err):
+            collect.collect_run(instance, dest, 0, self.make_log())
+        lines = (dest / "run.txt").read_text(encoding="utf-8").splitlines()
+        self.assertIn("exit_code: 0", lines)
+        self.assertIn("crashes: 1", lines)
+        self.assertIn("op.seed: 1", lines)
+        self.assertIn("warning: cannot write crashes.tar.gz", err.getvalue())
+        self.assertIn("No space left on device", err.getvalue())
+        self.assertFalse((dest / "crashes.tar.gz").exists())
+        self.assertEqual([p.name for p in dest.iterdir() if p.name.startswith(".")], [])
+        self.assertTrue((dest / "queue.tar.gz").is_file())
 
     def test_collect_run_missing_instance(self) -> None:
         dest = self.dir / "result" / "js-custom"
@@ -465,6 +656,13 @@ class CollectTest(TempDirTest):
         self.assertTrue(err.startswith("collect.py: "), err)
         self.assertEqual(run_cli(collect, [])[0], 2)
         self.assertEqual(run_cli(collect, ["run", "a", "b"])[0], 2)
+        # The count of a subset is a whole number greater than 0
+        for count in ("0", "x", "-1", "05", "\u00b2"):
+            with self.subTest(count=count):
+                status, _, err = run_cli(collect, ["subset", str(self.dir / "fetched"), str(self.dir / "s"), count])
+                self.assertEqual(status, 1, err)
+                self.assertIn("is not a whole number greater than 0", err)
+                self.assertFalse((self.dir / "s").exists())
         # --log is required. The paths are in the temp folder, so that a
         # wrong accept cannot write to the current folder.
         dest = self.dir / "dest-run"
@@ -1515,8 +1713,12 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--runs", "js-custom"], "--runs"),
             (["--seconds", "60"], "--seconds"),
             (["--parallel", "1"], "--parallel"),
-            (["--env", "TRIMMING_STEPS=1"], "--env"),
             (["--new-seed-sets"], "--new-seed-sets"),
+            (["--harness", "status"], "--harness"),
+            (["--mixed-dict"], "--mixed-dict"),
+            (["--mixed-no-det"], "--mixed-no-det"),
+            (["--afl-dict-no-det"], "--afl-dict-no-det"),
+            (["--token-dict"], "--token-dict"),
             (["--repeat", "2"], "--repeat"),
             (["--fuzzilli-import-mode", "full"], "--fuzzilli-import-mode"),
             (["--fuzzilli-seed-sample", "300"], "--fuzzilli-seed-sample"),
@@ -1551,6 +1753,25 @@ class RunCampaignOptionsTest(TempDirTest):
                 (argv, f"--validity cannot go with {name}")
                 for args, name in validity
                 for argv in (["--validity", *args], [*args, "--validity"])
+            ],
+            "harness": [
+                (["--harness"], "--harness needs a value"),
+                (["--harness", "jerry"], "--harness: unknown harness jerry (shell or status)"),
+            ],
+            "afl timeout": [
+                (["--afl-timeout"], "--afl-timeout needs a value"),
+                *[
+                    (["--afl-timeout", value], "--afl-timeout must be a whole number from 5 to 10000")
+                    for value in ("", "4", "0", "05", "10001", "abc", "1.5", "-100")
+                ],
+            ],
+            "validity targets": [
+                (["--validity-targets"], "--validity-targets needs a value"),
+                (["--validity-targets", "js"], "--validity-targets needs --validity"),
+                *[
+                    (["--validity", "--validity-targets", value], "--validity-targets needs target names")
+                    for value in ("", ",js", "js,", "js,,ruby", "js ruby", "js;ruby")
+                ],
             ],
             "only": [
                 (["--only"], "--only needs a value"),
@@ -1605,6 +1826,25 @@ class RunCampaignOptionsTest(TempDirTest):
                     "(runs: 3, CPUs: 4)",
                 ),
             ],
+            # An option for one run kind needs a run of this kind in the runs
+            # that start (--only and --repeat count)
+            "run kind": [
+                (["--runs", "js-custom", "--mixed-no-det"], "--mixed-no-det needs a mixed run (js-mixed, ruby-mixed"),
+                (["--runs", "js-afl-dict", "--mixed-no-det"], "--mixed-no-det needs a mixed run"),
+                (
+                    ["--runs", "js-mixed,js-nautilus", "--only", "js-nautilus", "--mixed-no-det"],
+                    "in the runs (runs: js-nautilus)",
+                ),
+                (
+                    ["--runs", "js-custom,js-mixed", "--mixed-dict", "--afl-dict-no-det"],
+                    "--afl-dict-no-det needs an AFL++ run",
+                ),
+                (["--runs", "js-mixed", "--afl-dict-no-det"], "--afl-dict-no-det needs an AFL++ run with a dictionary"),
+                (
+                    ["--runs", "js-afl-dict,js-custom", "--repeat", "2", "--only", "js-custom-2", "--afl-dict-no-det"],
+                    "or qjs-afl-dict) in the runs (runs: js-custom-2)",
+                ),
+            ],
             "jobs": [
                 (["--jobs"], "--jobs needs a value"),
                 (["--jobs", ""], "--jobs must be a whole number greater than 0"),
@@ -1650,6 +1890,20 @@ class RunCampaignOptionsTest(TempDirTest):
             "fuzzilli max instructions": [
                 (["--fuzzilli-max-instructions", value], "--fuzzilli-max-instructions must be a whole number")
                 for value in ("", "05", "x")
+            ],
+            "seed count": [
+                (["--seed-count"], "--seed-count needs a value"),
+                *[
+                    (["--seed-count", value], "--seed-count must be a whole number greater than 0")
+                    for value in ("", "0", "0100", "x", "-5", "1.5")
+                ],
+            ],
+            "seed max bytes": [
+                (["--seed-max-bytes"], "--seed-max-bytes needs a value"),
+                *[
+                    (["--seed-max-bytes", value], "--seed-max-bytes must be a whole number from 1 to 1073741824")
+                    for value in ("", "0", "0100", "x", "-5", "1.5", "1073741825", "99999999999999999999")
+                ],
             ],
             "fuzzilli import mode": [
                 (["--fuzzilli-import-mode"], "--fuzzilli-import-mode"),
@@ -1720,12 +1974,44 @@ class RunCampaignOptionsTest(TempDirTest):
             # CPU 0 is valid
             "parallel": [["--runs", "ruby-custom,js-custom", "--parallel", "0,7"]],
             "fuzzilli seed sample": [["--runs", "js-fuzzilli-seeded", "--fuzzilli-seed-sample", "300"]],
+            # A seed subset for the runs, for the validity check, and for the
+            # replay (which compares it with the campaign later)
+            "seed count": [
+                ["--seed-count", "100"],
+                ["--runs", "js-fuzzilli-seeded", "--seed-count", "1000"],
+                ["--validity", "--seed-count", "100"],
+                ["--replay", str(self.campaign_result()), "--seed-count", "100"],
+            ],
+            "seed max bytes": [
+                ["--seed-max-bytes", "100000"],
+                ["--seed-max-bytes", "1", "--seed-count", "100"],
+                ["--seed-max-bytes", "1073741824", "--runs", "js-fuzzilli-seeded"],
+                ["--validity", "--seed-max-bytes", "100000"],
+                ["--replay", str(self.campaign_result()), "--seed-max-bytes", "100000"],
+            ],
             "fuzzilli max instructions": [
                 ["--runs", "js-fuzzilli-seeded", "--fuzzilli-max-instructions", value] for value in ("0", "5000")
             ],
             "fuzzilli import mode": [
                 ["--runs", "js-fuzzilli-seeded", "--fuzzilli-import-mode", mode]
                 for mode in ("default", "unminimized", "full")
+            ],
+            "comparison": [
+                ["--harness", "status", "--afl-timeout", "5", "--mixed-dict", "--mixed-no-det"],
+                ["--harness", "shell", "--afl-timeout", "10000"],
+                ["--runs", "js-mixed", "--mixed-no-det"],
+                ["--runs", "qjs-afl-dict", "--afl-dict-no-det"],
+                ["--runs", "js-custom,js-mixed", "--repeat", "2", "--only", "js-mixed-2", "--mixed-no-det"],
+                ["--runs", "js-afl-dict,js-custom", "--only", "js-afl-dict", "--afl-dict-no-det"],
+                ["--token-dict", "--runs", "js-mixed,ruby-afl-dict"],
+                ["--aflpp-commit", "3385f711ee104ac58c416397901e81b6898860c8"],
+            ],
+            # The validity check takes the mutator settings, the time limit,
+            # and a list of targets
+            "validity": [
+                ["--validity", "--env", "STAGE_WEIGHTS=adaptive", "--afl-timeout", "200"],
+                ["--validity-targets", "js,ruby", "--validity"],
+                ["--validity", "--validity-targets", "ruby"],
             ],
         }
         for group, group_cases in cases.items():
@@ -1734,6 +2020,32 @@ class RunCampaignOptionsTest(TempDirTest):
                     result = self.run_script(*args)
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn("run the script in the Grammar-Mutator repository", result.stderr)
+
+    def test_seed_count_and_fuzzilli_seed_sample_stop(self) -> None:
+        # The seeded Fuzzilli runs import the whole subset, so that every
+        # seeded tool gets the same seeds
+        message = "--seed-count cannot go with --fuzzilli-seed-sample"
+        for args in (
+            ["--seed-count", "100", "--fuzzilli-seed-sample", "50"],
+            ["--fuzzilli-seed-sample", "50", "--seed-count", "100"],
+        ):
+            with self.subTest(args=args):
+                result = self.run_script("--runs", "js-fuzzilli-seeded", *args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_seed_max_bytes_and_fuzzilli_seed_sample_stop(self) -> None:
+        # The sample is for the seeded Fuzzilli runs only, so the other
+        # seeded tools would get other seeds
+        message = "--seed-max-bytes cannot go with --fuzzilli-seed-sample"
+        for args in (
+            ["--seed-max-bytes", "1000", "--fuzzilli-seed-sample", "50"],
+            ["--fuzzilli-seed-sample", "50", "--seed-max-bytes", "1000"],
+        ):
+            with self.subTest(args=args):
+                result = self.run_script("--runs", "js-fuzzilli-seeded", *args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
 
     def campaign_result(self) -> Path:
         """Write a campaign result with the queue of one run."""
@@ -1755,6 +2067,11 @@ class RunCampaignOptionsTest(TempDirTest):
             # it has no repeats of its own
             (["--replay", folder, "--repeat", "2"], "--replay cannot go with --repeat"),
             (["--replay", folder, "--validity"], "--replay cannot go with --validity"),
+            (["--replay", folder, "--harness", "status"], "--replay cannot go with --harness"),
+            (["--replay", folder, "--afl-timeout", "200"], "--replay cannot go with --afl-timeout"),
+            (["--replay", folder, "--mixed-dict"], "--replay cannot go with --mixed-dict"),
+            (["--replay", folder, "--mixed-no-det"], "--replay cannot go with --mixed-no-det"),
+            (["--replay", folder, "--afl-dict-no-det"], "--replay cannot go with --afl-dict-no-det"),
             (["--replay", str(self.dir / "missing")], "no campaign result"),
             (["--replay", str(self.dir)], "no campaign result"),
         ]
@@ -1783,6 +2100,21 @@ class InContainerOptionsTest(TempDirTest):
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("in-container.sh: unknown Ruby grammar xml", result.stderr)
+        self.assertEqual(list(self.dir.iterdir()), [])
+
+    def test_unknown_validity_target_stops_before_any_work(self) -> None:
+        script = str(CAMPAIGN_DIR / "in-container.sh")
+        result = subprocess.run(
+            ["bash", script, "--validity", "--result", str(self.dir / "result"), "--validity-targets", "js,lua"],
+            cwd=self.dir,
+            env=dict(os.environ, GM_PYTHON=sys.executable, GM_WORK_DIR=str(self.dir / "work")),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("in-container.sh: --validity-targets: js,lua names a target", result.stderr)
         self.assertEqual(list(self.dir.iterdir()), [])
 
     def run_functions(self, script: str) -> list[str]:
@@ -1871,6 +2203,19 @@ class InContainerOptionsTest(TempDirTest):
         self.assertFalse((out / "storage" / "old_corpus").exists())
         self.assertEqual((out / "tool-1.log").read_text(), "log")
 
+    def test_validity_check_runs_with_the_mutator_settings(self) -> None:
+        lines = self.run_functions(
+            "envs=(STAGE_WEIGHTS=adaptive TRIMMING_STEPS=3); "
+            'with_settings sh -c \'echo "$STAGE_WEIGHTS $TRIMMING_STEPS" "$@"\' sh -n 1; '
+            "envs=(); with_settings echo none"
+        )
+        self.assertEqual(lines, ["adaptive 3 -n 1", "none"])
+        # settings.txt of the check names the settings for its README
+        lines = self.run_functions(
+            "envs=(STAGE_WEIGHTS=adaptive TRIMMING_STEPS=3); settings_lines; envs=(); settings_lines"
+        )
+        self.assertEqual(lines, ["env_STAGE_WEIGHTS: adaptive", "env_TRIMMING_STEPS: 3"])
+
     def test_ruby_g4_build(self) -> None:
         opt = self.dir / "opt"
         write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
@@ -1900,6 +2245,12 @@ class InContainerOptionsTest(TempDirTest):
         self.assertEqual(lines[1:], [f"{opt}/gm-ruby json", f"{opt}/gm-ruby/src/benchmark/benchmark-ruby"])
 
 
+# The AFL++ commit of the image of the fake docker (the default of
+# campaign/Dockerfile)
+AFL_COMMIT = "3385f711ee104ac58c416397901e81b6898860c8"
+OLD_AFL_COMMIT = "2b0c164f7a3dc7d3c9d140ebad9051918bec06ef"
+
+
 # A fake docker: it logs each call and gives the output that run-campaign.sh
 # reads. "docker info" gives FAKE_DOCKER_INFO for each format.
 FAKE_DOCKER = """#!/bin/sh
@@ -1908,8 +2259,12 @@ case "$1" in
   info) echo "$FAKE_DOCKER_INFO" ;;
   image) echo sha256:fake ;;
 esac
+# The AFL++ commit of the image: FAKE_AFL_COMMIT, or AFL_COMMIT
+case "$*" in
+  *" git -C /opt/aflplusplus rev-parse HEAD") echo "${FAKE_AFL_COMMIT:-@AFL_COMMIT@}" ;;
+esac
 exit 0
-"""
+""".replace("@AFL_COMMIT@", AFL_COMMIT)
 
 
 # A fake docker that also lists the files of the build context (the last
@@ -1999,6 +2354,27 @@ class RunCampaignBuildTest(TempDirTest):
         self.assertIn(" --build-arg MAKE_JOBS=4 ", call)
         call, _ = self.build()
         self.assertNotIn("--build-arg", call)
+
+    def test_aflpp_commit_goes_to_the_image_build(self) -> None:
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        call, _ = self.build("--aflpp-commit", sha)
+        self.assertIn(f" --build-arg AFLPP_COMMIT={sha} ", call)
+        # Without the option, the build uses the default of the Dockerfile
+        call, _ = self.build()
+        self.assertNotIn("AFLPP_COMMIT", call)
+        for value in ("", "abc", sha[:-1], sha + "0", sha.upper(), f"{sha[:-1]}g", "HEAD"):
+            with self.subTest(value=value):
+                result = subprocess.run(
+                    ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--aflpp-commit", value],
+                    cwd=self.dir,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("--aflpp-commit", result.stderr)
+                self.assertIn("40", result.stderr)
 
     def test_nautilus_and_fuzzilli_runs_build_the_image_of_the_other_fuzzers(self) -> None:
         short = subprocess.run(
@@ -2248,6 +2624,68 @@ class RunCampaignEnvTest(TempDirTest):
             self.assertNotIn("--network none", call)
             self.assertIn("--runs ruby-custom --ref HEAD --allow-network\n", versions)
 
+    def test_comparison_options_reach_the_container(self) -> None:
+        sha = "3385f711ee104ac58c416397901e81b6898860c8"
+        call, versions = self.run_campaign(
+            "--harness", "status", "--afl-timeout", "200", "--mixed-dict", "--mixed-no-det", "--aflpp-commit", sha,
+            runs="ruby-mixed",
+        )  # fmt: skip
+        self.assertIn(" --harness status --afl-timeout 200 --mixed-dict --mixed-no-det", call)
+        self.assertNotIn("--afl-dict-no-det", call)
+        self.assertIn(
+            f"--runs ruby-mixed --ref HEAD --aflpp-commit {sha} --harness status --afl-timeout 200"
+            " --mixed-dict --mixed-no-det\n",
+            versions,
+        )
+        call, versions = self.run_campaign("--afl-dict-no-det", runs="ruby-afl-dict")
+        self.assertIn(" --afl-dict-no-det", call)
+        self.assertNotIn("--mixed-no-det", call)
+        self.assertIn("--runs ruby-afl-dict --ref HEAD --afl-dict-no-det\n", versions)
+        # The defaults reach the container, and the command has no option
+        call, versions = self.run_campaign()
+        self.assertIn(" --harness shell --afl-timeout 1000 ", call)
+        self.assertNotIn("--mixed", call)
+        for option in ("--aflpp-commit", "--harness", "--afl-timeout", "--mixed"):
+            self.assertNotIn(option, versions)
+
+    def test_seed_count_reaches_the_container(self) -> None:
+        call, versions = self.run_campaign("--seed-count", "100")
+        self.assertIn(" --seed-count 100 ", call)
+        self.assertIn("--runs ruby-custom --ref HEAD --seed-count 100\n", versions)
+        self.assertIn("seed_count: 100\n", versions)
+        # Without the option, the runs get the full seed sets
+        call, versions = self.run_campaign()
+        self.assertNotIn("--seed-count", call)
+        self.assertNotIn("--seed-count", versions)
+        self.assertIn("seed_count: all\n", versions)
+
+    def test_seed_max_bytes_reaches_the_container(self) -> None:
+        call, versions = self.run_campaign("--seed-max-bytes", "100000")
+        self.assertIn(" --seed-max-bytes 100000 ", call)
+        self.assertIn("--runs ruby-custom --ref HEAD --seed-max-bytes 100000\n", versions)
+        self.assertIn("seed_max_bytes: 100000\n", versions)
+        # With the count too: both reach the container, and both are recorded
+        call, versions = self.run_campaign("--seed-count", "100", "--seed-max-bytes", "5")
+        self.assertIn(" --seed-count 100 --seed-max-bytes 5 ", call)
+        self.assertIn("seed_count: 100\nseed_max_bytes: 5\n", versions)
+        # Without the option, the runs get all seeds
+        call, versions = self.run_campaign()
+        self.assertNotIn("--seed-max-bytes", call)
+        self.assertNotIn("--seed-max-bytes", versions)
+        self.assertIn("seed_max_bytes: none\n", versions)
+
+    def test_token_dict_option_gives_the_runs_their_files(self) -> None:
+        call, versions = self.run_campaign("--token-dict")
+        self.assertIn(" --token-dict ", call)
+        self.assertIn("--runs ruby-custom --ref HEAD --token-dict\n", versions)
+        self.assertIn("token_dict: yes\n", versions)
+        # Without the option, the container gets nothing and the campaign
+        # records that it used no dictionary
+        call, versions = self.run_campaign()
+        self.assertNotIn("--token-dict", call)
+        self.assertNotIn("--token-dict", versions)
+        self.assertIn("token_dict: no\n", versions)
+
     def test_defaults_and_no_network(self) -> None:
         # The container gets the default seeds and grammar; the command stays
         # as before
@@ -2266,9 +2704,9 @@ class RunCampaignEnvTest(TempDirTest):
         self.assertLess(self.calls.index(downloads[0]), self.calls.index(call))
         self.assertNotIn("--allow-network", versions)
 
-    def run_campaign(self, *args: str) -> tuple:
-        """Run a ruby-custom campaign with a fake docker, in a new folder.
-        Return the call of in-container.sh and versions.txt."""
+    def run_campaign(self, *args: str, runs: str = "ruby-custom") -> tuple:
+        """Run a campaign of the runs RUNS with a fake docker, in a new
+        folder. Return the call of in-container.sh and versions.txt."""
         base = Path(tempfile.mkdtemp(dir=self.dir))
         bin_dir = base / "bin"
         write(bin_dir / "docker", FAKE_DOCKER)
@@ -2284,7 +2722,7 @@ class RunCampaignEnvTest(TempDirTest):
             FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
         )
         result = subprocess.run(
-            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", "ruby-custom", *args, "--out", str(out)],
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--runs", runs, *args, "--out", str(out)],
             cwd=CAMPAIGN_DIR.parent,
             env=env,
             capture_output=True,
@@ -2409,29 +2847,24 @@ class RunCampaignValidityTest(TempDirTest):
         self.assertTrue(command[0].endswith("--validity --ref HEAD"), command)
         self.assertTrue(out.is_dir())
 
-    def test_validity_with_generated_ruby_seeds(self) -> None:
-        bin_dir = self.dir / "bin"
+    def validity_run(self, *args: str) -> tuple:
+        """Run --validity with ARGS in a new folder. Return the call of
+        in-container.sh and versions.txt."""
+        base = Path(tempfile.mkdtemp(dir=self.dir))
+        bin_dir = base / "bin"
         write(bin_dir / "docker", FAKE_DOCKER)
         (bin_dir / "docker").chmod(0o755)
-        out = self.dir / "check"
-        log = self.dir / "docker.log"
+        out = base / "check"
+        log = base / "docker.log"
         env = dict(
             os.environ,
             PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            TMPDIR=str(self.dir),
+            TMPDIR=str(base),
             FAKE_DOCKER_LOG=str(log),
             FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
         )
         result = subprocess.run(
-            [
-                "sh",
-                str(CAMPAIGN_DIR / "run-campaign.sh"),
-                "--validity",
-                "--ruby-seeds",
-                "generated",
-                "--out",
-                str(out),
-            ],
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--validity", *args, "--out", str(out)],
             cwd=CAMPAIGN_DIR.parent,
             env=env,
             capture_output=True,
@@ -2442,14 +2875,37 @@ class RunCampaignValidityTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [c for c in log.read_text().splitlines() if "in-container.sh --result" in c]
         self.assertEqual(len(calls), 1, calls)
-        self.assertTrue(
-            calls[0].endswith(
-                "in-container.sh --result /results/check --validity --ruby-seeds generated --ruby-grammar g4"
-            )
-        )
         self.assertIn(" --network none ", calls[0])
-        versions = (out / "versions.txt").read_text()
+        return calls[0], (out / "versions.txt").read_text()
+
+    def test_validity_with_generated_ruby_seeds(self) -> None:
+        call, versions = self.validity_run("--ruby-seeds", "generated")
+        self.assertTrue(
+            call.endswith(
+                "in-container.sh --result /results/check --validity --afl-timeout 1000"
+                " --ruby-seeds generated --ruby-grammar g4"
+            ),
+            call,
+        )
         self.assertIn("command: campaign/run-campaign.sh --validity --ref HEAD --ruby-seeds generated\n", versions)
+
+    def test_validity_takes_settings_targets_and_time_limit(self) -> None:
+        call, versions = self.validity_run(
+            "--env", "STAGE_WEIGHTS=adaptive", "--afl-timeout", "200", "--validity-targets", "js,ruby"
+        )
+        self.assertTrue(
+            call.endswith(
+                "in-container.sh --result /results/check --validity --afl-timeout 200"
+                " --env STAGE_WEIGHTS=adaptive --validity-targets js,ruby --ruby-seeds mruby --ruby-grammar g4"
+            ),
+            call,
+        )
+        self.assertIn(
+            "command: campaign/run-campaign.sh --validity --ref HEAD --env STAGE_WEIGHTS=adaptive"
+            " --afl-timeout 200 --validity-targets js,ruby\n",
+            versions,
+        )
+        self.assertIn("env_STAGE_WEIGHTS: adaptive\n", versions)
 
     def default_folder_run(self, result_file: str) -> tuple:
         """Run --validity with the default folder. The fake docker writes
@@ -2599,13 +3055,14 @@ class RunCampaignRepeatTest(TempDirTest):
         ).stdout.strip()
         values = {
             "mutator_commit": head,
+            "afl_commit": AFL_COMMIT,
             "command": "campaign/run-campaign.sh --seconds 60 --runs js-status --ref HEAD",
             "work_folder": "runs/20261207T000000Z",
         }
         values.update(changes)
         return "".join(f"{key}: {value}\n" for key, value in values.items())
 
-    def resume_result(self, versions: str, *args: str) -> subprocess.CompletedProcess:
+    def resume_result(self, versions: str, *args: str, afl_commit: str = AFL_COMMIT) -> subprocess.CompletedProcess:
         bin_dir = self.dir / "bin"
         write(bin_dir / "docker", FAKE_DOCKER)
         (bin_dir / "docker").chmod(0o755)
@@ -2617,6 +3074,7 @@ class RunCampaignRepeatTest(TempDirTest):
             TMPDIR=str(self.dir),
             FAKE_DOCKER_LOG=str(self.dir / "docker.log"),
             FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+            FAKE_AFL_COMMIT=afl_commit,
         )
         return subprocess.run(
             ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--out", str(out), "--resume", *args],
@@ -2685,6 +3143,174 @@ class RunCampaignRepeatTest(TempDirTest):
         result = self.resume_result(versions, *same, *options)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_resume_with_another_harness_stops(self) -> None:
+        same = ["--seconds", "60", "--runs", "js-status,js-mixed,js-afl-dict"]
+        command = "campaign/run-campaign.sh --seconds 60 --runs js-status,js-mixed,js-afl-dict --ref HEAD"
+        other = "is not the value of the stopped campaign"
+        cases = [
+            (command, [*same, "--harness", "status"], f"--resume: --harness status {other} (shell)"),
+            (f"{command} --harness status", same, f"--resume: --harness shell {other} (status)"),
+            (command, [*same, "--afl-timeout", "200"], f"--resume: --afl-timeout 200 {other} (1000)"),
+            (f"{command} --afl-timeout 200", same, f"--resume: --afl-timeout 1000 {other} (200)"),
+            (command, [*same, "--mixed-dict"], "--resume: --mixed-dict is not an option of the stopped campaign"),
+            (f"{command} --mixed-no-det", same, "--resume: the stopped campaign has --mixed-no-det"),
+            (command, [*same, "--afl-dict-no-det"], "--resume: --afl-dict-no-det is not an option of the stopped"),
+            (f"{command} --afl-dict-no-det", same, "--resume: the stopped campaign has --afl-dict-no-det"),
+        ]
+        for old, args, message in cases:
+            with self.subTest(old=old, args=args):
+                result = self.resume_result(self.stopped_versions(command=old), *args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+        options = ["--harness", "status", "--afl-timeout", "200", "--mixed-dict", "--mixed-no-det", "--afl-dict-no-det"]
+        result = self.resume_result(self.stopped_versions(command=" ".join([command, *options])), *same, *options)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_resume_follows_the_run_kind_rule_of_the_first_start(self) -> None:
+        # The same options and runs as the stopped campaign, but no run of
+        # the kind that the option needs: the resume stops
+        for option, message in (
+            ("--mixed-no-det", "--mixed-no-det needs a mixed run"),
+            ("--afl-dict-no-det", "--afl-dict-no-det needs an AFL++ run with a dictionary"),
+        ):
+            with self.subTest(option=option):
+                command = f"campaign/run-campaign.sh --seconds 60 --runs js-status --ref HEAD {option}"
+                result = self.resume_result(
+                    self.stopped_versions(command=command), "--seconds", "60", "--runs", "js-status", option
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
+    def test_resume_compares_the_afl_commit_of_the_image(self) -> None:
+        same = ["--seconds", "60", "--runs", "js-status"]
+        # The stopped campaign used an older default commit, and the new
+        # image has the new default: one campaign must not run two AFL++
+        # commits
+        result = self.resume_result(self.stopped_versions(afl_commit=OLD_AFL_COMMIT), *same)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            f"--resume: the image has the AFL++ commit {AFL_COMMIT}, not the commit of the stopped campaign"
+            f" ({OLD_AFL_COMMIT}); give --aflpp-commit {OLD_AFL_COMMIT}",
+            result.stderr,
+        )
+        self.assertNotIn(" in-container.sh ", (self.dir / "docker.log").read_text())
+        # The option names the commit of the stopped campaign, which is the
+        # default: the resume goes on
+        result = self.resume_result(self.stopped_versions(), *same, "--aflpp-commit", AFL_COMMIT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The image of --aflpp-commit has the old commit: the resume goes on
+        result = self.resume_result(
+            self.stopped_versions(afl_commit=OLD_AFL_COMMIT),
+            *same,
+            "--aflpp-commit",
+            OLD_AFL_COMMIT,
+            afl_commit=OLD_AFL_COMMIT,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # A versions.txt without the line cannot show the commit
+        versions = "".join(line + "\n" for line in self.stopped_versions().splitlines() if "afl_commit" not in line)
+        result = self.resume_result(versions, *same)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("--resume: versions.txt has no afl_commit line", result.stderr)
+
+    def test_resume_takes_the_seed_count_of_the_stopped_campaign(self) -> None:
+        same = ["--seconds", "60", "--runs", "js-status"]
+
+        def container_call() -> str:
+            calls = [c for c in (self.dir / "docker.log").read_text().splitlines() if "in-container.sh --result" in c]
+            return calls[-1]
+
+        # The value comes from versions.txt, also without the option
+        for args in (same, [*same, "--seed-count", "100"]):
+            with self.subTest(args=args):
+                result = self.resume_result(self.stopped_versions(seed_count="100"), *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(" --seed-count 100 ", container_call())
+        result = self.resume_result(self.stopped_versions(seed_count="all"), *same)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--seed-count", container_call())
+        # A campaign older than the option used the full seed sets
+        cases = [
+            (self.stopped_versions(seed_count="100"), "250", "(100)"),
+            (self.stopped_versions(seed_count="all"), "100", "(all)"),
+            (self.stopped_versions(), "100", "(all)"),
+        ]
+        for versions, count, old in cases:
+            with self.subTest(versions=versions, count=count):
+                (self.dir / "docker.log").unlink(missing_ok=True)
+                result = self.resume_result(versions, *same, "--seed-count", count)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(
+                    f"--resume: --seed-count {count} is not the seed count of the stopped campaign {old}", result.stderr
+                )
+                log = self.dir / "docker.log"
+                self.assertNotIn(" in-container.sh ", log.read_text() if log.exists() else "")
+
+    def test_resume_takes_the_seed_max_bytes_of_the_stopped_campaign(self) -> None:
+        same = ["--seconds", "60", "--runs", "js-status"]
+
+        def container_call() -> str:
+            calls = [c for c in (self.dir / "docker.log").read_text().splitlines() if "in-container.sh --result" in c]
+            return calls[-1]
+
+        # The value comes from versions.txt, also without the option
+        for args in (same, [*same, "--seed-max-bytes", "5000"]):
+            with self.subTest(args=args):
+                result = self.resume_result(self.stopped_versions(seed_max_bytes="5000"), *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(" --seed-max-bytes 5000 ", container_call())
+        result = self.resume_result(self.stopped_versions(seed_max_bytes="none"), *same)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("--seed-max-bytes", container_call())
+        # A campaign older than the option used no limit
+        cases = [
+            (self.stopped_versions(seed_max_bytes="5000"), "250", "(5000)"),
+            (self.stopped_versions(seed_max_bytes="none"), "100", "(none)"),
+            (self.stopped_versions(), "100", "(none)"),
+        ]
+        for versions, limit, old in cases:
+            with self.subTest(versions=versions, limit=limit):
+                (self.dir / "docker.log").unlink(missing_ok=True)
+                result = self.resume_result(versions, *same, "--seed-max-bytes", limit)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(
+                    f"--resume: --seed-max-bytes {limit} is not the seed size limit of the stopped campaign {old}",
+                    result.stderr,
+                )
+                log = self.dir / "docker.log"
+                self.assertNotIn(" in-container.sh ", log.read_text() if log.exists() else "")
+        result = self.resume_result(self.stopped_versions(seed_max_bytes="5x"), *same)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("is not a whole number or none (5x)", result.stderr)
+
+    def test_resume_keeps_the_token_dict_choice(self) -> None:
+        same = ["--seconds", "60", "--runs", "js-status"]
+
+        def container_call() -> str:
+            calls = [c for c in (self.dir / "docker.log").read_text().splitlines() if "in-container.sh --result" in c]
+            return calls[-1]
+
+        # The value comes from versions.txt, also without the option
+        for args in (same, [*same, "--token-dict"]):
+            with self.subTest(args=args):
+                result = self.resume_result(self.stopped_versions(token_dict="yes"), *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(" --token-dict ", container_call())
+        # A campaign without the dictionary, or older than the option, gets
+        # none, and the option cannot add one
+        for versions in (self.stopped_versions(token_dict="no"), self.stopped_versions()):
+            result = self.resume_result(versions, *same)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("--token-dict", container_call())
+            (self.dir / "docker.log").unlink()
+            result = self.resume_result(versions, *same, "--token-dict")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("--resume: --token-dict is not an option of the stopped campaign", result.stderr)
+            self.assertFalse((self.dir / "docker.log").exists())
+        result = self.resume_result(self.stopped_versions(token_dict="maybe"), *same)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("the token_dict line of", result.stderr)
+
     def test_resume_keeps_versions_and_reaches_the_container(self) -> None:
         out = self.dir / "result"
         versions = self.stopped_versions()
@@ -2695,9 +3321,10 @@ class RunCampaignRepeatTest(TempDirTest):
         self.assertIn(" --resume", runs[0])
         versions = versions_after
         lines = versions.splitlines()
-        self.assertEqual(lines[:3], self.stopped_versions().splitlines())
-        self.assertEqual(len(lines), 4, lines)
-        self.assertRegex(lines[3], r"^resume: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ image_id sha256:fake$")
+        stopped = self.stopped_versions().splitlines()
+        self.assertEqual(lines[: len(stopped)], stopped)
+        self.assertEqual(len(lines), len(stopped) + 1, lines)
+        self.assertRegex(lines[-1], r"^resume: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ image_id sha256:fake$")
 
     def test_one_repeat_keeps_the_run_names(self) -> None:
         calls, versions = self.run_campaign("--runs", "js-status", "--parallel", "5")
@@ -2849,6 +3476,7 @@ class InContainerPlanTest(TempDirTest):
                 "target": "js",
                 "exclude": "/opt/campaign/coverage-exclude/jerryscript.txt",
                 "command": "/opt/coverage/jerryscript/jerry /work/seeds/shims.js @@",
+                "timeout_ms": "5000",
             },
         )
         # qjs runs only its first file argument, so shims.js comes with -I
@@ -2858,6 +3486,7 @@ class InContainerPlanTest(TempDirTest):
                 "target": "qjs",
                 "exclude": "/opt/campaign/coverage-exclude/quickjs.txt",
                 "command": "/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@",
+                "timeout_ms": "5000",
             },
         )
         self.assertEqual(runs["ruby-mixed"]["command"], "/opt/coverage/mruby/mruby @@")
@@ -2867,6 +3496,29 @@ class InContainerPlanTest(TempDirTest):
             with self.subTest(run=name):
                 list_name = Path(runs[name]["exclude"]).name
                 self.assertTrue((CAMPAIGN_DIR / "coverage" / "exclude" / list_name).is_file())
+
+    def test_replay_time_limit_follows_the_afl_timeout_of_the_campaign(self) -> None:
+        # The replay gives each queue entry 5 times the afl-fuzz -t of the
+        # campaign, and at least 5000 ms. An older campaign has no
+        # afl_timeout_ms line; its runs used -t 1000.
+        campaign = self.dir / "campaign"
+        write_queue_archive(campaign / "js-mixed" / "queue.tar.gz")
+        for line, expected in (
+            ("", "5000"),
+            ("afl_timeout_ms: 200\n", "5000"),
+            ("afl_timeout_ms: 1000\n", "5000"),
+            ("afl_timeout_ms: 1001\n", "5005"),
+            ("afl_timeout_ms: 8000\n", "40000"),
+        ):
+            with self.subTest(line=line):
+                write(campaign / "versions.txt", f"ruby_seeds: mruby\n{line}")
+                result = self.plan("--replay", str(campaign))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.runs(result.stdout)["js-mixed"]["timeout_ms"], expected)
+        write(campaign / "versions.txt", "afl_timeout_ms: 1e3\n")
+        result = self.plan("--replay", str(campaign))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("afl_timeout_ms", result.stderr)
 
     def test_ruby_runs_use_the_mutator_of_the_ruby_grammar(self) -> None:
         opt = self.dir / "opt"
@@ -2947,6 +3599,235 @@ class InContainerPlanTest(TempDirTest):
         result = self.plan("--runs", "ruby-afl-dict", opt=opt)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.runs(result.stdout)["ruby-afl-dict"]["dictionary"], f"{opt}/gm-ruby/grammars/ruby.json")
+
+    def test_harness_status_changes_the_mixed_and_dictionary_targets(self) -> None:
+        jerry = "/opt/jerryscript-3.0.0/build/bin/jerry /work/seeds/shims.js @@"
+        status = "/opt/harness/jerry-status /work/seeds/shims.js @@"
+        runs_arg = "js-custom,js-mixed,js-status,js-afl-dict,js-nautilus,ruby-mixed"
+        result = self.plan("--runs", runs_arg, "--harness", "status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        for name in ("js-mixed", "js-afl-dict", "js-status"):
+            with self.subTest(run=name):
+                self.assertEqual(runs[name]["target"], status)
+                self.assertTrue(runs[name]["afl_command"].endswith(f" -- {status}"), runs[name]["afl_command"])
+        self.assertEqual(runs["ruby-mixed"]["target"], "/opt/harness/mruby-status @@")
+        # The custom runs and the Nautilus runs keep their targets
+        self.assertTrue(runs["js-custom"]["afl_command"].endswith(f" -- {jerry}"), runs["js-custom"])
+        self.assertEqual(
+            runs["js-nautilus"]["target"],
+            "/opt/nautilus-targets/jerryscript-3.0.0/build/bin/jerry /work/seeds/shims.js @@",
+        )
+        self.assertNotIn("afl_command", runs["js-nautilus"])
+        # The runs of the status harness need the harness
+        checks = [line for line in result.stdout.splitlines() if line.startswith("check: harness")]
+        self.assertEqual(
+            checks, ["check: harness /opt/harness/jerry-status", "check: harness /opt/harness/mruby-status"]
+        )
+        # The default is the shell of the target
+        for args in ([], ["--harness", "shell"]):
+            with self.subTest(args=args):
+                result = self.plan("--runs", "js-mixed,js-afl-dict", *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = self.runs(result.stdout)
+                for name in ("js-mixed", "js-afl-dict"):
+                    self.assertTrue(runs[name]["afl_command"].endswith(f" -- {jerry}"), runs[name])
+                self.assertNotIn("check: harness", result.stdout)
+        result = self.plan("--runs", "js-mixed", "--harness", "bash")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unknown harness bash", result.stderr)
+
+    def test_afl_timeout_sets_t(self) -> None:
+        runs_arg = "js-custom,js-mixed,js-status,js-afl-dict,ruby-mixed"
+        for args, value in (([], "1000"), (["--afl-timeout", "200"], "200")):
+            with self.subTest(args=args):
+                result = self.plan("--runs", runs_arg, *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = self.runs(result.stdout)
+                self.assertEqual(len(runs), 5)
+                for name, run in runs.items():
+                    words = run["afl_command"].split()
+                    self.assertEqual(words[words.index("-t") + 1], value, name)
+                    self.assertEqual(words.count("-t"), 1, name)
+        # run-campaign.sh stops a value out of the range
+        for value in ("4", "abc", "10001"):
+            with self.subTest(value=value):
+                result = subprocess.run(
+                    ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--afl-timeout", value],
+                    cwd=self.dir,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("--afl-timeout must be a whole number from 5 to 10000", result.stderr)
+
+    def test_mixed_dict_and_no_det_change_only_the_mixed_runs(self) -> None:
+        result = self.plan("--runs", "js-custom,js-mixed,js-afl-dict", "--mixed-dict", "--mixed-no-det")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        mixed = runs["js-mixed"]
+        words = mixed["afl_command"].split()
+        self.assertEqual(words[words.index("-x") + 1], f"{mixed['work_dir'].removesuffix('/work')}/grammar.dict")
+        self.assertIn("-z", words)
+        self.assertEqual(mixed["dictionary"], "/opt/gm-js/grammars/g4_grammar.json")
+        custom = runs["js-custom"]["afl_command"].split()
+        self.assertNotIn("-x", custom)
+        self.assertNotIn("-z", custom)
+        self.assertNotIn("dictionary", runs["js-custom"])
+        # The dictionary run keeps its own -x, and only one
+        afl_dict = runs["js-afl-dict"]["afl_command"].split()
+        self.assertEqual(afl_dict.count("-x"), 1)
+        self.assertNotIn("-z", afl_dict)
+        # Each option alone
+        result = self.plan("--runs", "js-mixed", "--mixed-no-det")
+        words = self.runs(result.stdout)["js-mixed"]["afl_command"].split()
+        self.assertIn("-z", words)
+        self.assertNotIn("-x", words)
+        result = self.plan("--runs", "js-mixed", "--mixed-dict")
+        words = self.runs(result.stdout)["js-mixed"]["afl_command"].split()
+        self.assertIn("-x", words)
+        self.assertNotIn("-z", words)
+        # Without the options, the mixed run has neither
+        result = self.plan("--runs", "js-mixed")
+        words = self.runs(result.stdout)["js-mixed"]["afl_command"].split()
+        self.assertNotIn("-x", words)
+        self.assertNotIn("-z", words)
+
+    def test_afl_dict_no_det_changes_only_the_dictionary_runs(self) -> None:
+        runs_list = "js-custom,js-mixed,js-afl-dict,ruby-afl-dict,qjs-afl-dict,js-nautilus,js-fuzzilli"
+        result = self.plan("--runs", runs_list, "--afl-dict-no-det")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        for name in ("js-afl-dict", "ruby-afl-dict", "qjs-afl-dict"):
+            self.assertIn("-z", runs[name]["afl_command"].split(), name)
+        for name in ("js-custom", "js-mixed"):
+            self.assertNotIn("-z", runs[name]["afl_command"].split(), name)
+        for name in ("js-nautilus", "js-fuzzilli"):
+            self.assertNotIn("afl_command", runs[name], name)
+        # Without the option, the dictionary runs have no -z
+        result = self.plan("--runs", "js-afl-dict")
+        self.assertNotIn("-z", self.runs(result.stdout)["js-afl-dict"]["afl_command"].split())
+        # Both options: both run kinds get -z, and the other runs stay as they are
+        result = self.plan("--runs", runs_list, "--mixed-no-det", "--afl-dict-no-det")
+        runs = self.runs(result.stdout)
+        for name in ("js-mixed", "js-afl-dict", "ruby-afl-dict", "qjs-afl-dict"):
+            self.assertEqual(runs[name]["afl_command"].split().count("-z"), 1, name)
+        self.assertNotIn("-z", runs["js-custom"]["afl_command"].split())
+
+    def test_afl_dict_no_det_keeps_the_other_options_of_the_dictionary_runs(self) -> None:
+        # -z comes after both -x and the other options, and before --
+        result = self.plan(
+            "--runs", "js-afl-dict", "--token-dict", "--afl-timeout", "200", "--afl-dict-no-det", "--harness", "status"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = self.runs(result.stdout)["js-afl-dict"]
+        words = run["afl_command"].split()
+        folder = run["work_dir"].removesuffix("/work")
+        self.assertEqual(
+            [words[i + 1] for i, word in enumerate(words) if word == "-x"],
+            [f"{folder}/grammar.dict", run["names_dictionary"]],
+        )
+        self.assertEqual(words[words.index("-t") + 1], "200")
+        self.assertEqual(words.count("-z"), 1)
+        separator = words.index("--")
+        self.assertEqual(words[separator - 1], "-z")
+        self.assertGreater(words.index("-z"), max(i for i, word in enumerate(words) if word == "-x"))
+        self.assertTrue(words[separator + 1].endswith("jerry-status"), words[separator + 1 :])
+
+    def test_token_dict_plan_follows_the_run_kind(self) -> None:
+        # The mutator runs get TOKEN_DICT, the mixed runs and the AFL++ runs
+        # with a dictionary also get the names as a second -x (after the
+        # grammar dictionary), and the other fuzzers get nothing
+        opt = self.dir / "opt"
+        write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
+        result = self.plan(
+            "--runs", "js-custom,js-mixed,js-afl-dict,js-nautilus,ruby-status,ruby-mixed,qjs-status",
+            "--token-dict", "--mixed-dict", opt=opt,
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        js = "/work/runs/"
+        for name in ("js-custom", "ruby-status", "qjs-status", "js-mixed"):
+            self.assertRegex(
+                runs[name]["token_dict"], rf"^{js}[0-9TZ]+/token-dict/{name.split('-')[0]}/token-dict.json$"
+            )
+        for name in ("js-afl-dict", "js-nautilus"):
+            self.assertNotIn("token_dict", runs[name])
+        self.assertNotIn("names_dictionary", runs["js-custom"])
+        self.assertNotIn("-x", runs["js-custom"]["afl_command"].split())
+        for name in ("js-mixed", "js-afl-dict", "ruby-mixed"):
+            words = runs[name]["afl_command"].split()
+            folder = runs[name]["work_dir"].removesuffix("/work")
+            target = name.split("-")[0]
+            self.assertEqual(runs[name]["names_dictionary"].rsplit("/", 1)[1], "names.dict")
+            self.assertEqual(
+                [words[i + 1] for i, word in enumerate(words) if word == "-x"],
+                [f"{folder}/grammar.dict", runs[name]["names_dictionary"]],
+            )
+            self.assertIn(f"/token-dict/{target}/names.dict", runs[name]["names_dictionary"])
+        self.assertNotIn("names_dictionary", runs["js-nautilus"])
+        # The mixed run without --mixed-dict has the names only
+        result = self.plan("--runs", "js-mixed", "--token-dict")
+        words = self.runs(result.stdout)["js-mixed"]["afl_command"].split()
+        self.assertEqual(words.count("-x"), 1)
+        self.assertTrue(words[words.index("-x") + 1].endswith("/token-dict/js/names.dict"))
+        # Without the option, no run has a dictionary of names
+        result = self.plan("--runs", "js-custom,js-mixed,js-afl-dict")
+        self.assertNotIn("token_dict", result.stdout)
+        self.assertNotIn("names", result.stdout)
+
+    def test_token_dict_with_the_ruby_json_grammar(self) -> None:
+        # The json grammar has no token key: the Ruby mutator gets no
+        # TOKEN_DICT, and the AFL++ runs still get the names
+        opt = self.dir / "opt"
+        write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
+        for grammar, token in (("g4", True), ("json", False)):
+            with self.subTest(grammar=grammar):
+                result = self.plan(
+                    "--runs", "ruby-custom,ruby-mixed,ruby-afl-dict", "--token-dict", "--ruby-grammar", grammar,
+                    opt=opt,
+                )  # fmt: skip
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = self.runs(result.stdout)
+                self.assertEqual("token_dict" in runs["ruby-custom"], token)
+                self.assertEqual("token_dict" in runs["ruby-mixed"], token)
+                self.assertNotIn("token_dict", runs["ruby-afl-dict"])
+                self.assertIn("names_dictionary", runs["ruby-mixed"])
+                self.assertIn("names_dictionary", runs["ruby-afl-dict"])
+                self.assertNotIn("names_dictionary", runs["ruby-custom"])
+
+    def test_token_dict_needs_the_status_harness_of_each_target(self) -> None:
+        # The strings come from the status harness, also with --harness
+        # shell. A Nautilus run and a Fuzzilli run need no harness.
+        def checks(*args: str, opt: Path | None = None) -> list:
+            result = self.plan(*args, opt=opt)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return [line for line in result.stdout.splitlines() if line.startswith("check: harness")]
+
+        self.assertEqual(
+            checks("--runs", "js-custom,ruby-afl-dict,js-nautilus", "--token-dict"),
+            ["check: harness /opt/harness/jerry-status", "check: harness /opt/harness/mruby-status"],
+        )
+        self.assertEqual(checks("--runs", "js-nautilus,js-fuzzilli", "--token-dict"), [])
+        # No run uses the dictionary of a Ruby mutator run with the json
+        # grammar, so it needs no harness
+        opt = self.dir / "opt"
+        write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
+        self.assertEqual(checks("--runs", "ruby-custom", "--token-dict", "--ruby-grammar", "json", opt=opt), [])
+        self.assertEqual(
+            checks("--runs", "ruby-custom,ruby-mixed", "--token-dict", "--ruby-grammar", "json", opt=opt),
+            [f"check: harness {opt}/harness/mruby-status"],
+        )
+        self.assertEqual(checks("--runs", "js-custom,js-afl-dict"), [])
+
+    def test_token_dict_and_env_token_dict_stop(self) -> None:
+        result = self.plan("--runs", "js-custom", "--token-dict", "--env", "TOKEN_DICT=/x.json")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("--env TOKEN_DICT cannot go with --token-dict", result.stderr)
+        result = self.plan("--runs", "js-custom", "--env", "TOKEN_DICT=/x.json")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_qjs_runs(self) -> None:
         result = self.plan("--runs", "qjs-status,qjs-mixed,qjs-custom")
@@ -3054,6 +3935,533 @@ class InContainerPlanTest(TempDirTest):
                 self.assertIn(message, result.stderr)
 
 
+# A fake Python for in-container.sh (GM_PYTHON). It logs each call. It makes
+# the seed downloads from FAKE_FIXTURES, and it replaces the steps that run a
+# target, and the campaign report. Each other call goes to the real Python
+# (FAKE_REAL_PYTHON). A replay of a corpus writes the names of its files to
+# corpus.txt.
+FAKE_PYTHON = """#!/bin/sh
+echo "$*" >> "$FAKE_PY_LOG"
+case "$2 $3" in
+  "grammar_mutator.seeds.javascript fetch")
+    mkdir -p "$4/seeds"
+    cp -R "$FAKE_FIXTURES/js-fetch/." "$4/seeds/"
+    cp "$FAKE_FIXTURES/shims.js" "$4/shims.js"
+    exit 0 ;;
+  "grammar_mutator.seeds.ruby fetch")
+    mkdir -p "$6/seeds"
+    cp -R "$FAKE_FIXTURES/ruby-fetch/." "$6/seeds/"
+    exit 0 ;;
+  "grammar_mutator.campaign.validity classify") : > "$6"; exit 0 ;;
+  "grammar_mutator.campaign.validity report") exit 0 ;;
+  "grammar_mutator.coverage.replay run") ls "$4" > "$5/corpus.txt"; exit 0 ;;
+  "grammar_mutator.coverage.replay summary") exit 0 ;;
+  "grammar_mutator.campaign.report "*) exit 0 ;;
+esac
+exec "$FAKE_REAL_PYTHON" "$@"
+"""
+
+
+# The small seed sets of InContainerSeedsTest. Each set has a seed whose name
+# comes first but whose content hash is the highest, so that a subset by name
+# differs from the subset by hash.
+SUBSET_JS = {"a.js": "a", "b.js": "c", "c.js": "b", "d.js": "same"}
+SUBSET_QJS = ("a.js", "b.js", "c.js")
+SUBSET_RUBY = {"a.rb": "a", "b.rb": "c", "c.rb": "b"}
+SUBSET_GENERATED = {"0": "x = 1\n", "1": "y = 2\n", "2": "z = 3\n"}
+
+
+@unittest.skipUnless(
+    sys.platform.startswith("linux") and bash_has_maps(), "in-container.sh needs Linux and bash 4 or later"
+)
+class InContainerSeedsTest(TempDirTest):
+    """The seed steps and the dictionary of names of in-container.sh, with a
+    fake Python and small seed sets in place of the downloads and of the
+    committed sets."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        fixtures = self.dir / "fixtures"
+        for name, text in SUBSET_JS.items():
+            write(fixtures / "js-fetch" / "suite" / name, text)
+        write(fixtures / "shims.js", "var print;\n")
+        for name, text in SUBSET_RUBY.items():
+            write(fixtures / "ruby-fetch" / "test" / name, text)
+        tools = self.dir / "tools"
+        write(tools / "platform.sh", "#!/bin/sh\necho 'os: test'\n")
+        (tools / "platform.sh").chmod(0o755)
+        write(tools / "seeds" / "javascript.txt", "".join(f"{name}\n" for name in SUBSET_JS))
+        write(tools / "seeds" / "quickjs.txt", "".join(f"{name}\n" for name in SUBSET_QJS))
+        write(tools / "seeds" / "ruby.txt", "".join(f"{name}\n" for name in SUBSET_RUBY))
+        for name, text in SUBSET_GENERATED.items():
+            write(tools / "seeds" / "ruby-generated" / name, text)
+        # The hashes of the full sets, as the campaign makes them
+        sets = self.dir / "sets"
+        collect.select_seeds(tools / "seeds" / "javascript.txt", fixtures / "js-fetch", sets / "js")
+        collect.select_seeds(tools / "seeds" / "quickjs.txt", fixtures / "js-fetch", sets / "qjs")
+        collect.select_seeds(tools / "seeds" / "ruby.txt", fixtures / "ruby-fetch", sets / "ruby")
+        self.hashes = collect.seed_hashes(
+            sets / "js", sets / "ruby", tools / "seeds" / "ruby-generated", fixtures / "shims.js", sets / "qjs"
+        )
+        write(tools / "seeds" / "hashes.txt", "".join(f"{k}: {v}\n" for k, v in self.hashes.items()))
+        # The benchmark program of each validity target writes no output
+        for build, grammar in (("gm-js", "javascript"), ("gm-ruby", "ruby")):
+            bench = self.dir / "opt" / build / "src" / "benchmark" / f"benchmark-{grammar}"
+            write(bench, "#!/bin/sh\necho 'outputs seeds=0'\n")
+            bench.chmod(0o755)
+        write(self.dir / "bin" / "python", FAKE_PYTHON)
+        (self.dir / "bin" / "python").chmod(0o755)
+        # The tree parse writes one tree for each seed, and afl-fuzz ends at
+        # once
+        parser = self.dir / "opt" / "gm-js" / "grammar_parser-javascript"
+        write(parser, '#!/bin/sh\nmkdir -p "$2"\nfor f in "$1"/*; do echo tree > "$2/${f##*/}"; done\n')
+        parser.chmod(0o755)
+        write(self.dir / "tool-bin" / "afl-fuzz", "#!/bin/sh\nexit 0\n")
+        (self.dir / "tool-bin" / "afl-fuzz").chmod(0o755)
+        self.work = self.dir / "work"
+        self.result = self.dir / "result"
+        self.result.mkdir()
+
+    def container(self, *args: str) -> list:
+        """Run in-container.sh with ARGS. Return the calls of the fake Python."""
+        result = self.run_container(*args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return (self.dir / "python.log").read_text().splitlines()
+
+    def run_container(self, *args: str) -> subprocess.CompletedProcess:
+        """Run in-container.sh with ARGS, and return the result."""
+        log = self.dir / "python.log"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
+        env.update(
+            GM_PYTHON=str(self.dir / "bin" / "python"),
+            GM_WORK_DIR=str(self.work),
+            GM_OPT=str(self.dir / "opt"),
+            GM_TOOLS=str(self.dir / "tools"),
+            FAKE_PY_LOG=str(log),
+            FAKE_FIXTURES=str(self.dir / "fixtures"),
+            FAKE_REAL_PYTHON=sys.executable,
+            GM_AFL_TMP=str(self.dir / "afl-tmp"),
+            PATH=f"{self.dir / 'tool-bin'}{os.pathsep}{os.environ['PATH']}",
+        )
+        return subprocess.run(
+            ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--result", str(self.result), *args],
+            cwd=self.dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+
+    def names(self, folder: Path) -> list:
+        return sorted(p.name for p in folder.iterdir())
+
+    def harness(self, name: str, data: bytes) -> None:
+        """Write the status harness NAME, an executable ELF file with the
+        bytes DATA in its .rodata section."""
+        path = self.dir / "opt" / "harness" / name
+        write(path, make_elf({".text": b"\x90", ".rodata": data}))
+        path.chmod(0o755)
+
+    def token_dict_files(self) -> None:
+        """Add the status harnesses (strings of the engine) and the grammar
+        files that the dictionary of names reads, and a fake afl-fuzz that
+        writes its command and its TOKEN_DICT to afl-fuzz.log."""
+        opt = self.dir / "opt"
+        # The ruby json is a keyword: "def" is no name. The harness holds one
+        # name that is a keyword, and some that are not.
+        self.harness("jerry-status", b"\x00Math\x00clz32\x00def\x00a b\x00Array\x00")
+        self.harness("qjs-status", b"\x00Reflect\x00padStart\x00")
+        self.harness("mruby-status", b"\x00each_with_index\x00empty?\x00Array\x00def\x00")
+        grammar = json.dumps({"<start>": [["def", "<x>"]], "<x>": [["x"]]})
+        for build in ("gm-js", "gm-ruby-g4"):
+            write(opt / build / "grammars" / "g4_grammar.json", grammar)
+        # The json grammar has the name of a method as a terminal, the .g4
+        # grammar has not
+        write(opt / "gm-ruby" / "grammars" / "ruby.json", json.dumps({"<start>": [["def", "each_with_index"]]}))
+        write(opt / "gm-ruby-g4" / "libgrammarmutator-ruby.so", "")
+        afl = self.dir / "tool-bin" / "afl-fuzz"
+        write(afl, '#!/bin/sh\necho "TOKEN_DICT=${TOKEN_DICT:-} $*" >> "$FAKE_AFL_LOG"\nexit 0\n')
+        afl.chmod(0o755)
+        os.environ["FAKE_AFL_LOG"] = str(self.dir / "afl-fuzz.log")
+        self.addCleanup(os.environ.pop, "FAKE_AFL_LOG", None)
+
+    def afl_calls(self) -> dict:
+        """The calls of the fake afl-fuzz: the words of each call, by the
+        name of its output folder (the run)."""
+        calls = {}
+        for line in (self.dir / "afl-fuzz.log").read_text().splitlines():
+            words = line.split()
+            calls[words[words.index("-o") + 1].rsplit("/", 1)[1]] = words
+        return calls
+
+    def test_token_dict_is_made_from_the_strings_of_the_harness(self) -> None:
+        self.token_dict_files()
+        self.container(
+            "--runs", "js-custom,js-mixed,js-afl-dict", "--seconds", "1", "--ruby-grammar", "json",
+            "--token-dict", "--mixed-dict",
+        )  # fmt: skip
+        (runs,) = (self.work / "runs").iterdir()
+        folder = runs / "token-dict" / "js"
+        # The names of the harness, without the keyword and the text with a
+        # space. The harness of QuickJS is not read: no QuickJS run.
+        self.assertEqual(
+            json.loads((folder / "token-dict.json").read_text()), {"<Identifier>": ["Array", "Math", "clz32"]}
+        )
+        self.assertEqual((folder / "make.txt").read_text().splitlines(), ["<Identifier>=3", "names=3"])
+        self.assertEqual(self.names(runs / "token-dict"), ["js"])
+        # One call of the tool for the target, for all its runs
+        steps = [c for c in (self.dir / "python.log").read_text().splitlines() if "grammar.token_dict" in c]
+        self.assertEqual(len(steps), 1, steps)
+        self.assertIn(f"strings {self.dir}/opt/harness/jerry-status ", steps[0])
+        calls = self.afl_calls()
+        self.assertEqual(calls["js-custom"][0], f"TOKEN_DICT={folder}/token-dict.json")
+        self.assertEqual(calls["js-mixed"][0], f"TOKEN_DICT={folder}/token-dict.json")
+        self.assertEqual(calls["js-afl-dict"][0], "TOKEN_DICT=")
+        for name in ("js-mixed", "js-afl-dict"):
+            words = calls[name]
+            self.assertEqual(
+                [words[i + 1] for i, word in enumerate(words) if word == "-x"],
+                [f"{runs / name}/grammar.dict", f"{folder}/names.dict"],
+            )
+        self.assertNotIn("-x", calls["js-custom"])
+        # The result of a run keeps the files and the counts
+        run_txt = (self.result / "js-mixed" / "run.txt").read_text()
+        self.assertIn("token_dict_texts: <Identifier>=3\n", run_txt)
+        self.assertIn("names_dictionary_texts: 3\n", run_txt)
+        self.assertEqual((self.result / "js-mixed" / "names.dict").read_text(), (folder / "names.dict").read_text())
+        run_txt = (self.result / "js-afl-dict" / "run.txt").read_text()
+        self.assertNotIn("token_dict_texts", run_txt)
+        self.assertIn("names_dictionary_texts: 3\n", run_txt)
+
+    def test_token_dict_of_a_ruby_run_has_both_keys(self) -> None:
+        self.token_dict_files()
+        self.container("--runs", "ruby-custom,ruby-mixed", "--seconds", "1", "--token-dict")
+        (runs,) = (self.work / "runs").iterdir()
+        folder = runs / "token-dict" / "ruby"
+        self.assertEqual(
+            json.loads((folder / "token-dict.json").read_text()),
+            {"<IDENTIFIER__type>": ["each_with_index", "empty?"], "<CONSTANT__type>": ["Array"]},
+        )
+        self.assertEqual(
+            (self.result / "ruby-custom" / "run.txt")
+            .read_text()
+            .count("token_dict_texts: <IDENTIFIER__type>=2 <CONSTANT__type>=1\n"),
+            1,
+        )
+        self.assertEqual(self.afl_calls()["ruby-custom"][0], f"TOKEN_DICT={folder}/token-dict.json")
+        # With the json grammar the mutator has no token key. Its terminals
+        # are no names.
+        shutil.rmtree(self.work / "runs")
+        self.container("--runs", "ruby-custom,ruby-mixed", "--seconds", "1", "--token-dict", "--ruby-grammar", "json")
+        (runs,) = (self.work / "runs").iterdir()
+        written = json.loads((runs / "token-dict" / "ruby" / "token-dict.json").read_text())
+        self.assertEqual(written["<IDENTIFIER__type>"], ["empty?"])
+        calls = self.afl_calls()
+        self.assertEqual(calls["ruby-custom"][0], "TOKEN_DICT=")
+        self.assertEqual(calls["ruby-mixed"][0], "TOKEN_DICT=")
+        self.assertIn("-x", calls["ruby-mixed"])
+        self.assertNotIn("token_dict_texts", (self.result / "ruby-custom" / "run.txt").read_text())
+
+    def test_token_dict_for_a_quickjs_run_reads_its_harness(self) -> None:
+        self.token_dict_files()
+        self.container(
+            "--runs", "qjs-custom", "--seconds", "1", "--ruby-grammar", "json", "--token-dict"
+        )  # fmt: skip
+        (runs,) = (self.work / "runs").iterdir()
+        folder = runs / "token-dict" / "qjs"
+        self.assertEqual(
+            json.loads((folder / "token-dict.json").read_text()), {"<Identifier>": ["Reflect", "padStart"]}
+        )
+        self.assertEqual(self.names(runs / "token-dict"), ["qjs"])
+
+    def test_token_dict_that_no_run_uses_is_not_made(self) -> None:
+        # The Ruby json grammar has no token key, so a Ruby mutator run
+        # without a mixed run uses no dictionary: no harness, no files
+        self.token_dict_files()
+        (self.dir / "opt" / "harness" / "mruby-status").unlink()
+        self.container("--runs", "ruby-custom", "--seconds", "1", "--token-dict", "--ruby-grammar", "json")
+        (runs,) = (self.work / "runs").iterdir()
+        self.assertFalse((runs / "token-dict").exists())
+        self.assertEqual(self.afl_calls()["ruby-custom"][0], "TOKEN_DICT=")
+        self.assertNotIn("token_dict_texts", (self.result / "ruby-custom" / "run.txt").read_text())
+
+    def test_token_dict_without_a_status_harness_stops(self) -> None:
+        self.token_dict_files()
+        (self.dir / "opt" / "harness" / "jerry-status").unlink()
+        result = self.run_container("--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--token-dict")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"js-custom needs the harness {self.dir}/opt/harness/jerry-status", result.stderr)
+        self.assertFalse((self.dir / "afl-fuzz.log").exists())
+
+    def test_token_dict_without_a_name_stops_the_campaign(self) -> None:
+        # A harness without a name makes an empty dictionary: no run starts
+        self.token_dict_files()
+        self.harness("jerry-status", b"\x00def\x00a b\x00")
+        result = self.run_container("--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--token-dict")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("no text of the binary matches the pattern of <Identifier>", result.stdout + result.stderr)
+        self.assertIn("in-container.sh: js: the dictionary of names failed", result.stderr)
+        self.assertFalse((self.dir / "afl-fuzz.log").exists())
+
+    def test_versions_record_the_no_det_options(self) -> None:
+        self.token_dict_files()
+        for options, mixed, afl_dict in (
+            ([], "no", "no"),
+            (["--mixed-no-det"], "yes", "no"),
+            (["--afl-dict-no-det"], "no", "yes"),
+            (["--mixed-no-det", "--afl-dict-no-det"], "yes", "yes"),
+        ):
+            with self.subTest(options=options):
+                (self.result / "versions.txt").unlink(missing_ok=True)
+                self.container("--runs", "js-mixed,js-afl-dict", "--seconds", "1", "--ruby-grammar", "json", *options)
+                lines = (self.result / "versions.txt").read_text().splitlines()
+                self.assertIn(f"mixed_no_det: {mixed}", lines)
+                self.assertIn(f"afl_dict_no_det: {afl_dict}", lines)
+
+    def test_without_token_dict_the_runs_have_no_dictionary_of_names(self) -> None:
+        self.token_dict_files()
+        self.container("--runs", "js-custom,js-mixed", "--seconds", "1", "--ruby-grammar", "json")
+        (runs,) = (self.work / "runs").iterdir()
+        self.assertFalse((runs / "token-dict").exists())
+        calls = self.afl_calls()
+        self.assertEqual({words[0] for words in calls.values()}, {"TOKEN_DICT="})
+        self.assertNotIn("-x", calls["js-mixed"])
+        self.assertNotIn("token_dict", (self.result / "js-custom" / "run.txt").read_text())
+
+    def test_seed_count_cuts_the_seed_folders(self) -> None:
+        calls = self.container("--validity", "--ruby-grammar", "json", "--seed-count", "2")
+        # The check of the committed sets sees the full sets. The cut of each
+        # seed folder of a target comes after it.
+        steps = [c.split()[2:4] for c in calls if c.startswith("-m grammar_mutator.campaign.collect ")]
+        check = steps.index(["check-hashes", str(self.dir / "tools" / "seeds" / "hashes.txt")])
+        seeds = self.work / "seeds"
+        cuts = [(i, step[1]) for i, step in enumerate(steps) if step[0] == "subset"]
+        self.assertEqual(sorted(path for _, path in cuts), [str(seeds / t) for t in ("js", "qjs", "ruby")])
+        self.assertTrue(all(i > check for i, _ in cuts), steps)
+        # The two seeds with the lowest content hashes
+        self.assertEqual(self.names(seeds / "js"), ["b.js", "d.js"])
+        self.assertEqual(self.names(seeds / "qjs"), ["b.js", "c.js"])
+        self.assertEqual(self.names(seeds / "ruby"), ["b.rb", "c.rb"])
+        # The tree parse and the FuzzIL compile read both subsets
+        self.assertEqual(self.names(seeds / "js-qjs"), ["b.js", "c.js", "d.js"])
+        # The sets of the hash check stay whole
+        self.assertEqual(len(self.names(seeds / "ruby-mruby")), 3)
+        # The sample of 50 seeds of the validity check is the whole subset
+        (stamp,) = (self.work / "validity").iterdir()
+        for target in ("js", "qjs", "ruby"):
+            self.assertEqual(self.names(stamp / target / "seeds"), self.names(seeds / target))
+        # The versions of the result keep the hashes of the full sets
+        versions = (self.result / "versions.txt").read_text()
+        self.assertIn(f"seeds_javascript_sha256: {self.hashes['seeds_javascript_sha256']}\n", versions)
+
+    def test_seed_max_bytes_cuts_the_seed_folders_and_records_the_left_out_seeds(self) -> None:
+        # d.js (4 bytes) is the only seed over 1 byte; the QuickJS set and
+        # the Ruby set have none
+        calls = self.container("--validity", "--ruby-grammar", "json", "--seed-max-bytes", "1")
+        steps = [c.split()[2:4] for c in calls if c.startswith("-m grammar_mutator.campaign.collect ")]
+        check = steps.index(["check-hashes", str(self.dir / "tools" / "seeds" / "hashes.txt")])
+        seeds = self.work / "seeds"
+        cuts = [(i, step[1]) for i, step in enumerate(steps) if step[0] == "subset"]
+        self.assertEqual(sorted(path for _, path in cuts), [str(seeds / t) for t in ("js", "qjs", "ruby")])
+        self.assertTrue(all(i > check for i, _ in cuts), steps)
+        self.assertEqual(self.names(seeds / "js"), ["a.js", "b.js", "c.js"])
+        self.assertEqual(self.names(seeds / "qjs"), ["a.js", "b.js", "c.js"])
+        self.assertEqual(self.names(seeds / "ruby"), ["a.rb", "b.rb", "c.rb"])
+        # The tree parse and the FuzzIL compile read the folder of both
+        # subsets, as with --seed-count
+        self.assertEqual(self.names(seeds / "js-qjs"), ["a.js", "b.js", "c.js"])
+        # The record: the names of the left-out seeds of each target
+        self.assertEqual((self.result / "seeds-left-out.txt").read_text(), "js/d.js\n")
+        versions = (self.result / "versions.txt").read_text()
+        self.assertIn("seed_left_out: js=1 qjs=0 ruby=0\n", versions)
+        # The sample of the validity check is the whole limited set
+        (stamp,) = (self.work / "validity").iterdir()
+        self.assertEqual(self.names(stamp / "js" / "seeds"), ["a.js", "b.js", "c.js"])
+        # The hashes of the full sets stay
+        self.assertIn(f"seeds_javascript_sha256: {self.hashes['seeds_javascript_sha256']}\n", versions)
+
+    def test_seed_max_bytes_applies_before_seed_count(self) -> None:
+        # Without the limit, the two seeds with the lowest hashes are b.js
+        # and d.js. With it, d.js is out, and the place goes to the next.
+        self.container("--validity", "--ruby-grammar", "json", "--seed-count", "2", "--seed-max-bytes", "1")
+        seeds = self.work / "seeds"
+        self.assertEqual(self.names(seeds / "js"), ["b.js", "c.js"])
+        self.assertEqual((self.result / "seeds-left-out.txt").read_text(), "js/d.js\n")
+        self.assertIn("seed_left_out: js=1 qjs=0 ruby=0\n", (self.result / "versions.txt").read_text())
+
+    def test_without_seed_max_bytes_nothing_is_recorded(self) -> None:
+        self.container("--validity", "--ruby-grammar", "json", "--seed-count", "2")
+        self.assertFalse((self.result / "seeds-left-out.txt").exists())
+        self.assertNotIn("seed_left_out", (self.result / "versions.txt").read_text())
+
+    def test_seed_max_bytes_that_leaves_no_seed_stops_with_no_record(self) -> None:
+        # Make every JavaScript seed 3 bytes or more, with new hashes
+        fixtures = self.dir / "fixtures"
+        tools = self.dir / "tools"
+        for name, text in SUBSET_JS.items():
+            write(fixtures / "js-fetch" / "suite" / name, text + "xx")
+        sets = self.dir / "sets2"
+        collect.select_seeds(tools / "seeds" / "javascript.txt", fixtures / "js-fetch", sets / "js")
+        collect.select_seeds(tools / "seeds" / "quickjs.txt", fixtures / "js-fetch", sets / "qjs")
+        collect.select_seeds(tools / "seeds" / "ruby.txt", fixtures / "ruby-fetch", sets / "ruby")
+        hashes = collect.seed_hashes(
+            sets / "js", sets / "ruby", tools / "seeds" / "ruby-generated", fixtures / "shims.js", sets / "qjs"
+        )
+        write(tools / "seeds" / "hashes.txt", "".join(f"{k}: {v}\n" for k, v in hashes.items()))
+        result = self.run_container("--validity", "--ruby-grammar", "json", "--seed-max-bytes", "2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("js: the size limit of 2 bytes leaves no seed", result.stdout + result.stderr)
+        self.assertFalse((self.result / "seeds-left-out.txt").exists())
+
+    def test_another_failure_of_the_cut_gives_only_the_message_of_collect(self) -> None:
+        # A file where the subset folder goes makes collect subset fail, not
+        # for a limit. With --seed-count only, the output has no size limit.
+        write(self.work / "seeds" / "js.subset", "in the way")
+        result = self.run_container("--validity", "--ruby-grammar", "json", "--seed-count", "2")
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("collect.py: ", output)
+        self.assertNotIn("size limit", output)
+        self.assertNotIn("leaves no seed", output)
+
+    def test_replay_profiles_the_limited_seeds(self) -> None:
+        campaign = self.dir / "campaign"
+        write(campaign / "versions.txt", "".join(f"{k}: {v}\n" for k, v in self.hashes.items()))
+        write_queue_archive(campaign / "js-custom" / "queue.tar.gz")
+        self.container("--replay", str(campaign), "--ruby-grammar", "json", "--seed-max-bytes", "1")
+        self.assertEqual((self.result / "seeds-js" / "corpus.txt").read_text().split(), ["a.js", "b.js", "c.js"])
+
+    def test_without_seed_count_the_seed_folders_stay_whole(self) -> None:
+        calls = self.container("--validity", "--ruby-grammar", "json")
+        self.assertFalse([c for c in calls if " collect subset " in f" {c} "])
+        self.assertEqual(self.names(self.work / "seeds" / "js"), sorted(SUBSET_JS))
+        # The tree parse and the FuzzIL compile read the JavaScript set, as
+        # before the option
+        self.assertFalse((self.work / "seeds" / "js-qjs").exists())
+
+    def test_replay_profiles_the_seed_subset(self) -> None:
+        campaign = self.dir / "campaign"
+        write(campaign / "versions.txt", "".join(f"{k}: {v}\n" for k, v in self.hashes.items()))
+        write_queue_archive(campaign / "js-custom" / "queue.tar.gz")
+        self.container("--replay", str(campaign), "--ruby-grammar", "json", "--seed-count", "2")
+        # The check of the seeds of the campaign sees the full sets, and the
+        # seed profile comes from the subset
+        self.assertEqual((self.result / "seeds-js" / "corpus.txt").read_text().split(), ["b.js", "d.js"])
+        self.assertEqual((self.result / "js-custom" / "corpus.txt").read_text().split(), ["id:000000"])
+
+    def test_tree_parse_and_compile_get_the_quickjs_seeds_of_a_subset(self) -> None:
+        # The subset of the QuickJS set can hold a seed that the JavaScript
+        # subset does not hold
+        seeds = self.dir / "seeds"
+        write(seeds / "js" / "a.js", "a")
+        write(seeds / "js" / "b.js", "b")
+        write(seeds / "qjs" / "b.js", "b")
+        write(seeds / "qjs" / "c.js", "c")
+        dest = self.dir / "both"
+        write(dest / "old.js", "old")
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'. "$1"; SEEDS="{seeds}"; js_qjs_seeds "{dest}"',
+                "bash",
+                str(CAMPAIGN_DIR / "in-container.sh"),
+            ],
+            env=dict(os.environ, GM_FUNCTIONS_ONLY="1"),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # No warning in the campaign log (cp -n warns with coreutils 9.4)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.names(dest), ["a.js", "b.js", "c.js"])
+
+    def test_js_run_gets_only_the_trees_of_the_js_subset(self) -> None:
+        self.container("--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--seed-count", "2")
+        (runs,) = (self.work / "runs").iterdir()
+        # The parse reads both subsets, and the run gets only its own trees
+        self.assertEqual(self.names(runs / "js-trees"), ["b.js", "c.js", "d.js"])
+        self.assertEqual(self.names(runs / "js-custom" / "default" / "trees"), ["b.js", "d.js"])
+        run_txt = (self.result / "js-custom" / "run.txt").read_text()
+        self.assertIn("seeds: 2\nseed_trees: 2\n", run_txt)
+
+    @unittest.skipIf(os.getuid() == 0, "root can read a file with no read permission")
+    def test_failed_tree_copy_stops_the_campaign(self) -> None:
+        # The parse writes a tree that cannot be read, so the copy of the
+        # trees into the run folder fails
+        parser = self.dir / "opt" / "gm-js" / "grammar_parser-javascript"
+        write(
+            parser,
+            '#!/bin/sh\nmkdir -p "$2"\nfor f in "$1"/*; do echo tree > "$2/${f##*/}"; done\nchmod 000 "$2/b.js"\n',
+        )
+        try:
+            result = self.run_container(
+                "--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--seed-count", "2"
+            )
+        finally:
+            for tree in self.work.glob("runs/*/js-trees/b.js"):
+                tree.chmod(0o644)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("in-container.sh: js-custom: the copy of the tree files failed", result.stderr)
+        self.assertFalse((self.result / "js-custom" / "run.txt").exists())
+
+    @unittest.skipIf(os.getuid() == 0, "root can write to a read-only folder")
+    def test_failed_tree_copy_stops(self) -> None:
+        write(self.dir / "seeds" / "a.js", "a")
+        write(self.dir / "trees" / "a.js", "tree")
+        dest = self.dir / "run" / "trees"
+        dest.mkdir(parents=True)
+        dest.chmod(0o555)
+        try:
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'. "$1"; seed_trees "{self.dir / "seeds"}" "{self.dir / "trees"}" "{dest}" || echo stopped',
+                    "bash",
+                    str(CAMPAIGN_DIR / "in-container.sh"),
+                ],
+                env=dict(os.environ, GM_FUNCTIONS_ONLY="1"),
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        finally:
+            dest.chmod(0o755)
+        self.assertEqual(result.stdout, "stopped\n", result.stderr)
+        self.assertIn("Permission denied", result.stderr)
+
+    def test_run_gets_only_the_trees_of_its_seeds(self) -> None:
+        # The trees come from both subsets, so they can hold the trees of
+        # seeds that the run does not have
+        write(self.dir / "seeds" / "a.js", "a")
+        write(self.dir / "seeds" / "b.js", "b")
+        for name in ("a.js", "b.js", "c.js"):
+            write(self.dir / "trees" / name, "tree")
+        dest = self.dir / "run" / "trees"
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'. "$1"; seed_trees "{self.dir / "seeds"}" "{self.dir / "trees"}" "{dest}"',
+                "bash",
+                str(CAMPAIGN_DIR / "in-container.sh"),
+            ],
+            env=dict(os.environ, GM_FUNCTIONS_ONLY="1"),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "2\n")
+        self.assertEqual(self.names(dest), ["a.js", "b.js"])
+
+
 @unittest.skipUnless(
     sys.platform.startswith("linux") and os.getuid() != 0,
     "run-campaign.sh gives the files back only to a user other than root on Linux",
@@ -3061,12 +4469,22 @@ class InContainerPlanTest(TempDirTest):
 class RunCampaignReplayTest(TempDirTest):
     """run-campaign.sh --replay with a fake docker."""
 
-    def replay(self, *args: str, result_file: str = "", hashes: str | None = None, ruby_seeds: str = "mruby") -> tuple:
+    def replay(
+        self,
+        *args: str,
+        result_file: str = "",
+        hashes: str | None = None,
+        ruby_seeds: str = "mruby",
+        seed_count: str | None = None,
+        seed_max_bytes: str | None = None,
+        token_dict: str | None = None,
+    ) -> tuple:
         """Run --replay on a campaign result. Return the result, the docker calls, and the campaign folder.
 
         The campaign has the seed hashes HASHES, by default those of
         campaign/seeds/hashes.txt, and its Ruby runs used the Ruby seed set
-        RUBY_SEEDS.
+        RUBY_SEEDS. SEED_COUNT is the seed_count line of the campaign (None:
+        no line, as in a campaign older than --seed-count).
         """
         bin_dir = self.dir / "bin"
         write(bin_dir / "docker", FAKE_DOCKER_RESULT)
@@ -3076,7 +4494,12 @@ class RunCampaignReplayTest(TempDirTest):
             hashes = (CAMPAIGN_DIR / "seeds" / "hashes.txt").read_text(encoding="utf-8")
         write(
             campaign / "versions.txt",
-            "mutator_commit: x\n" + hashes + f"seed_sets: committed\nruby_seeds: {ruby_seeds}\n",
+            "mutator_commit: x\n"
+            + hashes
+            + f"seed_sets: committed\nruby_seeds: {ruby_seeds}\n"
+            + (f"seed_count: {seed_count}\n" if seed_count is not None else "")
+            + (f"seed_max_bytes: {seed_max_bytes}\n" if seed_max_bytes is not None else "")
+            + (f"token_dict: {token_dict}\n" if token_dict is not None else ""),
         )
         write(campaign / "ruby-custom" / "queue.tar.gz", b"")
         log = self.dir / "docker.log"
@@ -3147,6 +4570,98 @@ class RunCampaignReplayTest(TempDirTest):
         runs = [c for c in calls if "in-container.sh --result" in c]
         self.assertEqual(len(runs), 1, calls)
         self.assertIn(" --replay /campaign --ruby-seeds generated", runs[0])
+
+    def test_replay_uses_the_seed_count_of_the_campaign(self) -> None:
+        # The seed profile of the replay ("above the seeds") comes from the
+        # subset of the campaign, also without the option
+        for args in ((), ("--seed-count", "100")):
+            with self.subTest(args=args):
+                result, calls, campaign = self.replay(*args, result_file="README.md", seed_count="100")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = [c for c in calls if "in-container.sh --result" in c]
+                self.assertEqual(len(runs), 1, calls)
+                self.assertIn(" --replay /campaign --seed-count 100 ", runs[0])
+                self.assertIn("seed_count: 100\n", (campaign / "coverage" / "versions.txt").read_text())
+                shutil.rmtree(campaign / "coverage")
+        # A campaign older than the option used the full seed sets
+        result, calls, campaign = self.replay(result_file="README.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, calls)
+        self.assertNotIn("--seed-count", runs[0])
+        self.assertIn("seed_count: all\n", (campaign / "coverage" / "versions.txt").read_text())
+
+    def test_replay_with_another_seed_count_stops(self) -> None:
+        for seed_count, count, old in ((None, "100", "all"), ("all", "100", "all"), ("100", "250", "100")):
+            with self.subTest(seed_count=seed_count, count=count):
+                result, calls, _campaign = self.replay("--seed-count", count, seed_count=seed_count)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(
+                    f"--replay: the campaign in {self.dir / 'my campaign'} used the seed count {old}, not {count}",
+                    result.stderr,
+                )
+                self.assertEqual([c for c in calls if c.startswith("build ")], [])
+        # A bad line must not reach the container
+        result, calls, campaign = self.replay(seed_count="1x")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            f"the seed_count line of {campaign}/versions.txt is not a whole number or all (1x)", result.stderr
+        )
+        self.assertEqual([c for c in calls if c.startswith("build ")], [])
+
+    def test_replay_uses_the_seed_max_bytes_of_the_campaign(self) -> None:
+        for args in ((), ("--seed-max-bytes", "5000")):
+            with self.subTest(args=args):
+                result, calls, campaign = self.replay(*args, result_file="README.md", seed_max_bytes="5000")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = [c for c in calls if "in-container.sh --result" in c]
+                self.assertEqual(len(runs), 1, calls)
+                self.assertIn(" --replay /campaign --seed-max-bytes 5000 ", runs[0])
+                self.assertIn("seed_max_bytes: 5000\n", (campaign / "coverage" / "versions.txt").read_text())
+                shutil.rmtree(campaign / "coverage")
+        # A campaign older than the option used no limit
+        result, calls, campaign = self.replay(result_file="README.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertNotIn("--seed-max-bytes", runs[0])
+        self.assertIn("seed_max_bytes: none\n", (campaign / "coverage" / "versions.txt").read_text())
+
+    def test_replay_with_another_seed_max_bytes_stops(self) -> None:
+        for seed_max_bytes, limit, old in ((None, "100", "none"), ("none", "100", "none"), ("5000", "250", "5000")):
+            with self.subTest(seed_max_bytes=seed_max_bytes, limit=limit):
+                result, calls, _campaign = self.replay("--seed-max-bytes", limit, seed_max_bytes=seed_max_bytes)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(
+                    f"--replay: the campaign in {self.dir / 'my campaign'} used the seed size limit {old}, not {limit}",
+                    result.stderr,
+                )
+                self.assertEqual([c for c in calls if c.startswith("build ")], [])
+        result, calls, campaign = self.replay(seed_max_bytes="1x")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            f"the seed_max_bytes line of {campaign}/versions.txt is not a whole number or none (1x)", result.stderr
+        )
+        self.assertEqual([c for c in calls if c.startswith("build ")], [])
+
+    def test_replay_follows_the_token_dict_choice_of_the_campaign(self) -> None:
+        # The replay runs no mutator, so the container gets no option. The
+        # option cannot name a dictionary that the campaign did not use.
+        for token_dict in ("yes", "no", None):
+            with self.subTest(token_dict=token_dict):
+                result, calls, campaign = self.replay(result_file="README.md", token_dict=token_dict)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runs = [c for c in calls if "in-container.sh --result" in c]
+                self.assertNotIn("--token-dict", runs[0])
+                versions = (campaign / "coverage" / "versions.txt").read_text()
+                self.assertIn(f"token_dict: {token_dict or 'no'}\n", versions)
+                shutil.rmtree(campaign / "coverage")
+        result, calls, _campaign = self.replay("--token-dict", token_dict="yes", result_file="README.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for token_dict in ("no", None):
+            result, calls, campaign = self.replay("--token-dict", token_dict=token_dict)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(f"--replay: the campaign in {campaign} used no dictionary of names", result.stderr)
+            self.assertEqual([c for c in calls if c.startswith("build ")], [])
 
     def test_replay_without_result_leaves_no_folder(self) -> None:
         result, _calls, campaign = self.replay()

@@ -60,6 +60,13 @@ These rules come from the roadmap of the efficacy phase:
   - The time of a seeded Fuzzilli run starts after the seed import and
     after its own import of the imported corpus. The report gives the
     import times.
+- All seeded tools of a campaign get the same seeds. With `--seed-count N`,
+  the mutator runs, the AFL++ runs with a dictionary, and the seeded
+  Fuzzilli runs all start from the same subset (see
+  [campaigns/README.md](campaigns/README.md#seed-subsets)). With
+  `--seed-max-bytes N`, all of them also leave out the same seeds of more
+  than `N` bytes (see
+  [campaigns/README.md](campaigns/README.md#size-limit-of-a-seed)).
 - The counts that a tool gives (the AFL++ edges, the coverage of Fuzzilli)
   do not compare between tools, because each tool has its own build. The
   comparison uses the coverage of a replay of each corpus through one
@@ -189,7 +196,10 @@ starts with `campaign/baselines/old-forkserver.sh`, which sets
 
 An AFL++ or Nautilus run uses the target command of the campaign runs of
 its language. The commands are `jerry shims.js @@`,
-`qjs --script -I shims.js @@`, and `mruby @@`.
+`qjs --script -I shims.js @@`, and `mruby @@`. With `--harness status`, an
+AFL++ run with a dictionary uses the status harness of its target, as the
+mixed runs do. So both runs fuzz the same program. The Nautilus runs do not
+change.
 
 ### AFL++ with a dictionary
 
@@ -216,8 +226,9 @@ The module follows the dictionary reader of AFL++. It writes one
 token above 128 bytes, so the module leaves it out and counts it.
 
 At the pinned AFL++ commit, the deterministic stage is on by default, and
-these runs keep it. AFL++ uses the tokens in three stages
-(`src/afl-fuzz-one.c` of commit 2b0c164f):
+these runs keep it. With `--afl-dict-no-det`, these runs get `afl-fuzz -z`,
+and the first two stages below do not run. AFL++ uses the tokens in three
+stages (`src/afl-fuzz-one.c` of commit 3385f711):
 
 - "user extras (over)" writes a token over the input at each position.
   With more than 256 tokens (`MAX_DET_EXTRAS`), it uses each token with a
@@ -236,12 +247,21 @@ The run is plain AFL++, with no custom mutator, on the target build of the
 campaign:
 
 ```
-afl-fuzz -i SEEDS -o OUT -V SECONDS -t 1000 -x grammar.dict -- TARGET
+afl-fuzz -i SEEDS -o OUT -V SECONDS -t MS -x grammar.dict -- TARGET
 ```
 
-The options are those of the campaign runs, plus `-x`. The result folder of
-the run holds `grammar.dict`, and `run.txt` holds the token count
-(`dictionary_tokens`) and the grammars (`dictionary_grammars`).
+The options are those of the campaign runs, plus `-x`. `MS` is the value of
+`--afl-timeout` (default: 1000). The result folder of the run holds
+`grammar.dict`, and `run.txt` holds the token count (`dictionary_tokens`)
+and the grammars (`dictionary_grammars`).
+
+With `--token-dict`, the run gets a second dictionary, `names.dict`: the names
+of the target from the strings of its status harness, as
+`-x grammar.dict -x names.dict`. The mutator runs of the campaign get the same
+names as the setting `TOKEN_DICT`, so each fuzzer sees the same input. See
+[Name dictionary](campaigns/README.md#name-dictionary). The line
+`names_dictionary_texts` of `run.txt` holds the number of texts. The grammar
+dictionary and the names dictionary can hold the same text. AFL++ keeps both.
 
 ### Nautilus
 
@@ -299,8 +319,10 @@ The campaign does two steps before the first run:
    Fuzzilli in Node.js. A campaign runs a seed after `shims.js`, so the
    compiled program is `shims.js` and then the seed. A seed that the
    compiler cannot read is left out; `compile.tsv` in the work folder names
-   each such seed and the reason. The QuickJS seeds are a part of the
-   JavaScript seeds, so one compile serves both targets.
+   each such seed and the reason. The compile reads the JavaScript seeds
+   and the QuickJS seeds, so one compile serves both targets. (The
+   QuickJS seeds are a part of the JavaScript seeds, but with
+   `--seed-count` or `--seed-max-bytes` the two subsets can differ.)
 2. The seed import, once for each target:
 
    ```
@@ -338,7 +360,9 @@ The limit leaves out 42 of the 5,254 compiled JavaScript seed programs
 `--fuzzilli-seed-sample N` imports only the programs of a fixed sample of
 `N` seeds of each target. The sample follows the rule of the validity
 check, with the random seed 1. Use it for a quick check of the default
-mode.
+mode. It cannot go with `--seed-count` or `--seed-max-bytes`: with a seed
+subset, the import takes all programs of the subset, so that each seeded
+tool gets the same seeds.
 
 Each seeded run then starts from a copy of the imported corpus (`--resume`).
 Fuzzilli imports it again with no minimization, which takes seconds to
