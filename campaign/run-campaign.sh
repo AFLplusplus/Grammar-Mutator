@@ -129,8 +129,9 @@ Options:
                    --resume, --fuzzilli-import-mode, --fuzzilli-seed-sample,
                    --fuzzilli-max-instructions, --new-seed-sets, --harness,
                    --mixed-dict, --mixed-no-det, --afl-dict-no-det,
-                   --token-dict, or --donor-snippets). The mutator settings of --env reach the
-                   benchmark program of the check
+                   --token-dict, or --donor-snippets). The mutator
+                   settings of --env reach the benchmark program of the
+                   check
   --validity-targets LIST
                    check only these targets of the validity check,
                    separated by commas, for example js,ruby (default: all
