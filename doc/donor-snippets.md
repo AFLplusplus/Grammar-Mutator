@@ -49,7 +49,8 @@ It also tries calls with argument lists of the length of the constructor, and th
 4. It makes the candidates: each function and each method of each prototype or class, on each receiver, with each argument list. A getter and a setter (JavaScript), and a call with a block (Ruby), are candidates too.
 5. It runs each candidate in a `try` or a `begin`/`rescue`, and prints the result.
 
-The fixed argument pool is `0 1 -1 8 3.5 "abc" [1, 2, 3] {a: 1}`, a function, `null`, and `undefined` (JavaScript), and the same values with `:abc`, `(1..3)`, `nil`, `true`, `false`, and a proc (Ruby).
+The fixed argument pool of JavaScript is `0 1 -1 8 3.5 "abc" [1, 2, 3] {a: 1}`, a function, `null`, and `undefined`.
+The fixed argument pool of Ruby has the first 8 values of the JavaScript pool, and also `:abc`, `(1..3)`, `nil`, `true`, `false`, and a proc.
 The pool grows from the receivers:
 
 - JavaScript: a primitive of a new type, an indexed object of a prototype that no global has, a Proxy, and an iterator.
@@ -202,7 +203,7 @@ The tool also prints them as `NAME=VALUE` lines.
 | `language` | `javascript` or `ruby` |
 | `candidates` | The number of candidates |
 | `snippets` | The number of snippet files |
-| `left_out` | The candidates that are not snippets, by cause: `error` (the call gave an error), `crash`, `abort`, `timeout`, `exit`, `duplicate` (the text of an earlier snippet), and `cut` |
+| `left_out` | The candidates that are not snippets, for each cause. The causes are `error` (the call gave an error), `crash`, `abort`, `timeout`, `exit`, `duplicate` (the text of an earlier snippet), and `cut` |
 | `probes_left_out` | The probes that stopped the target, by cause |
 | `cut` | The limit, *K* (`per_group`, or `null` with no cut), and the number of groups |
 | `pool` | The argument pool |
