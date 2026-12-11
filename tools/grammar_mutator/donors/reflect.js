@@ -21,14 +21,23 @@
 //   var REFLECT_TO = <n>;       the script stops before this candidate
 //   var REFLECT_SKIP = [...];   the probes not to do
 //   var REFLECT_MODE = "...";   the candidates: "calls" (the calls of the
-//                               builtins) or "ops" (the operators of the
-//                               language with the values of the pool)
+//                               builtins), "ops" (the operators of the
+//                               language with the values of the pool),
+//                               "check" (only the calls of REFLECT_PICK), or
+//                               "texts" (the calls with the texts)
+//   var REFLECT_TEXTS = [...];  the texts of mode texts
+//   var REFLECT_PICK = [...];   the numbers of the calls of mode check, in
+//                               order. They get the new numbers 0, 1, ...
 // The script prints these lines:
 //   @@PROBE <json>             a probe starts (a receiver code or a label)
 //   @@POOL <json>              the argument pool
 //   @@TRY <i> <json> <json>    candidate i starts (its code and its group key)
 //   @@KEEP <i>                 candidate i ran with no error
+//   @@TEXT <i> <json>          the result of candidate i is a text (modes
+//                               calls and check, 1 to 100 characters)
 //   @@THROW <i>                candidate i threw an error
+//   @@SAME <i>                 candidate i ran, but its text does not change
+//                               the result (mode texts)
 //   @@CANDIDATES <n>           the number of candidates (after the last one)
 //   @@DONE                     the end of the script
 (function (G) {
@@ -45,6 +54,16 @@
   var to = (typeof G.REFLECT_TO === "number") ? G.REFLECT_TO : Infinity;
   var skip = (G.REFLECT_SKIP instanceof Array) ? G.REFLECT_SKIP : [];
   var MODE = (typeof G.REFLECT_MODE === "string") ? G.REFLECT_MODE : "calls";
+  var TEXTS = (G.REFLECT_TEXTS instanceof Array) ? G.REFLECT_TEXTS : [];
+  var PICK = {};
+  if (G.REFLECT_PICK instanceof Array) {
+    for (var p0 = 0; p0 < G.REFLECT_PICK.length; p0++) PICK[G.REFLECT_PICK[p0]] = 1;
+  }
+  // The place of text k in the code of a candidate of mode texts: \u0001k\u0001
+  var PH = "\u0001";
+  var PH_RE = /\u0001([0-9]+)\u0001/g;
+  // Mode texts uses the texts only for the candidates, not for the probes
+  var textsOn = false;
   // The script throws this value at REFLECT_TO
   var STOP = {};
 
@@ -73,8 +92,14 @@
   // The argument lists for a function of length n: () once, then one list
   // for each pool entry k with max(n, 1) arguments pool[k], pool[k+1], ...
   // A function of length 0 can take any count, so it also gets 2 arguments.
+  // In mode texts, a candidate gets one list for each text: the text alone.
   function argLists(n) {
     var lists = [""], k, i, a, counts, c;
+    if (MODE === "texts" && textsOn) {
+      lists = [];
+      for (k = 0; k < TEXTS.length; k++) lists.push(PH + k + PH);
+      return lists;
+    }
     if (n > 4) n = 4;
     counts = (n < 1) ? [1, 2] : [n];
     for (c = 0; c < counts.length; c++) {
@@ -341,15 +366,51 @@
   // The script makes and tests the candidates one by one, because the heap
   // of a small engine cannot hold the list. The order is fixed, so an index
   // names a candidate.
-  var count = 0;
+  var count = 0, picked = 0;
   function add(code, key) {
     var idx = count++;
+    if (MODE === "check") {
+      if (!PICK.hasOwnProperty(idx)) return;
+      idx = picked++;
+    }
     if (idx < from) return;
     if (idx >= to) throw STOP;
+    if (MODE === "texts") { addText(idx, code, key); return; }
     out("@@TRY " + idx + " " + stringify(code) + " " + stringify(key));
-    var threw = false;
-    try { indirectEval(code); } catch (e) { threw = true; }
+    var threw = false, r;
+    try { r = indirectEval(code); } catch (e) { threw = true; }
     out((threw ? "@@THROW " : "@@KEEP ") + idx);
+    if (!threw && (MODE === "calls" || MODE === "check") && typeof r === "string" &&
+        r.length > 0 && r.length <= 100) {
+      out("@@TEXT " + idx + " " + stringify(r));
+    }
+  }
+
+  // A signature of a result, to compare two results
+  function resultSig(x) {
+    var s;
+    try { s = stringify(x); } catch (e) { s = undefined; }
+    if (typeof s !== "string") { try { s = String(x); } catch (e2) { s = "?"; } }
+    return typeof x + "|" + s;
+  }
+
+  // Mode texts: the call with the text must run with no error, and the same
+  // call with "abc" must fail or give another result. The "abc" call runs
+  // twice: two different results drop the candidate (a result that changes
+  // by itself does not count).
+  function addText(idx, code, key) {
+    var real = code.replace(PH_RE, function (m, k) { return stringify(TEXTS[+k]); });
+    var plain = code.replace(PH_RE, function () { return "\"abc\""; });
+    out("@@TRY " + idx + " " + stringify(real) + " " + stringify(key));
+    var r, a1, a2;
+    try { r = indirectEval(real); } catch (e) { out("@@THROW " + idx); return; }
+    var keep = true;
+    try { a1 = indirectEval(plain); a2 = indirectEval(plain); } catch (e2) { keep = null; }
+    if (keep !== null) {
+      var s1 = resultSig(a1);
+      keep = (s1 === resultSig(a2)) && s1 !== resultSig(r);
+    }
+    out((keep === false ? "@@SAME " : "@@KEEP ") + idx);
   }
 
   // The operators of the language. The list is knowledge of the language,
@@ -412,9 +473,12 @@
         lists = argLists(d.value.length);
         for (l = 0; l < lists.length; l++) add(target + "(" + lists[l] + ");", key);
       } else {
-        if (d.get) add(target + ";", key);
+        // Mode texts has no getter (it takes no argument), and a setter
+        // gets the texts
+        if (d.get && MODE !== "texts") add(target + ";", key);
         if (d.set) {
-          for (l = 0; l < POOL.length; l++) add(target + " = " + POOL[l] + ";", key + " =");
+          var vals = (MODE === "texts") ? argLists(1) : POOL;
+          for (l = 0; l < vals.length; l++) add(target + " = " + vals[l] + ";", key + " =");
         }
       }
     }
@@ -447,8 +511,10 @@
           try { h = gpo(h); } catch (e) { h = null; }
         }
         if (isConstructor(v)) {
+          // Mode texts uses only the first receiver of a constructor
           var recv = receivers[name];
-          for (k = 0; k < recv.length; k++) addChain(recv[k][1], recvExpr(recv[k][0]), v.prototype);
+          var nrecv = (MODE === "texts" && recv.length > 1) ? 1 : recv.length;
+          for (k = 0; k < nrecv; k++) addChain(recv[k][1], recvExpr(recv[k][0]), v.prototype);
         }
       } else {
         addMembers(v, name);
@@ -459,8 +525,9 @@
   }
 
   try {
+    textsOn = true;
     if (MODE === "ops") addOps(); else addAll();
-    out("@@CANDIDATES " + count);
+    out("@@CANDIDATES " + (MODE === "check" ? picked : count));
   } catch (e) {
     if (e !== STOP) throw e;
   }
