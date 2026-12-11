@@ -34,7 +34,7 @@ from unittest import mock
 
 from grammar_mutator.coverage import profile as p
 from grammar_mutator.coverage import proofs as pf
-from grammar_mutator.coverage import replay
+from grammar_mutator.coverage import reachable, replay
 from grammar_mutator.coverage import report as r
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1578,25 +1578,33 @@ class GcClangTest(CompiledTargetTest):
             subprocess.run(["nm", str(self.tmp / "gc")], capture_output=True, text=True, check=True).stdout,
         )
 
+    # Two tables of function pointers with the same kind of data section. Main
+    # uses one table. The names have C linkage, also in C++.
+    TABLES = (
+        '#ifdef __cplusplus\nextern "C" {\n#endif\n'
+        "int used(int a) { return a + 1; }\nint only_in_table(int a) { return a * 3; }\n"
+        "int (*used_table[])(int) = { used };\nint (*unused_table[])(int) = { only_in_table };\n"
+        "int main(int argc, char **argv) { (void)argv; return used_table[0](argc); }\n"
+        "#ifdef __cplusplus\n}\n#endif\n"
+    )
+
+    def assert_the_unused_table_and_its_function_go(self, wrapper: str, suffix: str) -> None:
+        """Link TABLES with WRAPPER. In one shared section, the used table would keep the unused table."""
+        log = self.gc_link(self.TABLES, wrapper, suffix)
+        sections = [section for _path, section in reachable.removed_sections(log)]
+        data = [section for section in sections if section.startswith(".data")]
+        self.assertTrue(any(section.endswith(".unused_table") for section in data), log)
+        self.assertFalse(any(section.endswith(".used_table") for section in data), log)
+        self.assertIn(".text.only_in_table", sections, log)
+        self.assertNotIn(".text.used", sections, log)
+
     def test_the_linker_removes_a_function_that_only_an_unused_table_holds(self) -> None:
-        # The two tables have the same kind of data section. In one shared
-        # section, the used table keeps the unused table and its function.
-        text = (
-            "int used(int a) { return a + 1; }\nint only_in_table(int a) { return a * 3; }\n"
-            "int (*used_table[])(int) = { used };\nint (*unused_table[])(int) = { only_in_table };\n"
-            "int main(int argc, char **argv) { (void)argv; return used_table[0](argc); }\n"
-        )
+        self.assert_the_unused_table_and_its_function_go("gc-clang", ".c")
+
+    def test_gc_clang_plus_plus_gives_each_data_object_a_section(self) -> None:
         if not os.access(self.bindir / "clang++", os.X_OK):
             self.skip_or_fail("clang++ is missing")
-        for wrapper, suffix in (("gc-clang", ".c"), ("gc-clang++", ".cc")):
-            with self.subTest(wrapper=wrapper):
-                for path in (self.tmp / wrapper, self.tmp / "gc"):
-                    path.unlink(missing_ok=True)
-                log = self.gc_link(text, wrapper, suffix)
-                removed = [line for line in log.splitlines() if "removing unused section" in line]
-                self.assertTrue(any("unused_table" in line for line in removed), log)
-                self.assertTrue(any("only_in_table" in line for line in removed), log)
-                self.assertFalse(any("used_table" in line.replace("unused_table", "") for line in removed), log)
+        self.assert_the_unused_table_and_its_function_go("gc-clang++", ".cc")
 
 
 def short(name: str) -> str:
