@@ -165,6 +165,23 @@ make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascr
      G4_SUPPORT_DIR=grammars/g4/javascript/Cpp
 ```
 
+### Symbols with No Space Between Them
+
+The generator puts a space after each token. So if the language writes two
+symbols with no space between them, the grammar must make them one lexer
+token. For example, a JavaScript private name `#x` is one token:
+
+```antlr
+PrivateIdentifier: '#' IdentifierStart IdentifierPart*;
+```
+
+With the two tokens `'#'` and a name, the generator writes `# x`, which is a
+syntax error. The token `?.` of an optional member access is another example.
+With one token, the parser also rejects the space, as the language does. If
+the grammar has action code that reads token types, add the new token there
+too. For example, the JavaScript lexer must not read a `/` after a private
+name as the start of a regular expression.
+
 ### Limits
 
 - A grammar must have no action code, or it must have C++ base classes.
@@ -249,7 +266,8 @@ The `.g4` outputs also show limits of the grammar and of the generator:
   generator puts a space after each token. So a new subtree held `@ x`,
   which is not valid Ruby. A local change now makes each variable with a
   sigil one token (see
-  [grammars/g4/ruby/README.md](../grammars/g4/ruby/README.md#local-changes)).
+  [grammars/g4/ruby/README.md](../grammars/g4/ruby/README.md#local-changes)
+  and [Symbols with No Space Between Them](#symbols-with-no-space-between-them)).
 
 ## Alternative Weights
 
