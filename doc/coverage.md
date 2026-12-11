@@ -414,14 +414,14 @@ The totals of the two builds, with a replay of the QuickJS seed set (5,423 files
 
 The new build has no `qjs.c` (99 of 249 regions covered), and it has the harness (38 of 80 regions) and the status header (8 of 30).
 The generated list removes 890 regions, the hand-written list removed 295.
-In `quickjs.c`, the harness covers 6 more regions: 2 come from the separate compile and run steps of the harness (`JS_EvalFunction`), and 4 are in the parser.
+In `quickjs.c`, the harness covers 6 more regions. Two come from the separate compile and run steps of the harness (`JS_EvalFunction`). Four are in the parser.
 The strict replay of the new build passes: no test case covers excluded code.
 
 A replay through the harness runs a test case as the shell does.
 The harness gives the same global functions, the same `scriptArgs`, and the same module loader.
 It runs `shims.js` and the test case as scripts, and runs the jobs and timers after the last file.
 The exit code is the exit code of `qjs`.
-A check ran each file through `qjs --script -I shims.js FILE` and through the harness: 5,423 seeds, 808 files of a Fuzzilli corpus, and 6,289 entries of an AFL++ queue.
+A check ran each file through `qjs --script -I shims.js FILE` and through the harness. It used 5,423 seeds, 808 files of a Fuzzilli corpus, and 6,289 entries of an AFL++ queue.
 Each file gave the same exit code and the same standard output on both (463 queue entries exit with 1).
 So a replay of the queue of another fuzzer gives the same runs as with the shell.
 One difference: a test case that starts the coverage build with `os.exec` can give it no option, because the harness has none.
