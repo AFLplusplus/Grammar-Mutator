@@ -23,6 +23,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from grammar_mutator.grammar import standard_texts as st
 
@@ -70,11 +71,6 @@ class JavaScriptTextsTest(unittest.TestCase):
         lines = printed.getvalue().splitlines()
         self.assertIn(f"{st.REGEX_KEY}={len(self.regex)}", lines)
         self.assertIn(f"{st.STRING_KEY}={len(self.strings)}", lines)
-        # The counts of the groups of a key add up to the count of the key:
-        # a group counts only its texts that no earlier group has
-        for key, texts in self.texts.items():
-            groups = [int(line.rsplit("=", 1)[1]) for line in lines if line.split("=")[0].endswith(f" ({key})")]
-            self.assertEqual(sum(groups), len(texts), key)
 
     def test_each_text_is_one_full_literal_of_its_key(self) -> None:
         self.assertEqual(list(self.texts), [st.REGEX_KEY, st.STRING_KEY])
@@ -190,6 +186,38 @@ class JavaScriptTextsTest(unittest.TestCase):
 
 
 class ToolTest(unittest.TestCase):
+    def test_a_text_two_times_in_the_tables_is_an_error(self) -> None:
+        # A copy in two groups, and a copy in one group, of one key. The
+        # same text for another key is not a copy.
+        key = st.REGEX_KEY
+        cases = {
+            "two groups": ([("one", key, ["/a/", "/b/"]), ("two", key, ["/b/"])], "one", "two"),
+            "one group": ([("one", key, ["/y/", "/y/"])], "one", "one"),
+        }
+        for name, (groups, first, second) in cases.items():
+            with self.subTest(name), self.assertRaises(st.StandardTextsError) as raised:
+                st.texts_of(groups)
+            message = str(raised.exception)
+            self.assertIn(groups[-1][2][-1], message)
+            self.assertIn(f"group {first!r}", message)
+            self.assertIn(f"group {second!r}", message)
+        self.assertEqual(
+            st.texts_of([("one", key, ['"a"']), ("two", st.STRING_KEY, ['"a"'])]),
+            {key: ['"a"'], st.STRING_KEY: ['"a"']},
+        )
+
+    def test_the_tool_stops_on_a_copy(self) -> None:
+        def groups() -> list:
+            return [("one", st.REGEX_KEY, ["/a/"]), ("two", st.REGEX_KEY, ["/a/"])]
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(st.LANGUAGES, {"javascript": groups}):
+            out = Path(folder) / "out.json"
+            with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(st.main(["javascript", str(out)]), 1)
+            self.assertIn("standard_texts: ", err.getvalue())
+            self.assertIn("/a/", err.getvalue())
+            self.assertFalse(out.exists())
+
     def test_bad_arguments(self) -> None:
         for args in ([], ["ruby", "out"], ["javascript"]):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()) as err:

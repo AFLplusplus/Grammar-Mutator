@@ -611,20 +611,26 @@ def javascript_groups() -> list:
     return groups
 
 
-def texts_of(groups: list) -> tuple:
-    """Return the texts of GROUPS for each key (each text once, in the
-    order of the groups), and the number of texts that each group adds."""
+class StandardTextsError(Exception):
+    """A problem with the tables. The message tells the person."""
+
+
+def texts_of(groups: list) -> dict:
+    """Return the texts of GROUPS for each key, in the order of the groups.
+    A text that is two times in the groups of one key is an error: it shows
+    a wrong table entry."""
     result: dict = {}
-    added = []
-    for _name, key, texts in groups:
+    group_of: dict = {}
+    for name, key, texts in groups:
         keep = result.setdefault(key, [])
-        count = 0
         for text in texts:
-            if text not in keep:
-                keep.append(text)
-                count += 1
-        added.append(count)
-    return result, added
+            if (key, text) in group_of:
+                first = group_of[(key, text)]
+                msg = f"the text {text} of {key} is in group {first!r} and in group {name!r}"
+                raise StandardTextsError(msg)
+            group_of[(key, text)] = name
+            keep.append(text)
+    return result
 
 
 LANGUAGES = {"javascript": javascript_groups}
@@ -635,7 +641,11 @@ def main(argv: list) -> int:
         print(f"usage: python -m grammar_mutator.grammar.standard_texts {{{','.join(LANGUAGES)}}} OUT", file=sys.stderr)
         return 2
     groups = LANGUAGES[argv[0]]()
-    texts, added = texts_of(groups)
+    try:
+        texts = texts_of(groups)
+    except StandardTextsError as exc:
+        print(f"standard_texts: {exc}", file=sys.stderr)
+        return 1
     for key, values in texts.items():
         for text in values:
             if not 1 <= len(text.encode("utf-8")) <= MAX_TEXT_BYTES:
@@ -644,9 +654,8 @@ def main(argv: list) -> int:
     # The file is UTF-8 with the characters as they are, so a reader can
     # check them
     Path(argv[1]).write_text(json.dumps(texts, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    # A group counts only the texts that no earlier group has
-    for (name, key, _values), count in zip(groups, added):
-        print(f"{name} ({key})={count}")
+    for name, key, values in groups:
+        print(f"{name} ({key})={len(values)}")
     print("\n".join(f"{key}={len(values)}" for key, values in texts.items()))
     return 0
 
