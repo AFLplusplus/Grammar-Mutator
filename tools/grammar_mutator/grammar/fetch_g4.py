@@ -107,6 +107,23 @@ commandArg
 
 // ---------- Literals ----------""",
     ),
+    # A variable with a sigil (@x, @@x, $g, $0, $!) is one token, as in Ruby.
+    # The generator writes a space after each token, and Ruby rejects "@ x".
+    Change("RubyParser.g4", "| IVAR_SIGIL IDENTIFIER", "| IVAR"),
+    Change("RubyParser.g4", "| AT_AT IDENTIFIER", "| CVAR"),
+    Change("RubyParser.g4", "| GVAR_SIGIL IDENTIFIER", "| GVAR"),
+    Change(
+        "RubyLexer.g4",
+        "AT_AT: '@@';",
+        r"""CVAR: '@@' VAR_NAME;
+fragment VAR_NAME: [A-Za-z_] [A-Za-z0-9_]*;
+fragment GVAR_NAME: VAR_NAME | [0-9]+ | [~*$?!@/\\;,.=:<>"&`'+];""",
+    ),
+    Change("RubyLexer.g4", "IVAR_SIGIL: '@';", "IVAR: '@' VAR_NAME;"),
+    Change("RubyLexer.g4", "GVAR_SIGIL: '$';", "GVAR: '$' GVAR_NAME;"),
+    Change("RubyLexer.g4", "DM_AT_AT: '@@' -> type(AT_AT);", "DM_CVAR: '@@' VAR_NAME -> type(CVAR);"),
+    Change("RubyLexer.g4", "DM_IVAR_SIGIL: '@' -> type(IVAR_SIGIL);", "DM_IVAR: '@' VAR_NAME -> type(IVAR);"),
+    Change("RubyLexer.g4", "DM_GVAR_SIGIL: '$' -> type(GVAR_SIGIL);", "DM_GVAR: '$' GVAR_NAME -> type(GVAR);"),
 )
 
 GRAMMARS: dict[str, Grammar] = {
@@ -121,7 +138,10 @@ GRAMMARS: dict[str, Grammar] = {
         },
         dest="grammars/g4/ruby",
         changes=RUBY_CHANGES,
-        changed={"RubyParser.g4": "a52568fa23d8a089ec14d93030dc0a60a2fa2101c253a3f5d5d80aa56af54384"},
+        changed={
+            "RubyLexer.g4": "ee817fa9b9db38a259e687eeb97bcc9632f1e2e8b270c0899557a9e3de5a1e3b",
+            "RubyParser.g4": "a5ebb037472acd31839457b9ed06911e4963f4abddf5fa3dfeb9668680bc58e3",
+        },
     ),
 }
 

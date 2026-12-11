@@ -20,8 +20,8 @@ dd6683bcb0d09729fea5b7d47eb4c234200b7ac988c3b53a3223b2b6a09e3033  RubyParser.g4
   default fetch):
 
 ```
-a7acf738ce75cadd069e13bf38cb7e54cccf09f6009fb51ba49bc6210b3f83b4  RubyLexer.g4
-a52568fa23d8a089ec14d93030dc0a60a2fa2101c253a3f5d5d80aa56af54384  RubyParser.g4
+ee817fa9b9db38a259e687eeb97bcc9632f1e2e8b270c0899557a9e3de5a1e3b  RubyLexer.g4
+a5ebb037472acd31839457b9ed06911e4963f4abddf5fa3dfeb9668680bc58e3  RubyParser.g4
 ```
 
 ## Fetch and Build
@@ -49,9 +49,19 @@ the same way (see [campaigns/README.md](../../../doc/campaigns/README.md#the-rub
 
 The fetch module (`RUBY_CHANGES` in
 `tools/grammar_mutator/grammar/fetch_g4.py`) holds a short list of changes
-to `RubyParser.g4`. Each change replaces one line, or a part of one line,
-that is in the file exactly one time. So the repository holds almost no
-text of the upstream files. The changes let the parser accept these forms:
+to `RubyLexer.g4` and `RubyParser.g4`. Each change replaces one line, or a
+part of one line, that is in its file exactly one time. So the repository
+holds almost no text of the upstream files.
+
+The lexer changes make a variable with a sigil one token, as in Ruby:
+`@x`, `@@x`, `$g`, and the special global variables such as `$0`, `$1`,
+`$_`, and `$!`. Upstream has the sigil and the name as two tokens. The
+generator writes a space after each token, so it wrote `@ x`, which Ruby
+rejects. Now the parser also rejects `@ x`. A name after a sigil can start
+with an upper-case letter, for example `@Foo` or `$DEBUG`. The lexer does
+not have the option variables, such as `$-w`.
+
+The parser changes let the parser accept these forms:
 
 - a keyword as a method name after `.`, `&.`, or `::`, for example
   `x.class`, `x.end`, or `obj.then`;

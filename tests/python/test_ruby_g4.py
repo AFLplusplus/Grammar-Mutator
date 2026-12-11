@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import random
 import subprocess
 import sys
 import tempfile
@@ -28,10 +29,10 @@ import threading
 import unittest
 from pathlib import Path
 
-from g4_helpers import ROOT, require_antlr_jar
+from g4_helpers import ROOT, require_antlr_jar, require_meta_parser
 
 from grammar_mutator.grammar import fetch_g4
-from grammar_mutator.grammar.g4_to_json import load_module
+from grammar_mutator.grammar.g4_to_json import convert_with_map, load_module
 from grammar_mutator.seeds import ruby as rb_seeds
 
 
@@ -67,8 +68,20 @@ def syntax_errors(lexer_class: type, parser_class: type, text: str) -> list[str]
     return errors.errors
 
 
+def generate(rules: dict[str, list[list[str]]], symbol: str, rng: random.Random, depth: int = 0) -> str:
+    """Expand `symbol` of the JSON grammar `rules` with random alternatives,
+    as the generator does. From a depth of 20, take the last alternative. In
+    a repeat helper, it is the empty alternative."""
+    if symbol not in rules:
+        return symbol
+    alternatives = rules[symbol]
+    alternative = rng.choice(alternatives) if depth < 20 else alternatives[-1]
+    return "".join(generate(rules, item, rng, depth + 1) for item in alternative)
+
+
 class RubyGrammarTest(unittest.TestCase):
     tmp: tempfile.TemporaryDirectory
+    files: list[Path]
     lexer: type
     parser: type
     recursion_limit: int
@@ -93,6 +106,7 @@ class RubyGrammarTest(unittest.TestCase):
             capture_output=True,
         )
         # The generated modules have the names of the grammars
+        cls.files = files
         cls.lexer = load_module("RubyLexer", gen / "RubyLexer.py").RubyLexer
         cls.parser = load_module("RubyParser", gen / "RubyParser.py").RubyParser
         cls.recursion_limit = sys.getrecursionlimit()
@@ -127,6 +141,38 @@ class RubyGrammarTest(unittest.TestCase):
         ]:
             with self.subTest(text=text):
                 self.assertEqual(syntax_errors(self.lexer, self.parser, text), [])
+
+    def test_a_variable_with_a_sigil_is_one_token(self) -> None:
+        from antlr4 import InputStream  # noqa: PLC0415
+
+        for name in ["@x", "@@x", "$g", "@Foo_1", "@@_y", "$DEBUG", "$0", "$12", "$_", "$!", "$~", "$\\"]:
+            with self.subTest(name=name):
+                tokens = self.lexer(InputStream(f"{name} = 1\n")).getAllTokens()
+                self.assertEqual(tokens[0].text, name)
+                self.assertEqual(syntax_errors(self.lexer, self.parser, f"p {name}\n"), [])
+        # The sigil and the name are one token also in a block and in an
+        # interpolation (the lexer has a mode for them)
+        self.assertEqual(syntax_errors(self.lexer, self.parser, 'x { @a + @@b }\n"#{$c}"\n'), [])
+
+    def test_rejects_a_space_after_a_sigil(self) -> None:
+        # Ruby reads "@ x" as an error, not as a variable
+        for text in ["@ x = 1\n", "@@ x = 1\n", "$ g = 1\n", "x { @ a }\n"]:
+            with self.subTest(text=text):
+                self.assertNotEqual(syntax_errors(self.lexer, self.parser, text), [])
+
+    def test_generated_variables_have_no_space_after_the_sigil(self) -> None:
+        require_meta_parser()
+        rules, parse_map = convert_with_map(self.files)
+        symbol = parse_map["parser_rules"]["variableRef"]
+        rng = random.Random(0)
+        texts = {generate(rules, symbol, rng) for _ in range(200)}
+        for sigil in ["@", "@@", "$"]:
+            self.assertTrue(any(text.startswith(sigil) for text in texts), sigil)
+        for text in sorted(texts):
+            with self.subTest(text=text):
+                # Only the separator after the token is a space ("$$" is a name)
+                self.assertNotRegex(text.rstrip(), r"\s")
+                self.assertEqual(syntax_errors(self.lexer, self.parser, f"p {text}\n"), [])
 
     def test_accepts_the_corpus(self) -> None:
         for path in sorted((ROOT / "tests/g4/corpus/ruby").iterdir()):
