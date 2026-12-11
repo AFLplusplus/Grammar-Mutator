@@ -157,8 +157,8 @@ class RubyGrammarTest(unittest.TestCase):
                 tokens = self.lexer(InputStream(f"{name} = 1\n")).getAllTokens()
                 self.assertEqual(tokens[0].text, "$0")
                 self.assertNotEqual(syntax_errors(self.lexer, self.parser, f"p {name}\n"), [])
-        # The sigil and the name are one token also in a block and in an
-        # interpolation (the lexer has a mode for them)
+        # The sigil and the name are one token also in a block, and in an
+        # interpolation, which the lexer reads in its code mode
         self.assertEqual(syntax_errors(self.lexer, self.parser, 'x { @a + @@b }\n"#{$c}"\n'), [])
 
     def test_rejects_a_space_after_a_sigil(self) -> None:
