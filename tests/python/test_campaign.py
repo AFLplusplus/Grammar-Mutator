@@ -34,6 +34,7 @@ from elf_helpers import make_elf
 from test_afl_dict import afl_read
 
 from grammar_mutator.campaign import baselines, collect, report
+from grammar_mutator.grammar.g4_c_gen import PARSE_MAP_VERSION
 
 CAMPAIGN_DIR = Path(__file__).resolve().parents[2] / "campaign"
 
@@ -3999,7 +4000,7 @@ class InContainerPlanTest(TempDirTest):
         words = self.runs(result.stdout)["js-mixed"]["afl_command"].split()
         self.assertEqual(words.count("-x"), 1)
         self.assertTrue(words[words.index("-x") + 1].endswith("/token-dict/js/names.dict"))
-        # Without the option, no run has a dictionary of names
+        # Without the option, no run has a dictionary of its target
         result = self.plan("--runs", "js-custom,js-mixed,js-afl-dict")
         self.assertNotIn("token_dict", result.stdout)
         self.assertNotIn("names", result.stdout)
@@ -4244,7 +4245,7 @@ SUBSET_GENERATED = {"0": "x = 1\n", "1": "y = 2\n", "2": "z = 3\n"}
     sys.platform.startswith("linux") and bash_has_maps(), "in-container.sh needs Linux and bash 4 or later"
 )
 class InContainerSeedsTest(TempDirTest):
-    """The seed steps and the dictionary of names of in-container.sh, with a
+    """The seed steps and the target dictionary of in-container.sh, with a
     fake Python and small seed sets in place of the downloads and of the
     committed sets."""
 
@@ -4348,6 +4349,10 @@ class InContainerSeedsTest(TempDirTest):
         # The JavaScript grammar has the keys of the standard texts
         grammar.update({"<StringLiteral>": [['"s"']], "<RegularExpressionLiteral>": [["/r/"]]})
         write(opt / "gm-js" / "grammars" / "g4_grammar.json", json.dumps(grammar))
+        # The token keys of the JavaScript build: <start> is a rule, not a token
+        token_keys = {"<x>": "X", "<StringLiteral>": "StringLiteral", "<RegularExpressionLiteral>": "Regex"}
+        parse_map = {"version": PARSE_MAP_VERSION, "token_keys": token_keys, "kinds": {}}
+        write(opt / "gm-js" / "grammars" / "g4_parse_map.json", json.dumps(parse_map))
         write(self.dir / "tools" / "standard-texts" / "javascript.json", json.dumps(STANDARD_TEXTS))
         # The json grammar has the name of a method as a terminal, the .g4
         # grammar has not
@@ -4396,6 +4401,7 @@ class InContainerSeedsTest(TempDirTest):
         steps = [c for c in (self.dir / "python.log").read_text().splitlines() if "grammar.token_dict" in c]
         self.assertEqual(len(steps), 1, steps)
         self.assertIn(f"strings {self.dir}/opt/harness/jerry-status ", steps[0])
+        self.assertIn(f" --parse-map {self.dir}/opt/gm-js/grammars/g4_parse_map.json ", steps[0])
         self.assertIn(f" --texts {self.dir}/tools/standard-texts/javascript.json ", steps[0])
         calls = self.afl_calls()
         self.assertEqual(calls["js-custom"][0], f"TOKEN_DICT={folder}/token-dict.json")
@@ -4624,14 +4630,20 @@ class InContainerSeedsTest(TempDirTest):
         self.assertFalse((self.dir / "afl-fuzz.log").exists())
 
     def test_a_bad_file_of_standard_texts_stops_the_campaign(self) -> None:
-        # A key that the grammar of the target does not have
-        self.token_dict_files()
-        write(self.dir / "tools" / "standard-texts" / "javascript.json", json.dumps({"<Number>": ["1"]}))
-        result = self.run_container("--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--token-dict")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('javascript.json: the grammar has no token type "<Number>"', result.stdout + result.stderr)
-        self.assertIn("in-container.sh: js: the dictionary of the target failed", result.stderr)
-        self.assertFalse((self.dir / "afl-fuzz.log").exists())
+        # A key that the grammar does not have, and a rule of the grammar
+        # that is not a token key of the build
+        for key in ("<Number>", "<start>"):
+            with self.subTest(key=key):
+                self.token_dict_files()
+                shutil.rmtree(self.work, ignore_errors=True)
+                write(self.dir / "tools" / "standard-texts" / "javascript.json", json.dumps({key: ["1"]}))
+                result = self.run_container(
+                    "--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--token-dict"
+                )  # fmt: skip
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f'javascript.json: the grammar has no token type "{key}"', result.stdout + result.stderr)
+                self.assertIn("in-container.sh: js: the dictionary of the target failed", result.stderr)
+                self.assertFalse((self.dir / "afl-fuzz.log").exists())
 
     def test_versions_record_the_no_det_options(self) -> None:
         self.token_dict_files()

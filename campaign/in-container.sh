@@ -714,12 +714,16 @@ token_dict_folder() {
 # TOKEN_TEXTS holds the files of standard literal texts of the language of
 # the target (grammars/standard-texts in the repository, standard-texts in
 # the campaign tools). JavaScript has one file. Ruby has none for now.
+# TOKEN_PARSE_MAP is the parse map of the mutator build. The tool checks
+# the keys of the texts against its token keys.
 token_target() {
   TOKEN_TEXTS=()
+  TOKEN_PARSE_MAP=
   case "$1" in
     js|qjs)
       TOKEN_ARGS=(--token '<Identifier>=[A-Za-z_$][A-Za-z0-9_$]*')
       TOKEN_TEXTS=("$TOOLS/standard-texts/javascript.json")
+      TOKEN_PARSE_MAP=$OPT/gm-js/grammars/g4_parse_map.json
       TOKEN_GRAMMAR=$OPT/gm-js/grammars/g4_grammar.json
       TOKEN_PROGRAM=$JERRY_STATUS
       if [ "$1" = qjs ]; then
@@ -742,9 +746,10 @@ token_target() {
 # resume keeps it). The names are the strings of the status harness of the
 # target, because it holds the engine. The standard texts (TOKEN_TEXTS) come
 # after them. The files do not depend on a seed, on coverage, or on a result
-# of a run. make.txt has a line KEY=N for each key, the line names=N (the
-# number of texts of names.dict), and left_out=N if names.dict leaves out
-# texts of more than 128 bytes.
+# of a run. make.txt has these lines:
+# - KEY=N for each key;
+# - names=N, the number of texts of names.dict;
+# - left_out=N, only if names.dict leaves out texts of more than 128 bytes.
 make_token_dict() {
   local folder file what
   local -a texts=()
@@ -753,6 +758,9 @@ make_token_dict() {
   token_target "${1%%-*}"
   what="the strings of $TOKEN_PROGRAM"
   for file in ${TOKEN_TEXTS[@]+"${TOKEN_TEXTS[@]}"}; do
+    if [ ${#texts[@]} -eq 0 ]; then
+      texts=(--parse-map "$TOKEN_PARSE_MAP")
+    fi
     texts+=(--texts "$file")
     what="$what and the texts of $file"
   done

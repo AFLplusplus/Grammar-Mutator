@@ -8,12 +8,12 @@
 #
 #   http://www.apache.org/licenses/LICENSE-2.0
 #
-"""Make a dictionary of names from the strings of a target program.
+"""Make the dictionary of a target: names from its strings, and standard texts.
 
 Usage: python -m grammar_mutator.grammar.token_dict strings BINARY
            --token KEY=REGEX [--token KEY=REGEX ...]
            --grammar GRAMMAR_JSON [--grammar GRAMMAR_JSON ...]
-           [--texts FILE ...] --out FILE [--afl-dict FILE]
+           [--parse-map PARSE_MAP --texts FILE ...] --out FILE [--afl-dict FILE]
 
 BINARY is an ELF file. The command reads its bytes and runs no program. It
 reads only the sections whose name starts with .rodata. It does not read the
@@ -32,8 +32,10 @@ dictionary with each text one time, for all keys.
 
 With --texts, the command adds the texts of a file of standard texts (see
 grammar_mutator.grammar.standard_texts), in the order of the files. The file
-has the format of TOKEN_DICT. Each key must be a nonterminal of a grammar,
-and each text must have 1 to 256 bytes. The texts of a key come after its
+has the format of TOKEN_DICT. --texts needs --parse-map: the parse map of
+the .g4 build (grammars/g4_parse_map.json). Each key must be a token key of
+the parse map, and each text must have 1 to 256 bytes. These are the checks
+of token_dict_check, so the mutator accepts the dictionary. The texts of a key come after its
 names, and the command keeps each text once. It does not remove a terminal
 from these texts, because each text is a full literal.
 
@@ -56,6 +58,7 @@ from pathlib import Path
 
 from grammar_mutator.grammar import afl_dict
 from grammar_mutator.grammar.alternatives import object_pairs, parse_weights
+from grammar_mutator.grammar.g4_c_gen import GrammarError, token_keys_of
 from grammar_mutator.grammar.token_dict_check import check_token_dict
 
 # The length of a string in characters. The longest text is far below the
@@ -154,14 +157,22 @@ def parse_token(value: str, tokens: dict) -> None:
         raise TokenDictError(f"--token: the pattern of {key} is not valid ({exc})") from exc
 
 
-def read_texts(path: Path, grammar_keys: set) -> list:
+def read_token_keys(path: Path) -> list:
+    """Return the token keys of the parse map PATH."""
+    try:
+        return token_keys_of(json.loads(path.read_text(encoding="utf-8")))
+    except (ValueError, GrammarError) as exc:
+        raise TokenDictError(f"{path}: not a usable parse map ({exc})") from exc
+
+
+def read_texts(path: Path, token_keys: list) -> list:
     """Return the key and texts pairs of the file of standard texts PATH.
-    Each key must be in GRAMMAR_KEYS."""
+    Each key must be in TOKEN_KEYS."""
     try:
         value = parse_weights(path.read_text(encoding="utf-8"))
     except ValueError as exc:
         raise TokenDictError(f"{path}: the file is not JSON ({exc})") from exc
-    problems = check_token_dict(sorted(grammar_keys), value)
+    problems = check_token_dict(token_keys, value)
     if problems:
         raise TokenDictError(f"{path}: {'; '.join(problems)}")
     return object_pairs(value) or []
@@ -183,12 +194,14 @@ def make_dictionary(args: argparse.Namespace) -> list:
     for value in args.token:
         parse_token(value, tokens)
     terminals = set()
-    grammar_keys = set()
     for path in args.grammar:
-        grammar = afl_dict.load_grammar(path)
-        terminals.update(literal.decode("utf-8") for literal in afl_dict.grammar_literals(grammar))
-        grammar_keys.update(grammar)
-    texts = [read_texts(path, grammar_keys) for path in args.texts]
+        terminals.update(literal.decode("utf-8") for literal in afl_dict.grammar_literals(afl_dict.load_grammar(path)))
+    texts = []
+    if args.texts:
+        if args.parse_map is None:
+            raise TokenDictError("--texts needs --parse-map (the token keys of the build)")
+        token_keys = read_token_keys(args.parse_map)
+        texts = [read_texts(path, token_keys) for path in args.texts]
     lists = token_lists(printable_strings(args.binary.read_bytes()), tokens, terminals)
     for pairs in texts:
         add_texts(lists, pairs)
@@ -223,6 +236,7 @@ def parse_args(argv: list) -> argparse.Namespace:
     strings.add_argument("binary", type=Path)
     strings.add_argument("--token", action="append", default=[], required=True, metavar="KEY=REGEX")
     strings.add_argument("--grammar", action="append", default=[], required=True, type=Path, metavar="GRAMMAR_JSON")
+    strings.add_argument("--parse-map", type=Path, metavar="PARSE_MAP")
     strings.add_argument("--texts", action="append", default=[], type=Path, metavar="FILE")
     strings.add_argument("--out", required=True, type=Path)
     strings.add_argument("--afl-dict", type=Path)
