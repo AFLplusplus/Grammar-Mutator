@@ -1170,6 +1170,20 @@ class ProofsTest(unittest.TestCase):
         self.assertEqual(proofs[1].reason, 'The asserts are off: the body of CHECK is "if (false)"')
         self.assertEqual(proofs[2].line, 10)
 
+    def test_the_proof_file_of_each_target_passes_the_reader(self) -> None:
+        # Each target of the campaign has a proof file, and the reader takes
+        # it. The QuickJS file has no option line: an option would turn off
+        # code that a test case can reach (the std and os modules, workers,
+        # jobs, and timers).
+        folder = ROOT / "campaign" / "coverage" / "proofs"
+        self.assertEqual(
+            sorted(path.name for path in folder.iterdir()), ["jerryscript.txt", "mruby.txt", "quickjs.txt"]
+        )
+        kinds = {path.stem: [proof.kind for proof in pf.read_proofs(path)] for path in folder.iterdir()}
+        self.assertTrue(kinds["jerryscript"])
+        self.assertTrue(kinds["mruby"])
+        self.assertNotIn("option", kinds["quickjs"])
+
     def test_read_proofs_rejects_a_bad_line(self) -> None:
         cases = {
             "no reason": "option -DX=1\n",
@@ -1507,7 +1521,7 @@ class CovCheckProofsTest(CompiledTargetTest):
         self.assertEqual(result.stdout, "")
         self.assertFalse(traps.exists())
         # The real proof files: the wrappers are exactly the names of the reader
-        for target in ("jerryscript", "mruby"):
+        for target in ("jerryscript", "mruby", "quickjs"):
             with self.subTest(target=target):
                 real = ROOT / "campaign" / "coverage" / "proofs" / f"{target}.txt"
                 names = [proof.words[0] for proof in pf.read_proofs(real) if proof.kind == "trap"]

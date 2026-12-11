@@ -1,0 +1,23 @@
+# The proofs of the excluded code of the QuickJS 2021-03-27 coverage build
+# (/opt/coverage/quickjs/qjs-status). This build links the status harness,
+# so the code of the qjs shell (qjs.c: the option parser, the help text, and
+# the trace allocator) is not in it. Each line below changes the build, and
+# cov-check checks the change when the image is built (see
+# doc/coverage.md). The comment above a line gives the reason. The review
+# of this file is the review of the count.
+#
+# macro NAME FILE A-B: the lines A to B of FILE are the "if (false)"
+# statement of the macro NAME. The build changes each of these lines to a
+# lone backslash, so that no other line moves.
+#
+# This file has no option line, and the image build stops if it gets one.
+# A test case can use all features of the status build: the std and os
+# modules through import(), workers, jobs, and timers. An option would
+# remove code that a test case can reach. The file is ASCII text with LF
+# line ends, with no other control character.
+#
+# The file has no proof line now. The second build (gc/) gives the proof
+# "not linked" for the functions that the harness does not call, for
+# example the bignum extensions, the memory limits, and the module
+# detection. QuickJS has no macro with an "if (false)" body: its asserts
+# use the assert of the C library, and the build keeps them.

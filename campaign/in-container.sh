@@ -456,10 +456,9 @@ MRUBY=/opt/mruby-4.0.0/bin/mruby
 # The mruby source of the image. The Ruby seed recipe reads its tests and
 # benchmarks.
 MRUBY_SRC=/opt/mruby-4.0.0
-# The source coverage builds (doc/coverage.md). The folder of each JerryScript
-# and mruby build holds its exclude list. EXCLUDE holds the QuickJS list.
+# The source coverage builds (doc/coverage.md). The folder of each build
+# holds its exclude list.
 COVERAGE=/opt/coverage
-EXCLUDE=$TOOLS/coverage-exclude
 # The other fuzzers and their target builds, in the image of
 # campaign/baselines/Dockerfile (doc/baselines.md)
 FUZZILLI=/opt/fuzzilli/FuzzilliCli
@@ -999,13 +998,11 @@ afl_command() {
 # Set the replay plan of the run folder RUN. REPLAY_TARGET is the seed set in
 # $SEEDS, and REPLAY_LIST is the exclude list. REPLAY_CMD is the command line
 # of the coverage build. REPLAY_OPTIONS holds the exclude options of the
-# replay. JerryScript and mruby use the coverage build of the status
-# harness, with the command line of the status run. Their list holds the
-# proved exclusions that the image build makes, and their replay is strict.
-# QuickJS uses the coverage build of qjs and its hand-written list. Return 1
-# for a run with no coverage build.
+# replay. Each target uses the coverage build of its status harness, with
+# the command line of the status run. Its list holds the proved exclusions
+# that the image build makes, and its replay is strict. Return 1 for a run
+# with no coverage build.
 replay_plan() {
-  local strict=(--exclude-strict)
   case "$1" in
     js-*)
       REPLAY_TARGET=js
@@ -1019,13 +1016,12 @@ replay_plan() {
       ;;
     qjs-*)
       REPLAY_TARGET=qjs
-      REPLAY_LIST=$EXCLUDE/quickjs.txt
-      REPLAY_CMD=("$COVERAGE/quickjs/qjs" --script -I "$SEEDS/shims.js" @@)
-      strict=()
+      REPLAY_LIST=$COVERAGE/quickjs/exclude.txt
+      REPLAY_CMD=("$COVERAGE/quickjs/qjs-status" "$SEEDS/shims.js" @@)
       ;;
     *) return 1 ;;
   esac
-  REPLAY_OPTIONS=(--exclude "$REPLAY_LIST" "${strict[@]}")
+  REPLAY_OPTIONS=(--exclude "$REPLAY_LIST" --exclude-strict)
 }
 
 # The run folders of the campaign result $replay that have a queue archive

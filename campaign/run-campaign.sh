@@ -826,9 +826,6 @@ done
 cp campaign/coverage/cov-check campaign/coverage/cov-traps campaign/coverage/cov-trap.h \
   "$context/tools/coverage/"
 cp -R campaign/coverage/proofs "$context/tools/coverage/proofs"
-# The exclude list of the QuickJS coverage reports goes to the late layer of
-# the campaign tools, so a change does not build the coverage builds again
-cp -R campaign/coverage/exclude "$context/tools/coverage-exclude"
 # The files of standard literal texts of the languages (--token-dict)
 cp -R grammars/standard-texts "$context/tools/standard-texts"
 if [ -d campaign/seeds ]; then
