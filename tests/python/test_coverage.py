@@ -1538,16 +1538,13 @@ class CovCheckProofsTest(CompiledTargetTest):
 
 
 class GcClangTest(CompiledTargetTest):
-    """gc-clang: one section for each function, and no inlining."""
+    """gc-clang: one section for each function and data object, and no inlining."""
 
-    def test_the_linker_removes_only_the_functions_that_no_code_calls(self) -> None:
-        source = self.tmp / "gc.c"
-        source.write_text(
-            "int used(int a) { return a + 1; }\nint unused(int a) { return a * 2; }\n"
-            "int main(int argc, char **argv) { (void)argv; return used(argc); }\n",
-            encoding="utf-8",
-        )
-        gc_clang = self.tmp / "gc-clang"
+    def gc_link(self, text: str, wrapper: str = "gc-clang", suffix: str = ".c") -> str:
+        """Compile and link TEXT with the wrapper WRAPPER and --gc-sections. Return the linker output."""
+        source = self.tmp / f"gc{suffix}"
+        source.write_text(text, encoding="utf-8")
+        gc_clang = self.tmp / wrapper
         gc_clang.symlink_to(COV_CLANG)
         env = {**os.environ, "COV_LLVM_BINDIR": str(self.bindir)}
         result = subprocess.run(
@@ -1566,13 +1563,40 @@ class GcClangTest(CompiledTargetTest):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(".text.unused", result.stderr)
+        return result.stderr
+
+    def test_the_linker_removes_only_the_functions_that_no_code_calls(self) -> None:
+        log = self.gc_link(
+            "int used(int a) { return a + 1; }\nint unused(int a) { return a * 2; }\n"
+            "int main(int argc, char **argv) { (void)argv; return used(argc); }\n"
+        )
+        self.assertIn(".text.unused", log)
         # With inlining, "used" would be a part of main, and its own copy would go
-        self.assertNotIn(".text.used", result.stderr)
+        self.assertNotIn(".text.used", log)
         self.assertNotIn(
             "__llvm_prf",
             subprocess.run(["nm", str(self.tmp / "gc")], capture_output=True, text=True, check=True).stdout,
         )
+
+    def test_the_linker_removes_a_function_that_only_an_unused_table_holds(self) -> None:
+        # The two tables have the same kind of data section. In one shared
+        # section, the used table keeps the unused table and its function.
+        text = (
+            "int used(int a) { return a + 1; }\nint only_in_table(int a) { return a * 3; }\n"
+            "int (*used_table[])(int) = { used };\nint (*unused_table[])(int) = { only_in_table };\n"
+            "int main(int argc, char **argv) { (void)argv; return used_table[0](argc); }\n"
+        )
+        if not os.access(self.bindir / "clang++", os.X_OK):
+            self.skip_or_fail("clang++ is missing")
+        for wrapper, suffix in (("gc-clang", ".c"), ("gc-clang++", ".cc")):
+            with self.subTest(wrapper=wrapper):
+                for path in (self.tmp / wrapper, self.tmp / "gc"):
+                    path.unlink(missing_ok=True)
+                log = self.gc_link(text, wrapper, suffix)
+                removed = [line for line in log.splitlines() if "removing unused section" in line]
+                self.assertTrue(any("unused_table" in line for line in removed), log)
+                self.assertTrue(any("only_in_table" in line for line in removed), log)
+                self.assertFalse(any("used_table" in line.replace("unused_table", "") for line in removed), log)
 
 
 def short(name: str) -> str:
