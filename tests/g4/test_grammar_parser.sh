@@ -504,7 +504,7 @@ test_javascript_private_names() {
   printf 'class A { #enum; #if() {} static #class; }\n' > seeds/reserved.js
   printf 'class A { #x; static has(o) { return #x in o; } }\n' > seeds/in.js
   printf 'class A { #x; static get(o) { return o?.#x; } }\n' > seeds/optional.js
-  printf 'a?.b;\n' > seeds/member.js
+  printf 'a?.b?.(1)?.[0]?.c.d;\n' > seeds/member.js
   printf 'class A { #x; m() { return this.#x / 2 / 1; } }\n' > seeds/division.js
   printf '#!/usr/bin/env node\nlet a = 1;\n' > seeds/hashbang.js
   printf 'class A { # x = 1; }\n' > seeds/split_name.js
@@ -520,6 +520,68 @@ test_javascript_private_names() {
 [!] split_optional.js: syntax error
 [!] split_use.js: syntax error
 "
+}
+
+# subtree_texts TREE: the text of each subtree of TREE, with no blanks at the
+# start and at the end, one on each line
+subtree_texts() {
+  if [ ! -f "$1" ]; then
+    fail "no tree file $1"
+    return
+  fi
+  py -c 'import sys
+from grammar_mutator.grammar.tree_file import deserialize
+texts = {}
+def walk(node):
+    if not node.children:
+        return node.val
+    text = "".join(walk(child) for child in node.children)
+    texts[text.strip()] = True
+    return text
+sys.setrecursionlimit(100000)
+walk(deserialize(open(sys.argv[1], "rb").read()))
+sys.stdout.write("".join(t + "\n" for t in texts))' "$1"
+}
+
+# expect_subtree TREE TEXT: a subtree of TREE has exactly TEXT
+expect_subtree() {
+  subtree_texts "$1" > "$dir/subtrees"
+  if ! grep -qxF -- "$2" "$dir/subtrees"; then
+    fail "$1 has no subtree \"$2\""
+  fi
+}
+
+# expect_no_subtree TREE TEXT: no subtree of TREE has exactly TEXT
+expect_no_subtree() {
+  subtree_texts "$1" > "$dir/subtrees"
+  if grep -qxF -- "$2" "$dir/subtrees"; then
+    fail "$1 has the subtree \"$2\""
+  fi
+}
+
+# The tree of "#x in obj" has the operator precedence of the language:
+# PrivateIdentifier in ShiftExpression
+test_javascript_private_in_tree() {
+  if [ "$name" != javascript ]; then
+    echo "    skipped: only for the JavaScript grammar"
+    return
+  fi
+  mkdir seeds
+  printf 'class A { #x; m(a, b) { return #x in a < b; } }\n' > seeds/relational.js
+  printf 'class A { #x; m(a, b) { return #x in a << b; } }\n' > seeds/shift.js
+  printf 'class A { #x; m(a, b) { return a?.#x in b; } }\n' > seeds/optional.js
+  run seeds trees
+  expect_code 0
+  expect_file stderr ""
+  # (#x in a) < b
+  expect_subtree trees/relational.js '#x in a'
+  expect_no_subtree trees/relational.js 'a < b'
+  # #x in (a << b)
+  expect_subtree trees/shift.js '#x in a << b'
+  expect_subtree trees/shift.js 'a << b'
+  # (a?.#x) in b
+  expect_subtree trees/optional.js 'a?.#x'
+  expect_no_subtree trees/optional.js '#x in b'
 }
 
 # The generator writes a private name and the optional member access with no
@@ -589,6 +651,7 @@ test_prints_undecodable_file_names
 test_seeds_dir_that_is_not_a_folder_exits_2
 test_ruby_generated_variables
 test_javascript_private_names
+test_javascript_private_in_tree
 test_javascript_generated_private_names
 "
 if [ $# -gt 0 ]; then

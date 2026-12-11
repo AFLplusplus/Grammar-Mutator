@@ -354,10 +354,12 @@ expressionSequence
 singleExpression
     : anonymousFunction                                 # FunctionExpression
     | Class identifier? classTail                       # ClassExpression
-    | singleExpression '?.' singleExpression            # OptionalChainExpression
+    // An optional chain: "?." and a name, arguments, or "[...]", as in the
+    // language. The upstream form "singleExpression '?.' singleExpression"
+    // took "a?.#x in b" as a?.(#x in b), not as (a?.#x) in b.
+    | singleExpression '?.' arguments                   # OptionalChainExpression
     | singleExpression '?.'? '[' expressionSequence ']' # MemberIndexExpression
-    | singleExpression '.' (identifierName | privateIdentifier) # MemberDotExpression
-    | singleExpression '?.' privateIdentifier                   # MemberDotExpression
+    | singleExpression ('.' | '?.') (identifierName | privateIdentifier) # MemberDotExpression
     // Split to try `new Date()` first, then `new Date`.
     | New identifier arguments                                             # NewExpression
     | New singleExpression arguments                                       # NewExpression
@@ -381,10 +383,14 @@ singleExpression
     | singleExpression ('+' | '-') singleExpression                        # AdditiveExpression
     | singleExpression '??' singleExpression                               # CoalesceExpression
     | singleExpression ('<<' | '>>' | '>>>') singleExpression              # BitShiftExpression
+    // PrivateIdentifier in ShiftExpression: this place gives the right operand
+    // the shift level, so "#x in a < b" is (#x in a) < b. As a prefix
+    // alternative, it can also be an operand of a higher operator. So the
+    // grammar accepts "a + #x in b" and "-#x in b", which are syntax errors.
+    | privateIdentifier In singleExpression                                # PrivateInExpression
     | singleExpression ('<' | '>' | '<=' | '>=') singleExpression          # RelationalExpression
     | singleExpression Instanceof singleExpression                         # InstanceofExpression
     | singleExpression In singleExpression                                 # InExpression
-    | privateIdentifier In singleExpression                                # PrivateInExpression
     | singleExpression ('==' | '!=' | '===' | '!==') singleExpression      # EqualityExpression
     | singleExpression '&' singleExpression                                # BitAndExpression
     | singleExpression '^' singleExpression                                # BitXOrExpression
