@@ -502,6 +502,8 @@ test_javascript_private_names() {
   mkdir seeds
   printf 'class A { #x = 1; get() { return this.#x; } }\n' > seeds/field.js
   printf 'class A { #enum; #if() {} static #class; }\n' > seeds/reserved.js
+  printf 'class A { #x; static has(o) { return #x in o; } }\n' > seeds/in.js
+  printf 'class A { #x; static get(o) { return o?.#x; } }\n' > seeds/optional.js
   printf 'a?.b;\n' > seeds/member.js
   printf '#!/usr/bin/env node\nlet a = 1;\n' > seeds/hashbang.js
   printf 'class A { # x = 1; }\n' > seeds/split_name.js
@@ -509,7 +511,7 @@ test_javascript_private_names() {
   printf 'a ? . b;\n' > seeds/split_optional.js
   run seeds trees
   expect_code 0
-  for f in field reserved member hashbang; do
+  for f in field reserved in optional member hashbang; do
     expect_tree "trees/$f.js" "$(cat "seeds/$f.js")
 "
   done

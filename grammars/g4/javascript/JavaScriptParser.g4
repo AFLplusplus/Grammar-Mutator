@@ -357,6 +357,7 @@ singleExpression
     | singleExpression '?.' singleExpression            # OptionalChainExpression
     | singleExpression '?.'? '[' expressionSequence ']' # MemberIndexExpression
     | singleExpression '.' (identifierName | privateIdentifier) # MemberDotExpression
+    | singleExpression '?.' privateIdentifier                   # MemberDotExpression
     // Split to try `new Date()` first, then `new Date`.
     | New identifier arguments                                             # NewExpression
     | New singleExpression arguments                                       # NewExpression
@@ -383,6 +384,7 @@ singleExpression
     | singleExpression ('<' | '>' | '<=' | '>=') singleExpression          # RelationalExpression
     | singleExpression Instanceof singleExpression                         # InstanceofExpression
     | singleExpression In singleExpression                                 # InExpression
+    | privateIdentifier In singleExpression                                # PrivateInExpression
     | singleExpression ('==' | '!=' | '===' | '!==') singleExpression      # EqualityExpression
     | singleExpression '&' singleExpression                                # BitAndExpression
     | singleExpression '^' singleExpression                                # BitXOrExpression

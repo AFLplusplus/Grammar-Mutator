@@ -1,4 +1,4 @@
-// Private class members and optional member access
+// Private class members, the brand check, and optional member access
 class Counter {
   #count = 0;
   #step;
@@ -27,6 +27,14 @@ class Counter {
     return this.#half;
   }
 
+  static isCounter(value) {
+    return #count in value && !(#step in value === false);
+  }
+
+  static peek(value) {
+    return value?.#count;
+  }
+
   reserved() {
     return this.#enum + this.#class + this.#if + this.#abc;
   }
@@ -35,4 +43,4 @@ class Counter {
 const options = { size: { width: 4 } };
 const width = options?.size?.width;
 const first = options.list?.[0];
-console.log(new Counter(1).increment(), width, first);
+console.log(Counter.isCounter(new Counter(1)), width, first);
