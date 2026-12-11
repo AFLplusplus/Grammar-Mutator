@@ -315,14 +315,13 @@ the target (`--texts`, see
 [grammars/standard-texts](../../grammars/standard-texts/README.md)). These
 texts come from the language standard, not from the target. The tool checks
 the keys of the texts against the token keys of the parse map of the
-mutator build (`--parse-map`). The JavaScript
-targets (JerryScript and QuickJS) get the same file, with texts for
-`<RegularExpressionLiteral>` and `<StringLiteral>`. For example,
-`/\p{Script=Greek}/u` and `"NFKD"`. The Ruby target has no file for now, so
-its dictionary holds only names. The texts of a key come after its names,
-and the tool keeps each text once. It does not remove a terminal from these
-texts, because each text is a full literal. The image holds the files in
-`/opt/campaign/standard-texts`.
+mutator build (`--parse-map`). The JavaScript targets (JerryScript and
+QuickJS) get the same file, with texts for `<RegularExpressionLiteral>` and
+`<StringLiteral>`. For example, `/\p{Script=Greek}/u` and `"NFKD"`. The Ruby
+target has no file for now, so its dictionary holds only names. The texts of
+a key come after its names, and the tool keeps each text once. It does not
+remove a terminal from these texts, because each text is a full literal.
+The image holds the files in `/opt/campaign/standard-texts`.
 
 A status harness gives some hundreds to some thousands of texts. The rule has
 three accepted limits:
@@ -340,12 +339,13 @@ The tool stops, and the campaign stops, in three cases:
 
 - A key gets no name.
 - The ELF file has a broken section table.
-- A file of standard texts is bad: it is not JSON, it has a key that is
-  not a token key of the build, or it has a text of 0 bytes or of more
-  than 256 bytes.
+- A file of standard texts is bad. For example, it is not JSON, or it has a
+  key that is not a token key of the build. A text of 0 bytes or of more
+  than 256 bytes also makes it bad.
 
-The container makes the dictionary of a target only if a run uses it. A Ruby mutator run with `--ruby-grammar json`
-and no mixed run or AFL++ run with a dictionary uses none.
+The container makes the dictionary of a target only if a run uses it. A
+Ruby mutator run with `--ruby-grammar json` and no mixed run or AFL++ run
+with a dictionary uses none.
 
 Each run gets the dictionary like this:
 
