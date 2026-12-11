@@ -451,11 +451,13 @@ test_ruby_generated_variables() {
     echo "    skipped: only for the Ruby grammar"
     return
   fi
-  if [ -n "${BUILD_DIR:-}" ]; then
-    header=$BUILD_DIR/f1/include/f1_c_fuzz.h
-  else
-    header=$root/include/f1_c_fuzz.h
-  fi
+  # The test runs in its own folder, so the path must not be relative (as
+  # for the parser above)
+  case ${BUILD_DIR:-} in
+    "") header=$root/include/f1_c_fuzz.h ;;
+    /*) header=$BUILD_DIR/f1/include/f1_c_fuzz.h ;;
+    *) header=$root/$BUILD_DIR/f1/include/f1_c_fuzz.h ;;
+  esac
   # The node type of a tree node is its number in the enum of the header
   node_id=$(awk '/^enum node_type/ { on = 1; n = -1; next }
     on && $1 ~ /^NODE_/ { n++ }
