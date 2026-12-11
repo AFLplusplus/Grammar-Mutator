@@ -374,10 +374,10 @@ them again. The result folder of each run keeps `token-dict.json` and
 `names.dict`. The `run.txt` of a run has the line `token_dict_texts` (the
 number of texts for each key, for a run with `TOKEN_DICT`) and the line
 `names_dictionary_texts` (the number of different texts of `names.dict`,
-for a run with `names.dict`). For example, a JavaScript run has
-`token_dict_texts: <Identifier>=N <RegularExpressionLiteral>=N
-<StringLiteral>=N`. A campaign that started before the standard texts keeps
-its dictionary on a resume.
+for a run with `names.dict`). A JavaScript run has a count for
+`<Identifier>`, `<RegularExpressionLiteral>`, and `<StringLiteral>`. A
+campaign that started before the standard texts keeps its dictionary on a
+resume.
 
 The subset tool also runs alone. It prints the number of copied files:
 
@@ -991,8 +991,8 @@ already, and the script does not change them.
   - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed;
   - `grammar.dict`: the dictionary of an AFL++ run with a dictionary, or of
     a mixed run with `--mixed-dict`;
-  - `token-dict.json` and `names.dict`: the dictionary of names of the
-    target, with `--token-dict` (see [Target dictionary](#target-dictionary));
+  - `token-dict.json` and `names.dict`: the dictionary of the target,
+    with `--token-dict` (see [Target dictionary](#target-dictionary));
   - `crashes.tar.gz`: the crash files of an AFL++ run (`crashes/<name>`,
     and `crashes/crashes.<time>/<name>` for the old files of a resumed
     run), without `README.txt`, only if the run has crash files. Git
