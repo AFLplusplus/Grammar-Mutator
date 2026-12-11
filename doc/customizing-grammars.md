@@ -192,7 +192,7 @@ results:
 | Grammar | Seeds that parse with no error | Seed text in the trees | Rule nodes per tree |
 |---|---|---|---:|
 | `grammars/ruby.json` | 0 (0%) | 3.3% in tokens, 37.8% in error leaves, 58.8% lost | 13 |
-| Ruby `.g4`, with the local changes | 1,036 (87.0%) | 83.3%, all in exact trees; the other seeds get no tree | 1,329 |
+| Ruby `.g4`, with the local changes | 1,037 (87.1%) | 83.4%, all in exact trees; the other seeds get no tree | 1,329 |
 | Ruby `.g4`, with no change (`--no-changes`) | 853 (71.6%) | 69.3%, all in exact trees; the other seeds get no tree | 1,335 |
 
 `ruby.json` has a fixed preamble at the start of `<START>`, so no real seed
@@ -215,7 +215,11 @@ long, and 183 more of them get a full parse. With 4 parser threads,
 | The 853 seeds that both grammars accept | 3.9 s | 4.0 s |
 | All 1,191 seeds | 4.9 s | 5.9 s |
 
-The 155 seeds that still fail have many small causes. These are the
+A later local change makes a variable with a sigil, such as `@x` or `$!`,
+one lexer token. It adds one seed (with `$!`), and each seed that parsed
+before still parses. The parse time of the seeds does not change.
+
+The 154 seeds that still fail have many small causes. These are the
 frequent forms at the first error:
 
 - a symbol of an operator or a variable, for example `:<` or `:@a`;
@@ -241,9 +245,11 @@ The `.g4` outputs also show limits of the grammar and of the generator:
 
 - The grammar accepts some text that Ruby rejects, for example `a == b == c`
   and `not` in an argument, as in `return not x`.
-- The grammar splits `@x` and `$x` into two tokens, and the generator puts a
-  space after each token. So a new subtree can hold `@ x`, which is not
-  valid Ruby.
+- The upstream grammar splits `@x` and `$x` into two tokens, and the
+  generator puts a space after each token. So a new subtree held `@ x`,
+  which is not valid Ruby. A local change now makes each variable with a
+  sigil one token (see
+  [grammars/g4/ruby/README.md](../grammars/g4/ruby/README.md#local-changes)).
 
 ## Alternative Weights
 

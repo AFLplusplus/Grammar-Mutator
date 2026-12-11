@@ -221,7 +221,7 @@ RUN mkdir -p /opt/coverage/quickjs \
 # .g4 files (upstream gives no license). The fetch module of the commit
 # (grammar_mutator.grammar.fetch_g4) downloads them from grammars-v4 at the
 # pinned commit and checks the SHA-256 of each file. Then it applies the local
-# changes and checks the SHA-256 of the changed file. A commit with neither
+# changes and checks the SHA-256 of each changed file. A commit with neither
 # the files nor the module gets no /opt/gm-ruby-g4; its Ruby runs use
 # ruby.json. A commit with the Python package (pyproject.toml and
 # tools/grammar_mutator) runs its Python tools with uv. An older commit (1.6.0

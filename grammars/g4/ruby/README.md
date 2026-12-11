@@ -35,7 +35,7 @@ make GRAMMAR_FILE="grammars/g4/ruby/RubyLexer.g4 grammars/g4/ruby/RubyParser.g4"
 
 The fetch step checks out the `ruby` folder of the pinned commit with git
 (2.27 or later) and checks the SHA-256 of each file. Then it applies the
-local changes and checks the SHA-256 of the changed file. It writes the
+local changes and checks the SHA-256 of each changed file. It writes the
 files only if all checks pass. To get the files with no change, add
 `--no-changes`.
 
@@ -86,7 +86,7 @@ The parser does not see spaces, so it cannot tell `foo.bar -1` from
 The tree keeps all of the text, so the mutator can use it. But
 `foo.bar x + 1, y` does not parse.
 
-With the changes, 1,036 of the 1,191 mruby seeds parse, not 853. No seed
+With the changes, 1,037 of the 1,191 mruby seeds parse, not 853. No seed
 that parsed before fails now. See
 [customizing-grammars.md](../../../doc/customizing-grammars.md#the-ruby-g4-grammar).
 
