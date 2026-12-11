@@ -20,7 +20,7 @@ dd6683bcb0d09729fea5b7d47eb4c234200b7ac988c3b53a3223b2b6a09e3033  RubyParser.g4
   default fetch):
 
 ```
-ee817fa9b9db38a259e687eeb97bcc9632f1e2e8b270c0899557a9e3de5a1e3b  RubyLexer.g4
+69ec8d50118fe8e60f3ed372afcfe4004fbfe117c9714eb74114ba1c828d0a6c  RubyLexer.g4
 a5ebb037472acd31839457b9ed06911e4963f4abddf5fa3dfeb9668680bc58e3  RubyParser.g4
 ```
 

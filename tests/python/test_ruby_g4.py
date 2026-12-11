@@ -145,11 +145,18 @@ class RubyGrammarTest(unittest.TestCase):
     def test_a_variable_with_a_sigil_is_one_token(self) -> None:
         from antlr4 import InputStream  # noqa: PLC0415
 
-        for name in ["@x", "@@x", "$g", "@Foo_1", "@@_y", "$DEBUG", "$0", "$12", "$_", "$!", "$~", "$\\"]:
+        names = ["@x", "@@x", "$g", "@Foo_1", "@@_y", "$DEBUG", "$0", "$1", "$10", "$12", "$_", "$!", "$~", "$\\"]
+        for name in names:
             with self.subTest(name=name):
                 tokens = self.lexer(InputStream(f"{name} = 1\n")).getAllTokens()
                 self.assertEqual(tokens[0].text, name)
                 self.assertEqual(syntax_errors(self.lexer, self.parser, f"p {name}\n"), [])
+        # A numbered reference has no leading zero: Ruby rejects "$01"
+        for name in ["$01", "$00", "$012"]:
+            with self.subTest(name=name):
+                tokens = self.lexer(InputStream(f"{name} = 1\n")).getAllTokens()
+                self.assertEqual(tokens[0].text, "$0")
+                self.assertNotEqual(syntax_errors(self.lexer, self.parser, f"p {name}\n"), [])
         # The sigil and the name are one token also in a block and in an
         # interpolation (the lexer has a mode for them)
         self.assertEqual(syntax_errors(self.lexer, self.parser, 'x { @a + @@b }\n"#{$c}"\n'), [])

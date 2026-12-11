@@ -117,7 +117,7 @@ commandArg
         "AT_AT: '@@';",
         r"""CVAR: '@@' VAR_NAME;
 fragment VAR_NAME: [A-Za-z_] [A-Za-z0-9_]*;
-fragment GVAR_NAME: VAR_NAME | [0-9]+ | [~*$?!@/\\;,.=:<>"&`'+];""",
+fragment GVAR_NAME: VAR_NAME | '0' | [1-9] [0-9]* | [~*$?!@/\\;,.=:<>"&`'+];""",
     ),
     Change("RubyLexer.g4", "IVAR_SIGIL: '@';", "IVAR: '@' VAR_NAME;"),
     Change("RubyLexer.g4", "GVAR_SIGIL: '$';", "GVAR: '$' GVAR_NAME;"),
@@ -139,7 +139,7 @@ GRAMMARS: dict[str, Grammar] = {
         dest="grammars/g4/ruby",
         changes=RUBY_CHANGES,
         changed={
-            "RubyLexer.g4": "ee817fa9b9db38a259e687eeb97bcc9632f1e2e8b270c0899557a9e3de5a1e3b",
+            "RubyLexer.g4": "69ec8d50118fe8e60f3ed372afcfe4004fbfe117c9714eb74114ba1c828d0a6c",
             "RubyParser.g4": "a5ebb037472acd31839457b9ed06911e4963f4abddf5fa3dfeb9668680bc58e3",
         },
     ),
