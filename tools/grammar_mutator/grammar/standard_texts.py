@@ -166,9 +166,7 @@ GENERAL_CATEGORY_VALUES = (
 
 # Unicode 16.0, PropertyValueAliases.txt: the values of Script (the values of
 # Script_Extensions are the same), in the order of the file. Each value is
-# (short name, long name, other aliases...). The file also lists Hrkt
-# (Katakana_Or_Hiragana), but no character has this value, and the check
-# of the texts on two engines rejected it. So the table leaves it out.
+# (short name, long name, other aliases...).
 SCRIPT_VALUES = (
     ("Adlm", "Adlam"),
     ("Aghb", "Caucasian_Albanian"),
@@ -227,6 +225,7 @@ SCRIPT_VALUES = (
     ("Hluw", "Anatolian_Hieroglyphs"),
     ("Hmng", "Pahawh_Hmong"),
     ("Hmnp", "Nyiakeng_Puachue_Hmong"),
+    ("Hrkt", "Katakana_Or_Hiragana"),
     ("Hung", "Old_Hungarian"),
     ("Ital", "Old_Italic"),
     ("Java", "Javanese"),
@@ -398,7 +397,7 @@ SYNTAX_TEXTS = (
             r"/(?<$_1>.)\k<$_1>/",
             r"/(?<π>.)\k<π>/u",
             r"/(?<\u{3c0}>.)\k<π>/u",
-            r"/(?<a>.)\k<a>/",
+            r"/(?<\u0061>.)\k<a>/",
             r"/\k<a>/",
         ),
     ),
@@ -465,8 +464,8 @@ SYNTAX_TEXTS = (
             r"/\u{0}/u",
             r"/\u{10FFFF}/u",
             r"/\u{00000041}/u",
-            r"/😀/u",
-            r"/[😀]/u",
+            r"/\uD83D\uDE00/u",
+            r"/[\uD83D\uDE00]/u",
             r"/\u{61}/",
         ),
     ),
@@ -481,22 +480,31 @@ SYNTAX_TEXTS = (
     ),
 )
 
-# Unicode: characters with a special case mapping or case folding
-# (SpecialCasing.txt and CaseFolding.txt). Each gets the case-fold forms
-# /c/iu and /[\u{X}]/iu.
+# Unicode: 13 characters whose case data is not a simple one-to-one change.
+# Each gets the case-fold forms /c/iu and /[\u{X}]/iu. The rule: each
+# character is in one of these four groups.
+# - A full case folding to more than one character (status F in
+#   CaseFolding.txt).
+# - A character that folds or maps to the same letter as another character.
+# - A titlecase letter (General_Category Lt).
+# - A cased letter outside the BMP.
 CASE_FOLD_CHARACTERS = (
-    0x00DF,  # LATIN SMALL LETTER SHARP S
-    0x1E9E,  # LATIN CAPITAL LETTER SHARP S
-    0x0130,  # LATIN CAPITAL LETTER I WITH DOT ABOVE
-    0x0131,  # LATIN SMALL LETTER DOTLESS I
-    0x017F,  # LATIN SMALL LETTER LONG S
-    0x212A,  # KELVIN SIGN
-    0x212B,  # ANGSTROM SIGN
-    0x03C2,  # GREEK SMALL LETTER FINAL SIGMA
-    0x03A3,  # GREEK CAPITAL LETTER SIGMA
+    # Full case folding to more than one character
+    0x00DF,  # LATIN SMALL LETTER SHARP S (ss)
+    0x1E9E,  # LATIN CAPITAL LETTER SHARP S (ss)
+    0x0130,  # LATIN CAPITAL LETTER I WITH DOT ABOVE (i, COMBINING DOT ABOVE)
+    0x0390,  # GREEK SMALL LETTER IOTA WITH DIALYTIKA AND TONOS (3 characters)
+    0xFB03,  # LATIN SMALL LIGATURE FFI (ffi)
+    # The same letter as another character
+    0x0131,  # LATIN SMALL LETTER DOTLESS I (uppercase I)
+    0x017F,  # LATIN SMALL LETTER LONG S (folds to s)
+    0x212A,  # KELVIN SIGN (folds to k)
+    0x212B,  # ANGSTROM SIGN (folds to U+00E5)
+    0x03C2,  # GREEK SMALL LETTER FINAL SIGMA (folds to U+03C3)
+    0x03A3,  # GREEK CAPITAL LETTER SIGMA (folds to U+03C3)
+    # A titlecase letter
     0x01C5,  # LATIN CAPITAL LETTER D WITH SMALL LETTER Z WITH CARON
-    0x0390,  # GREEK SMALL LETTER IOTA WITH DIALYTIKA AND TONOS
-    0xFB03,  # LATIN SMALL LIGATURE FFI
+    # A cased letter outside the BMP
     0x10400,  # DESERET CAPITAL LETTER LONG I
 )
 
@@ -603,16 +611,20 @@ def javascript_groups() -> list:
     return groups
 
 
-def texts_of(groups: list) -> dict:
-    """Return the texts of GROUPS for each key: each text once, in the
-    order of the groups."""
+def texts_of(groups: list) -> tuple:
+    """Return the texts of GROUPS for each key (each text once, in the
+    order of the groups), and the number of texts that each group adds."""
     result: dict = {}
+    added = []
     for _name, key, texts in groups:
         keep = result.setdefault(key, [])
+        count = 0
         for text in texts:
             if text not in keep:
                 keep.append(text)
-    return result
+                count += 1
+        added.append(count)
+    return result, added
 
 
 LANGUAGES = {"javascript": javascript_groups}
@@ -623,7 +635,7 @@ def main(argv: list) -> int:
         print(f"usage: python -m grammar_mutator.grammar.standard_texts {{{','.join(LANGUAGES)}}} OUT", file=sys.stderr)
         return 2
     groups = LANGUAGES[argv[0]]()
-    texts = texts_of(groups)
+    texts, added = texts_of(groups)
     for key, values in texts.items():
         for text in values:
             if not 1 <= len(text.encode("utf-8")) <= MAX_TEXT_BYTES:
@@ -632,8 +644,9 @@ def main(argv: list) -> int:
     # The file is UTF-8 with the characters as they are, so a reader can
     # check them
     Path(argv[1]).write_text(json.dumps(texts, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    for name, key, values in groups:
-        print(f"{name} ({key})={len(values)}")
+    # A group counts only the texts that no earlier group has
+    for (name, key, _values), count in zip(groups, added):
+        print(f"{name} ({key})={count}")
     print("\n".join(f"{key}={len(values)}" for key, values in texts.items()))
     return 0
 

@@ -70,6 +70,11 @@ class JavaScriptTextsTest(unittest.TestCase):
         lines = printed.getvalue().splitlines()
         self.assertIn(f"{st.REGEX_KEY}={len(self.regex)}", lines)
         self.assertIn(f"{st.STRING_KEY}={len(self.strings)}", lines)
+        # The counts of the groups of a key add up to the count of the key:
+        # a group counts only its texts that no earlier group has
+        for key, texts in self.texts.items():
+            groups = [int(line.rsplit("=", 1)[1]) for line in lines if line.split("=")[0].endswith(f" ({key})")]
+            self.assertEqual(sum(groups), len(texts), key)
 
     def test_each_text_is_one_full_literal_of_its_key(self) -> None:
         self.assertEqual(list(self.texts), [st.REGEX_KEY, st.STRING_KEY])
