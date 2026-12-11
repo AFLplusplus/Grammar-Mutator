@@ -33,11 +33,12 @@ dictionary with each text one time, for all keys.
 With --texts, the command adds the texts of a file of standard texts (see
 grammar_mutator.grammar.standard_texts), in the order of the files. The file
 has the format of TOKEN_DICT. --texts needs --parse-map: the parse map of
-the .g4 build (grammars/g4_parse_map.json). Each key must be a token key of
-the parse map, and each text must have 1 to 256 bytes. These are the checks
-of token_dict_check, so the mutator accepts the dictionary. The texts of a key come after its
-names, and the command keeps each text once. It does not remove a terminal
-from these texts, because each text is a full literal.
+the .g4 build (grammars/g4_parse_map.json). --parse-map without --texts is
+an error. Each key must be a token key of the parse map, and each text must
+have 1 to 256 bytes. These are the checks of token_dict_check, so the
+mutator accepts the dictionary. The texts of a key come after its names, and
+the command keeps each text once. It does not remove a terminal from these
+texts, because each text is a full literal.
 
 The command prints one line KEY=N for each key (the number of texts), and
 the line names=N (the number of different texts of at most 128 bytes: the
@@ -197,6 +198,8 @@ def make_dictionary(args: argparse.Namespace) -> list:
     for path in args.grammar:
         terminals.update(literal.decode("utf-8") for literal in afl_dict.grammar_literals(afl_dict.load_grammar(path)))
     texts = []
+    if args.parse_map is not None and not args.texts:
+        raise TokenDictError("--parse-map needs --texts (the tool uses the parse map only for the texts)")
     if args.texts:
         if args.parse_map is None:
             raise TokenDictError("--texts needs --parse-map (the token keys of the build)")

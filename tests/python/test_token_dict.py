@@ -409,6 +409,34 @@ class TokenDictTest(unittest.TestCase):
         self.assertIn("bad_map.json", err)
         self.assertIn("parse map", err)
 
+    def test_a_missing_or_bad_parse_map_is_an_error(self) -> None:
+        texts = self.texts_file({"<Identifier>": ["Zed"]})
+        not_json = self.dir / "not_json.json"
+        not_json.write_text("{")
+        cases = {
+            "missing": (self.dir / "none_map.json", "none_map.json: No such file"),
+            "not JSON": (not_json, "not_json.json: not a usable parse map"),
+        }
+        for name, (parse_map, message) in cases.items():
+            with self.subTest(name):
+                status, out, err = self.strings(
+                    self.binary(b"Math"), "--parse-map", str(parse_map), "--texts", str(texts),
+                    "--afl-dict", str(self.dir / "names.dict"),
+                )  # fmt: skip
+                self.assertEqual((status, out), (1, ""))
+                self.assertTrue(err.startswith("token_dict: "), err)
+                self.assertIn(message, err)
+                self.assertFalse((self.dir / "tokens.json").exists())
+                self.assertFalse((self.dir / "names.dict").exists())
+
+    def test_a_parse_map_without_texts_is_an_error(self) -> None:
+        # The option has no use without a file of texts
+        parse_map = self.texts_options()[1]
+        status, out, err = self.strings(self.binary(b"Math"), "--parse-map", parse_map)
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("--parse-map needs --texts", err)
+        self.assertFalse((self.dir / "tokens.json").exists())
+
     def test_bad_arguments(self) -> None:
         binary = str(self.binary(b"Math"))
         grammar = ["--grammar", str(self.grammar)]
