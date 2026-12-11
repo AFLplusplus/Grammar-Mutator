@@ -15,8 +15,11 @@ the grammar mutator with a `.g4` grammar.
   the file headers. The local changes make a private name (`#x`) one lexer
   token, `PrivateIdentifier`. A class element name and a member access
   (`a.#x`, `a?.#x`) use it, and the grammar accepts `#x in obj`. An optional
-  member access uses only the token `?.`, not `?` and `.`. So the generator
+  chain uses only the token `?.`, not `?` and `.`, and only the forms of the
+  language: `a?.b`, `a?.#x`, `a?.(...)`, and `a?.[...]`. So the generator
   writes `#x` and `a ?. b`, not `# x` and `a ? . b`, which are syntax errors.
+  The grammar also accepts `#x in obj` as an operand of a higher operator,
+  for example `a + #x in b`, which is a syntax error.
   Build with both files:
   `make GRAMMAR_FILE="grammars/g4/javascript/JavaScriptLexer.g4 grammars/g4/javascript/JavaScriptParser.g4"`.
   The grammar has action code and a base class (`superClass`) for checks such

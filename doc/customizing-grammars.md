@@ -179,8 +179,9 @@ With the two tokens `'#'` and a name, the generator writes `# x`, which is a
 syntax error. The token `?.` of an optional member access is another example.
 With one token, the parser also rejects the space, as the language does. If
 the grammar has action code that reads token types, add the new token there
-too. For example, the JavaScript lexer must not read a `/` after a private
-name as the start of a regular expression.
+too. For example, `IsRegexPossible` in the JavaScript lexer base class lists
+the tokens after which a `/` is a division. It must also list the private
+name token.
 
 ### Limits
 
