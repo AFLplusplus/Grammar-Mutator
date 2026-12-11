@@ -13,7 +13,7 @@
 Usage: python -m grammar_mutator.grammar.token_dict strings BINARY
            --token KEY=REGEX [--token KEY=REGEX ...]
            --grammar GRAMMAR_JSON [--grammar GRAMMAR_JSON ...]
-           --out FILE [--afl-dict FILE]
+           [--texts FILE ...] --out FILE [--afl-dict FILE]
 
 BINARY is an ELF file. The command reads its bytes and runs no program. It
 reads only the sections whose name starts with .rodata. It does not read the
@@ -30,9 +30,19 @@ a JSON object from each KEY to its list: the format of the setting
 TOKEN_DICT of the mutator. With --afl-dict, the command also writes an AFL++
 dictionary with each text one time, for all keys.
 
+With --texts, the command adds the texts of a file of standard texts (see
+grammar_mutator.grammar.standard_texts), in the order of the files. The file
+has the format of TOKEN_DICT. Each key must be a nonterminal of a grammar,
+and each text must have 1 to 256 bytes. The texts of a key come after its
+names, and the command keeps each text once. It does not remove a terminal
+from these texts, because each text is a full literal.
+
 The command prints one line KEY=N for each key (the number of texts), and
-the line names=N (the number of different texts). It stops with a message,
-and writes no file, if a key gets no text.
+the line names=N (the number of different texts of at most 128 bytes: the
+lines of the AFL++ dictionary). If a text is longer, the AFL++ dictionary
+does not hold it, and the line left_out=N gives the number. The command
+stops with a message, and writes no file, if a key gets no name or if a
+file of texts is bad.
 """
 
 from __future__ import annotations
@@ -45,6 +55,8 @@ import sys
 from pathlib import Path
 
 from grammar_mutator.grammar import afl_dict
+from grammar_mutator.grammar.alternatives import object_pairs, parse_weights
+from grammar_mutator.grammar.token_dict_check import check_token_dict
 
 # The length of a string in characters. The longest text is far below the
 # longest token of AFL++ (afl_dict.MAX_TOKEN_BYTES).
@@ -142,26 +154,64 @@ def parse_token(value: str, tokens: dict) -> None:
         raise TokenDictError(f"--token: the pattern of {key} is not valid ({exc})") from exc
 
 
+def read_texts(path: Path, grammar_keys: set) -> list:
+    """Return the key and texts pairs of the file of standard texts PATH.
+    Each key must be in GRAMMAR_KEYS."""
+    try:
+        value = parse_weights(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise TokenDictError(f"{path}: the file is not JSON ({exc})") from exc
+    problems = check_token_dict(sorted(grammar_keys), value)
+    if problems:
+        raise TokenDictError(f"{path}: {'; '.join(problems)}")
+    return object_pairs(value) or []
+
+
+def add_texts(lists: dict, pairs: list) -> None:
+    """Add the texts of the key and texts pairs PAIRS to LISTS. A text that
+    the list of its key holds already is not added again."""
+    for key, texts in pairs:
+        keep = lists.setdefault(key, [])
+        keep.extend(text for text in texts if text not in keep)
+
+
 def make_dictionary(args: argparse.Namespace) -> list:
     """Write the files of the arguments ARGS. Return the lines to print."""
     tokens: dict = {}
     for value in args.token:
         parse_token(value, tokens)
     terminals = set()
+    grammar_keys = set()
     for path in args.grammar:
-        terminals.update(literal.decode("utf-8") for literal in afl_dict.grammar_literals(afl_dict.load_grammar(path)))
+        grammar = afl_dict.load_grammar(path)
+        terminals.update(literal.decode("utf-8") for literal in afl_dict.grammar_literals(grammar))
+        grammar_keys.update(grammar)
+    texts = [read_texts(path, grammar_keys) for path in args.texts]
     lists = token_lists(printable_strings(args.binary.read_bytes()), tokens, terminals)
-    names = sorted({text for texts in lists.values() for text in texts})
-    # The texts have at most MAX_TEXT bytes, so AFL++ keeps each line
-    lines, _too_long = afl_dict.dictionary_lines([name.encode("ascii") for name in names])
+    for pairs in texts:
+        add_texts(lists, pairs)
+    names = sorted({text.encode("utf-8", "surrogatepass") for texts in lists.values() for text in texts})
+    # A text of a file of standard texts can be longer than an AFL++ token
+    lines, too_long = afl_dict.dictionary_lines(names)
     with open(args.out, "w", encoding="ascii", newline="\n") as handle:
         json.dump(lists, handle, indent=1)
         handle.write("\n")
     if args.afl_dict is not None:
-        header = f"# AFL++ dictionary of names from the strings of {args.binary.name}: {len(lines)} texts"
+        if args.texts:
+            # The file is ASCII, so a name with other characters gets escapes
+            files = " ".join(path.name for path in args.texts).encode("ascii", "backslashreplace").decode("ascii")
+            header = (
+                f"# AFL++ dictionary of the names of {args.binary.name} and the texts of {files}: {len(lines)} texts"
+            )
+            if too_long:
+                texts_word = "texts" if too_long > 1 else "text"
+                header += f", {too_long} {texts_word} longer than {afl_dict.MAX_TOKEN_BYTES} bytes left out"
+        else:
+            header = f"# AFL++ dictionary of names from the strings of {args.binary.name}: {len(lines)} texts"
         with open(args.afl_dict, "w", encoding="ascii", newline="\n") as handle:
             handle.write("".join(f"{line}\n" for line in [header, *lines]))
-    return [*(f"{key}={len(texts)}" for key, texts in lists.items()), f"names={len(names)}"]
+    counts = [*(f"{key}={len(texts)}" for key, texts in lists.items()), f"names={len(lines)}"]
+    return counts + ([f"left_out={too_long}"] if too_long else [])
 
 
 def parse_args(argv: list) -> argparse.Namespace:
@@ -171,6 +221,7 @@ def parse_args(argv: list) -> argparse.Namespace:
     strings.add_argument("binary", type=Path)
     strings.add_argument("--token", action="append", default=[], required=True, metavar="KEY=REGEX")
     strings.add_argument("--grammar", action="append", default=[], required=True, type=Path, metavar="GRAMMAR_JSON")
+    strings.add_argument("--texts", action="append", default=[], type=Path, metavar="FILE")
     strings.add_argument("--out", required=True, type=Path)
     strings.add_argument("--afl-dict", type=Path)
     return parser.parse_args(argv)

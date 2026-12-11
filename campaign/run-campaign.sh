@@ -104,12 +104,14 @@ Options:
                    --seed-count. All runs, the validity check, and the
                    replay get the same seeds. --resume and --replay take
                    the value of the result folder
-  --token-dict     give each mutator run a dictionary of names of its target
-                   (the setting TOKEN_DICT), and each mixed run and each
-                   AFL++ run with a dictionary the same names as a second
+  --token-dict     give each mutator run a dictionary of its target (the
+                   setting TOKEN_DICT), and each mixed run and each AFL++
+                   run with a dictionary the same texts as a second
                    afl-fuzz dictionary (-x, after the dictionary of
                    --mixed-dict). The container makes the dictionary for
-                   each target from the strings of its status harness. It
+                   each target from the strings of its status harness (the
+                   names), and adds the standard literal texts of its
+                   language (grammars/standard-texts; JavaScript only). It
                    uses no seed, no coverage, and no result of a run. A Ruby
                    mutator run with --ruby-grammar json gets no TOKEN_DICT.
                    --resume and --replay take the value of the result
@@ -277,7 +279,7 @@ seed_count=all
 seed_count_set=no
 seed_max_bytes=none
 seed_max_bytes_set=no
-# yes: the dictionary of names of each target (--token-dict)
+# yes: the dictionary of each target (--token-dict)
 token_dict=no
 token_dict_set=no
 # yes: the donor snippets of each target (--donor-snippets)
@@ -371,7 +373,7 @@ if [ "$validity" = yes ]; then
   [ "$token_dict_set" = no ] || die "--validity cannot go with --token-dict"
   [ "$donor_snippets_set" = no ] || die "--validity cannot go with --donor-snippets"
 fi
-# The container sets TOKEN_DICT of each run from the dictionary of names
+# The container sets TOKEN_DICT of each run from the dictionary of its target
 if [ "$token_dict_set" = yes ]; then
   case " $envs " in
     *" TOKEN_DICT="*) die "--env TOKEN_DICT cannot go with --token-dict (the campaign sets TOKEN_DICT for each run)" ;;
@@ -679,7 +681,7 @@ campaign_choice() {
 if [ -n "$replay" ]; then
   campaign_token=$(campaign_choice "$replay/versions.txt" token_dict) || exit 1
   if [ "$token_dict_set" = yes ] && [ "$campaign_token" = no ]; then
-    die "--replay: the campaign in $replay used no dictionary of names, so --token-dict is wrong"
+    die "--replay: the campaign in $replay used no dictionary of the targets, so --token-dict is wrong"
   fi
   token_dict=$campaign_token
   campaign_donors=$(campaign_choice "$replay/versions.txt" donor_snippets) || exit 1
@@ -805,6 +807,7 @@ image="grammar-mutator-campaign:$short"
 # mruby build configuration, and the option and macro lines of the proof
 # files. coverage/ holds the files of the late layer: the check of the
 # coverage builds, the trap script and header, and the full proof files.
+# standard-texts/ holds the files of standard literal texts (--token-dict).
 context=$(mktemp -d "${TMPDIR:-/tmp}/gm-campaign.XXXXXX")
 trap 'rm -rf "${context:?}"' EXIT
 git archive --format=tar -o "$context/mutator.tar" "$commit"
@@ -826,6 +829,8 @@ cp -R campaign/coverage/proofs "$context/tools/coverage/proofs"
 # The exclude list of the QuickJS coverage reports goes to the late layer of
 # the campaign tools, so a change does not build the coverage builds again
 cp -R campaign/coverage/exclude "$context/tools/coverage-exclude"
+# The files of standard literal texts of the languages (--token-dict)
+cp -R grammars/standard-texts "$context/tools/standard-texts"
 if [ -d campaign/seeds ]; then
   cp -R campaign/seeds "$context/tools/seeds"
 fi

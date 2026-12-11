@@ -263,6 +263,121 @@ class TokenDictTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("<Number>", err)
 
+    def texts_file(self, content: object, name: str = "texts.json") -> Path:
+        """Write a file of standard texts. CONTENT is a JSON value, or the
+        text of the file if it is a str."""
+        path = self.dir / name
+        path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+        return path
+
+    def literal_grammar(self) -> None:
+        """Give the grammar the token keys of two literals."""
+        self.grammar.write_text(
+            json.dumps(
+                {
+                    "<start>": [["if", "<Identifier>", "<Str>", "<Regex>"]],
+                    "<Identifier>": [["x"]],
+                    "<Str>": [['"s"']],
+                    "<Regex>": [["/r/"]],
+                }
+            )
+        )
+
+    def test_texts_files_go_into_both_dictionaries(self) -> None:
+        # Two files: the texts of each key come in the order of the files.
+        # A text that is a terminal of the grammar stays: a text of a file
+        # is a full literal, not a name.
+        self.literal_grammar()
+        first = self.texts_file({"<Str>": ['"NFC"', '"é\\"', '"s"'], "<Regex>": ["/\\p{Lu}/u"]}, "a.json")
+        second = self.texts_file({"<Str>": ['"NFD"', '"NFC"']}, "b.json")
+        dictionary = self.dir / "names.dict"
+        status, out, err = self.strings(
+            self.binary(b"Math", b"clz32"), "--texts", str(first), "--texts", str(second), "--afl-dict", str(dictionary)
+        )
+        self.assertEqual((status, err), (0, ""))
+        written = json.loads((self.dir / "tokens.json").read_text(encoding="ascii"))
+        self.assertEqual(
+            written,
+            {
+                "<Identifier>": ["Math", "clz32"],
+                "<Str>": ['"NFC"', '"é\\"', '"s"', '"NFD"'],
+                "<Regex>": ["/\\p{Lu}/u"],
+            },
+        )
+        self.assertEqual(out.splitlines(), ["<Identifier>=2", "<Str>=4", "<Regex>=1", "names=7"])
+        # AFL++ reads each text back, with the UTF-8 bytes of a non-ASCII
+        # character and the escapes of \ and "
+        expected = sorted([b"Math", b"clz32", b'"NFC"', '"é\\"'.encode(), b'"s"', b'"NFD"', b"/\\p{Lu}/u"])
+        self.assertEqual(afl_read(dictionary.read_text(encoding="ascii")), expected)
+        header = dictionary.read_text(encoding="ascii").splitlines()[0]
+        self.assertEqual(header, "# AFL++ dictionary of the names of target and the texts of a.json b.json: 7 texts")
+
+    def test_texts_of_a_names_key_come_after_the_names(self) -> None:
+        # The names stay sorted. A text that is also a name is there once.
+        texts = self.texts_file({"<Identifier>": ["clz32", "Zed", "Abc"]})
+        status, out, err = self.strings(self.binary(b"Math", b"clz32"), "--texts", str(texts))
+        self.assertEqual((status, err), (0, ""))
+        written = json.loads((self.dir / "tokens.json").read_text())
+        self.assertEqual(written, {"<Identifier>": ["Math", "clz32", "Zed", "Abc"]})
+        self.assertEqual(out.splitlines(), ["<Identifier>=4", "names=4"])
+
+    def test_a_long_text_stays_out_of_the_afl_dictionary(self) -> None:
+        # The mutator takes a text of 256 bytes, AFL++ a token of 128
+        self.literal_grammar()
+        long_text = '"' + "a" * 198 + '"'
+        texts = self.texts_file({"<Str>": [long_text, '"NFC"']})
+        dictionary = self.dir / "names.dict"
+        status, out, err = self.strings(
+            self.binary(b"Math"), "--texts", str(texts), "--afl-dict", str(dictionary)
+        )  # fmt: skip
+        self.assertEqual((status, err), (0, ""))
+        self.assertEqual(json.loads((self.dir / "tokens.json").read_text())["<Str>"], [long_text, '"NFC"'])
+        self.assertEqual(afl_read(dictionary.read_text()), [b'"NFC"', b"Math"])
+        self.assertEqual(out.splitlines(), ["<Identifier>=1", "<Str>=2", "names=2", "left_out=1"])
+        self.assertIn("1 text longer than 128 bytes left out", dictionary.read_text().splitlines()[0])
+
+    def test_without_texts_the_files_stay_the_same(self) -> None:
+        # The files and the lines of a target with no file of texts (for
+        # example the Ruby target)
+        dictionary = self.dir / "names.dict"
+        status, out, _err = self.strings(self.binary(b"Math", b"clz32"), "--afl-dict", str(dictionary))
+        self.assertEqual(status, 0)
+        self.assertEqual(out, "<Identifier>=2\nnames=2\n")
+        self.assertEqual((self.dir / "tokens.json").read_text(), '{\n "<Identifier>": [\n  "Math",\n  "clz32"\n ]\n}\n')
+        self.assertEqual(
+            dictionary.read_text(),
+            '# AFL++ dictionary of names from the strings of target: 2 texts\n"Math"\n"clz32"\n',
+        )
+
+    def test_a_bad_texts_file_is_an_error(self) -> None:
+        self.literal_grammar()
+        cases = {
+            "not JSON": ("{", "not JSON"),
+            "not an object": (["/a/"], "not a JSON object"),
+            "a key that the grammar does not have": ({"<Number>": ["1"]}, '"<Number>"'),
+            "a list that is not a list": ({"<Str>": '"a"'}, "not a JSON list"),
+            "a text that is not a string": ({"<Str>": [1]}, "not a string"),
+            "a text of 0 bytes": ({"<Str>": [""]}, "0 bytes"),
+            "a text of 257 bytes": ({"<Str>": ["é" * 128 + "a"]}, "more than 256 bytes"),
+            "no file": (None, "none.json"),
+        }
+        for name, (content, message) in cases.items():
+            with self.subTest(name):
+                path = self.dir / "none.json" if content is None else self.texts_file(content)
+                status, out, err = self.strings(
+                    self.binary(b"Math"), "--texts", str(path), "--afl-dict", str(self.dir / "names.dict")
+                )
+                self.assertEqual((status, out), (1, ""))
+                self.assertTrue(err.startswith("token_dict: "), err)
+                self.assertIn(message, err)
+                self.assertIn(path.name, err)
+                self.assertFalse((self.dir / "tokens.json").exists())
+                self.assertFalse((self.dir / "names.dict").exists())
+        # A text of 256 bytes is good
+        self.assertEqual(
+            self.strings(self.binary(b"Math"), "--texts", str(self.texts_file({"<Str>": ["é" * 128]})))[0], 0
+        )
+
     def test_bad_arguments(self) -> None:
         binary = str(self.binary(b"Math"))
         grammar = ["--grammar", str(self.grammar)]

@@ -31,6 +31,7 @@ from pathlib import Path
 from unittest import mock
 
 from elf_helpers import make_elf
+from test_afl_dict import afl_read
 
 from grammar_mutator.campaign import baselines, collect, report
 
@@ -2384,6 +2385,7 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/harness/grammar_mutator_status.h",
             "tools/seeds/quickjs.txt",
             "tools/coverage-exclude/quickjs.txt",
+            "tools/standard-texts/javascript.json",
             "tools/coverage-build/cov-clang",
             "tools/coverage-build/mruby.rb",
             "tools/coverage-build/proofs/jerryscript.txt",
@@ -4225,6 +4227,10 @@ exec "$FAKE_REAL_PYTHON" "$@"
 """
 
 
+# The file of standard texts of JavaScript of InContainerSeedsTest
+STANDARD_TEXTS = {"<StringLiteral>": ['"NFC"', '"\u00e9"'], "<RegularExpressionLiteral>": ["/\\p{Lu}/u"]}
+STANDARD_COUNTS = ["<StringLiteral>=2", "<RegularExpressionLiteral>=1"]
+
 # The small seed sets of InContainerSeedsTest. Each set has a seed whose name
 # comes first but whose content hash is the highest, so that a subset by name
 # differs from the subset by hash.
@@ -4327,18 +4333,22 @@ class InContainerSeedsTest(TempDirTest):
         path.chmod(0o755)
 
     def token_dict_files(self) -> None:
-        """Add the status harnesses (strings of the engine) and the grammar
-        files that the dictionary of names reads, and a fake afl-fuzz that
-        writes its command and its TOKEN_DICT to afl-fuzz.log."""
+        """Add the status harnesses (strings of the engine), the grammar
+        files that the dictionary reads, the file of standard texts of
+        JavaScript, and a fake afl-fuzz that writes its command and its
+        TOKEN_DICT to afl-fuzz.log."""
         opt = self.dir / "opt"
         # The ruby json is a keyword: "def" is no name. The harness holds one
         # name that is a keyword, and some that are not.
         self.harness("jerry-status", b"\x00Math\x00clz32\x00def\x00a b\x00Array\x00")
         self.harness("qjs-status", b"\x00Reflect\x00padStart\x00")
         self.harness("mruby-status", b"\x00each_with_index\x00empty?\x00Array\x00def\x00")
-        grammar = json.dumps({"<start>": [["def", "<x>"]], "<x>": [["x"]]})
-        for build in ("gm-js", "gm-ruby-g4"):
-            write(opt / build / "grammars" / "g4_grammar.json", grammar)
+        grammar = {"<start>": [["def", "<x>"]], "<x>": [["x"]]}
+        write(opt / "gm-ruby-g4" / "grammars" / "g4_grammar.json", json.dumps(grammar))
+        # The JavaScript grammar has the keys of the standard texts
+        grammar.update({"<StringLiteral>": [['"s"']], "<RegularExpressionLiteral>": [["/r/"]]})
+        write(opt / "gm-js" / "grammars" / "g4_grammar.json", json.dumps(grammar))
+        write(self.dir / "tools" / "standard-texts" / "javascript.json", json.dumps(STANDARD_TEXTS))
         # The json grammar has the name of a method as a terminal, the .g4
         # grammar has not
         write(opt / "gm-ruby" / "grammars" / "ruby.json", json.dumps({"<start>": [["def", "each_with_index"]]}))
@@ -4367,16 +4377,26 @@ class InContainerSeedsTest(TempDirTest):
         (runs,) = (self.work / "runs").iterdir()
         folder = runs / "token-dict" / "js"
         # The names of the harness, without the keyword and the text with a
-        # space. The harness of QuickJS is not read: no QuickJS run.
+        # space, and the standard texts. The harness of QuickJS is not read:
+        # no QuickJS run.
         self.assertEqual(
-            json.loads((folder / "token-dict.json").read_text()), {"<Identifier>": ["Array", "Math", "clz32"]}
+            json.loads((folder / "token-dict.json").read_text()),
+            {"<Identifier>": ["Array", "Math", "clz32"], **STANDARD_TEXTS},
         )
-        self.assertEqual((folder / "make.txt").read_text().splitlines(), ["<Identifier>=3", "names=3"])
+        self.assertEqual(
+            (folder / "make.txt").read_text().splitlines(), ["<Identifier>=3", *STANDARD_COUNTS, "names=6"]
+        )
+        # The AFL++ dictionary has the same texts
+        self.assertEqual(
+            afl_read((folder / "names.dict").read_text()),
+            sorted([b"Array", b"Math", b"clz32", b'"NFC"', '"\u00e9"'.encode(), b"/\\p{Lu}/u"]),
+        )
         self.assertEqual(self.names(runs / "token-dict"), ["js"])
         # One call of the tool for the target, for all its runs
         steps = [c for c in (self.dir / "python.log").read_text().splitlines() if "grammar.token_dict" in c]
         self.assertEqual(len(steps), 1, steps)
         self.assertIn(f"strings {self.dir}/opt/harness/jerry-status ", steps[0])
+        self.assertIn(f" --texts {self.dir}/tools/standard-texts/javascript.json ", steps[0])
         calls = self.afl_calls()
         self.assertEqual(calls["js-custom"][0], f"TOKEN_DICT={folder}/token-dict.json")
         self.assertEqual(calls["js-mixed"][0], f"TOKEN_DICT={folder}/token-dict.json")
@@ -4390,12 +4410,12 @@ class InContainerSeedsTest(TempDirTest):
         self.assertNotIn("-x", calls["js-custom"])
         # The result of a run keeps the files and the counts
         run_txt = (self.result / "js-mixed" / "run.txt").read_text()
-        self.assertIn("token_dict_texts: <Identifier>=3\n", run_txt)
-        self.assertIn("names_dictionary_texts: 3\n", run_txt)
+        self.assertIn(f"token_dict_texts: <Identifier>=3 {' '.join(STANDARD_COUNTS)}\n", run_txt)
+        self.assertIn("names_dictionary_texts: 6\n", run_txt)
         self.assertEqual((self.result / "js-mixed" / "names.dict").read_text(), (folder / "names.dict").read_text())
         run_txt = (self.result / "js-afl-dict" / "run.txt").read_text()
         self.assertNotIn("token_dict_texts", run_txt)
-        self.assertIn("names_dictionary_texts: 3\n", run_txt)
+        self.assertIn("names_dictionary_texts: 6\n", run_txt)
 
     def test_token_dict_of_a_ruby_run_has_both_keys(self) -> None:
         self.token_dict_files()
@@ -4434,7 +4454,8 @@ class InContainerSeedsTest(TempDirTest):
         (runs,) = (self.work / "runs").iterdir()
         folder = runs / "token-dict" / "qjs"
         self.assertEqual(
-            json.loads((folder / "token-dict.json").read_text()), {"<Identifier>": ["Reflect", "padStart"]}
+            json.loads((folder / "token-dict.json").read_text()),
+            {"<Identifier>": ["Reflect", "padStart"], **STANDARD_TEXTS},
         )
         self.assertEqual(self.names(runs / "token-dict"), ["qjs"])
 
@@ -4599,7 +4620,17 @@ class InContainerSeedsTest(TempDirTest):
         result = self.run_container("--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--token-dict")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("no text of the binary matches the pattern of <Identifier>", result.stdout + result.stderr)
-        self.assertIn("in-container.sh: js: the dictionary of names failed", result.stderr)
+        self.assertIn("in-container.sh: js: the dictionary of the target failed", result.stderr)
+        self.assertFalse((self.dir / "afl-fuzz.log").exists())
+
+    def test_a_bad_file_of_standard_texts_stops_the_campaign(self) -> None:
+        # A key that the grammar of the target does not have
+        self.token_dict_files()
+        write(self.dir / "tools" / "standard-texts" / "javascript.json", json.dumps({"<Number>": ["1"]}))
+        result = self.run_container("--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--token-dict")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('javascript.json: the grammar has no token type "<Number>"', result.stdout + result.stderr)
+        self.assertIn("in-container.sh: js: the dictionary of the target failed", result.stderr)
         self.assertFalse((self.dir / "afl-fuzz.log").exists())
 
     def test_versions_record_the_no_det_options(self) -> None:
@@ -5106,7 +5137,7 @@ class RunCampaignReplayTest(TempDirTest):
         for token_dict in ("no", None):
             result, calls, campaign = self.replay("--token-dict", token_dict=token_dict)
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn(f"--replay: the campaign in {campaign} used no dictionary of names", result.stderr)
+            self.assertIn(f"--replay: the campaign in {campaign} used no dictionary of the targets", result.stderr)
             self.assertEqual([c for c in calls if c.startswith("build ")], [])
 
     def test_replay_follows_the_donor_snippets_choice_of_the_campaign(self) -> None:
