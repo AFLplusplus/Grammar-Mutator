@@ -343,8 +343,10 @@ Without the LLVM passes, nothing is inlined.
 So each call of the source stays a call in the object.
 The linker removes a data object only if no kept section refers to it.
 It then removes a function only if no kept code calls it or takes its address, and no kept data object holds its address.
-The optimizations of the coverage build can only remove calls.
+The optimizations of the coverage build can only remove references to the functions and data objects of the target. They never add one.
+They add only references to the C library, for example to `bcmp` or `fwrite`.
 So a function that the coverage build can run is never in the list.
+Also, a table that the coverage build keeps and uses stays in the second build.
 With inlining, a function can be a part of each of its callers.
 Then the linker can remove its own copy, and the list would name code that runs.
 
@@ -354,8 +356,6 @@ A table of function pointers then keeps its functions, also when no kept code us
 For example, tables of function pointers hold the methods of the QuickJS bignum classes (BigFloat, BigDecimal, and the operators).
 Only `JS_AddIntrinsicBigFloat` and the other start functions of these classes use the tables, and the harness does not call them.
 Without the flag, these methods stay in the count.
-With the flag, the QuickJS list has 90 more functions with 1,878 regions.
-The lists of JerryScript and mruby do not change: their removed data objects hold no function address.
 
 The proof is sound only under these conditions:
 
@@ -374,7 +374,9 @@ The strict replay stays the guard (see [Strict replay](#strict-replay)).
 If a test case covers a function of the list, the replay fails.
 
 The function list of the coverage report and the kept functions of the second build agree.
-A replay of the test files in `tests/g4/corpus` on these builds gave these numbers:
+A replay of the test files in `tests/g4/corpus` on these builds gave these numbers.
+The numbers do not depend on the replayed files, because the report lists each function of the build, also with no count.
+The table needs the function list of the report, the linker output, and the function sections of the linked objects.
 
 | | JerryScript | mruby | QuickJS |
 |---|---|---|---|
