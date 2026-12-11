@@ -609,7 +609,9 @@ def texts_of(groups: list) -> dict:
     result: dict = {}
     for _name, key, texts in groups:
         keep = result.setdefault(key, [])
-        keep.extend(text for text in texts if text not in keep)
+        for text in texts:
+            if text not in keep:
+                keep.append(text)
     return result
 
 

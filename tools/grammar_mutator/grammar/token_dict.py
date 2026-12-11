@@ -172,7 +172,9 @@ def add_texts(lists: dict, pairs: list) -> None:
     the list of its key holds already is not added again."""
     for key, texts in pairs:
         keep = lists.setdefault(key, [])
-        keep.extend(text for text in texts if text not in keep)
+        for text in texts:
+            if text not in keep:
+                keep.append(text)
 
 
 def make_dictionary(args: argparse.Namespace) -> list:

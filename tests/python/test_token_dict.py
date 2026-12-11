@@ -289,7 +289,7 @@ class TokenDictTest(unittest.TestCase):
         # is a full literal, not a name.
         self.literal_grammar()
         first = self.texts_file({"<Str>": ['"NFC"', '"é\\"', '"s"'], "<Regex>": ["/\\p{Lu}/u"]}, "a.json")
-        second = self.texts_file({"<Str>": ['"NFD"', '"NFC"']}, "b.json")
+        second = self.texts_file({"<Str>": ['"NFD"', '"NFC"', '"NFD"']}, "b.json")
         dictionary = self.dir / "names.dict"
         status, out, err = self.strings(
             self.binary(b"Math", b"clz32"), "--texts", str(first), "--texts", str(second), "--afl-dict", str(dictionary)
