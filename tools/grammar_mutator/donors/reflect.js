@@ -12,12 +12,17 @@
 // It lists the builtin calls of the engine by reflection, and it tests each
 // call. A snippet is one expression statement. The receiver is a part of the
 // call, with no variable, for example `new Int16Array(8).join();`.
-// The script uses ES5 syntax only. It holds no name of a builtin function.
+// The script uses ES5 syntax only. A candidate with newer syntax is a text
+// for eval, so an older engine gives an error for it. The script holds no
+// name of a builtin function.
 //
 // The driver puts these lines before the script:
 //   var REFLECT_FROM = <n>;     the first candidate to test
 //   var REFLECT_TO = <n>;       the script stops before this candidate
 //   var REFLECT_SKIP = [...];   the probes not to do
+//   var REFLECT_MODE = "...";   the candidates: "calls" (the calls of the
+//                               builtins) or "ops" (the operators of the
+//                               language with the values of the pool)
 // The script prints these lines:
 //   @@PROBE <json>             a probe starts (a receiver code or a label)
 //   @@POOL <json>              the argument pool
@@ -39,6 +44,7 @@
   var from = (typeof G.REFLECT_FROM === "number") ? G.REFLECT_FROM : 0;
   var to = (typeof G.REFLECT_TO === "number") ? G.REFLECT_TO : Infinity;
   var skip = (G.REFLECT_SKIP instanceof Array) ? G.REFLECT_SKIP : [];
+  var MODE = (typeof G.REFLECT_MODE === "string") ? G.REFLECT_MODE : "calls";
   // The script throws this value at REFLECT_TO
   var STOP = {};
 
@@ -346,6 +352,51 @@
     out((threw ? "@@THROW " : "@@KEEP ") + idx);
   }
 
+  // The operators of the language. The list is knowledge of the language,
+  // not of the builtins of an engine.
+  var UNARY = ["-", "+", "!", "~", "typeof ", "void "];
+  var BINARY = ["+", "-", "*", "/", "%", "**", "<<", ">>", ">>>", "&", "|", "^",
+    "==", "!=", "===", "!==", "<", ">", "<=", ">=", "&&", "||", "??", "in",
+    "instanceof", ","];
+  var ASSIGN = ["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=",
+    "&=", "|=", "^=", "&&=", "||=", "??="];
+
+  // Mode ops: one expression for each operator form and each value of the
+  // pool. A binary operator gets the pairs (k, k) and (k, k + 1). An
+  // assignment changes the element of an array literal. The group key is
+  // the operator.
+  function addOps() {
+    var n = POOL.length, q, o, w, pairs;
+    for (q = 0; q < n; q++) {
+      var a = "(" + POOL[q] + ")", b = "(" + POOL[(q + 1) % n] + ")";
+      pairs = [[a, a], [a, b]];
+      for (o = 0; o < UNARY.length; o++) add(UNARY[o] + a + ";", "unary " + UNARY[o]);
+      add("delete " + a + "[0];", "unary delete");
+      add("[" + POOL[q] + "][0]++;", "update ++");
+      add("++[" + POOL[q] + "][0];", "update ++");
+      add("[" + POOL[q] + "][0]--;", "update --");
+      add("--[" + POOL[q] + "][0];", "update --");
+      for (o = 0; o < BINARY.length; o++) {
+        for (w = 0; w < pairs.length; w++) {
+          add(pairs[w][0] + " " + BINARY[o] + " " + pairs[w][1] + ";", "binary " + BINARY[o]);
+        }
+      }
+      for (o = 0; o < ASSIGN.length; o++) {
+        for (w = 0; w < pairs.length; w++) {
+          add("[" + POOL[q] + "][0] " + ASSIGN[o] + " " + pairs[w][1] + ";", "assign " + ASSIGN[o]);
+        }
+      }
+      add(a + " ? " + b + " : " + a + ";", "conditional");
+      add("[..." + a + "];", "spread array");
+      add("[..." + a + ", ..." + b + "];", "spread array");
+      add("({..." + a + "});", "spread object");
+      add("(function (x) { return x; })(..." + a + ");", "spread call");
+      add(a + "?.a;", "optional");
+      add(a + "?.[0];", "optional");
+      add(a + "?.(" + POOL[(q + 1) % n] + ");", "optional call");
+    }
+  }
+
   // Add the calls of the own members of holder (methods, getters, and
   // setters). objCode is the receiver expression.
   function addMembers(holder, objCode) {
@@ -408,7 +459,7 @@
   }
 
   try {
-    addAll();
+    if (MODE === "ops") addOps(); else addAll();
     out("@@CANDIDATES " + count);
   } catch (e) {
     if (e !== STOP) throw e;

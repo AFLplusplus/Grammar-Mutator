@@ -30,6 +30,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 from grammar_mutator.donors import reflect
 
@@ -52,6 +53,10 @@ from grammar_mutator.donors import reflect
 # "slow_counts" (or
 # "slow_alone"), the first so many starts that count the candidates (or that
 # run one candidate) hang after the pool line.
+#
+# The fake engine also has the modes of the script (REFLECT_MODE). Mode
+# "ops" tests the candidates of "ops". The log of the starts gives the mode
+# after the range (not for mode "calls").
 FAKE_ENGINE = r"""
 import json
 import os
@@ -67,11 +72,12 @@ values = dict(re.findall(r"^var (REFLECT_\w+) = (.*);$", text, re.M))
 start = json.loads(values["REFLECT_FROM"])
 end = json.loads(values["REFLECT_TO"])
 skip = json.loads(values["REFLECT_SKIP"])
+mode = json.loads(values.get("REFLECT_MODE", '"calls"'))
 buffered = spec.get("buffered", False)
 lines = []
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 with open(os.environ["FAKE_STARTS"], "a") as log:
-    log.write(f"{start} {end}\n")
+    log.write(f"{start} {end}" + ("" if mode == "calls" else f" {mode}") + "\n")
 
 
 def out(line, end="\n"):
@@ -95,7 +101,7 @@ def stop(kind):
     sys.exit(3)
 
 
-log = [line.split() for line in open(os.environ["FAKE_STARTS"]).read().splitlines()]
+log = [line.split()[:2] for line in open(os.environ["FAKE_STARTS"]).read().splitlines()]
 starts = len(log)
 for label, kind, *only in spec.get("probes", []):
     label = label.replace("{start}", str(starts))
@@ -111,7 +117,11 @@ if start == end and counts <= spec.get("slow_counts", 0):
     stop("hang")
 if end == start + 1 and alone <= spec.get("slow_alone", 0):
     stop("hang")
-candidates = [c for c in spec["candidates"] if len(c) < 4 or c[3] not in skip]
+if mode == "ops":
+    source = spec.get("ops", [])
+else:
+    source = spec["candidates"]
+candidates = [c for c in source if len(c) < 4 or c[3] not in skip]
 if "fewer" in spec and starts >= spec["fewer"][0]:
     candidates = candidates[: spec["fewer"][1]]
 late = False
@@ -193,6 +203,8 @@ class FakeEngineTest(unittest.TestCase):
         template = ["env", f"FAKE_SPEC={self.dir / 'spec.json'}", f"FAKE_STARTS={self.starts}"]
         template += [sys.executable, str(self.dir / "engine.py"), "{script}"]
         options.setdefault("step", 3)
+        # The tests of the call snippets turn the operator set off
+        options.setdefault("operator_limit", 0)
         return reflect.make_snippets("javascript", self.dir / out, template, **options)
 
     def test_collects_the_snippets_in_steps(self) -> None:
@@ -490,7 +502,9 @@ class FakeEngineTest(unittest.TestCase):
                     "{script}",
                 ]
                 began = time.monotonic()
-                summary = reflect.make_snippets("javascript", self.dir / f"out{new_session}", template, timeout=2)
+                summary = reflect.make_snippets(
+                    "javascript", self.dir / f"out{new_session}", template, timeout=2, operator_limit=0
+                )
                 pid = int(child.read_text())
                 self.addCleanup(kill_quietly, pid)
                 self.assertLess(time.monotonic() - began, 10)
@@ -546,6 +560,56 @@ class FakeEngineTest(unittest.TestCase):
         self.assertEqual(written, summary)
         self.assertEqual(list(snippet_files(self.dir / "out").values()), ["a.f(1);\n", "a.f(2);\n", "b.f();\n"])
 
+    OPS: ClassVar[list] = [
+        ["(1) + (1);", "binary +", "keep"],
+        ["(1) - (1);", "binary -", "throw"],
+        ["(1) / (0);", "binary /", "crash"],
+        ["(1) + (8);", "binary +", "keep"],
+        ["-(1);", "unary -", "keep"],
+    ]
+
+    def test_the_operator_set_gives_files(self) -> None:
+        for buffered in (False, True):
+            with self.subTest(buffered=buffered):
+                spec = {"candidates": [["a.f(0);", "a | f", "keep"]], "ops": self.OPS, "buffered": buffered}
+                summary = self.make(spec, operator_limit=2000)
+                self.assertEqual(
+                    snippet_files(self.dir / "out"),
+                    {
+                        "00000.js": "a.f(0);\n",
+                        "operator-00000.js": "(1) + (1);\n",
+                        "operator-00001.js": "(1) + (8);\n",
+                        "operator-00002.js": "-(1);\n",
+                    },
+                )
+                self.assertEqual(summary["snippets"], 4)
+                ops = summary["operators"]
+                self.assertEqual((ops["candidates"], ops["kept"], ops["snippets"]), (5, 3, 3))
+                self.assertEqual((ops["left_out"]["error"], ops["left_out"]["crash"]), (1, 1))
+                self.assertEqual(ops["snippets"] + sum(ops["left_out"].values()), ops["candidates"])
+                # The operator candidate 2 stops the step and runs alone
+                if not buffered:
+                    self.assertEqual(
+                        self.starts.read_text().splitlines(),
+                        [COUNT, "0 3", f"{COUNT} ops", "0 3 ops", "2 3 ops", "3 6 ops"],
+                    )
+                shutil.rmtree(self.dir / "out")
+
+    def test_the_operator_limit(self) -> None:
+        spec = {"candidates": [["a.f(0);", "a | f", "keep"], ["a.f(1);", "a | f", "keep"]], "ops": self.OPS}
+        summary = self.make(spec, out="cut", limit=1, operator_limit=2)
+        self.assertEqual(
+            snippet_files(self.dir / "cut"),
+            {"00000.js": "a.f(0);\n", "operator-00000.js": "(1) + (1);\n", "operator-00001.js": "-(1);\n"},
+        )
+        self.assertEqual(summary["operators"]["cut"], {"limit": 2, "per_group": 1, "groups": 2})
+        # The limit 0 turns the set off: the files and the starts of the
+        # call snippets only
+        summary = self.make(spec, out="off", limit=1)
+        self.assertIsNone(summary["operators"])
+        self.assertEqual(snippet_files(self.dir / "off"), {"00000.js": "a.f(0);\n"})
+        self.assertEqual(self.starts.read_text().splitlines(), [COUNT, "0 3"])
+
 
 class CutTest(unittest.TestCase):
     def test_groups_of_unequal_size(self) -> None:
@@ -585,6 +649,10 @@ class CliTest(unittest.TestCase):
             (
                 ["javascript", str(self.dir / "o"), "--cmd", f"{sys.executable} {{script}}", "--timeout", "0"],
                 "--timeout",
+            ),
+            (
+                ["javascript", str(self.dir / "o"), "--cmd", f"{sys.executable} {{script}}", "--operator-limit", "-1"],
+                "--operator-limit",
             ),
             (["c", str(self.dir / "o"), "--cmd", f"{sys.executable} {{script}}"], "invalid choice"),
         ]
@@ -639,7 +707,13 @@ class EngineTest(unittest.TestCase):
         self.dir = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
 
-    def check(self, language: str, template: list, array: str, string: str, variable: re.Pattern) -> None:
+    def run_alone(self, template: list, path: Path) -> subprocess.CompletedProcess:
+        command = [arg.replace("{script}", str(path)) for arg in template]
+        return subprocess.run(
+            command, cwd=self.dir, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False
+        )
+
+    def check(self, language: str, template: list, array: str, string: str, variable: re.Pattern) -> dict:
         summary = reflect.make_snippets(language, self.dir / "out", template, limit=3000)
         files = snippet_files(self.dir / "out")
         self.assertEqual(summary["snippets"], len(files))
@@ -656,21 +730,33 @@ class EngineTest(unittest.TestCase):
         picks.add(next(n for n in names if files[n].startswith(array)))
         picks.add(next(n for n in names if files[n].startswith(string)))
         for name in sorted(picks):
-            command = [arg.replace("{script}", str(self.dir / "out" / name)) for arg in template]
-            result = subprocess.run(
-                command, cwd=self.dir, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False
-            )
+            result = self.run_alone(template, self.dir / "out" / name)
             self.assertEqual(result.returncode, 0, f"{files[name]}{result.stderr.decode(errors='replace')}")
+        return summary
 
     @unittest.skipIf(shutil.which("node") is None, "node is not on the PATH")
     def test_javascript_in_node(self) -> None:
         (self.dir / "wrapper.js").write_text(NODE_WRAPPER)
         template = ["node", str(self.dir / "wrapper.js"), "{script}"]
-        self.check("javascript", template, "[1, 2, 3].", '"abc".', JS_VARIABLE)
+        summary = self.check("javascript", template, "[1, 2, 3].", '"abc".', JS_VARIABLE)
         texts = [p.read_text() for p in (self.dir / "out").glob("*.js")]
         self.assertTrue(all(t.endswith(";\n") for t in texts))
         # The script does not call its own output function
         self.assertFalse(any(t.startswith("print") for t in texts))
+        # The operator snippets: well-known operators with values of the
+        # pool, also a BigInt operator (node has BigInt)
+        files = {p.name: p.read_text() for p in (self.dir / "out").glob("operator-*.js")}
+        self.assertEqual(summary["operators"]["snippets"], len(files))
+        ops = set(files.values())
+        self.assertIn("8n", summary["pool"])
+        for code in ("(1) + (1);", "(1) + (-1);", "(8n) * (8n);", "(8) ** (3.5);", "-(1);", "typeof (null);"):
+            self.assertIn(code + "\n", ops)
+        # 1n + 1 is a TypeError
+        self.assertNotIn("(8n) + (3.5);\n", ops)
+        names = sorted(files)
+        for name in {names[(i * len(names)) // self.SAMPLE] for i in range(self.SAMPLE)}:
+            result = self.run_alone(template, self.dir / "out" / name)
+            self.assertEqual(result.returncode, 0, f"{files[name]}{result.stderr.decode(errors='replace')}")
 
     @unittest.skipIf(shutil.which("ruby") is None, "ruby is not on the PATH")
     def test_the_test_block_replaces_the_block_of_the_call(self) -> None:

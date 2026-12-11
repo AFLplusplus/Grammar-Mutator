@@ -4456,7 +4456,8 @@ class InContainerSeedsTest(TempDirTest):
         ANSWER is "snippet" (one snippet that runs, one that throws), "none"
         (no candidate), or "silent" (no line, exit code 1). The candidate
         lines come only in the start that tests the candidates from 0, not
-        in the start that counts them."""
+        in the start that counts them, and only in the mode of the calls
+        (the other modes of the tool get no candidate)."""
         for name, code in (("jerry-status", "Math.abs(1);"), ("mruby-status", "[1].max")):
             tries = [
                 f'@@TRY 0 {json.dumps(code)} "k"',
@@ -4466,9 +4467,12 @@ class InContainerSeedsTest(TempDirTest):
             ]
             body = {
                 "snippet": "echo '@@POOL []'\n"
-                "if grep -Eq 'REFLECT_FROM = 0;?$' \"$script\"; then\n"
-                + "".join(f"  echo '{line}'\n" for line in tries)
-                + "fi\necho '@@CANDIDATES 2'\necho '@@DONE'\n",
+                "if ! grep -Eq 'REFLECT_MODE = .calls' \"$script\"; then\n"
+                "  echo '@@CANDIDATES 0'\n"
+                "else\n"
+                "  if grep -Eq 'REFLECT_FROM = 0;?$' \"$script\"; then\n"
+                + "".join(f"    echo '{line}'\n" for line in tries)
+                + "  fi\n  echo '@@CANDIDATES 2'\nfi\necho '@@DONE'\n",
                 "none": "echo '@@POOL []'\necho '@@CANDIDATES 0'\necho '@@DONE'\n",
                 "silent": "exit 1\n",
             }[answer]
@@ -4500,9 +4504,10 @@ class InContainerSeedsTest(TempDirTest):
         self.assertEqual(self.names(runs / "donor-snippets"), ["js"])
         self.assertEqual((folder / "snippets" / "00000.js").read_text(), "Math.abs(1);\n")
         self.assertEqual(self.names(folder / "snippets"), ["00000.js"])
-        # Two starts: one counts the candidates, one tests them
+        # Three starts: one counts the candidates, one tests them, and one
+        # counts the operator candidates (none)
         harness = (self.dir / "harness.log").read_text().splitlines()
-        self.assertEqual(len(harness), 2, harness)
+        self.assertEqual(len(harness), 3, harness)
         words = harness[0].split()
         self.assertEqual(words[:2], ["jerry-status", f"{self.work}/seeds/shims.js"])
         self.assertTrue(words[2].endswith("/step.js"), words)

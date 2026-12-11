@@ -11,7 +11,7 @@
 """Make donor snippets: small calls of the builtins of a target, by reflection.
 
 Usage: python -m grammar_mutator.donors.reflect LANGUAGE OUT --cmd CMD
-           [--limit N] [--timeout SECONDS]
+           [--limit N] [--operator-limit N] [--timeout SECONDS]
 
 LANGUAGE is javascript or ruby. CMD is the command line of the target, with
 {script} in the place of the script file, for example
@@ -22,9 +22,13 @@ and the methods of each prototype or class, makes receivers, and tests each
 call. A snippet is one expression statement that holds its receiver, and that
 ran with no error in the target.
 
-The tool writes one file for each snippet to OUT (00000.js, 00001.js, ...)
-and the file summary.json. OUT must be empty or must not exist. The tool
-writes only below OUT, and it removes its work folder at the end.
+For JavaScript, the tool also makes operator snippets: one expression for
+each operator form of the language, with the values of the argument pool.
+
+The tool writes one file for each snippet to OUT (00000.js, 00001.js, ...
+for the calls, operator-00000.js, ... for the operators) and the file
+summary.json. OUT must be empty or must not exist. The tool writes only below
+OUT, and it removes its work folder at the end.
 
 The target runs the candidates in steps of STEP candidates, each with the
 time limit SECONDS. If the target stops (a signal, an exit with no end line,
@@ -63,6 +67,7 @@ SUMMARY = "summary.json"
 # folder of the target
 WORK_FOLDER = ".reflect-work"
 DEFAULT_LIMIT = 6000
+DEFAULT_OPERATOR_LIMIT = 2000
 DEFAULT_TIMEOUT = 5.0
 # The candidates of one start of the target. One stop loses the work of at
 # most one step, and the probes of each start take a small part of the time.
@@ -92,8 +97,22 @@ class ReflectError(Exception):
     """The target gives no result that the tool can use."""
 
 
-def javascript_prelude(start: int, end: int, skip: list[str]) -> str:
-    return f"var REFLECT_FROM = {start};\nvar REFLECT_TO = {end};\nvar REFLECT_SKIP = {json.dumps(skip)};\n"
+@dataclass(frozen=True)
+class Mode:
+    """The candidates of the script: "calls" (the calls of the builtins) or
+    "ops" (the operators of the language)."""
+
+    name: str = "calls"
+
+
+CALLS = Mode()
+
+
+def javascript_prelude(start: int, end: int, skip: list[str], mode: Mode = CALLS) -> str:
+    return (
+        f"var REFLECT_FROM = {start};\nvar REFLECT_TO = {end};\nvar REFLECT_SKIP = {json.dumps(skip)};\n"
+        f"var REFLECT_MODE = {json.dumps(mode.name)};\n"
+    )
 
 
 def ruby_string(text: str) -> str:
@@ -101,9 +120,12 @@ def ruby_string(text: str) -> str:
     return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-def ruby_prelude(start: int, end: int, skip: list[str]) -> str:
+def ruby_prelude(start: int, end: int, skip: list[str], mode: Mode = CALLS) -> str:
     items = ", ".join(ruby_string(label) for label in skip)
-    return f"REFLECT_FROM = {start}\nREFLECT_TO = {end}\nREFLECT_SKIP = [{items}]\n"
+    return (
+        f"REFLECT_FROM = {start}\nREFLECT_TO = {end}\nREFLECT_SKIP = [{items}]\n"
+        f"REFLECT_MODE = {ruby_string(mode.name)}\n"
+    )
 
 
 @dataclass(frozen=True)
@@ -111,8 +133,10 @@ class Language:
     extension: str
     script: str
     # The lines before the script: the first candidate to test, the first
-    # candidate not to test, and the probes not to do
-    prelude: Callable[[int, int, list[str]], str]
+    # candidate not to test, the probes not to do, and the mode
+    prelude: Callable[[int, int, list[str], Mode], str]
+    # True if the script has the mode "ops"
+    operators: bool
 
     def script_text(self) -> str:
         """The reflection script, a data file next to this module."""
@@ -120,8 +144,9 @@ class Language:
 
 
 LANGUAGES = {
-    "javascript": Language("js", "reflect.js", javascript_prelude),
-    "ruby": Language("rb", "reflect.rb", ruby_prelude),
+    "javascript": Language("js", "reflect.js", javascript_prelude, operators=True),
+    # The operators of Ruby are methods, so the calls have them
+    "ruby": Language("rb", "reflect.rb", ruby_prelude, operators=False),
 }
 
 
@@ -210,8 +235,9 @@ def kill_session(sid: int) -> None:
 class Target:
     """Start the target with the script of one step."""
 
-    def __init__(self, language: Language, template: list[str], work: Path, timeout: float) -> None:
+    def __init__(self, language: Language, template: list[str], work: Path, timeout: float, mode: Mode = CALLS) -> None:
         self.language = language
+        self.mode = mode
         self.body = language.script_text()
         self.template = template
         self.work = work
@@ -222,7 +248,7 @@ class Target:
         self.starts = 0
 
     def run(self, start: int, end: int, skip: list[str]) -> Output:
-        self.script.write_text(self.language.prelude(start, end, skip) + self.body, encoding="utf-8")
+        self.script.write_text(self.language.prelude(start, end, skip, self.mode) + self.body, encoding="utf-8")
         command = [arg.replace("{script}", str(self.script)) for arg in self.template]
         self.starts += 1
         # The target gets an empty standard input, so a function that reads
@@ -473,26 +499,19 @@ def cut(snippets: list[tuple[str, str]], limit: int) -> tuple[list[str], int | N
     return [text for i, (text, _) in enumerate(snippets) if i in chosen][:limit], per
 
 
-def make_snippets(
-    language: str,
-    out: Path,
-    template: list[str],
-    limit: int = DEFAULT_LIMIT,
-    timeout: float = DEFAULT_TIMEOUT,
-    step: int = STEP,
-) -> dict:
-    """Run the reflection script of LANGUAGE in the target of TEMPLATE, write
-    the snippet files and summary.json to OUT, and return the summary."""
-    lang = LANGUAGES[language]
-    began = time.monotonic()
-    out.mkdir(parents=True, exist_ok=True)
-    # The target runs in its own folder, so the script path is absolute
-    work = out.resolve() / WORK_FOLDER
-    try:
-        run = Run(Target(lang, template, work, timeout), step)
-        run.collect()
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+def run_mode(
+    lang: Language, template: list[str], work: Path, timeout: float, step: int, mode: Mode, skip: list[str]
+) -> Run:
+    """Collect the results of the candidates of MODE. SKIP is the skip list
+    of an earlier run: the probes are the same in each mode."""
+    run = Run(Target(lang, template, work, timeout, mode), step, skip=list(skip))
+    run.collect()
+    return run
+
+
+def kept_snippets(run: Run) -> tuple[list[tuple[str, str]], int]:
+    """The (text, group key) pairs of the kept candidates in candidate order,
+    each text once, and the number of the repeated texts."""
     kept: list[tuple[str, str]] = []
     seen: set[str] = set()
     duplicates = 0
@@ -505,13 +524,20 @@ def make_snippets(
             continue
         seen.add(code)
         kept.append((code, key))
+    return kept, duplicates
+
+
+def write_set(run: Run, out: Path, prefix: str, limit: int) -> dict:
+    """Cut the kept snippets of RUN to LIMIT, write them to OUT with the file
+    names PREFIX00000.EXT, ..., and return the counts of the set."""
+    kept, duplicates = kept_snippets(run)
     texts, per_group = cut(kept, limit)
     width = max(5, len(str(len(texts) - 1)))
     for n, text in enumerate(texts):
-        (out / f"{n:0{width}d}.{lang.extension}").write_text(text + "\n", encoding="utf-8")
-    summary = {
-        "language": language,
+        (out / f"{prefix}{n:0{width}d}.{run.target.language.extension}").write_text(text + "\n", encoding="utf-8")
+    return {
         "candidates": run.count,
+        "kept": sum(1 for value in run.results.values() if value),
         "snippets": len(texts),
         "left_out": {
             "error": sum(1 for value in run.results.values() if not value),
@@ -521,9 +547,48 @@ def make_snippets(
         },
         "probes_left_out": run.probe_stops,
         "cut": {"limit": limit, "per_group": per_group, "groups": len({key for _, key in kept})},
-        "pool": run.pool,
         "target_starts": run.target.starts,
+    }
+
+
+def make_snippets(
+    language: str,
+    out: Path,
+    template: list[str],
+    limit: int = DEFAULT_LIMIT,
+    timeout: float = DEFAULT_TIMEOUT,
+    step: int = STEP,
+    operator_limit: int = DEFAULT_OPERATOR_LIMIT,
+) -> dict:
+    """Run the reflection script of LANGUAGE in the target of TEMPLATE, write
+    the snippet files and summary.json to OUT, and return the summary. Each
+    set has its own limit, and the limit 0 turns the set off."""
+    lang = LANGUAGES[language]
+    began = time.monotonic()
+    out.mkdir(parents=True, exist_ok=True)
+    # The target runs in its own folder, so the script path is absolute
+    work = out.resolve() / WORK_FOLDER
+    try:
+        run = run_mode(lang, template, work, timeout, step, CALLS, [])
+        ops = None
+        if lang.operators and operator_limit > 0:
+            ops = run_mode(lang, template, work, timeout, step, Mode("ops"), run.skip)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    calls = write_set(run, out, "", limit)
+    operators = None if ops is None else write_set(ops, out, "operator-", operator_limit)
+    parts = [part for part in (operators,) if part is not None]
+    summary = {
+        "language": language,
+        "candidates": calls["candidates"],
+        "snippets": calls["snippets"] + sum(part["snippets"] for part in parts),
+        "left_out": calls["left_out"],
+        "probes_left_out": calls["probes_left_out"],
+        "cut": calls["cut"],
+        "pool": run.pool,
+        "target_starts": calls["target_starts"] + sum(part["target_starts"] for part in parts),
         "seconds": round(time.monotonic() - began, 1),
+        "operators": operators,
     }
     (out / SUMMARY).write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
     return summary
@@ -534,6 +599,8 @@ def summary_lines(summary: dict) -> list[str]:
     lines += [f"{name}={value}" for name, value in summary["left_out"].items()]
     lines += [f"probe_{name}={value}" for name, value in summary["probes_left_out"].items()]
     lines += [f"per_group={summary['cut']['per_group']}", f"target_starts={summary['target_starts']}"]
+    if summary["operators"] is not None:
+        lines += [f"operator_{name}={summary['operators'][name]}" for name in ("candidates", "kept", "snippets")]
     lines.append(f"seconds={summary['seconds']}")
     return lines
 
@@ -550,7 +617,14 @@ def main(argv: list[str]) -> int:
     parser.add_argument("language", choices=sorted(LANGUAGES), help="the language of the target")
     parser.add_argument("out", type=Path, help="an empty folder for the snippets and summary.json")
     parser.add_argument("--cmd", required=True, help="the target command; {script} is the script file")
-    parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT, metavar="N", help="the most snippets")
+    parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT, metavar="N", help="the most call snippets")
+    parser.add_argument(
+        "--operator-limit",
+        type=int,
+        default=DEFAULT_OPERATOR_LIMIT,
+        metavar="N",
+        help="the most operator snippets (JavaScript only; 0: none)",
+    )
     parser.add_argument(
         "--timeout", type=float, default=DEFAULT_TIMEOUT, metavar="SECONDS", help="the time limit of one step"
     )
@@ -558,6 +632,8 @@ def main(argv: list[str]) -> int:
         args = parser.parse_args(argv)
         if args.limit < 1:
             parser.error("--limit must be at least 1")
+        if args.operator_limit < 0:
+            parser.error("--operator-limit must be at least 0")
         if not args.timeout > 0:
             parser.error("--timeout must be greater than 0")
     except SystemExit as exc:
@@ -565,7 +641,9 @@ def main(argv: list[str]) -> int:
     try:
         template = engine_template(args.cmd, "{script}")
         _check_empty(args.out)
-        summary = make_snippets(args.language, args.out, template, args.limit, args.timeout)
+        summary = make_snippets(
+            args.language, args.out, template, args.limit, args.timeout, operator_limit=args.operator_limit
+        )
     except CliError as err:
         print(err.message, file=sys.stderr)
         return 2
