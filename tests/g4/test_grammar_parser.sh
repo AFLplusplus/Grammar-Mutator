@@ -505,13 +505,14 @@ test_javascript_private_names() {
   printf 'class A { #x; static has(o) { return #x in o; } }\n' > seeds/in.js
   printf 'class A { #x; static get(o) { return o?.#x; } }\n' > seeds/optional.js
   printf 'a?.b;\n' > seeds/member.js
+  printf 'class A { #x; m() { return this.#x / 2 / 1; } }\n' > seeds/division.js
   printf '#!/usr/bin/env node\nlet a = 1;\n' > seeds/hashbang.js
   printf 'class A { # x = 1; }\n' > seeds/split_name.js
   printf 'class A { #x; m() { return this.# x; } }\n' > seeds/split_use.js
   printf 'a ? . b;\n' > seeds/split_optional.js
   run seeds trees
   expect_code 0
-  for f in field reserved in optional member hashbang; do
+  for f in field reserved in optional member division hashbang; do
     expect_tree "trees/$f.js" "$(cat "seeds/$f.js")
 "
   done
@@ -543,6 +544,7 @@ from grammar_mutator.grammar.tree_file import deserialize
 TOKEN_NODE = 0xFFFFFFFF
 split = 0
 names = 0
+optional = 0
 for path in sorted(Path(sys.argv[1]).iterdir()):
     literals = []
     stack = [(deserialize(path.read_bytes()), 0)]
@@ -557,8 +559,10 @@ for path in sorted(Path(sys.argv[1]).iterdir()):
     for i, literal in enumerate(literals):
         if literal == "#" or (literal == "?" and literals[i + 1 : i + 2] == ["."]):
             split += 1
-print(f"split {split}, private names {names > 0}")' trees > counts
-  expect_file counts "split 0, private names True
+        elif literal == "?.":
+            optional += 1
+print(f"split {split}, private names {names > 0}, ?. {optional > 0}")' trees > counts
+  expect_file counts "split 0, private names True, ?. True
 "
 }
 
@@ -584,6 +588,8 @@ test_refuses_trees_in_the_seeds_folder
 test_prints_undecodable_file_names
 test_seeds_dir_that_is_not_a_folder_exits_2
 test_ruby_generated_variables
+test_javascript_private_names
+test_javascript_generated_private_names
 "
 if [ $# -gt 0 ]; then
   all_tests=$*
