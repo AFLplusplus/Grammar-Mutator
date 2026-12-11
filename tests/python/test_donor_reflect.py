@@ -341,7 +341,11 @@ class FakeEngineTest(unittest.TestCase):
         self.assertIsInstance(caught, reflect.ReflectError)
         self.assertIn("no progress", str(caught))
         self.assertIn("timeout", str(caught))
-        self.assertEqual(len(self.starts.read_text().splitlines()), reflect.MAX_FRUITLESS_STARTS + 1)
+        # The driver can stop a start before the fake engine writes its log
+        # line. So the test uses the count of the driver, not the log lines.
+        self.assertIn(f"no progress in {reflect.MAX_FRUITLESS_STARTS + 1} starts in a row", str(caught))
+        logged = len(self.starts.read_text().splitlines())
+        self.assertTrue(1 <= logged <= reflect.MAX_FRUITLESS_STARTS + 1, logged)
 
     def test_a_slow_single_run_is_tried_again(self) -> None:
         # Candidate 1 stops the step. Its first start alone reaches the time
