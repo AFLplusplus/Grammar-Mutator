@@ -372,7 +372,9 @@ With a small seed set, the test cases hold few calls of the builtin
 functions of a target. `--donor-snippets` makes one small call for each
 builtin function that the target finds by reflection, and gives these
 snippets to each mutator run as donor files (the setting `DONOR_DIR`, see
-[Donor Files](../chunk-store.md#donor-files)):
+[Donor Files](../chunk-store.md#donor-files)). The tool uses its default
+limits, so the folder also has the operator snippets (JavaScript) and the
+calls with result texts as arguments (JavaScript and Ruby):
 
 ```bash
 campaign/run-campaign.sh --runs js-status,js-afl-dict --seed-count 100 --donor-snippets
@@ -400,7 +402,7 @@ with `--donor-snippets`. `--donor-snippets` cannot go with `--validity`.
 
 `versions.txt` gets the line `donor_snippets: yes`, or `donor_snippets: no`
 without the option, and the line `donor_snippets_<target>: N` (the number of
-snippets) for each target. `--resume` and `--replay` take the value from the
+snippets of all three sets) for each target. `--resume` and `--replay` take the value from the
 result folder. They stop if `--donor-snippets` is given and the campaign did
 not use it. A result older than the option has no line, and it used no
 snippets. The folder of the work volume `donor-snippets/<target>/` keeps
@@ -709,7 +711,7 @@ Options:
 | `--seed-count N` | all seeds | Use only the first `N` seeds of each seed set, in the order of the SHA-256 of their content. All runs, the validity check, and the replay get this subset. `--resume` and `--replay` take the value of the result folder. It cannot go with `--fuzzilli-seed-sample`. See [Seed subsets](#seed-subsets). |
 | `--seed-max-bytes N` | no limit | Leave out the seeds of more than `N` bytes (1 to 1073741824). The limit applies before `--seed-count`. All runs, the validity check, and the replay get the same seeds. `--resume` and `--replay` take the value of the result folder. It cannot go with `--fuzzilli-seed-sample`. See [Size limit of a seed](#size-limit-of-a-seed). |
 | `--token-dict` | off | Make a dictionary of names from the strings of the status harness of each target. Each mutator run gets it as `TOKEN_DICT`, and each mixed run and each AFL++ run with a dictionary gets it as a second `afl-fuzz -x` dictionary. `--resume` and `--replay` take the value of the result folder. It cannot go with `--validity` or with `--env TOKEN_DICT`. See [Name dictionary](#name-dictionary). |
-| `--donor-snippets` | off | Give each mutator run the donor snippets of its target as `DONOR_DIR`. A snippet is one small call of a builtin function that the status harness of the target finds by reflection. The container makes them for each target of a mutator run before the runs. The other fuzzers get nothing. `--resume` and `--replay` take the value of the result folder. It cannot go with `--validity` or with `--env DONOR_DIR`. See [Donor snippets](#donor-snippets). |
+| `--donor-snippets` | off | Give each mutator run the donor snippets of its target as `DONOR_DIR`. A snippet is one small call of a builtin function that the status harness of the target finds by reflection, one operator expression (JavaScript), or a call with a result text as its argument. The container makes them for each target of a mutator run before the runs. The other fuzzers get nothing. `--resume` and `--replay` take the value of the result folder. It cannot go with `--validity` or with `--env DONOR_DIR`. See [Donor snippets](#donor-snippets). |
 | `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). The settings of `--env` reach the benchmark program of the check, and `--afl-timeout` sets its time limit. It cannot go with `--runs`, `--seconds`, `--parallel`, `--repeat`, `--only`, or `--resume`. It also cannot go with `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, or `--fuzzilli-max-instructions`. It also cannot go with `--new-seed-sets`, `--harness`, `--mixed-dict`, `--mixed-no-det`, `--afl-dict-no-det`, `--token-dict`, or `--donor-snippets`. |
 | `--validity-targets LIST` | all targets | Check only these targets of the validity check, separated by commas, for example `js,ruby`. Only with `--validity`. |
 | `--replay DIR` | off | Replay the queues of the campaign result `DIR` on the coverage builds, in place of the fuzzing runs. The campaign must have used the seed sets of `campaign/seeds`. See [Replay the queues](#replay-the-queues). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, `--afl-dict-no-det`, or `--validity`. |
