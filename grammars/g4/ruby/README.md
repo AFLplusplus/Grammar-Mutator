@@ -53,13 +53,17 @@ to `RubyLexer.g4` and `RubyParser.g4`. Each change replaces one line, or a
 part of one line, that is in its file exactly one time. So the repository
 holds almost no text of the upstream files.
 
-The lexer changes make a variable with a sigil one token, as in Ruby:
-`@x`, `@@x`, `$g`, and the special global variables such as `$0`, `$1`,
-`$_`, and `$!`. Upstream has the sigil and the name as two tokens. The
-generator writes a space after each token, so it wrote `@ x`, which Ruby
-rejects. Now the parser also rejects `@ x`. A name after a sigil can start
-with an upper-case letter, for example `@Foo` or `$DEBUG`. The lexer does
-not have the option variables, such as `$-w`.
+The lexer changes make a variable with a sigil one token, as in Ruby.
+Examples are `@x`, `@@x`, `$g`, and the special global variables, such as
+`$0`, `$1`, `$_`, and `$!`. Upstream has the sigil and the name as two
+tokens. The generator writes a space after each token, so it wrote `@ x`,
+which Ruby rejects. Now the parser also rejects `@ x`. A name after a sigil
+can start with an upper-case letter, for example `@Foo` or `$DEBUG`. A
+numbered reference has no leading zero, so `$01` is not a name.
+
+The token does not have the option variables, such as `$-w`. These names
+are rare in programs, and no seed of the smoke campaign uses one. So the
+token stays small.
 
 The parser changes let the parser accept these forms:
 
