@@ -286,7 +286,7 @@ classElementName
     ;
 
 privateIdentifier
-    : '#' identifierName
+    : PrivateIdentifier
     ;
 
 formalParameterList
@@ -356,7 +356,7 @@ singleExpression
     | Class identifier? classTail                       # ClassExpression
     | singleExpression '?.' singleExpression            # OptionalChainExpression
     | singleExpression '?.'? '[' expressionSequence ']' # MemberIndexExpression
-    | singleExpression '?'? '.' '#'? identifierName     # MemberDotExpression
+    | singleExpression '.' (identifierName | privateIdentifier) # MemberDotExpression
     // Split to try `new Date()` first, then `new Date`.
     | New identifier arguments                                             # NewExpression
     | New singleExpression arguments                                       # NewExpression

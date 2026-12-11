@@ -492,6 +492,74 @@ print(f"split {split}, variables with a sigil {sigils > 0}")' trees "$node_id" >
 "
 }
 
+# A JavaScript private name (#x) and the optional member access (?.) are
+# each one token. A space in them is a syntax error, as in the language.
+test_javascript_private_names() {
+  if [ "$name" != javascript ]; then
+    echo "    skipped: only for the JavaScript grammar"
+    return
+  fi
+  mkdir seeds
+  printf 'class A { #x = 1; get() { return this.#x; } }\n' > seeds/field.js
+  printf 'class A { #enum; #if() {} static #class; }\n' > seeds/reserved.js
+  printf 'a?.b;\n' > seeds/member.js
+  printf '#!/usr/bin/env node\nlet a = 1;\n' > seeds/hashbang.js
+  printf 'class A { # x = 1; }\n' > seeds/split_name.js
+  printf 'class A { #x; m() { return this.# x; } }\n' > seeds/split_use.js
+  printf 'a ? . b;\n' > seeds/split_optional.js
+  run seeds trees
+  expect_code 0
+  for f in field reserved member hashbang; do
+    expect_tree "trees/$f.js" "$(cat "seeds/$f.js")
+"
+  done
+  expect_file stderr "[!] split_name.js: syntax error
+[!] split_optional.js: syntax error
+[!] split_use.js: syntax error
+"
+}
+
+# The generator writes a private name and the optional member access with no
+# space, and the parser gives a tree for such a test case again
+test_javascript_generated_private_names() {
+  if [ "$name" != javascript ]; then
+    echo "    skipped: only for the JavaScript grammar"
+    return
+  fi
+  generator=$(dirname "$parser")/grammar_generator-$name
+  "$generator" 200 200 seeds generated_trees 1 > generator_log 2>&1
+  run seeds trees
+  expect_code 0
+  # Each token of a tree is a leaf. A literal of a parser rule is a leaf with
+  # no token node above it. A split private name has the literal "#", and a
+  # split optional member access has the literals "?" and ".". The check
+  # skips the token nodes: a template string has one token for each
+  # character, for example "#".
+  py -c 'import re, sys
+from pathlib import Path
+from grammar_mutator.grammar.tree_file import deserialize
+TOKEN_NODE = 0xFFFFFFFF
+split = 0
+names = 0
+for path in sorted(Path(sys.argv[1]).iterdir()):
+    literals = []
+    stack = [(deserialize(path.read_bytes()), 0)]
+    while stack:
+        node, parent_rule = stack.pop()
+        if node.children:
+            stack.extend((child, node.rule_id) for child in reversed(node.children))
+        elif re.match(r"#[A-Za-z_$\\]", node.val):
+            names += 1
+        elif node.val.strip() and parent_rule != TOKEN_NODE:
+            literals.append(node.val)
+    for i, literal in enumerate(literals):
+        if literal == "#" or (literal == "?" and literals[i + 1 : i + 2] == ["."]):
+            split += 1
+print(f"split {split}, private names {names > 0}")' trees > counts
+  expect_file counts "split 0, private names True
+"
+}
+
 all_tests="
 test_is_a_program
 test_writes_trees_and_reports_skips
