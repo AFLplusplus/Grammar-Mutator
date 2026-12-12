@@ -77,19 +77,19 @@
 <circle cx="604" cy="186" r="6" class="bg"/>
 <circle cx="604" cy="186" r="4" class="t2"/>
 <text x="740" y="190" class="t1" text-anchor="end">80.4%</text>
-<text x="28" y="210" class="t1">AFL++ with a dictionary</text>
-<line x1="566.4" y1="203" x2="566.4" y2="209" class="line"/>
-<line x1="566.6" y1="203" x2="566.6" y2="209" class="line"/>
-<circle cx="566.6" cy="206" r="6" class="bg"/>
-<circle cx="566.6" cy="206" r="4" class="t2"/>
-<text x="740" y="210" class="t1" text-anchor="end">71.8%</text>
-<text x="28" y="230" class="t1">AFL++, dictionary, no deterministic stage</text>
-<line x1="570.8" y1="226" x2="572" y2="226" class="line"/>
-<line x1="570.8" y1="223" x2="570.8" y2="229" class="line"/>
-<line x1="572" y1="223" x2="572" y2="229" class="line"/>
-<circle cx="571.7" cy="226" r="6" class="bg"/>
-<circle cx="571.7" cy="226" r="4" class="t2"/>
-<text x="740" y="230" class="t1" text-anchor="end">72.9%</text>
+<text x="28" y="210" class="t1">AFL++, dictionary, no deterministic stage</text>
+<line x1="570.8" y1="206" x2="572" y2="206" class="line"/>
+<line x1="570.8" y1="203" x2="570.8" y2="209" class="line"/>
+<line x1="572" y1="203" x2="572" y2="209" class="line"/>
+<circle cx="571.7" cy="206" r="6" class="bg"/>
+<circle cx="571.7" cy="206" r="4" class="t2"/>
+<text x="740" y="210" class="t1" text-anchor="end">72.9%</text>
+<text x="28" y="230" class="t1">AFL++ with a dictionary</text>
+<line x1="566.4" y1="223" x2="566.4" y2="229" class="line"/>
+<line x1="566.6" y1="223" x2="566.6" y2="229" class="line"/>
+<circle cx="566.6" cy="226" r="6" class="bg"/>
+<circle cx="566.6" cy="226" r="4" class="t2"/>
+<text x="740" y="230" class="t1" text-anchor="end">71.8%</text>
 <text x="28" y="250" class="t1">Nautilus, no seeds</text>
 <line x1="483.3" y1="246" x2="514.4" y2="246" class="line"/>
 <line x1="483.3" y1="243" x2="483.3" y2="249" class="line"/>
@@ -186,6 +186,6 @@
 <text x="515" y="596" class="t2" font-size="11" text-anchor="middle">60%</text>
 <text x="602.5" y="596" class="t2" font-size="11" text-anchor="middle">80%</text>
 <text x="690" y="596" class="t2" font-size="11" text-anchor="middle">100%</text>
-<text x="515" y="614" class="t2" text-anchor="middle">Share of the reachable regions that the corpus of a run covers (higher is better)</text>
+<text x="690" y="614" class="t2" text-anchor="end">Share of the reachable regions that a run covers (higher is better; the axis starts at 20%)</text>
 </g>
 </svg>

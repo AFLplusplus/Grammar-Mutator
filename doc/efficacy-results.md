@@ -8,6 +8,7 @@ The measure is the number of reachable code regions of the target that the corpu
 In the final comparison of this release, Grammar-Mutator covers more reachable code than each other tool on JerryScript, mruby, and QuickJS.
 Each Grammar-Mutator run covers more than each run of Fuzzilli (with and without seeds), AFL++ with a dictionary, and Nautilus.
 The median leads the next tool by 6.2 points of the reachable code on JerryScript, 19.0 on mruby, and 3.4 on QuickJS.
+The comparison ran before three later changes of this release: the operator snippets, the grammar fixes, and the standard literal texts.
 QuickJS is the held-out target, so no setting comes from its results.
 The largest gains come from custom-only mode, from donor calls of the builtin functions, and from about 10 times as many JerryScript executions per second.
 
@@ -16,11 +17,11 @@ The largest gains come from custom-only mode, from donor calls of the builtin fu
 Each item gives the effect of a change and its cause:
 
 - **[Custom-only mode](campaigns/README.md#what-a-campaign-runs)** (`AFL_CUSTOM_MUTATOR_ONLY=1`): more coverage on JerryScript and mruby, because the mutator makes all executions, not about 5% of them.
-- **[No huge seeds](campaigns/README.md#size-limit-of-a-seed)** (`--seed-max-bytes`): more JerryScript coverage, because one seed of 424 KB held the runs for 15 minutes or more.
+- **[No huge seeds](campaigns/README.md#size-limit-of-a-seed)** (`--seed-max-bytes`): more JerryScript coverage, because one seed of 424 KB held the AFL++-based JerryScript runs for 15 minutes or more.
 - **[A time limit of 200 ms for each execution](campaigns/README.md#how-to-run-a-campaign)** (`--afl-timeout 200`): about three times the JerryScript speed, because slow queue entries no longer hold the runs.
 - **[A time limit for each pick](settings.md#run-limits)** (`FUZZ_PICK_MS`): more JerryScript coverage, because a slow queue entry gets at most 5 s of each pick.
 - **[Donor files with call snippets](donor-snippets.md)** ([`DONOR_DIR`](chunk-store.md#donor-files)): the largest gain on JerryScript and mruby, because splicing gets a valid call for each builtin function.
-- **[Operator and result-text snippets](donor-snippets.md#operator-snippets)**: more mruby coverage, because splicing also gets operator expressions and calls with the result texts of other calls as arguments.
+- **[Operator and result-text snippets](donor-snippets.md#operator-snippets)**: more coverage on JerryScript and mruby, because splicing also gets operator expressions and calls with result texts as arguments.
 - **[A name dictionary of the target, and a token stage](mutations.md#token-stage)** (`TOKEN_DICT`, `TOKEN_MUTATION_STEPS`): more mruby coverage, because these names replace the text of single tokens.
 - **[Children from the chunk store](mutations.md#children-from-the-chunk-store)** (`POOL_FIRST_PERCENT`): more JerryScript coverage, because generated code takes donor calls from the store, so fewer generated parts are syntax errors.
 - **[Harness start after the common work](harness-status.md#deferred-start)**: about twice the JerryScript executions per second, because the engine start and the prelude run before the fork server.
@@ -81,7 +82,8 @@ The runs with all seeds use the same code for both setups.
 
 A test compares 3 runs with the change and 3 base runs, each with 100 seeds and 1 hour.
 A change passes when its lowest run is above the highest base run on one target, with no loss on the other target.
-The tests after the comparison have 6 runs for each side.
+The operator snippets had this test as a retest on the final setup, after the comparison.
+The other tests after the comparison have 6 runs for each side.
 There, a proven gain needs a higher median and an exact one-sided Mann-Whitney p below 0.05.
 
 ![The gain of each change in its own test](images/efficacy-results-gains.svg)
@@ -90,8 +92,10 @@ There, a proven gain needs a higher median and an exact one-sided Mann-Whitney p
 The first seven tests used older coverage builds, so their counts do not compare with the counts of the later tests.
 
 - The donor files give the largest gains: +2,095 regions on JerryScript and +5,820 on mruby.
+- The operator and result-text snippets pass their retest on mruby (+626 regions).
+  A 6-run confirmation test gives +210 regions on JerryScript (p 0.021), a proven gain, and +355 on mruby (p 0.294).
 - The private-name fix gives +162 regions on JerryScript (p 0.021), a proven gain.
-- The standard literal texts give +660.5 regions on QuickJS (p 0.001), a proven gain. JerryScript shows no loss (+43.5 regions, p for a loss 0.803).
+- The standard literal texts give +660.5 regions on QuickJS (p 0.001), a proven gain. JerryScript shows no loss (+43.5 regions, p for a gain 0.242, p for a loss 0.803).
 - JerryScript 3.0 has no Unicode property escapes, so its literal-text test can only show a loss or no loss.
 - The Ruby sigil fix shows no clear change (−37 regions, p 0.880). It stays as a correctness fix, because `@ x` is not Ruby.
 
@@ -114,7 +118,7 @@ The largest parts still missing:
 ## How to Measure
 
 Run each tool as its own campaign (see [campaigns/README.md](campaigns/README.md)).
-These commands run the final setup and AFL++ with a dictionary on JerryScript:
+These commands run the setup of the comparison and AFL++ with a dictionary on JerryScript:
 
 ```bash
 campaign/run-campaign.sh --seconds 3600 --runs js-status --harness status \
@@ -127,11 +131,16 @@ campaign/run-campaign.sh --seconds 3600 --runs js-afl-dict --harness status \
   --token-dict --out afl-js-1
 ```
 
+The comparison ran these commands on the code before the three later changes.
+With release 1.7.0, the same commands also give these changes.
+`--donor-snippets` then also writes the operator and result-text snippets, and `--token-dict` adds the standard literal texts.
+The grammars of release 1.7.0 have the fixes.
+
 - Use `ruby-status` and `qjs-status` for the other targets, and `ruby-afl-dict` and `qjs-afl-dict` for AFL++.
 - Add `--afl-dict-no-det` for AFL++ with no deterministic stage.
-- The Fuzzilli and Nautilus runs (for example `js-fuzzilli-seeded` and `js-nautilus`) take only `--harness status`, `--seed-count 100`, and `--seed-max-bytes 51200`.
+- The Fuzzilli and Nautilus runs (for example `js-fuzzilli-seeded` and `js-nautilus`) take only `--seed-count 100` and `--seed-max-bytes 51200`.
+  The real runs also passed `--harness status`, which has no effect on them.
 - In each round, give each campaign its own CPU and Docker volume, for example `--parallel 2 --volume afl-js-1`.
-- With release 1.7.0, `--donor-snippets` also writes the operator snippets, and `--token-dict` adds the standard literal texts.
 
 Replay the corpus of each run on the coverage build:
 
@@ -141,6 +150,8 @@ campaign/run-campaign.sh --replay gm-js-1
 
 The replay writes `gm-js-1/coverage/js-status/coverage.json`.
 Copy each report to one folder as `all/coverage/<target>-<tool>-<i>/coverage.json`, for example `all/coverage/js-gm-1/coverage.json`.
+Also copy the `seeds-<target>` folder of each target, which gives the row of the seeds alone.
+The QuickJS runs can go in the same folder, because the target name `qjs` keeps them apart.
 Then compare the tools (see [Compare the tools](campaigns/README.md#compare-the-tools)):
 
 ```bash
