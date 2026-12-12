@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="516" viewBox="0 0 760 516" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">Where a queue entry gets its tree</title>
+<desc id="desc">A queue entry gets its tree from the last output of the mutator, from its tree file, or from a parse that succeeds in the time limit. An entry that a parse rejected gets no tree. It stays in the queue, but it gets no grammar mutation.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="516" rx="8"/>
+<text x="20" y="30" class="t1" font-size="16" text-anchor="start" font-weight="600">Where a queue entry gets its tree</text>
+<text x="20" y="50" class="t2" font-size="12" text-anchor="start">The mutator does the checks 1 to 4 in this order. The first check that gives a tree or no tree ends the search.</text>
+
+<rect x="225" y="66" width="250" height="44" rx="6" class="box"/>
+<text x="350" y="85" class="t1" font-size="13" text-anchor="middle" font-weight="600">Queue entry</text>
+<text x="350" y="102" class="t2" font-size="12" text-anchor="middle">a new entry, or a picked entry</text>
+<line x1="350" y1="110" x2="350" y2="126" class="line"/><polygon points="350,134 346,126 354,126" class="head"/>
+
+<rect x="225" y="134" width="250" height="50" rx="6" class="box"/>
+<text x="350" y="155" class="t1" font-size="13" text-anchor="middle" font-weight="600">1  Output of the mutator?</text>
+<text x="350" y="173" class="t2" font-size="12" text-anchor="middle">a new entry with the bytes of the last edit</text>
+<line x1="475" y1="159" x2="502" y2="159" class="line"/><polygon points="510,159 502,155 502,163" class="head"/>
+<text x="492" y="153" class="t2" font-size="11" text-anchor="middle">yes</text>
+<line x1="350" y1="184" x2="350" y2="196" class="line"/><polygon points="350,204 346,196 354,196" class="head"/>
+<text x="358" y="197" class="t2" font-size="11" text-anchor="start">no</text>
+
+<rect x="225" y="204" width="250" height="50" rx="6" class="box"/>
+<text x="350" y="225" class="t1" font-size="13" text-anchor="middle" font-weight="600">2  Usable tree file?</text>
+<text x="350" y="243" class="t2 mono" font-size="11" text-anchor="middle">trees/&lt;name&gt;</text>
+<line x1="475" y1="229" x2="502" y2="229" class="line"/><polygon points="510,229 502,225 502,233" class="head"/>
+<text x="492" y="223" class="t2" font-size="11" text-anchor="middle">yes</text>
+<line x1="350" y1="254" x2="350" y2="266" class="line"/><polygon points="350,274 346,266 354,266" class="head"/>
+<text x="358" y="267" class="t2" font-size="11" text-anchor="start">no</text>
+
+<rect x="225" y="274" width="250" height="50" rx="6" class="box"/>
+<text x="350" y="295" class="t1" font-size="13" text-anchor="middle" font-weight="600">3  Rejected in this run?</text>
+<text x="350" y="313" class="t2" font-size="12" text-anchor="middle">an earlier parse of the entry failed</text>
+<line x1="225" y1="299" x2="198" y2="299" class="line"/><polygon points="190,299 198,295 198,303" class="head"/>
+<text x="208" y="293" class="t2" font-size="11" text-anchor="middle">yes</text>
+<line x1="350" y1="324" x2="350" y2="336" class="line"/><polygon points="350,344 346,336 354,336" class="head"/>
+<text x="358" y="337" class="t2" font-size="11" text-anchor="start">no</text>
+
+<rect x="225" y="344" width="250" height="50" rx="6" class="box"/>
+<text x="350" y="365" class="t1" font-size="13" text-anchor="middle" font-weight="600">4  ANTLR parse succeeds?</text>
+<text x="350" y="383" class="t2" font-size="12" text-anchor="middle">the parser accepts it in the time limit</text>
+<line x1="475" y1="369" x2="502" y2="369" class="line"/><polygon points="510,369 502,365 502,373" class="head"/>
+<text x="492" y="363" class="t2" font-size="11" text-anchor="middle">yes</text>
+<line x1="225" y1="369" x2="198" y2="369" class="line"/><polygon points="190,369 198,365 198,373" class="head"/>
+<text x="208" y="363" class="t2" font-size="11" text-anchor="middle">no</text>
+
+<rect x="510" y="134" width="230" height="50" rx="6" class="h3"/>
+<text x="625" y="155" class="t1" font-size="13" text-anchor="middle" font-weight="600">tree of the output</text>
+<text x="625" y="173" class="t2" font-size="12" text-anchor="middle">no parse, a new tree file</text>
+<rect x="510" y="204" width="230" height="50" rx="6" class="h3"/>
+<text x="625" y="225" class="t1" font-size="13" text-anchor="middle" font-weight="600">tree from the file</text>
+<text x="625" y="243" class="t2" font-size="12" text-anchor="middle">no parse</text>
+<rect x="510" y="344" width="230" height="50" rx="6" class="h3"/>
+<text x="625" y="365" class="t1" font-size="13" text-anchor="middle" font-weight="600">tree from the parse</text>
+<text x="625" y="383" class="t2" font-size="12" text-anchor="middle">a new tree file</text>
+
+<rect x="20" y="274" width="170" height="50" rx="6" class="box"/>
+<text x="105" y="295" class="t1" font-size="13" text-anchor="middle" font-weight="600">no tree</text>
+<text x="105" y="313" class="t2" font-size="12" text-anchor="middle">no parse again</text>
+<rect x="20" y="344" width="170" height="50" rx="6" class="box"/>
+<text x="105" y="365" class="t1" font-size="13" text-anchor="middle" font-weight="600">no tree</text>
+<text x="105" y="383" class="t2" font-size="12" text-anchor="middle">the entry is rejected</text>
+
+<rect x="20" y="420" width="12" height="12" rx="2" class="h3"/>
+<text x="38" y="430" class="t2" font-size="12" text-anchor="start">Tree: its subtrees go to the chunk store. The grammar mutations and the trim use the tree.</text>
+<rect x="20" y="442" width="12" height="12" rx="2" class="box"/>
+<text x="38" y="452" class="t2" font-size="12" text-anchor="start">No tree: the entry stays in the queue, and the other AFL++ stages fuzz it. It gets no grammar mutation.</text>
+<text x="20" y="480" class="t2" font-size="12" text-anchor="start">Time limit after 32 successful parses: 50 × the tokens × the median time per token, at least PARSE_TIME_BUDGET_MS.</text>
+<text x="20" y="498" class="t2" font-size="12" text-anchor="start">After each parse, the mutator clears the parse cache if it holds more than PARSE_CACHE_STATES states.</text>
+</svg>

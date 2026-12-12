@@ -8,18 +8,21 @@ It also explains the two limits of the parser: the time limit and the parse cach
 ## Where a Tree Comes From
 
 AFL++ gives each new queue entry to the mutator.
-The entry gets its tree in one of three ways:
+The mutator tries the sources of a tree in this order:
 
-- **The tree of an output.** A fuzz output or a trim step of the mutator can give the new entry. The entry then gets the tree of that output, with no parse (see [Edits](mutations.md#edits)). `fuzz_trees` and `trim_trees` in the [statistics file](statistics-file.md) count these entries.
-- **A tree file.** An entry with a usable tree file gets the tree from the file (see [Tree Files](flat-tree.md#tree-files)). The tree files of the seeds come from `grammar_generator-<name>` or `grammar_parser-<name>`.
-- **A parse.** The mutator parses all other entries: a seed with no tree file, a find of another AFL++ stage, or a synced entry from another instance. `new_parses` counts these parses.
+![Where a queue entry gets its tree](images/parsing-tree-source.svg)
 
-The mutator then writes the tree file of the entry and adds its subtrees to the [chunk store](chunk-store.md).
+1. **The tree of an output.** A fuzz output or a trim step of the mutator can give the new entry. The entry then gets the tree of that output, with no parse (see [Edits](mutations.md#edits)). `fuzz_trees` and `trim_trees` in the [statistics file](statistics-file.md) count these entries.
+2. **A tree file.** An entry with a usable tree file gets the tree from the file (see [Tree Files](flat-tree.md#tree-files)). The tree files of the seeds come from `grammar_generator-<name>` or `grammar_parser-<name>`.
+3. **A parse.** The mutator parses all other entries: a seed with no tree file, a find of another AFL++ stage, or a synced entry from another instance. `new_parses` counts these parses. An entry that failed a parse before gets no new parse (see [Failed Parses](#failed-parses)).
+
+The mutator writes the tree file of an entry with a tree of an output or of a parse.
+It adds the subtrees of the tree to the [chunk store](chunk-store.md).
+When AFL++ picks the entry later, the mutator reads the tree file again.
+If the tree file is not there, the mutator parses the entry again, and `pick_parses` counts it.
 The [donor files](chunk-store.md#donor-files) of `DONOR_DIR` are not queue entries.
 The mutator parses them at the start, with the same time limit and parse cache.
 The parse values of the statistics file do not count them.
-When AFL++ picks the entry later, the mutator reads the tree file again.
-If the tree file is not there, the mutator parses the entry again, and `pick_parses` counts it.
 
 ## Rule Ids of a Parse
 
