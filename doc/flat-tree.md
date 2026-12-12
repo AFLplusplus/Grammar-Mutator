@@ -2,17 +2,15 @@ The Flat Tree
 ===
 
 The mutator keeps the parse tree of each test case as a flat tree: one array of node records.
-This document explains the records, the random picks of nodes, and the tree files on disk.
 [flat-tree-performance.md](flat-tree-performance.md) compares the speed and the memory of the flat tree with release 1.4.0.
 
 ## Node Records
 
-The records are in pre-order.
-Each node comes before its children, and the records of its subtree come right after it.
+The records are in pre-order: each node comes before its children, and the records of its subtree come right after it.
 So the subtree of node `i` is the record range `[i, i + size)`.
 All leaf values are in one byte buffer, `vals`.
 
-![The tree of the input [1,22] and its ten node records](flat-tree/flat-tree.svg)
+![The tree of the input [1,22] and its ten node records](images/flat-tree.svg)
 
 The figure uses a small example grammar.
 `<array>` holds `[`, a list of numbers, and `]`.
@@ -31,7 +29,7 @@ Each record (`fnode_t` in [include/flat_tree.h](../include/flat_tree.h)) has sev
 
 A subtree is one range of records, so the frequent operations are loops with no pointers:
 
-- **Text.** The text of a subtree is the values of the leaves in its range, in order. The text of the full tree is the test case.
+- **Text.** The text of a subtree is the values of the leaves in its range, in order.
 - **Copy.** A copy of a subtree is one copy of its records and one copy of the values of its leaves.
 - **Replace.** A new tree gets the records before the subtree, the records of the donor, and the records after the subtree. Only the sizes of the ancestors and the moved indices change.
 - **Byte offsets.** One pass over the leaves sets `byte_off` of each node. A mutation then finds the bytes of a node with no walk (see [Edits](mutations.md#edits)).
@@ -40,17 +38,13 @@ A subtree is one range of records, so the frequent operations are loops with no 
 
 The mutations pick a random nonterminal node or a random recursion.
 A recursion is a parent and a child of the same type, such as nodes 2 and 6 in the figure.
-The figure has one recursion.
-A node with two children of its own type has two recursions.
+So a node with two children of its own type has two recursions.
 For each node, the tree keeps two counts: the nonterminal nodes and the recursions in its subtree (`nt_size` and `re_size` in `tree_t`).
 A pick starts at the root.
-At each node, a node pick takes the node itself with the chance 1 / count.
-A recursion pick takes each recursion from the node to a child with the chance 1 / count.
-Else the pick goes to a child, with a chance in proportion to the count of the child.
+At each node, it takes the node, or each recursion from the node to a child, with the chance 1 / count.
+Else it goes on to a child, with a chance in proportion to the count of the child.
 So each nonterminal node, or each recursion, has the same chance.
-
-The rules mutation and the trimming visit the nonterminal nodes and the recursions in pre-order.
-The tree keeps both lists (`nt_list` and `re_list`).
+The rules mutation and the trimming visit the nonterminal nodes and the recursions in pre-order, from the lists `nt_list` and `re_list` of the tree.
 
 ## Tree Files
 
@@ -61,7 +55,6 @@ The mutator writes one for each queue entry, so that it does not parse the test 
 
 ### Format 2
 
-The mutator writes format 2 from release 1.5.0.
 A file starts with the bytes `0x89 'G' 'M' 'T'` and the version byte 2.
 Then come the number of nodes and the nodes in pre-order.
 All numbers are unsigned LEB128 varints: 7 bits in each byte, at most 5 bytes.
@@ -91,16 +84,14 @@ The tree of the figure needs 37 bytes:
 ```
 
 The file keeps the number of children of each node, not `size` and `parent`.
-The reader sets these fields again when it builds the records.
+The reader sets these two fields from the child counts.
 
 ### Format 1
 
-Older versions wrote format 1.
-It has no mark.
+Release 1.4.0 and older wrote format 1, which has no mark.
 Each node has four little-endian 32-bit numbers (the type, the rule, the number of children, and the value length), and then the value bytes.
-The tree of the figure needs 166 bytes in format 1.
 The mutator and the tools still read format 1, so old tree files stay usable.
-An older mutator cannot read format 2. It parses the test case again.
+A mutator of release 1.4.0 or older cannot read format 2, so it parses the test case again.
 
 ### The trees Folder
 

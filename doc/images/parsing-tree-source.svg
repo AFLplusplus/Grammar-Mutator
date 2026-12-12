@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="396" viewBox="0 0 760 396" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">Where a queue entry gets its tree</title>
+<desc id="desc">Four queue entries take four paths to a tree: the output of the mutator, a tree file, a parse in the time limit, and a parse that passes the limit and gives no tree. That entry goes into the rejected set, so its next pick gets no parse and no tree.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="396" rx="8"/>
+<g font-size="12">
+<text x="20" y="30" class="t1" font-size="16" font-weight="600">Where a queue entry gets its tree</text>
+<rect x="560" y="20" width="12" height="12" rx="2" class="h1"/>
+<text x="578" y="30" class="t2">tree</text>
+<rect x="620" y="20" width="12" height="12" rx="2" class="h2"/>
+<text x="638" y="30" class="t2">no tree</text>
+<text x="20" y="66" class="t1" font-weight="600">queue entry</text>
+<text x="246" y="66" class="t1" text-anchor="middle" font-weight="600">1 output</text>
+<text x="246" y="82" class="t2" font-size="11" text-anchor="middle">of the mutator</text>
+<text x="324" y="66" class="t1" text-anchor="middle" font-weight="600">2 tree file</text>
+<text x="324" y="82" class="t2" font-size="11" text-anchor="middle">trees/&lt;name&gt;</text>
+<text x="402" y="66" class="t1" text-anchor="middle" font-weight="600">3 rejected</text>
+<text x="402" y="82" class="t2" font-size="11" text-anchor="middle">in this run</text>
+<text x="516" y="66" class="t1" text-anchor="middle" font-weight="600">4 parse</text>
+<text x="516" y="82" class="t2" font-size="11" text-anchor="middle">time limit</text>
+<text x="676" y="66" class="t1" text-anchor="middle" font-weight="600">result</text>
+<line x1="20" y1="92" x2="740" y2="92" class="grid"/>
+<text x="20" y="122" class="t1 mono" font-size="11">id:000101,…,op:gm-splice</text>
+<rect x="216" y="107" width="60" height="22" rx="3" class="h1"/>
+<text x="246" y="122.3" class="t1" text-anchor="middle">yes</text>
+<rect x="642" y="105" width="68" height="22" rx="3" class="h1"/>
+<text x="676" y="120.3" class="t1" text-anchor="middle">tree</text>
+<text x="676" y="139" class="t2" font-size="11" text-anchor="middle">+ tree file</text>
+<line x1="20" y1="144" x2="740" y2="144" class="grid"/>
+<text x="20" y="168" class="t1 mono" font-size="11">id:000000,orig:s1</text>
+<text x="246" y="168" class="t2" text-anchor="middle">-</text>
+<rect x="294" y="153" width="60" height="22" rx="3" class="h1"/>
+<text x="324" y="168.3" class="t1" text-anchor="middle">read</text>
+<rect x="642" y="151" width="68" height="22" rx="3" class="h1"/>
+<text x="676" y="166.3" class="t1" text-anchor="middle">tree</text>
+<line x1="20" y1="190" x2="740" y2="190" class="grid"/>
+<text x="20" y="214" class="t1 mono" font-size="11">id:000102,…,op:havoc</text>
+<text x="246" y="214" class="t2" text-anchor="middle">-</text>
+<text x="324" y="214" class="t2" text-anchor="middle">-</text>
+<text x="402" y="214" class="t2" text-anchor="middle">-</text>
+<text x="446" y="204" class="t2" font-size="11">12 tokens, limit 50 ms</text>
+<rect x="446" y="210" width="130" height="10" class="box"/>
+<rect x="446" y="210" width="3" height="10" class="h1"/>
+<line x1="576" y1="207" x2="576" y2="223" class="line"/>
+<text x="582" y="219" class="t1">0.05 ms</text>
+<rect x="642" y="197" width="68" height="22" rx="3" class="h1"/>
+<text x="676" y="212.3" class="t1" text-anchor="middle">tree</text>
+<text x="676" y="231" class="t2" font-size="11" text-anchor="middle">+ tree file</text>
+<line x1="20" y1="236" x2="740" y2="236" class="grid"/>
+<text x="20" y="260" class="t1 mono" font-size="11">id:000103,…,op:havoc</text>
+<text x="246" y="260" class="t2" text-anchor="middle">-</text>
+<text x="324" y="260" class="t2" text-anchor="middle">-</text>
+<text x="402" y="260" class="t2" text-anchor="middle">-</text>
+<text x="446" y="250" class="t2" font-size="11">900 tokens, limit 180 ms</text>
+<rect x="446" y="256" width="130" height="10" class="box"/>
+<rect x="446" y="256" width="130" height="10" class="h2"/>
+<line x1="576" y1="253" x2="576" y2="269" class="line"/>
+<text x="582" y="265" class="t1">stop</text>
+<rect x="642" y="243" width="68" height="22" rx="3" class="h2"/>
+<text x="676" y="258.3" class="t1" text-anchor="middle">no tree</text>
+<text x="676" y="277" class="t2" font-size="11" text-anchor="middle">joins the set</text>
+<line x1="20" y1="282" x2="740" y2="282" class="grid"/>
+<text x="20" y="306" class="t1 mono" font-size="11">id:000103, next pick</text>
+<text x="246" y="306" class="t2" text-anchor="middle">-</text>
+<text x="324" y="306" class="t2" text-anchor="middle">-</text>
+<rect x="372" y="291" width="60" height="22" rx="3" class="h2"/>
+<text x="402" y="306.3" class="t1" text-anchor="middle">in set</text>
+<rect x="642" y="289" width="68" height="22" rx="3" class="h2"/>
+<text x="676" y="304.3" class="t1" text-anchor="middle">no tree</text>
+<text x="676" y="323" class="t2" font-size="11" text-anchor="middle">no parse</text>
+<line x1="20" y1="328" x2="740" y2="328" class="grid"/>
+<text x="20" y="342" class="t2" font-size="11">successful parses</text>
+<rect x="20" y="350" width="120" height="20" rx="3" class="box"/>
+<text x="80" y="364.3" class="t2" text-anchor="middle">1 to 32: no limit</text>
+<rect x="140" y="350" width="120" height="20" rx="3" class="box"/>
+<text x="200" y="364.3" class="t1" text-anchor="middle">from 33: limit</text>
+<text x="290" y="342" class="t1 mono" font-size="11">limit = max(PARSE_TIME_BUDGET_MS, 50 × tokens × median)</text>
+<text x="290" y="359" class="t2" font-size="11">median: time per token, last 255 successful parses (4 µs here)</text>
+<text x="290" y="375" class="t2" font-size="11">12 tokens: 50 × 12 × 4 µs = 2.4 ms, below 50 ms (default)</text>
+<text x="290" y="391" class="t2" font-size="11">900 tokens: 50 × 900 × 4 µs = 180 ms</text>
+</g>
+</svg>

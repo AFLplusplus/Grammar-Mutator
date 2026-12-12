@@ -3,7 +3,7 @@ Building Grammar Mutator
 
 ## Prerequisites
 
-To build the grammar mutator, the following tools/packages are required
+The build needs these tools and packages:
 
 ```bash
 sudo apt install valgrind default-jre python3
@@ -22,7 +22,8 @@ A build with a `.g4` grammar needs uv. A build with a JSON grammar does not need
 - A JSON grammar build needs only the standard library. With uv, it installs only the package, so it needs no network access.
 - Without uv, a JSON grammar build runs the package with `python3` and `PYTHONPATH=tools`. To use `python3` when uv is installed, add `UV=` to the make command, or `-DUV=` to the cmake command.
 
-Note that the grammar mutator is based on the latest custom mutator APIs in AFL++, so please use the latest `dev` or `stable` branch of [AFL++](https://github.com/AFLplusplus/AFLplusplus/tree/dev).
+The mutator uses the latest custom mutator API of AFL++.
+So use the latest `dev` or `stable` branch of [AFL++](https://github.com/AFLplusplus/AFLplusplus/tree/dev):
 
 ```bash
 git clone https://github.com/AFLplusplus/AFLplusplus.git
@@ -31,10 +32,9 @@ make distrib
 sudo make install
 ```
 
-## Get the source code
+## Get the Source Code
 
-The first step is to get the source code from the Grammar Mutator repository at Github.
-You can also download the repository from Github.
+Clone the Grammar Mutator repository from GitHub:
 
 ```bash
 git clone https://github.com/AFLplusplus/Grammar-Mutator
@@ -42,7 +42,7 @@ git clone https://github.com/AFLplusplus/Grammar-Mutator
 
 ## Compile
 
-We support both GNU Makefile and CMake. For both building scripts, we have several options.
+The build works with GNU make and with CMake. Both have these options:
 
 ```
 ENABLE_TESTING - compiles test cases
@@ -50,8 +50,7 @@ ENABLE_DEBUG - compiles with '-g' option for debug purposes
 FIXED_FUZZ_COUNT - exports afl_custom_fuzz_count, so that each pick has a fixed
                    number of fuzz steps and not the energy of AFL++. Run
                    `make clean` before you change it on a make build.
-GRAMMAR_FILE - the path to the input grammar file
-               (Default: grammars/json_grammar.json)
+GRAMMAR_FILE - the path to the input grammar file (required)
 GRAMMAR_FILENAME - name that will be used in the naming of the generated grammar
                    files, e.g. "ruby" => ./grammar_generator-ruby
 ANTLR_JAR_LOCATION - the path to ANTLR4 jar file
@@ -59,10 +58,14 @@ UV - the uv program (default: uv from PATH). With UV= (make) or -DUV=
      (CMake), a JSON grammar build runs the Python tools with python3.
 ```
 
-Note that the shared library and grammar generator are named after the grammar file that is specified so you can have multiple grammars generated.
-The grammar name part is based on the filename with everything cut off after a underline, dash or dot, hency `ruby.json` will result in `ruby` and hence `grammar_generator-ruby` and `libgrammarmutator-ruby.so` will be created.
-You can specify your own naming by setting `GRAMMAR_FILENAME=yourname` as make option.
-After successfully compiling the grammar mutator, you should have `libgrammarmutator-$GRAMMAR.so` and `grammar_generator-$GRAMMAR` under `src` directory.
+A `.g4` grammar has two more options, `GRAMMAR_START` and `G4_SUPPORT_DIR`, and its own name rule (see [customizing-grammars.md](customizing-grammars.md)).
+
+The shared library and the grammar generator get the name of the grammar file, so you can build the mutators of more grammars.
+For a JSON grammar, the name is the file name, cut at the first underscore, dash, or dot.
+For example, `ruby.json` gives `ruby`, so the build makes `grammar_generator-ruby` and `libgrammarmutator-ruby.so`.
+To set another name, add `GRAMMAR_FILENAME=yourname` to the make command.
+The build writes `libgrammarmutator-$GRAMMAR.so` and `grammar_generator-$GRAMMAR` to the `src` folder.
+A `.g4` build also writes `grammar_parser-$GRAMMAR`.
 
 ### Makefile
 
@@ -77,6 +80,8 @@ make test_memcheck  # if with Valgrind installed
 ```
 
 ### CMake
+
+CMake builds only in a separate build folder. A build in the source folder stops on purpose.
 
 ```bash
 mkdir build
