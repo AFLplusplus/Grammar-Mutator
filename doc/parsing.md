@@ -55,8 +55,14 @@ The successful parses of the [donor files](chunk-store.md#donor-files) also coun
 With 32 donor files that give a tree, the first seed already has a limit.
 With 255 or more, the limit of the first seed comes only from the parse speed of the donor files.
 A stopped parse gives no tree, and `limit_parses` counts it.
+At the first stopped parse of a queue entry, the mutator prints this warning once for the run:
+
+```
+[grammar mutator] warning: a parse passed the time limit, so the entry has no tree. Set PARSE_TIME_BUDGET_MS to a larger number of ms, or to 0 for no limit.
+```
+
 An ambiguous grammar is a frequent cause of a slow parse.
-[customizing-grammars.md](customizing-grammars.md#parse-time-limit-and-ambiguous-grammars) explains the limit and how to find a slow rule.
+[Ambiguous Grammars](customizing-grammars.md#ambiguous-grammars) explains the causes and how to find a slow rule.
 
 ## Parse Cache
 
