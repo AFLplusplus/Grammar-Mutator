@@ -86,25 +86,16 @@ So a test case with an alternative of weight 0 still gets a tree, and the mutati
 
 ## Warnings
 
-A key that matches no nonterminal or no alternative gives a warning, and the mutator ignores that weight.
-A repeated key also gives a warning.
-The mutator reads each object of a repeated nonterminal, and for an alternative repeated in one object, the last weight counts.
-The mutator prints at most 10 warnings about keys, and then the number of the other warnings.
-
-A bad file gives a warning, and the mutator then uses no weights.
-A file is bad if the mutator cannot read it, or if it is not a JSON object of objects of weights.
-A weight that is not a number from 0 to 1e9 also makes the file bad.
+A key that matches no nonterminal or no alternative gives a warning, and the mutator ignores its weight.
+A repeated key also gives a warning. The mutator reads each object of a repeated nonterminal, and the last weight of an alternative counts.
+A bad file, or a weight outside 0 to 1e9, gives a warning, and the mutator then uses no weights.
 
 ## The JavaScript Weight File
 
-[grammars/g4/javascript/alternative-weights.json](../grammars/g4/javascript/alternative-weights.json) is a weight file for the JavaScript `.g4` grammar.
-It gives the weight 0.1 to the four alternatives of `<singleExpression>` that make `super`, `yield`, `await`, and `import` expressions.
-`super`, `yield`, and `await` are valid only in some contexts, for example `await` only in an async function.
-`import(...)` loads a module, which a test case usually does not have.
-The file does not use the weight 0, because these expressions are valid in their contexts.
-
-The campaign image holds the mutator in `/opt/gm-js`.
-So a campaign gives the file to its JavaScript runs with this option (see [campaigns/README.md](campaigns/README.md#how-to-run-a-campaign)):
+[grammars/g4/javascript/alternative-weights.json](../grammars/g4/javascript/alternative-weights.json) gives the weight 0.1 to the `super`, `yield`, `await`, and `import` alternatives of `<singleExpression>`.
+These expressions need a context that a test case seldom has, for example an async function for `await`.
+So the file makes them rare, but it does not use the weight 0.
+A campaign gives the file to its JavaScript runs with this option (the image holds the mutator in `/opt/gm-js`):
 
 ```bash
 campaign/run-campaign.sh --runs js-custom \

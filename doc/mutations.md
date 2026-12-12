@@ -26,14 +26,12 @@ A [dropped output](#dropped-outputs) gets no run, but it counts as a step.
 `FUZZ_STEPS_MAX` limits them, so AFL++ picks more entries in the same time.
 AFL++ trims each entry at its first pick, so more picks also give more trim time.
 Thus the default of `TRIMMING_STEPS` is low.
-The limit helps most with a slow target, and it can give fewer edges with a fast target.
-To compare on your target, also run with `FUZZ_STEPS_MAX=0` and `TRIMMING_STEPS=100`.
+With a fast target, the limit can give fewer edges, so also run with `FUZZ_STEPS_MAX=0` and `TRIMMING_STEPS=100` to compare.
 
 **Time limit.** `FUZZ_PICK_MS` limits the wall time of a pick.
 The clock starts at the first `afl_custom_fuzz` call after `afl_custom_queue_get`.
 After the limit, each call of the pick gives no output.
-So a slow entry takes about `FUZZ_PICK_MS` ms of fuzz time, plus the run of its last output.
-The later splice rounds of the mixed mode do not start it again, and the trim calls have no limit.
+The trim calls have no time limit.
 `pick_time_limits` in the [statistics file](statistics-file.md) counts the picks that this limit ended.
 
 **Fixed step count.** To give each pick a fixed number of steps, build with `FIXED_FUZZ_COUNT=1` (CMake: `-DFIXED_FUZZ_COUNT=ON`).
@@ -53,8 +51,7 @@ After each 1,000 fuzz outputs (not counting the token outputs), the mutator calc
 3. The find share of a mutation is its part of the sum of the find rates. The OK share is the same for the OK rates. The score is the mean of the two shares. With no finds or no OK runs (for example, with no harness), only the other share counts. With neither, the weights do not change.
 4. The new weight is the configured weight × n × the score, and at least a tenth of the configured weight. n is the number of mutations with outputs and a configured weight above 0. The other mutations keep their weights.
 
-The find rate is for each output, because a dropped output also uses a step.
-The OK rate is for each run, because only a run can be valid.
+The find rate counts the dropped outputs because they use steps, and the OK rate counts only the runs.
 Equal scores keep the configured weights, and the floor keeps each mutation in use.
 After each calculation, each count loses 1/32 of its value, so the weights follow the rates as they change.
 For example, the find shares 1/2, 1/4, 1/4 and the OK shares 1/4, 1/4, 1/2 change the weights 1000, 1000, 1000 to 1125, 750, 1125.
@@ -65,7 +62,7 @@ The [statistics file](statistics-file.md#stage-weights) shows the weights.
 A mutation does not change the tree of the entry.
 It gives an edit, which replaces one node of the tree with a donor subtree.
 The donor is a new subtree, another subtree of the same tree, or a chunk of the [chunk store](chunk-store.md).
-A trim step is an edit too.
+An edit can hold up to 8 replacements that do not overlap, but each mutation and each trim step uses one.
 
 The output is the bytes of the tree, with the bytes of the donor in place of the bytes of the node.
 The byte offsets of the nodes (`byte_off` in [flat-tree.md](flat-tree.md#node-records)) give the cut points.
@@ -114,14 +111,11 @@ With `ALTERNATIVE_WEIGHTS`, it picks each rule by weight.
 
 By default, the generator of the random and rules mutations stops at the global limit of 1000 bytes of text.
 So a small node can get a subtree much larger than itself.
-With `REGEN_SIZE_FACTOR=F` (a whole number above 0), the limit for a replaced node is min(1000, max(`minimal cost`, 32, F × `bytes`)):
-
-- `bytes` is the length of the text of the replaced subtree.
-- `minimal cost` is the length of the shortest text of the node type. Below it, the generator copies a stored minimal tree and ignores the rule. So this floor keeps the forced rule of a rules mutation.
-- The floor of 32 bytes lets an empty node get a subtree. Without it, a node with no text gets the limit 0, and the random mutation fails on it.
-
-A forced rule can still cost more than the limit, because the generator always builds the rule that it gets.
-Its children then get minimal trees.
+With `REGEN_SIZE_FACTOR=F` (a whole number above 0), the limit for a replaced node is min(1000, max(`minimal cost`, 32, F × `bytes`)).
+`bytes` is the text length of the replaced subtree, and `minimal cost` is the length of the shortest text of the node type.
+Below `minimal cost`, the generator copies a stored minimal tree and ignores the rule, so this floor keeps the forced rule of a rules mutation.
+The floor of 32 bytes lets an empty node get a subtree, so the random mutation does not fail on it.
+A forced rule can still cost more than the limit, and its children then get minimal trees.
 
 ### Random Recursive Mutation
 
@@ -141,19 +135,13 @@ It gives the node a chunk of the same type from the [chunk store](chunk-store.md
 
 With `POOL_FIRST_PERCENT=P`, parts of the new subtree of a random or rules mutation come from the [chunk store](chunk-store.md).
 So these parts have the text of real test cases.
-The generator calls a hook for each nonterminal child that a rule makes, at each depth below the root:
-
-1. In P% of the calls, the hook picks a chunk of the type of the child.
-2. If the text of the chunk fits in the limit of the child, the chunk becomes the child.
-3. Else the hook picks again, with at most 8 picks in all.
-4. If no pick fits, or if the type has no chunk, the generator builds the child.
-
+The generator calls a hook for each nonterminal child that a rule makes, at each depth below the root.
+In P% of the calls, the hook picks up to 8 chunks of the type of the child, as the splicing mutation does.
+The first chunk whose text fits in the limit of the child becomes the child.
+Else the generator builds the child.
 A chunk brings all nodes of its subtree, so more than P% of the nodes can come from the store.
 The root always comes from the generator, so the rules mutation keeps its rule.
-`SPLICE_RARE_DONORS` and `SPLICE_MAX_NODES` apply as for the splicing mutation.
 `grammar_generator-<name>` and the trim steps do not use the hook.
-For example, the rules mutation of node 6 with rule 1 can give `22,1,22`.
-This is the chunk `22`, a comma, and the chunk `1,22`, so the output is `[1,22,1,22]`.
 
 ## Token Stage
 
@@ -184,25 +172,12 @@ A counter over the whole run gives the places of the token steps, with no random
 So the share does not depend on the length of a pick or on the [adaptive weights](#adaptive-weights).
 
 **Dictionary.** `TOKEN_DICT=<file>` gives texts for the token types.
-The file is a JSON object from a token type to a list of texts:
-
-```json
-{
-  "<Identifier>": ["Math", "clz32", "Symbol"],
-  "<DecimalLiteral>": ["-0", "1e308"]
-}
-```
-
+The file is a JSON object from a token type to a list of texts.
 The key of a token type is its key in the JSON grammar of the build: `grammars/g4_grammar.json`, or `f1/grammar.json` in a CMake build folder.
 A text is a JSON string of 1 to 256 bytes, and it can hold any byte, also `\u0000`.
 The mutator removes repeated texts, and it reads each object of a repeated key.
-It stops at the start for a bad file:
-
-- a file that it cannot read, or that is not a JSON object of lists of strings;
-- a text of 0 bytes or more than 256 bytes;
-- a key that is not a token type of the grammar.
-
-To find these problems before a run, check the file against the parse map of the build:
+If the file is bad, the mutator prints a message and stops at the start.
+To find the problems before a run, check the file against the parse map of the build:
 
 ```bash
 uv run python -m grammar_mutator.grammar.token_dict_check grammars/g4_parse_map.json names.json

@@ -61,7 +61,7 @@ The fuzzing runs load the same prelude, so these snippets run there too.
 **Warning.** The script calls each function that it finds.
 So the target must be an engine build in a sandbox, for example a fuzzing harness in a container, as the campaign does.
 Do not use a full runtime on a host as the target, for example `node {script}`.
-There, a candidate such as `process.kill(-1, 8)` stops all processes of the user, and the file system and the network are reachable.
+There, a call can stop the processes of the user or reach the file system and the network.
 To try the JavaScript script under node, use the wrapper of `tests/python/test_donor_reflect.py` (`NODE_WRAPPER`).
 It gives the script only the builtins of the language and `print`.
 
@@ -69,18 +69,14 @@ It gives the script only the builtins of the language and `print`.
 
 The scripts `reflect.js` and `reflect.rb` are data files of the Python package, next to `reflect.py`.
 The header of each script gives its output lines.
-Each script does these steps in the target:
+The figure shows the steps of a script. These facts complete it:
 
-1. It lists the global objects and functions (JavaScript), or the constants that are modules and classes (Ruby), in name order.
-2. It finds up to 3 receivers for each constructor or class, with the values of the argument pool. Two receivers that are the same in effect count once.
-3. It adds values to the argument pool from what it found, for example `8n`, a typed array, a Proxy, an iterator, or an enumerator. The fixed pool holds small values such as `8`, `"abc"`, and `[1, 2, 3]`.
-4. It makes the candidates: each function and each method of each prototype or class, on each receiver, with each argument list. A getter, a setter, and a call with a block are candidates too.
-5. It runs each candidate in a `try` or a `begin`/`rescue`, and prints the result.
-
-A Ruby call with a block uses the block `{ |x| x }`, and its test stops an endless iterator after 10,000 calls.
-The Ruby script writes an operator method as an operator expression, because the Ruby grammar cannot parse `send(:===, 0)`.
-It skips a list of names that stop the program, block it, or reach outside it, for example `exit` and `IO`.
-The JavaScript script has no such list, and the [restart rule](#the-restart-rule) leaves out a call that stops the target.
+- JavaScript lists its global objects and functions, and Ruby lists its constants that are modules and classes.
+- Two receivers that are the same in effect count once.
+- The argument pool starts with small values such as `8`, `"abc"`, and `[1, 2, 3]`. It grows from what the script found, for example with `8n`, a typed array, a Proxy, an iterator, or an enumerator.
+- A getter, a setter, and a call with a block are candidates too. A Ruby call with a block uses `{ |x| x }`, and its test stops an endless iterator after 10,000 calls.
+- The Ruby script writes an operator method as an operator expression, because the Ruby grammar cannot parse `send(:===, 0)`.
+- The Ruby script skips a list of names that stop the program, block it, or reach outside it, for example `exit` and `IO`. The JavaScript script has no such list, and the [restart rule](#the-restart-rule) leaves out a call that stops the target.
 
 ### Operator Snippets
 
@@ -103,7 +99,8 @@ Other builtins write such texts, so the tool uses the text results of the calls 
 5. **Keep.** A candidate is kept if it runs with no error, and the same call with `"abc"` gives an error or another result. So a call that ignores its argument gives no snippet.
 
 An example is `Date.parse("Thu Jan 01 1970 00:00:00 GMT+0000");`.
-A text with a date changes from day to day, so the text snippets can be different on another day.
+A text with a date changes from day to day, and a clock can change between the calls of a text.
+So two runs can differ in a few text snippets.
 
 ## The Restart Rule
 
@@ -145,46 +142,20 @@ A time-out depends on the speed of the machine, so a slow machine can leave out 
 
 ## The Summary
 
-`summary.json` has these values.
-The tool also prints them as `NAME=VALUE` lines.
+`summary.json` has these values, and the tool prints its counts as `NAME=VALUE` lines:
 
-| Value | Meaning |
-|---|---|
-| `language` | `javascript` or `ruby` |
-| `candidates` | The number of call candidates |
-| `snippets` | The number of snippet files of all three sets |
-| `left_out` | The call candidates that are not snippets, for each cause. The causes are `error` (the call gave an error), `crash`, `abort`, `timeout`, `exit`, `duplicate` (the text of an earlier snippet), and `cut` |
-| `probes_left_out` | The probes that stopped the target, by cause |
-| `cut` | The limit of the calls, *K* (`per_group`, or `null` with no cut), and the number of groups |
-| `pool` | The argument pool |
-| `target_starts` | The number of starts of the target, for all sets |
-| `seconds` | The time of the run |
-| `operators` | The operator snippets, or `null` (Ruby, or `--operator-limit 0`). See below |
-| `texts` | The calls with result texts, or `null` (`--text-limit 0`). See below |
-
-`operators` and `texts` have these values:
-
-| Value | Meaning |
-|---|---|
-| `candidates` | The number of candidates of the set |
-| `kept` | The candidates that the script kept, before the duplicates and the cut |
-| `snippets` | The number of snippet files of the set |
-| `left_out` | The candidates that are not snippets, by cause, as for the calls. `texts` also has `no_change`: the text does not change the result, or the `"abc"` call gave two results |
-| `probes_left_out` | The probes that stopped the target in this set, by cause |
-| `cut` | The limit, *K*, and the number of groups of the set |
-| `target_starts` | The starts of the target for this set (`texts`: with the second evaluation) |
-| `collected` | Only `texts`: the kept calls with a text result |
-| `selected` | Only `texts`: the selected texts |
-| `unstable` | Only `texts`: the selected texts that the second evaluation left out |
-| `used_texts`, `unstable_texts` | Only `texts`: the lists of the used texts and of the texts that the second evaluation left out |
+- `language`, `candidates` (the call candidates), `snippets` (the files of all three sets), `pool` (the argument pool), `target_starts`, and `seconds`.
+- `left_out`: the call candidates that are not snippets, by cause: `error`, `crash`, `abort`, `timeout`, `exit`, `duplicate` (the text of an earlier snippet), and `cut`.
+- `probes_left_out`: the probes that stopped the target, by cause.
+- `cut`: the limit, *K* (`per_group`, or `null` with no cut), and the number of groups.
+- `operators` and `texts`: `null` for a set that is off. Else the `candidates`, `kept` (before the duplicates and the cut), `snippets`, `left_out`, `probes_left_out`, `cut`, and `target_starts` of the set.
+- Only in `texts`: `collected`, `selected`, `unstable`, `used_texts`, `unstable_texts`, and the cause `no_change` (the text does not change the result).
 
 In each set, `snippets` plus the sum of `left_out` is `candidates`.
-The tool also prints the lines `operator_candidates`, `operator_kept`, `operator_snippets`, and `text_collected`, `text_selected`, `text_unstable`, `text_candidates`, `text_kept`, `text_snippets`.
+The lines of the two sets have the prefixes `operator_` and `text_`, for example `operator_candidates` and `text_collected`.
 
 ## Limits
 
-- Reflection finds only builtin functions and their receivers. It finds no syntax forms, such as classes, generators, or `async` functions. So the snippets add nothing to the code of the parser and the interpreter loop.
+- Reflection finds no syntax forms, such as classes, generators, or `async` functions. So the snippets add nothing to the code of the parser and the interpreter loop.
 - A target without reflection (for example without `Object.getOwnPropertyNames`, or without `instance_methods`) gives few snippets.
-- A call that needs a special argument that no builtin writes gives an error and is left out.
-- A call with a text can stay by chance, for example when the clock changes between its calls. So two runs on the same day can differ in a few text snippets.
 - An operator snippet has one operator. It does not reach code that needs a longer program, such as a Promise job or the garbage collector.

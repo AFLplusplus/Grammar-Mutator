@@ -34,18 +34,16 @@ The store also has these parts:
 
 The mutator adds the tree of each new queue entry to the store (`chunk_store_add_tree`):
 
-1. One pass from the last record to the first gives the hash of each subtree. A child comes after its parent in the [flat tree](flat-tree.md), so it gets its hash first.
+1. A pass from the last record to the first gives the hash of each subtree, the children before their parent.
 2. If the store has the root, the add stops, and the seen count of the root increases.
-3. Else one pass in pre-order looks up each node. A known subtree gives its chunk id, and the pass skips its records. A new node gets the next chunk id and goes into the pick list of its type.
-4. Each new chunk then gets the ids of its children.
+3. Else a pass in pre-order looks up each node. A known subtree gives its chunk id, and the pass skips it. A new node gets a new chunk and goes into the pick list of its type.
+4. Each new chunk gets the ids of its children.
 
-Each pass visits each record at most once, so the time of an add is in proportion to the size of the tree.
-The add reserves all memory before it changes the store, so it cannot stop halfway.
-
+Each pass visits each record at most once.
+The add reserves all memory first, so it cannot stop halfway.
 A new chunk has the seen count 1.
-Each later place where a new entry has the subtree adds 1, but not a place inside a larger known subtree.
-In the figure, `c1`, `c6`, and `c9` have the count 2.
-A picked entry, a trimmed entry, or a donor file adds its new subtrees, but it does not change the seen counts (`chunk_store_keep_tree`).
+Each later place in a new entry adds 1, but not a place inside a larger known subtree.
+A picked entry, a trimmed entry, or a donor file adds its new subtrees but does not change the seen counts (`chunk_store_keep_tree`).
 
 ## Donor Files
 
@@ -99,7 +97,6 @@ The donor files go into the store first, so they share the limit with the queue 
 `full_adds` in the [statistics file](statistics-file.md) counts the new queue entries that the store did not add.
 `chunks` and `chunk_kb` show the size of the store.
 
-With `SPLICE_MAX_NODES=N`, the store takes no chunk of more than N nodes (Nautilus uses 30).
+With `SPLICE_MAX_NODES=N`, the store takes no chunk of more than N nodes.
 It still takes the smaller subtrees of a large tree.
 So the store is smaller, and the splices and the generated children get only small subtrees.
-[Optional Donor Settings](chunk-store-performance.md#optional-donor-settings) gives the campaigns that keep `SPLICE_RARE_DONORS` and `SPLICE_MAX_NODES` off by default.
