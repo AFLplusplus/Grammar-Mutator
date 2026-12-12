@@ -58,10 +58,8 @@ Fuzzilli has no Ruby support, so there is no `ruby-fuzzilli` run.
   compare, because each tool has its own build. So each run keeps its corpus
   as files, and one [coverage build](coverage.md) replays each corpus.
 
-Fuzzilli's JerryScript target names an older revision, `38e05b45`. Its
-patch changes only `jerry-main/` and applies to v3.0.0 with no offset, so
-the Fuzzilli build uses v3.0.0 too. The image build checks that the tarball
-holds the commit of the v3.0.0 tag.
+The JerryScript patch of Fuzzilli names an older revision, but it applies to
+v3.0.0 with no offset.
 
 ## The image
 
@@ -76,13 +74,8 @@ To build the image only:
 campaign/run-campaign.sh --build-only --runs js-fuzzilli --jobs 4
 ```
 
-The image fetches Fuzzilli `ebad433f` (built with Swift 6.3.3) and Nautilus
-`90f92f5` (built with Rust 1.99.0) at fixed commits. It adds Node.js and the
-JavaScript parser of Fuzzilli, and the target builds of both tools. The
-image build checks each part. For example, the REPRL check
-(`grammar_mutator.campaign.reprl check`) runs two scripts with the same
-global declarations in one process of each Fuzzilli build. Also, the map of
-each Nautilus build must be 64 KiB or smaller.
+The image pins Fuzzilli `ebad433f` (Swift 6.3.3) and Nautilus `90f92f5`
+(Rust 1.99.0).
 
 ### Fuzzilli builds of the targets
 
@@ -100,11 +93,12 @@ The REPRL loop of the QuickJS target of Fuzzilli runs all scripts of a
 process in one context. So the global `const`, `let`, and `class` names of
 one program stay. The next program with the same name (for example `v0`)
 fails with a redeclaration error. Then Fuzzilli often stops at its start
-(`Initial corpus generation failed`). Our patch gives each script a
-new context of the same runtime, with the same helpers. Before the context
-goes away, the loop runs all pending jobs, because a job keeps its context
-with no reference count. The JerryScript target starts its engine again for
-each script, so it has no such problem.
+(`Initial corpus generation failed`). For each script, our patch makes a
+new context of the same runtime with `JS_NewCustomContext(rt)`, and adds the
+helpers with `js_std_add_helpers`. Before the context goes away, the loop
+runs all pending jobs, because a job keeps its context with no reference
+count. The JerryScript target starts its engine again for each script, so it
+has no such problem.
 
 ### Nautilus builds of the targets
 
@@ -235,10 +229,11 @@ The campaign does these steps before the first run:
    Fuzzilli imports it again with no minimization. The time of the run
    starts at the log line `Corpus import after resume took ...`.
 
-The instruction limit has two reasons. A FuzzIL program can have at most
-65,535 instructions, and one round of Fuzzilli can append a corpus program 5
-times. Above this limit, a release build of Fuzzilli stops with SIGILL and
-no message. Also, the minimization of a large program takes much longer.
+A FuzzIL program can have at most 65,535 instructions. One round of
+Fuzzilli does 5 mutations, and each can append a whole corpus program. So a
+corpus program must stay below 65,535 / 6 instructions, and the default
+limit is 10,000. Above 65,535, a release build of Fuzzilli stops with SIGILL
+and no message.
 
 `--fuzzilli-seed-sample N` imports only the programs of a fixed sample of
 `N` seeds of each target, with the sample rule of the validity check. Use it
@@ -253,15 +248,10 @@ report notes another mode.
 
 #### CPUs of the seeded runs
 
-The seed compile and the seed import have fixed time limits. So the step
-`grammar_mutator.campaign.baselines check-cpus` stops a campaign with too
-few CPUs at its start, if a run of this start is a seeded run:
-
-| Step | Cost (estimate) | Time limit | Fewest CPUs |
-|---|---|---|---|
-| Seed compile | about 4,000 CPU seconds | 1 hour | 2 |
-| Default seed import of all seeds | about 15 CPU hours (JerryScript) and 30 CPU hours (QuickJS); at most 6.6 and 17.7 hours on 4 CPUs | 24 hours for each target | 4 |
-| Import of a sample, or with no minimization | minutes | 24 hours | 2 (for the compile) |
+The seed compile (1 hour) and each seed import (24 hours) have fixed time
+limits. So `grammar_mutator.campaign.baselines check-cpus` stops a campaign
+with a seeded run at its start if the container has too few CPUs. The
+compile needs 2 CPUs, and the default import of all seeds needs 4.
 
 A campaign imports the seeds once for each target, before its first run. So
 give the repetitions to one campaign with `--repeat N`: each repeat of a
@@ -276,19 +266,16 @@ A Nautilus or Fuzzilli run has no AFL++ files. The collect step
 | Key | Value |
 |---|---|
 | `tool` | `nautilus` or `fuzzilli` (`afl++` for an AFL++ run with a dictionary) |
-| `stop` | `deadline` (the time ran out), `signal`, `exit` (the tool stopped), `start-limit`, or `no-start` (the tool stopped before the end of the import) |
-| `import_seconds` | the time from the start of the run to the end of its import of the imported corpus (seeded Fuzzilli runs) |
-| `fuzz_seconds` | the run time after the import |
-| `execs` | all executions of the tool, also those of the import |
-| `corpus` | the number of corpus files for the replay |
-| `crashes` | the crash files that the tool kept (Fuzzilli: the unique crashes) |
+| `stop` | `deadline`, `signal`, `exit`, `start-limit`, or `no-start` (no end of the import) |
+| `import_seconds`, `fuzz_seconds` | the import time at the start of the run, and the run time after it |
+| `execs` | all executions, also those of the import |
+| `corpus`, `crashes`, `timeouts` | the corpus files, the crash files, and the time-outs |
 | `crashes_total` | the crashes that the tool counted |
-| `timeouts` | the time-outs (Fuzzilli: its count; Nautilus: its time-out files) |
-| `tool_coverage`, `correctness_rate`, `timeout_rate`, `tool_corpus`, `interesting_samples` | the values of the last statistics of Fuzzilli |
-| `tool_import_seconds` | the import time that Fuzzilli logs at the start of a seeded run (`Corpus import after resume took ...`) |
-| `seeds_compiled`, `compile_seconds` | the compiled seeds of the target, and the time of the seed compile (seeded Fuzzilli runs) |
-| `seeds_imported`, `seed_import_seconds`, `fuzzilli_import_mode` | the programs that the seed import kept, its time, and its import mode (seeded Fuzzilli runs) |
-| `tool_queue`, `tool_chunks`, `asan_crashes` | the values of the last status screen of Nautilus |
+| `tool_coverage`, `correctness_rate`, `timeout_rate`, `tool_corpus`, `interesting_samples` | the last statistics of Fuzzilli |
+| `tool_import_seconds` | the import time that Fuzzilli logs |
+| `seeds_compiled`, `compile_seconds` | the seed compile (seeded runs) |
+| `seeds_imported`, `seed_import_seconds`, `fuzzilli_import_mode` | the seed import (seeded runs) |
+| `tool_queue`, `tool_chunks`, `asan_crashes` | the last status screen of Nautilus |
 
 Each run folder also has `stats.txt`, the last statistics of the tool. A
 failed run also has `tool-end.txt`, the end of the output of the tool. The
@@ -333,19 +320,11 @@ replays the AFL++ runs (see [Replay a campaign](coverage.md#replay-a-campaign)).
 
 ## Limits
 
-- Our QuickJS patch keeps one runtime for all scripts, so its atoms and
-  shapes stay from one script to the next.
-- Both Fuzzilli patches open a new FILE for each
-  `fuzzilli('FUZZILLI_PRINT', ...)` call and do not close it. Fuzzilli
-  starts the target again after 1,000 executions, so the leak stays small.
 - The JavaScript compiler of Fuzzilli does not read all JavaScript, and the
   instruction limit leaves out the largest programs. So the seeded runs do
   not get all seeds.
-- The import and the seeded runs find the end of an import from a log line
-  of Fuzzilli. If a new release changes it, they stop with `no-start` or
-  `start-limit`.
 - The Nautilus and Fuzzilli builds have another instrumentation than the
-  campaign builds, so their speed can differ a little.
+  campaign builds, so their speed can differ a little. The Fuzzilli build of
+  QuickJS also keeps link time optimization.
 - The Nautilus grammars are small, so their programs have few kinds of
   statements.
-- Only an x86_64 build of the image has run.

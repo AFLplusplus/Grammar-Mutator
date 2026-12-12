@@ -8,23 +8,13 @@ each tool in the same way, so the results of two tools compare.
 
 ## How it works
 
-![The reachable code](images/coverage-reachable.svg)
+The campaign image builds each target two times: a coverage build, and a
+second build that proves which functions no test case can reach. The proof
+file of the target and the linker log of the second build give the exclude
+list (see [Proofs](#proofs)). A replay counts all code (scope `all`) and the
+reachable code that the list does not name (scope `included`).
 
-1. The proof file of a target gives build options, dead macro lines, and
-   traps (see [Proofs](#proofs)).
-2. The coverage build links the status harness with the engine libraries of
-   a build with clang source-based coverage.
-3. A second build of the same sources has no coverage flags. Its linker
-   removes each function that no kept code or data object uses.
-4. `cov-check` checks each proof on the coverage build. If a proof does not
-   hold, the image build stops.
-5. `reachable not-linked` writes the removed functions to `not-linked.txt`.
-   The exclude list is this list and the files of the traps.
-6. A replay runs each test case once on the coverage build. The scope `all`
-   counts all code. The scope `included`, the reachable code, leaves out the
-   code of the exclude list.
-7. The replay of a campaign is strict: it fails if a corpus covers excluded
-   code.
+![The reachable code](images/coverage-reachable.svg)
 
 ## The coverage builds
 
@@ -54,19 +44,14 @@ fails, or if `llvm-cov` gives no totals line, the image build stops.
 
 ### Add a target
 
-1. Build the engine with the commands of its status harness build. Use
-   `CC=/opt/coverage/bin/cov-clang` (and `cov-clang++` for C++) in place of
-   `afl-clang-fast`.
-2. Set `LLVM_PROFILE_FILE=/dev/null` for the build, so that the tools that
+1. Copy the engine source to `/opt/coverage/<target>/`. Do not change the
+   campaign build.
+2. Build it with the commands of its status harness build, once with
+   `CC=/opt/coverage/bin/cov-clang` and once with `gc-clang`.
+3. Set `LLVM_PROFILE_FILE=/dev/null` for the builds, so that the tools that
    the build runs write no profile.
-3. Build in a copy of the source folder under `/opt/coverage/<target>/`. Do
-   not change the campaign build.
-4. Build the engine again with `gc-clang` (see
-   [The second build](#the-second-build)).
-5. Link the harness with each build. Keep the binary, the libraries, and the
-   generated sources.
-6. Run `cov-check --proofs` on the binary. Make the exclude list with
-   `reachable not-linked`.
+4. Link the harness with each build, and run the steps of
+   [The not-linked step](#the-not-linked-step).
 
 ## Replay a corpus
 
@@ -111,35 +96,18 @@ queues of two tools. `summary` prints one table row for each subfolder of
 `FOLDER` with a `coverage.json`. `profile` merges the runs into `PROFDATA`
 and prints the run results and the totals, with no reports.
 
-For example, this command makes the profile of the JavaScript seed set of
-the campaign volume:
+For example, in the campaign image, with the volume at `/work`:
 
 ```bash
-docker run --rm -v grammar-mutator-campaign:/work:ro -v "$PWD/coverage:/out" \
-  grammar-mutator-campaign:<commit> \
-  uv run --project /opt/campaign/python --frozen --no-default-groups --quiet \
-  python -m grammar_mutator.coverage.profile /work/seeds/js /out/js.profdata \
+python -m grammar_mutator.coverage.profile /work/seeds/js js.profdata \
   -- /opt/coverage/jerryscript/jerry-status /work/seeds/shims.js @@
 ```
 
-For mruby, the command is `/opt/coverage/mruby/mruby-status @@`, with the
-seeds in `/work/seeds/ruby`. For QuickJS, it is
-`/opt/coverage/quickjs/qjs-status /work/seeds/shims.js @@`, with the seeds
-in `/work/seeds/qjs`. Then `llvm-cov report` and `llvm-cov show` of the
-image read the profile.
+The mruby command has no `shims.js`.
 
-### One path for each test case
-
-A target can use the path of the test case. For example, mruby makes a
-symbol of the script name, and a short symbol takes another path in
-`symbol.c`. So each run reads a copy of the test case with a path of one
-length: `/tmp/gm-coverage/slot-NN/<8 digits>`. Each process locks the first
-free slot (`slot-00` to `slot-99`), so a single replay always gets
-`slot-00`. Each run also gets an empty working folder, because some test
-cases write files to the current folder.
-
-Two replays of one corpus can still differ a little. For example, the
-JerryScript harness seeds `Math.random` with the time.
+Each run reads a copy of the test case at a path of one length:
+`/tmp/gm-coverage/slot-NN/<8 digits>`. So the coverage does not depend on
+the file name.
 
 ### The stages of a queue
 
@@ -166,7 +134,9 @@ these values:
 | Regions above the seeds | The covered regions that the replay of the seed set does not cover. |
 
 A queue entry covers the code of its parent entry too. So "Unique regions"
-is the better measure of what one stage adds.
+is the better measure of what one stage adds. A region is covered if one
+instantiation of its function covers it, so a region count can be higher
+than the `llvm-cov` total.
 
 ### Coverage above the seeds
 
@@ -176,14 +146,6 @@ seeds, so "only in the seeds" is near 0. It is not always 0, because a trim
 keeps the AFL++ coverage, not the source coverage. Replay the seed set once
 for each target. Give its profile to the replay of each queue with
 `--seeds-profile`.
-
-### Region sets
-
-The totals of a report are the totals of `llvm-cov`. The difference and the
-stage values come from the covered code regions of `llvm-cov export`. The
-function records with the same start in the same file are one function, as
-in `llvm-cov`. A region is covered if one record covers it. So the count of
-a region set can be higher than the `llvm-cov` total, but not lower.
 
 ## Excluded code
 
@@ -228,9 +190,22 @@ count. A line has one of these forms:
 
 | Line | Proof | Change of the build | Check of `cov-check` |
 |---|---|---|---|
-| `option TEXT PATH` | Not in the target | JerryScript: the compile flag `TEXT`. mruby: `--without-gem=NAME` leaves out the gem `NAME` ([mruby.rb](../campaign/coverage/mruby.rb)). QuickJS: none; the image build stops. `PATH` is a source file or folder of the feature. | The original source holds `PATH`, and the coverage build holds no region of `PATH`. So the check shows the effect of the option, not only its text in a log. |
+| `option TEXT PATH` | Not in the target | The build option `TEXT` turns off the feature of `PATH` (a file or folder). | The original source holds `PATH`, and the coverage build holds no region of `PATH`. |
 | `macro NAME FILE A-B` | Dead by a macro | The lines `A` to `B` of `FILE` each become a lone backslash, so no other line moves. | See below. |
-| `trap NAME` | Trap | [cov-traps](../campaign/coverage/cov-traps) writes `traps.c` with a function `__wrap_NAME` that calls `cov_trap` of [cov-trap.h](../campaign/coverage/cov-trap.h). The link option `-Wl,--wrap=NAME` sends each call of `NAME` to it, so the archive member of `NAME` is not linked. | The binary defines `__wrap_NAME` and does not define `NAME` (`nm --defined-only`). |
+| `trap NAME` | Trap | The link option `-Wl,--wrap=NAME` sends each call of `NAME` to `__wrap_NAME`. | The binary defines `__wrap_NAME` and does not define `NAME` (`nm --defined-only`). |
+
+For an option line, JerryScript gets the compile flag `TEXT`. mruby gets
+`--without-gem=NAME`, which leaves out the gem `NAME`
+([mruby.rb](../campaign/coverage/mruby.rb)). QuickJS takes no option line,
+and the image build stops if it gets one. The check shows the effect of the
+option, not only its text in a log.
+
+For a trap line, [cov-traps](../campaign/coverage/cov-traps) writes
+`traps.c` with a function `__wrap_NAME` that calls `cov_trap` of
+[cov-trap.h](../campaign/coverage/cov-trap.h). So the archive member of
+`NAME` is not linked. `cov_trap` writes the profile and stops the program
+with `abort`. The exclude list names `traps.c` and `cov-trap.h`, so a strict
+replay fails if a test case gets to a trap.
 
 The checks of a macro line prove that the change did what the line says:
 
@@ -250,10 +225,6 @@ The checks of a macro line prove that the change did what the line says:
 The `do` and `while (0)` regions stay, because they run each time that the
 code around them runs.
 
-`cov_trap` writes the profile and stops the program with `abort`. The
-exclude list names `traps.c` and `cov-trap.h`, so a strict replay fails if a
-test case gets to a trap.
-
 A proof file is ASCII text with LF line ends. A carriage return, another
 control character (also a tab), or a byte outside ASCII is an error. A trap
 line is exactly `trap NAME`: no space before it, one space, and a C
@@ -268,58 +239,44 @@ for example a macro that no linked function uses.
 
 #### The effect of an option
 
-An option proof changes the program, not only the count. The status build
-keeps the feature, but the coverage build does not have it:
-
-- JerryScript: a file with `import(` gives a syntax error, so the replay
-  loses all regions of this test case.
-- mruby: the socket classes are not defined, so the replay of a script stops
-  at the first use of one. The build also leaves out the gem `mruby-error`,
-  because only the socket gem needs it. The start functions of these gems
-  leave the count, but the status build runs them for each test case.
-
-To keep a feature in the count, remove its option line from the proof file.
+An option proof changes the program, not only the count: the status build
+keeps the feature, but the coverage build does not. In JerryScript, a file
+with `import(` gives a syntax error. In mruby, a script stops at the first
+use of a socket class. To keep a feature in the count, remove its option
+line from the proof file.
 
 #### The second build
 
-The proof "not linked" needs a second build of the same sources, options, and
-proof inputs, with no coverage flags. `gc-clang` (a link to
-[cov-clang](../campaign/coverage/cov-clang)) compiles it with `-ffunction-sections -fdata-sections -Xclang -disable-llvm-passes`. So
-each function and each data object has its own section. The harness link
-adds `-Wl,--gc-sections -Wl,--print-gc-sections`, and writes the output to
-`gc/link.log`. The mruby library is a thin archive, so the log names the
-folder of each object.
-
-These rules make sure that the list names no function that the coverage
-build can run:
-
-- Without the LLVM passes, nothing is inlined. So each call of the source
-  stays a call, and the linker keeps the function. With inlining, the linker
-  could remove the copy of a function that runs inside its callers.
-- The linker removes a data object only if no kept section refers to it. A
-  table of function pointers keeps its functions only if a kept section uses
-  the table.
-- The optimizations of the coverage build only remove references to the code
-  of the target. They add only references to the C library, for example to
-  `bcmp`.
+The proof "not linked" needs a second build of the same sources, options,
+and proof inputs, with no coverage flags. `gc-clang` (a link to
+[cov-clang](../campaign/coverage/cov-clang)) compiles it with
+`-ffunction-sections -fdata-sections -Xclang -disable-llvm-passes`. So each
+function and each data object has its own section, and nothing is inlined.
+The harness link adds `-Wl,--gc-sections -Wl,--print-gc-sections`, and
+writes the output to `gc/link.log`. The linker removes a function only if no
+kept code calls it or takes its address, and no kept data object holds its
+address.
 
 The proof is sound only under these conditions:
 
-- The not-linked step reads only the sections of functions. A removed data
-  section (for example `.rodata.F`, the jump table of a function `F`) gives
-  no entry.
+- The not-linked step reads only the sections of functions, not the removed
+  data sections.
 - The target reaches no code in a way that the linker cannot see, for
-  example a lookup by symbol name or a table in assembly. A search of the
-  three targets for `dlsym`, `__start_`, `__stop_`, section attributes, and
-  assembly files found no such way.
-- The link uses the GNU ld of the image with the options above. Another
-  linker or other link options need a new check.
+  example a lookup by symbol name or a table in assembly.
+- The link uses the GNU ld of the image with the options above.
 
 The strict replay stays the guard: if a test case covers a function of the
-list, the replay fails. Some removed functions stay in the count.
-`--functions` leaves out each function that the coverage report does not
-hold. The not-linked step skips the objects outside the build root, for
-example the harness and the traps.
+list, the replay fails.
+
+#### The proofs of QuickJS
+
+The QuickJS proof file, [quickjs.txt](../campaign/coverage/proofs/quickjs.txt),
+has no proof line, so its code leaves the count only as "not in the target"
+or "not linked". An option would remove code that a test case can reach,
+for example the `std` and `os` modules. QuickJS has no dead assert macro,
+because its asserts use the `assert` of the C library.
+
+#### The not-linked step
 
 The image runs these steps for each target (see the late layer of
 [campaign/Dockerfile](../campaign/Dockerfile)):
@@ -332,45 +289,23 @@ python -m grammar_mutator.coverage.reachable not-linked gc/link.log SRC not-link
     --build-root gc --functions OUT/coverage.json
 ```
 
-`exclude.txt` is `not-linked.txt` and, if the proof file has a trap, the
-entries of `traps.c` and `cov-trap.h`.
-
-#### The proofs of QuickJS
-
-The QuickJS proof file, [quickjs.txt](../campaign/coverage/proofs/quickjs.txt),
-has no proof line. Its code leaves the count only as "not in the target" and
-"not linked":
-
-- No option line, because a test case can use all features of the status
-  build, for example the `std` and `os` modules. The image build stops if
-  the file gets an option line.
-- No macro line, because the asserts of QuickJS use the `assert` of the C
-  library, and the build keeps them.
-- No trap line, because the harness has no switch of the shell.
-
-The harness runs a test case as `qjs --script -I shims.js FILE` does (see
-[harness-status.md](harness-status.md#quickjs)).
-
-#### The not-linked step
-
-```bash
-python -m grammar_mutator.coverage.reachable not-linked LINKER_LOG SOURCE_ROOT OUT \
-    --build-root DIR [--build-root DIR ...] [--link-dir DIR] [--functions COVERAGE_JSON]
-```
-
-The command reads the lines of GNU ld
+`reachable not-linked` reads the lines of GNU ld
 (`removing unused section '.text.f' in file 'a.o'`) and of lld
 (`removing unused section a.o:(.text.f)`). It keeps only the objects below a
-`--build-root`, and only the sections of functions (`.text.NAME`,
-`.text.unlikely.NAME`, `.text.hot.NAME`, and `.text.startup.NAME`). It
-finds the source of each object below `SOURCE_ROOT` by name and by the
-folders of the object path. An object with no source or with two sources is
-an error. A "removing unused section" line in another form is an error
-too.
+`--build-root` (give the option more than one time for more roots). A
+relative object or archive path of the log is relative to `--link-dir`
+(default: the current folder). It keeps only the sections of functions
+(`.text.NAME`, `.text.unlikely.NAME`, `.text.hot.NAME`, and
+`.text.startup.NAME`), and finds the source of each object below `SRC`.
+With `--functions COVERAGE_JSON`, the list names only the functions that the
+coverage report holds. An object with no source or with two sources is an
+error.
 
-The list has one `FILE FUNCTION` entry for each removed function, sorted. A
-comment above each file group gives the reason and the objects:
-`# not linked: the linker removed this function (OBJECT)`.
+`not-linked.txt` has one `FILE FUNCTION` entry for each removed function,
+sorted. A comment above each file group gives the reason and the objects:
+`# not linked: the linker removed this function (OBJECT)`. `exclude.txt` is
+`not-linked.txt` and, if the proof file has a trap, the entries of `traps.c`
+and `cov-trap.h`.
 
 The next command prints the excluded functions by file, and the counts of
 all, excluded, and reachable regions:
@@ -399,9 +334,10 @@ campaign is strict for each target.
 
 `coverage.md` gives the runs, the totals, the stages, the lost runs, and the
 files. It also gives the coverage above the seeds and only in the seeds.
-`coverage.json` holds the same data for programs. Its fields stay the same in one version. A change that
-removes or renames a field increments `version`. A pair is
-`{"covered": N, "count": N}`. A count of `null` means "no seeds".
+`coverage.json` holds the same data for programs. Its fields stay the same
+in one version. A change that removes or renames a field increments
+`version`. A pair is `{"covered": N, "count": N}`. A count of `null` means
+"no seeds".
 
 | Field | Value |
 |---|---|
