@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="448" viewBox="0 0 760 448" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">The deferred start</title>
+<desc id="desc">Two timelines of a sample harness. With the fork server at main, each run does the engine start, the earlier files, and the last file. With the deferred start, the target does the engine start and the earlier files once, and then harness_start() calls __AFL_INIT() to start the fork server. Each run is a copy of that state: it only reads and runs the last file and writes its report.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="448" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">The deferred start</text>
+<text x="20.0" y="50.0" class="t2" font-size="12" text-anchor="start">The JerryScript and mruby harnesses start the AFL++ fork server after the common work.</text>
+<text x="20.0" y="82.0" class="t1" font-size="13" text-anchor="start" font-weight="600">Fork server at main: each run repeats the common work</text>
+<text x="20.0" y="110.0" class="t2" font-size="12" text-anchor="start">once</text>
+<rect x="140.0" y="94.0" width="62.0" height="24.0" rx="4" class="box"/>
+<text x="171.0" y="110.0" class="t1" font-size="12" text-anchor="middle">start</text>
+<rect x="202.0" y="94.0" width="100.0" height="24.0" rx="4" class="box"/>
+<text x="252.0" y="110.0" class="t1" font-size="12" text-anchor="middle">fork server</text>
+<line x1="252.0" y1="118.0" x2="252.0" y2="200.0" class="line"/>
+<polygon points="260.0,140.0 252.0,136.0 252.0,144.0" class="head"/>
+<polygon points="260.0,170.0 252.0,166.0 252.0,174.0" class="head"/>
+<polygon points="260.0,200.0 252.0,196.0 252.0,204.0" class="head"/>
+<text x="20.0" y="144.0" class="t2" font-size="12" text-anchor="start">run 1</text>
+<rect x="260.0" y="128.0" width="110.0" height="24.0" rx="4" class="h2"/>
+<text x="315.0" y="144.0" class="t1" font-size="12" text-anchor="middle">engine start</text>
+<rect x="370.0" y="128.0" width="110.0" height="24.0" rx="4" class="h2"/>
+<text x="425.0" y="144.0" class="t1" font-size="12" text-anchor="middle">earlier files</text>
+<rect x="480.0" y="128.0" width="140.0" height="24.0" rx="4" class="h1"/>
+<text x="550.0" y="144.0" class="t1" font-size="12" text-anchor="middle">last file, report</text>
+<text x="20.0" y="174.0" class="t2" font-size="12" text-anchor="start">run 2</text>
+<rect x="260.0" y="158.0" width="110.0" height="24.0" rx="4" class="h2"/>
+<text x="315.0" y="174.0" class="t1" font-size="12" text-anchor="middle">engine start</text>
+<rect x="370.0" y="158.0" width="110.0" height="24.0" rx="4" class="h2"/>
+<text x="425.0" y="174.0" class="t1" font-size="12" text-anchor="middle">earlier files</text>
+<rect x="480.0" y="158.0" width="140.0" height="24.0" rx="4" class="h1"/>
+<text x="550.0" y="174.0" class="t1" font-size="12" text-anchor="middle">last file, report</text>
+<text x="20.0" y="204.0" class="t2" font-size="12" text-anchor="start">run 3</text>
+<rect x="260.0" y="188.0" width="110.0" height="24.0" rx="4" class="h2"/>
+<text x="315.0" y="204.0" class="t1" font-size="12" text-anchor="middle">engine start</text>
+<rect x="370.0" y="188.0" width="110.0" height="24.0" rx="4" class="h2"/>
+<text x="425.0" y="204.0" class="t1" font-size="12" text-anchor="middle">earlier files</text>
+<rect x="480.0" y="188.0" width="140.0" height="24.0" rx="4" class="h1"/>
+<text x="550.0" y="204.0" class="t1" font-size="12" text-anchor="middle">last file, report</text>
+<text x="20.0" y="246.0" class="t1" font-size="13" text-anchor="start" font-weight="600">Deferred start: harness_start() starts the fork server late</text>
+<text x="20.0" y="274.0" class="t2" font-size="12" text-anchor="start">once</text>
+<rect x="140.0" y="258.0" width="62.0" height="24.0" rx="4" class="box"/>
+<text x="171.0" y="274.0" class="t1" font-size="12" text-anchor="middle">start</text>
+<rect x="202.0" y="258.0" width="110.0" height="24.0" rx="4" class="h2"/>
+<text x="257.0" y="274.0" class="t1" font-size="12" text-anchor="middle">engine start</text>
+<rect x="312.0" y="258.0" width="110.0" height="24.0" rx="4" class="h2"/>
+<text x="367.0" y="274.0" class="t1" font-size="12" text-anchor="middle">earlier files</text>
+<rect x="422.0" y="258.0" width="100.0" height="24.0" rx="4" class="box"/>
+<text x="472.0" y="274.0" class="t1" font-size="12" text-anchor="middle">fork server</text>
+<text x="532.0" y="274.0" class="t2 mono" font-size="12" text-anchor="start">__AFL_INIT()</text>
+<line x1="472.0" y1="282.0" x2="472.0" y2="364.0" class="line"/>
+<polygon points="480.0,304.0 472.0,300.0 472.0,308.0" class="head"/>
+<polygon points="480.0,334.0 472.0,330.0 472.0,338.0" class="head"/>
+<polygon points="480.0,364.0 472.0,360.0 472.0,368.0" class="head"/>
+<text x="20.0" y="308.0" class="t2" font-size="12" text-anchor="start">run 1</text>
+<rect x="480.0" y="292.0" width="140.0" height="24.0" rx="4" class="h1"/>
+<text x="550.0" y="308.0" class="t1" font-size="12" text-anchor="middle">last file, report</text>
+<text x="20.0" y="338.0" class="t2" font-size="12" text-anchor="start">run 2</text>
+<rect x="480.0" y="322.0" width="140.0" height="24.0" rx="4" class="h1"/>
+<text x="550.0" y="338.0" class="t1" font-size="12" text-anchor="middle">last file, report</text>
+<text x="20.0" y="368.0" class="t2" font-size="12" text-anchor="start">run 3</text>
+<rect x="480.0" y="352.0" width="140.0" height="24.0" rx="4" class="h1"/>
+<text x="550.0" y="368.0" class="t1" font-size="12" text-anchor="middle">last file, report</text>
+<rect x="20.0" y="396.0" width="12.0" height="12.0" rx="2" class="h2"/>
+<text x="38.0" y="406.0" class="t2" font-size="12" text-anchor="start">common work: the engine start and all files but the last (for JerryScript, shims.js)</text>
+<rect x="490.0" y="396.0" width="12.0" height="12.0" rx="2" class="h1"/>
+<text x="508.0" y="406.0" class="t2" font-size="12" text-anchor="start">the work of one run</text>
+<text x="20.0" y="430.0" class="t2" font-size="12" text-anchor="start">Each run is a copy of the process at __AFL_INIT(), so the engine state and its random seed are the same.</text>
+</svg>
