@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="408" viewBox="0 0 760 408" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-<title id="title">Two sources, one chunk store</title>
-<desc id="desc">The donor files of DONOR_DIR go into the chunk store at the start, and the queue entries go in during the run. The splicing mutation and the generated children of the random and rules mutations pick their subtrees from this one store.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="436" viewBox="0 0 760 436" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">A donor file in the chunk store</title>
+<desc id="desc">The donor file [7] adds the chunks c0 to c5 at the start, with the seen count 1. The entry [1,22] adds c6 to c13 and meets c1 and c5 again, so their seen counts become 2. The pick lists hold the chunks of both sources, so a splice can give node 7 of [1,22] the donor chunk c3: [1,7].</desc>
 
 <style>
   .bg { fill: #ffffff; }
@@ -31,59 +31,124 @@
     .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
   }
 </style>
-<rect class="bg" width="760" height="408" rx="8"/>
-<text x="20" y="30" class="t1" font-size="16" text-anchor="start" font-weight="600">Two sources, one chunk store</text>
-<text x="20" y="50" class="t2" font-size="12" text-anchor="start">The donor files go in at the start. The queue entries go in during the run. Two kinds of steps pick from the store.</text>
-
-<rect x="20" y="70" width="210" height="124" rx="6" class="h2"/>
-<text x="125" y="94" class="t1" font-size="13" text-anchor="middle" font-weight="600">1  Donor files</text>
-<text x="125" y="114" class="t2 mono" font-size="11" text-anchor="middle">DONOR_DIR=&lt;folder&gt;</text>
-<text x="125" y="132" class="t2" font-size="12" text-anchor="middle">at the start, in name order</text>
-<text x="125" y="148" class="t2" font-size="12" text-anchor="middle">parsed with the time limit</text>
-<text x="125" y="164" class="t2" font-size="12" text-anchor="middle">no tree file, no run</text>
-<text x="125" y="180" class="t2" font-size="12" text-anchor="middle">the seen counts stay</text>
-<line x1="230" y1="132" x2="267" y2="132" class="line"/><polygon points="275,132 267,128 267,136" class="head"/>
-
-<rect x="20" y="214" width="210" height="124" rx="6" class="h1"/>
-<text x="125" y="238" class="t1" font-size="13" text-anchor="middle" font-weight="600">2  Queue entries</text>
-<text x="125" y="258" class="t2" font-size="12" text-anchor="middle">during the run</text>
-<text x="125" y="276" class="t2" font-size="12" text-anchor="middle">a new entry: the seen counts</text>
-<text x="125" y="292" class="t2" font-size="12" text-anchor="middle">of its subtrees increase</text>
-<text x="125" y="310" class="t2" font-size="12" text-anchor="middle">a picked or trimmed entry:</text>
-<text x="125" y="326" class="t2" font-size="12" text-anchor="middle">only its new subtrees</text>
-<line x1="230" y1="276" x2="267" y2="276" class="line"/><polygon points="275,276 267,272 267,280" class="head"/>
-
-<rect x="275" y="70" width="210" height="268" rx="6" class="box"/>
-<text x="380" y="98" class="t1" font-size="13" text-anchor="middle" font-weight="600">Chunk store</text>
-<text x="380" y="120" class="t2" font-size="12" text-anchor="middle">each unique subtree once</text>
-<text x="380" y="136" class="t2" font-size="12" text-anchor="middle">a pick list for each node type</text>
-<text x="380" y="152" class="t2" font-size="12" text-anchor="middle">a seen count for each chunk</text>
-<line x1="295" y1="168" x2="465" y2="168" class="grid"/>
-<text x="380" y="188" class="t2 mono" font-size="11" text-anchor="middle">CHUNK_STORE_MAX_MB</text>
-<text x="380" y="204" class="t2" font-size="12" text-anchor="middle">one memory limit for both;</text>
-<text x="380" y="220" class="t2" font-size="12" text-anchor="middle">the donor files go in first</text>
-<text x="380" y="244" class="t2 mono" font-size="11" text-anchor="middle">SPLICE_MAX_NODES</text>
-<text x="380" y="260" class="t2" font-size="12" text-anchor="middle">no chunk above this size</text>
-<text x="380" y="284" class="t2 mono" font-size="11" text-anchor="middle">SPLICE_RARE_DONORS</text>
-<text x="380" y="300" class="t2" font-size="12" text-anchor="middle">a pick prefers a chunk</text>
-<text x="380" y="316" class="t2" font-size="12" text-anchor="middle">with a low seen count</text>
-<line x1="485" y1="132" x2="522" y2="132" class="line"/><polygon points="530,132 522,128 522,136" class="head"/>
-<line x1="485" y1="276" x2="522" y2="276" class="line"/><polygon points="530,276 522,272 522,280" class="head"/>
-
-<rect x="530" y="70" width="210" height="124" rx="6" class="h3"/>
-<text x="635" y="94" class="t1" font-size="13" text-anchor="middle" font-weight="600">Splicing mutation</text>
-<text x="635" y="114" class="t2 mono" font-size="11" text-anchor="middle">op:gm-splice</text>
-<text x="635" y="132" class="t2" font-size="12" text-anchor="middle">a random node of the entry</text>
-<text x="635" y="148" class="t2" font-size="12" text-anchor="middle">gets a chunk of its type</text>
-
-<rect x="530" y="214" width="210" height="124" rx="6" class="h3"/>
-<text x="635" y="238" class="t1" font-size="13" text-anchor="middle" font-weight="600">Generated children</text>
-<text x="635" y="258" class="t2 mono" font-size="11" text-anchor="middle">POOL_FIRST_PERCENT</text>
-<text x="635" y="276" class="t2" font-size="12" text-anchor="middle">random and rules mutations:</text>
-<text x="635" y="292" class="t2" font-size="12" text-anchor="middle">a child below the new root</text>
-<text x="635" y="308" class="t2" font-size="12" text-anchor="middle">gets a chunk of its type</text>
-<text x="635" y="324" class="t2" font-size="12" text-anchor="middle">that fits its limit</text>
-
-<text x="20" y="368" class="t2" font-size="12" text-anchor="start">A donor file does not raise a seen count. So the seen counts of SPLICE_RARE_DONORS show how often</text>
-<text x="20" y="386" class="t2" font-size="12" text-anchor="start">the new queue entries meet a subtree.</text>
+<rect class="bg" width="760" height="436" rx="8"/>
+<g font-size="12">
+<text x="20" y="30" class="t1" font-size="16" font-weight="600">A donor file in the chunk store</text>
+<rect x="20" y="46" width="12" height="12" rx="2" class="h1"/>
+<text x="38" y="56" class="t2">donor chunk: DONOR_DIR, added at the start</text>
+<rect x="330" y="46" width="12" height="12" rx="2" class="h3"/>
+<text x="348" y="56" class="t2">known chunk: the entry meets it, seen + 1</text>
+<text x="20" y="96" class="t1" font-size="13" font-weight="600">1  start: donor file [7]</text>
+<text x="210" y="116" class="t2" font-size="11" text-anchor="end">seen</text>
+<rect x="20" y="123" width="78.2" height="18" rx="3" class="h1"/>
+<text x="24" y="136" class="t2 mono">c0</text>
+<text x="46.6" y="136" class="t1">&lt;array&gt;</text>
+<rect x="38" y="143" width="51" height="18" rx="3" class="h1"/>
+<text x="42" y="156" class="t2 mono">c1</text>
+<text x="64.6" y="156" class="t1">&quot;[&quot;</text>
+<text x="210" y="156" class="t1" text-anchor="end">1</text>
+<path d="M28,142 V152 H36" class="line"/>
+<rect x="38" y="163" width="78.2" height="18" rx="3" class="h1"/>
+<text x="42" y="176" class="t2 mono">c2</text>
+<text x="64.6" y="176" class="t1">&lt;items&gt;</text>
+<path d="M28,142 V172 H36" class="line"/>
+<rect x="56" y="183" width="85" height="18" rx="3" class="h1"/>
+<text x="60" y="196" class="t2 mono">c3</text>
+<text x="82.6" y="196" class="t1">&lt;number&gt;</text>
+<path d="M46,182 V192 H54" class="line"/>
+<rect x="74" y="203" width="51" height="18" rx="3" class="h1"/>
+<text x="78" y="216" class="t2 mono">c4</text>
+<text x="100.6" y="216" class="t1">&quot;7&quot;</text>
+<path d="M64,202 V212 H72" class="line"/>
+<rect x="38" y="223" width="51" height="18" rx="3" class="h1"/>
+<text x="42" y="236" class="t2 mono">c5</text>
+<text x="64.6" y="236" class="t1">&quot;]&quot;</text>
+<text x="210" y="236" class="t1" text-anchor="end">1</text>
+<path d="M28,142 V232 H36" class="line"/>
+<text x="20" y="270" class="t2" font-size="11">a donor raises no seen count</text>
+<text x="250" y="96" class="t1" font-size="13" font-weight="600">2  queue entry [1,22]</text>
+<text x="462" y="116" class="t2" font-size="11" text-anchor="end">seen</text>
+<text x="254" y="136" class="t2 mono">c6</text>
+<text x="276.6" y="136" class="t1">&lt;array&gt;</text>
+<rect x="268" y="143" width="51" height="18" rx="3" class="h3"/>
+<text x="272" y="156" class="t2 mono">c1</text>
+<text x="294.6" y="156" class="t1">&quot;[&quot;</text>
+<text x="462" y="156" class="t1" text-anchor="end">2</text>
+<path d="M258,142 V152 H266" class="line"/>
+<text x="272" y="176" class="t2 mono">c7</text>
+<text x="294.6" y="176" class="t1">&lt;items&gt;</text>
+<path d="M258,142 V172 H266" class="line"/>
+<text x="290" y="196" class="t2 mono">c8</text>
+<text x="312.6" y="196" class="t1">&lt;number&gt;</text>
+<path d="M276,182 V192 H284" class="line"/>
+<text x="308" y="216" class="t2 mono">c9</text>
+<text x="330.6" y="216" class="t1">&quot;1&quot;</text>
+<path d="M294,202 V212 H302" class="line"/>
+<text x="290" y="236" class="t2 mono">c10</text>
+<text x="319.9" y="236" class="t1">&quot;,&quot;</text>
+<path d="M276,182 V232 H284" class="line"/>
+<text x="290" y="256" class="t2 mono">c11</text>
+<text x="319.9" y="256" class="t1">&lt;items&gt;</text>
+<path d="M276,182 V252 H284" class="line"/>
+<text x="308" y="276" class="t2 mono">c12</text>
+<text x="337.9" y="276" class="t1">&lt;number&gt;</text>
+<path d="M294,262 V272 H302" class="line"/>
+<text x="326" y="296" class="t2 mono">c13</text>
+<text x="355.9" y="296" class="t1">&quot;22&quot;</text>
+<path d="M312,282 V292 H320" class="line"/>
+<rect x="268" y="303" width="51" height="18" rx="3" class="h3"/>
+<text x="272" y="316" class="t2 mono">c5</text>
+<text x="294.6" y="316" class="t1">&quot;]&quot;</text>
+<text x="462" y="316" class="t1" text-anchor="end">2</text>
+<path d="M258,142 V312 H266" class="line"/>
+<text x="500" y="96" class="t1" font-size="13" font-weight="600">pick lists</text>
+<text x="500" y="133" class="t2">&lt;array&gt;</text>
+<rect x="570" y="118" width="44" height="22" rx="3" class="h1"/>
+<text x="592" y="133.3" class="t1 mono" text-anchor="middle">c0</text>
+<rect x="614" y="118" width="44" height="22" rx="3" class="box"/>
+<text x="636" y="133.3" class="t1 mono" text-anchor="middle">c6</text>
+<text x="500" y="163" class="t2">&lt;items&gt;</text>
+<rect x="570" y="148" width="44" height="22" rx="3" class="h1"/>
+<text x="592" y="163.3" class="t1 mono" text-anchor="middle">c2</text>
+<rect x="614" y="148" width="44" height="22" rx="3" class="box"/>
+<text x="636" y="163.3" class="t1 mono" text-anchor="middle">c7</text>
+<rect x="658" y="148" width="44" height="22" rx="3" class="box"/>
+<text x="680" y="163.3" class="t1 mono" text-anchor="middle">c11</text>
+<text x="500" y="193" class="t2">&lt;number&gt;</text>
+<rect x="570" y="178" width="44" height="22" rx="3" class="h1"/>
+<text x="592" y="193.3" class="t1 mono" text-anchor="middle">c3</text>
+<rect x="614" y="178" width="44" height="22" rx="3" class="box"/>
+<text x="636" y="193.3" class="t1 mono" text-anchor="middle">c8</text>
+<rect x="658" y="178" width="44" height="22" rx="3" class="box"/>
+<text x="680" y="193.3" class="t1 mono" text-anchor="middle">c12</text>
+<text x="20" y="350" class="t1" font-size="13" font-weight="600">3  splice of [1,22]: node 7 takes c3 from the &lt;number&gt; list</text>
+<text x="20" y="391" class="t2">input</text>
+<rect x="80" y="372" width="30" height="28" rx="3" class="box"/>
+<text x="95" y="391" class="t1 mono" font-size="14" text-anchor="middle">[</text>
+<rect x="110" y="372" width="30" height="28" rx="3" class="box"/>
+<text x="125" y="391" class="t1 mono" font-size="14" text-anchor="middle">1</text>
+<rect x="140" y="372" width="30" height="28" rx="3" class="box"/>
+<text x="155" y="391" class="t1 mono" font-size="14" text-anchor="middle">,</text>
+<rect x="170" y="372" width="30" height="28" rx="3" class="dash"/>
+<text x="185" y="391" class="t1 mono" font-size="14" text-anchor="middle">2</text>
+<rect x="200" y="372" width="30" height="28" rx="3" class="dash"/>
+<text x="215" y="391" class="t1 mono" font-size="14" text-anchor="middle">2</text>
+<rect x="230" y="372" width="30" height="28" rx="3" class="box"/>
+<text x="245" y="391" class="t1 mono" font-size="14" text-anchor="middle">]</text>
+<text x="200" y="416" class="t2" font-size="11" text-anchor="middle">node 7</text>
+<line x1="270" y1="386" x2="322" y2="386" class="line"/>
+<polygon points="330,386 322,390 322,382" class="head"/>
+<text x="360" y="391" class="t2">output</text>
+<rect x="420" y="372" width="30" height="28" rx="3" class="box"/>
+<text x="435" y="391" class="t1 mono" font-size="14" text-anchor="middle">[</text>
+<rect x="450" y="372" width="30" height="28" rx="3" class="box"/>
+<text x="465" y="391" class="t1 mono" font-size="14" text-anchor="middle">1</text>
+<rect x="480" y="372" width="30" height="28" rx="3" class="box"/>
+<text x="495" y="391" class="t1 mono" font-size="14" text-anchor="middle">,</text>
+<rect x="510" y="372" width="30" height="28" rx="3" class="h1"/>
+<text x="525" y="391" class="t1 mono" font-size="14" text-anchor="middle">7</text>
+<rect x="540" y="372" width="30" height="28" rx="3" class="box"/>
+<text x="555" y="391" class="t1 mono" font-size="14" text-anchor="middle">]</text>
+<text x="525" y="416" class="t2 mono" font-size="11" text-anchor="middle">c3</text>
+</g>
 </svg>

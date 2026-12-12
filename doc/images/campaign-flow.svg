@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="396" viewBox="0 0 760 396" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="580" viewBox="0 0 760 580" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
 <title id="title">The campaign flow</title>
-<desc id="desc">Steps 1 to 4 are one start of campaign/run-campaign.sh. 1: it builds the image from the mutator commit of --ref and the tools of the working tree. 2: it makes the seed sets, checks their hashes, and cuts the subset. 3: it runs the mutator runs and the other fuzzers, with no network by default. 4: it writes the result folder, with queue.tar.gz for each run. Two later commands use the result folder. 5: run-campaign.sh --replay runs each corpus on the coverage build of its target. 6: grammar_mutator.campaign.compare compares the tools by the covered regions.</desc>
+<desc id="desc">One start of run-campaign.sh builds the image, makes the seed sets, runs the runs, and writes the result folder. The replay runs the queue.tar.gz of each run on the coverage build, and the compare module reads the coverage.json reports.</desc>
 
 <style>
   .bg { fill: #ffffff; }
@@ -31,63 +31,131 @@
     .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
   }
 </style>
-<rect class="bg" width="760" height="396" rx="8"/>
-<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">The campaign flow</text>
-<text x="20.0" y="50.0" class="t2" font-size="12" text-anchor="start">One start of run-campaign.sh does steps 1 to 4. Two later commands measure and compare the corpora.</text>
-
-<rect x="20.0" y="70.0" width="165.0" height="104.0" rx="6" class="h1"/>
-<text x="102.5" y="94.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">1  Image build</text>
-<text x="102.5" y="114.0" class="t2" font-size="12" text-anchor="middle">mutator of <tspan class="mono">--ref</tspan></text>
-<text x="102.5" y="130.0" class="t2" font-size="12" text-anchor="middle">tools of the working tree</text>
-<text x="102.5" y="146.0" class="t2" font-size="12" text-anchor="middle">AFL++ and the targets</text>
-<text x="102.5" y="162.0" class="t2" font-size="12" text-anchor="middle">coverage builds</text>
-<line x1="185.0" y1="122.0" x2="197.0" y2="122.0" class="line"/><polygon points="205.0,122.0 197.0,118.0 197.0,126.0" class="head"/>
-
-<rect x="205.0" y="70.0" width="165.0" height="104.0" rx="6" class="h1"/>
-<text x="287.5" y="94.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">2  Seed sets</text>
-<text x="287.5" y="114.0" class="t2" font-size="12" text-anchor="middle">download the suites once</text>
-<text x="287.5" y="130.0" class="t2" font-size="12" text-anchor="middle">select the named seeds</text>
-<text x="287.5" y="146.0" class="t2" font-size="12" text-anchor="middle">check the hashes</text>
-<text x="287.5" y="162.0" class="t2" font-size="12" text-anchor="middle">subset and size limit</text>
-<line x1="370.0" y1="122.0" x2="382.0" y2="122.0" class="line"/><polygon points="390.0,122.0 382.0,118.0 382.0,126.0" class="head"/>
-
-<rect x="390.0" y="70.0" width="165.0" height="104.0" rx="6" class="h1"/>
-<text x="472.5" y="94.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">3  Runs</text>
-<text x="472.5" y="114.0" class="t2" font-size="12" text-anchor="middle">mutator runs</text>
-<text x="472.5" y="130.0" class="t2" font-size="12" text-anchor="middle">AFL++ with a dictionary</text>
-<text x="472.5" y="146.0" class="t2" font-size="12" text-anchor="middle">Nautilus, Fuzzilli</text>
-<text x="472.5" y="162.0" class="t2" font-size="12" text-anchor="middle">no network</text>
-<line x1="555.0" y1="122.0" x2="567.0" y2="122.0" class="line"/><polygon points="575.0,122.0 567.0,118.0 567.0,126.0" class="head"/>
-
-<rect x="575.0" y="70.0" width="165.0" height="104.0" rx="6" class="h1"/>
-<text x="657.5" y="94.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">4  Result folder</text>
-<text x="657.5" y="114.0" class="t2 mono" font-size="12" text-anchor="middle">versions.txt</text>
-<text x="657.5" y="130.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono">run.txt</tspan> of each run</text>
-<text x="657.5" y="146.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono">queue.tar.gz</tspan> of each run</text>
-<text x="657.5" y="162.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono">README.md</tspan> report</text>
-
-<path d="M657.5 174.0 V204.0 H145.0 V232.0" class="line"/><polygon points="145.0,240.0 141.0,232.0 149.0,232.0" class="head"/>
-<text x="400.0" y="197.0" class="t2" font-size="12" text-anchor="middle">after the campaign: the result folder <tspan class="mono">DIR</tspan></text>
-
-<rect x="20.0" y="240.0" width="250.0" height="104.0" rx="6" class="h3"/>
-<text x="145.0" y="264.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">5  Replay</text>
-<text x="145.0" y="284.0" class="t2 mono" font-size="11" text-anchor="middle">run-campaign.sh --replay DIR</text>
-<text x="145.0" y="300.0" class="t2" font-size="12" text-anchor="middle">the seed sets again, same hashes</text>
-<text x="145.0" y="316.0" class="t2" font-size="12" text-anchor="middle">each corpus on the coverage build</text>
-<text x="145.0" y="332.0" class="t2" font-size="12" text-anchor="middle">reports in <tspan class="mono">DIR/coverage</tspan></text>
-<line x1="270.0" y1="292.0" x2="302.0" y2="292.0" class="line"/><polygon points="310.0,292.0 302.0,288.0 302.0,296.0" class="head"/>
-
-<rect x="310.0" y="240.0" width="260.0" height="104.0" rx="6" class="h3"/>
-<text x="440.0" y="264.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">6  Compare</text>
-<text x="440.0" y="284.0" class="t2 mono" font-size="11" text-anchor="middle">grammar_mutator.campaign.compare</text>
-<text x="440.0" y="300.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono">coverage.json</tspan> of each run</text>
-<text x="440.0" y="316.0" class="t2" font-size="12" text-anchor="middle">regions, A12, p, verdict</text>
-<text x="440.0" y="332.0" class="t2" font-size="12" text-anchor="middle">a Markdown report</text>
-
-<rect x="592.0" y="262.0" width="12.0" height="12.0" rx="2" class="h1"/>
-<text x="610.0" y="272.0" class="t2" font-size="12" text-anchor="start">one campaign</text>
-<rect x="592.0" y="286.0" width="12.0" height="12.0" rx="2" class="h3"/>
-<text x="610.0" y="296.0" class="t2" font-size="12" text-anchor="start">later commands</text>
-
-<text x="20.0" y="376.0" class="t2" font-size="12" text-anchor="start">The replay measures the corpus of each tool on one coverage build, so the tools can be compared.</text>
+<rect class="bg" width="760" height="580" rx="8"/>
+<g font-size="12">
+<text x="20" y="30" class="t1" font-size="16" font-weight="600">The campaign flow</text>
+<text x="20" y="50" class="t2 mono" font-size="11">run-campaign.sh --runs js-mixed,js-afl-dict --repeat 3</text>
+<rect x="440" y="20" width="12" height="12" rx="2" class="h2"/>
+<text x="458" y="30" class="t2">image</text>
+<rect x="520" y="20" width="12" height="12" rx="2" class="h1"/>
+<text x="538" y="30" class="t2">Docker volume /work</text>
+<rect x="440" y="40" width="12" height="12" rx="2" class="h3"/>
+<text x="458" y="50" class="t2">result folder DIR</text>
+<text x="20" y="87" class="t1" font-weight="600">1  image</text>
+<text x="20" y="102" class="t2" font-size="11">docker build</text>
+<rect x="176" y="72" width="237.1" height="22" rx="3" class="h2"/>
+<text x="294.6" y="87" class="t1 mono" font-size="11" text-anchor="middle">grammar-mutator-campaign:&lt;commit&gt;</text>
+<text x="421.1" y="87" class="t2">&lt;commit&gt;: from --ref</text>
+<rect x="176" y="100" width="89.7" height="22" rx="3" class="h2"/>
+<text x="220.8" y="115" class="t1 mono" font-size="11" text-anchor="middle">/opt/gm-js/</text>
+<text x="271.7" y="115" class="t2">mutator</text>
+<rect x="331.7" y="100" width="109.8" height="22" rx="3" class="h2"/>
+<text x="386.6" y="115" class="t1 mono" font-size="11" text-anchor="middle">/opt/coverage/</text>
+<text x="447.5" y="115" class="t2">coverage builds</text>
+<text x="20" y="157" class="t1" font-weight="600">2  seed sets</text>
+<text x="20" y="172" class="t2" font-size="11">fetch, then select</text>
+<rect x="176" y="142" width="76.3" height="22" rx="3" class="h1"/>
+<text x="214.2" y="157" class="t1 mono" font-size="11" text-anchor="middle">js-fetch/</text>
+<text x="260.3" y="157" class="t2">test suites: once, with network</text>
+<rect x="176" y="172" width="76.3" height="22" rx="3" class="h1"/>
+<text x="214.2" y="187" class="t1 mono" font-size="11" text-anchor="middle">seeds/js/</text>
+<rect x="258.3" y="172" width="83" height="22" rx="3" class="h1"/>
+<text x="299.8" y="187" class="t1 mono" font-size="11" text-anchor="middle">seeds/qjs/</text>
+<rect x="347.3" y="172" width="89.7" height="22" rx="3" class="h1"/>
+<text x="392.2" y="187" class="t1 mono" font-size="11" text-anchor="middle">seeds/ruby/</text>
+<rect x="443" y="172" width="109.8" height="22" rx="3" class="h1"/>
+<text x="497.9" y="187" class="t1 mono" font-size="11" text-anchor="middle">seeds/shims.js</text>
+<line x1="214.2" y1="164" x2="214.2" y2="164" class="line"/>
+<polygon points="214.2,172 210.2,164 218.2,164" class="head"/>
+<text x="560.8" y="187" class="t2">SHA-256 = hashes.txt</text>
+<text x="392" y="206" class="t2" font-size="10" text-anchor="middle">the --ruby-seeds set</text>
+<line x1="212" y1="194" x2="212" y2="220" class="line"/>
+<polygon points="212,228 208,220 216,220" class="head"/>
+<text x="218" y="216" class="t2" font-size="11">seeds</text>
+<text x="20" y="243" class="t1" font-weight="600">3  runs</text>
+<text x="20" y="258" class="t2 mono" font-size="10">runs/&lt;UTC time&gt;/</text>
+<rect x="176" y="228" width="70.9" height="22" rx="3" class="h1"/>
+<text x="211.5" y="242.6" class="t1 mono" font-size="10" text-anchor="middle">js-mixed-1</text>
+<rect x="251.9" y="228" width="70.9" height="22" rx="3" class="h1"/>
+<text x="287.4" y="242.6" class="t1 mono" font-size="10" text-anchor="middle">js-mixed-2</text>
+<rect x="327.8" y="228" width="70.9" height="22" rx="3" class="h1"/>
+<text x="363.3" y="242.6" class="t1 mono" font-size="10" text-anchor="middle">js-mixed-3</text>
+<rect x="403.7" y="228" width="89.2" height="22" rx="3" class="h1"/>
+<text x="448.3" y="242.6" class="t1 mono" font-size="10" text-anchor="middle">js-afl-dict-1</text>
+<rect x="497.9" y="228" width="89.2" height="22" rx="3" class="h1"/>
+<text x="542.5" y="242.6" class="t1 mono" font-size="10" text-anchor="middle">js-afl-dict-2</text>
+<rect x="592.1" y="228" width="89.2" height="22" rx="3" class="h1"/>
+<text x="636.7" y="242.6" class="t1 mono" font-size="10" text-anchor="middle">js-afl-dict-3</text>
+<rect x="176" y="258" width="183.5" height="22" rx="3" class="h1"/>
+<text x="267.8" y="273" class="t1 mono" font-size="11" text-anchor="middle">js-mixed-1/default/queue/</text>
+<line x1="212" y1="248" x2="212" y2="250" class="line"/>
+<polygon points="212,258 208,250 216,250" class="head"/>
+<text x="367.5" y="273" class="t2">AFL++ queue; no network</text>
+<text x="20" y="319" class="t1" font-weight="600">4  result folder</text>
+<text x="20" y="334" class="t2 mono" font-size="10">doc/campaigns/&lt;UTC date&gt;/</text>
+<rect x="176" y="304" width="96.4" height="22" rx="3" class="h3"/>
+<text x="224.2" y="319" class="t1 mono" font-size="11" text-anchor="middle">versions.txt</text>
+<line x1="274.4" y1="315" x2="284.4" y2="315" class="line"/>
+<polygon points="292.4,315 284.4,319 284.4,311" class="head"/>
+<rect x="294.4" y="304" width="136.6" height="22" rx="3" class="h3"/>
+<text x="362.7" y="319" class="t1 mono" font-size="11" text-anchor="middle">js-mixed-1/run.txt</text>
+<rect x="437" y="304" width="170.1" height="22" rx="3" class="h3"/>
+<text x="522" y="319" class="t1 mono" font-size="11" text-anchor="middle">js-mixed-1/queue.tar.gz</text>
+<line x1="609.1" y1="315" x2="619.1" y2="315" class="line"/>
+<polygon points="627.1,315 619.1,319 619.1,311" class="head"/>
+<rect x="629.1" y="304" width="76.3" height="22" rx="3" class="h3"/>
+<text x="667.2" y="319" class="t1 mono" font-size="11" text-anchor="middle">README.md</text>
+<text x="224.2" y="340" class="t2" font-size="11" text-anchor="middle">first</text>
+<text x="450.8" y="340" class="t2" font-size="11" text-anchor="middle">as each run ends</text>
+<text x="667.2" y="340" class="t2" font-size="11" text-anchor="middle">last</text>
+<line x1="267.8" y1="280" x2="514.1" y2="303.2" class="line"/>
+<polygon points="522,304 513.7,307.2 514.5,299.3" class="head"/>
+<text x="404.9" y="288" class="t2" font-size="11">archives</text>
+<line x1="20" y1="358" x2="740" y2="358" class="dash"/>
+<text x="20" y="376" class="t2" font-size="11">later commands</text>
+<text x="20" y="405" class="t1" font-weight="600">5  replay</text>
+<text x="20" y="420" class="t2 mono" font-size="10">--replay DIR</text>
+<rect x="176" y="390" width="250.5" height="22" rx="3" class="h1"/>
+<text x="301.2" y="405" class="t1 mono" font-size="11" text-anchor="middle">replay/&lt;UTC time&gt;/js-mixed-1/queue/</text>
+<path d="M522.05,326 V350 H301.25 V382" class="line"/>
+<line x1="301.2" y1="381" x2="301.2" y2="382" class="line"/>
+<polygon points="301.2,390 297.2,382 305.2,382" class="head"/>
+<text x="307.2" y="376" class="t2" font-size="11">extracts</text>
+<line x1="428.5" y1="401" x2="440.5" y2="401" class="line"/>
+<polygon points="448.5,401 440.5,405 440.5,397" class="head"/>
+<text x="438.5" y="387" class="t2" font-size="10" text-anchor="middle">runs on</text>
+<rect x="450.5" y="390" width="241.5" height="22" rx="3" class="h2"/>
+<text x="571.2" y="404.6" class="t1 mono" font-size="10" text-anchor="middle">/opt/coverage/jerryscript/jerry-status</text>
+<rect x="176" y="430" width="136.6" height="22" rx="3" class="h3"/>
+<text x="244.3" y="445" class="t1 mono" font-size="11" text-anchor="middle">coverage/seeds-js/</text>
+<rect x="318.6" y="430" width="237.1" height="22" rx="3" class="h3"/>
+<text x="437.2" y="445" class="t1 mono" font-size="11" text-anchor="middle">coverage/js-mixed-1/coverage.json</text>
+<rect x="561.7" y="430" width="136.6" height="22" rx="3" class="h3"/>
+<text x="630" y="445" class="t1 mono" font-size="11" text-anchor="middle">coverage/README.md</text>
+<line x1="301.2" y1="412" x2="429.2" y2="428.9" class="line"/>
+<polygon points="437.2,430 428.7,432.9 429.7,425" class="head"/>
+<text x="445.2" y="425" class="t2" font-size="11">writes</text>
+<text x="20" y="491" class="t1" font-weight="600">6  compare</text>
+<text x="20" y="506" class="t2 mono" font-size="10">campaign.compare DIR</text>
+<rect x="176" y="476" width="250" height="92" rx="4" class="box"/>
+<text x="186" y="492" class="t1 mono" font-size="11">## js</text>
+<text x="186" y="506" class="t1 mono" font-size="11">mixed (subject)</text>
+<rect x="308" y="497" width="30" height="10" rx="2" class="box"/>
+<rect x="344" y="497" width="30" height="10" rx="2" class="box"/>
+<rect x="380" y="497" width="30" height="10" rx="2" class="box"/>
+<text x="186" y="520" class="t1 mono" font-size="11">afl-dict</text>
+<rect x="308" y="511" width="30" height="10" rx="2" class="box"/>
+<rect x="344" y="511" width="30" height="10" rx="2" class="box"/>
+<rect x="380" y="511" width="30" height="10" rx="2" class="box"/>
+<text x="186" y="534" class="t1 mono" font-size="11">seeds</text>
+<rect x="308" y="525" width="30" height="10" rx="2" class="box"/>
+<rect x="344" y="525" width="30" height="10" rx="2" class="box"/>
+<rect x="380" y="525" width="30" height="10" rx="2" class="box"/>
+<text x="186" y="548" class="t1 mono" font-size="11">Reachable regions: …</text>
+<text x="186" y="562" class="t1 mono" font-size="11">Verdict: met (…)</text>
+<line x1="437.2" y1="462" x2="383.8" y2="474.2" class="line"/>
+<polygon points="376,476 382.9,470.3 384.7,478.1" class="head"/>
+<text x="446" y="506" class="t2" font-size="11">reads coverage/*/coverage.json</text>
+<text x="446" y="522" class="t2" font-size="11">prints Markdown</text>
+</g>
 </svg>

@@ -6,8 +6,6 @@ The splicing mutation takes its donor subtrees from it.
 With `POOL_FIRST_PERCENT`, the random and rules mutations also take children from it (see [Children from the Chunk Store](mutations.md#children-from-the-chunk-store)).
 [chunk-store-performance.md](chunk-store-performance.md) gives the speed and the memory of the store.
 
-![Two sources, one chunk store](images/chunk-store-donors.svg)
-
 ## Chunks
 
 The store keeps each unique subtree once, as a chunk.
@@ -57,6 +55,11 @@ It parses each file with the [time limit](parsing.md#parse-time-limit) and the [
 A donor file does not increase a seen count.
 So the small subtrees that many donor files share do not look like subtrees that many queue entries share.
 
+In the next figure, the store adds the donor file `[7]` before the entry `[1,22]`.
+So the chunk ids differ from the figure above.
+
+![A donor file in the chunk store](images/chunk-store-donors.svg)
+
 These files count as failed, and the store gets none of their subtrees:
 
 - an empty file, or a file of more than 1 MiB (the largest test case of AFL++);
@@ -75,7 +78,7 @@ An empty folder is not an error.
 
 The splicing mutation picks a random nonterminal node of the entry.
 It then picks a chunk from the pick list of the type of the node, with equal chances.
-For example, in the figure a `<number>` node gets `c3` or `c7`.
+For example, in the figure of `[1,22]` and `[22]`, a `<number>` node gets `c3` or `c7`.
 If the chunk has the text of the node, or the type has no chunk, the mutation picks a new node.
 It makes at most 8 tries.
 

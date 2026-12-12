@@ -16,7 +16,7 @@ uv run python -m grammar_mutator.donors.reflect ruby snippets-ruby \
 
 The campaign option `--donor-snippets` runs the tool for each target and gives the folder to each mutator run (see [campaigns/README.md](campaigns/README.md#donor-snippets)).
 
-![The donor snippet flow](images/donor-snippets-flow.svg)
+![The snippets of one class: Int16Array](images/donor-snippets-flow.svg)
 
 ## The Snippet Files
 

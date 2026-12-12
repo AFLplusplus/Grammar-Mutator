@@ -10,7 +10,7 @@ The examples use the tree of `[1,22]` in [flat-tree.md](flat-tree.md#node-record
 AFL++ picks a queue entry and calls the mutator once for each fuzz step of the pick.
 The energy of the entry sets the number of steps, as for the havoc stage of AFL++.
 
-![One pick of a queue entry](images/mutations-pick.svg)
+![One pick of the entry [1,22]](images/mutations-pick.svg)
 
 Each step does these checks in this order:
 

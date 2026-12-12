@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="520" viewBox="0 0 760 520" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-<title id="title">One pick of a queue entry</title>
-<desc id="desc">Each fuzz step of a pick does four checks in order: the step limit and the time limit, a rules turn on every second step while rules pairs are left, a token slot of the token counter (with no candidate text, no output), and else a draw by weight among the random, random recursive, and splicing mutations. The token slots take the share N / (N + W), and W is the sum of the three step weights of the pick. The edit of the mutation gives the output. A duplicate or too big output gets no run, but it counts as a step.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="426" viewBox="0 0 760 426" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">One pick of the entry [1,22]</title>
+<desc id="desc">In the first pick of the entry [1,22], steps 1 and 3 are the two rules pairs (node 2, then node 6) and the other steps draw a mutation by weight; step 7 gives the output of step 2 again, so it is dropped, and after the step limit (8 in this picture) each call gives no output. With a .g4 grammar and TOKEN_MUTATION_STEPS=N, each step that is not a rules step adds N to a counter, and the step that brings it to N + W is a token step.</desc>
 
 <style>
   .bg { fill: #ffffff; }
@@ -31,99 +31,110 @@
     .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
   }
 </style>
-<rect class="bg" width="760" height="520" rx="8"/>
-<text x="20" y="30" class="t1" font-size="16" text-anchor="start" font-weight="600">One pick of a queue entry</text>
-<text x="20" y="50" class="t2" font-size="12" text-anchor="start">AFL++ calls the mutator once for each fuzz step. Each step does the checks 1 to 4 in this order.</text>
-
-<rect x="20" y="66" width="230" height="44" rx="6" class="box"/>
-<text x="135" y="85" class="t1" font-size="13" text-anchor="middle" font-weight="600">AFL++ picks a queue entry</text>
-<text x="135" y="102" class="t2" font-size="12" text-anchor="middle">its energy sets the number of steps</text>
-<line x1="135" y1="110" x2="135" y2="126" class="line"/><polygon points="135,134 131,126 139,126" class="head"/>
-
-<rect x="20" y="134" width="230" height="50" rx="6" class="box"/>
-<text x="135" y="155" class="t1" font-size="13" text-anchor="middle" font-weight="600">1  Step or time limit reached?</text>
-<text x="135" y="173" class="t2 mono" font-size="11" text-anchor="middle">FUZZ_STEPS_MAX, FUZZ_PICK_MS</text>
-<line x1="250" y1="159" x2="282" y2="159" class="line"/><polygon points="290,159 282,155 282,163" class="head"/>
-<text x="270" y="153" class="t2" font-size="11" text-anchor="middle">yes</text>
-<line x1="135" y1="184" x2="135" y2="196" class="line"/><polygon points="135,204 131,196 139,196" class="head"/>
-<text x="143" y="197" class="t2" font-size="11" text-anchor="start">no</text>
-
-<rect x="20" y="204" width="230" height="50" rx="6" class="box"/>
-<text x="135" y="225" class="t1" font-size="13" text-anchor="middle" font-weight="600">2  Rules pairs left?</text>
-<text x="135" y="243" class="t2" font-size="12" text-anchor="middle">a rules turn on every second step</text>
-<line x1="250" y1="229" x2="282" y2="229" class="line"/><polygon points="290,229 282,225 282,233" class="head"/>
-<text x="270" y="223" class="t2" font-size="11" text-anchor="middle">yes</text>
-<line x1="135" y1="254" x2="135" y2="266" class="line"/><polygon points="135,274 131,266 139,266" class="head"/>
-<text x="143" y="267" class="t2" font-size="11" text-anchor="start">no</text>
-
-<rect x="20" y="274" width="230" height="50" rx="6" class="box"/>
-<text x="135" y="295" class="t1" font-size="13" text-anchor="middle" font-weight="600">3  Token slot?</text>
-<text x="135" y="313" class="t2" font-size="12" text-anchor="middle">a counter, share N / (N + W)</text>
-<line x1="250" y1="299" x2="282" y2="299" class="line"/><polygon points="290,299 282,295 282,303" class="head"/>
-<text x="270" y="293" class="t2" font-size="11" text-anchor="middle">yes</text>
-<line x1="135" y1="324" x2="135" y2="336" class="line"/><polygon points="135,344 131,336 139,336" class="head"/>
-<text x="143" y="337" class="t2" font-size="11" text-anchor="start">no</text>
-
-<rect x="20" y="344" width="230" height="90" rx="6" class="box"/>
-<text x="135" y="374" class="t1" font-size="13" text-anchor="middle" font-weight="600">4  Draw by weight</text>
-<text x="135" y="394" class="t2" font-size="12" text-anchor="middle">the three step weights</text>
-<text x="135" y="412" class="t2" font-size="12" text-anchor="middle">fixed, or <tspan class="mono" font-size="11">STAGE_WEIGHTS=adaptive</tspan></text>
-<line x1="250" y1="389" x2="270" y2="389" class="line"/>
-<line x1="270" y1="356" x2="270" y2="422" class="line"/>
-<line x1="270" y1="356" x2="282" y2="356" class="line"/><polygon points="290,356 282,352 282,360" class="head"/>
-<line x1="270" y1="389" x2="282" y2="389" class="line"/><polygon points="290,389 282,385 282,393" class="head"/>
-<line x1="270" y1="422" x2="282" y2="422" class="line"/><polygon points="290,422 282,418 282,426" class="head"/>
-
-<rect x="290" y="134" width="180" height="50" rx="6" class="box"/>
-<text x="380" y="155" class="t1" font-size="13" text-anchor="middle" font-weight="600">no output</text>
-<text x="380" y="173" class="t2" font-size="12" text-anchor="middle">AFL++ does no run</text>
-
-<rect x="290" y="204" width="180" height="50" rx="6" class="h1"/>
-<text x="380" y="225" class="t1" font-size="13" text-anchor="middle" font-weight="600">rules mutation</text>
-<text x="380" y="243" class="t2 mono" font-size="11" text-anchor="middle">op:gm-rules</text>
-
-<rect x="290" y="274" width="180" height="50" rx="6" class="h2"/>
-<text x="380" y="291" class="t1" font-size="13" text-anchor="middle" font-weight="600">token step <tspan class="t2 mono" font-size="11" font-weight="400">op:gm-token</tspan></text>
-<text x="380" y="309" class="t2" font-size="11" text-anchor="middle">no candidate text: no output</text>
-
-<rect x="290" y="344" width="180" height="24" rx="4" class="h1"/>
-<text x="380" y="360" class="t1" font-size="12" text-anchor="middle">random <tspan class="t2 mono" font-size="11">op:gm-random</tspan></text>
-<rect x="290" y="377" width="180" height="24" rx="4" class="h1"/>
-<text x="380" y="393" class="t1" font-size="12" text-anchor="middle">recursive <tspan class="t2 mono" font-size="11">op:gm-recursive</tspan></text>
-<rect x="290" y="410" width="180" height="24" rx="4" class="h1"/>
-<text x="380" y="426" class="t1" font-size="12" text-anchor="middle">splice <tspan class="t2 mono" font-size="11">op:gm-splice</tspan></text>
-
-<line x1="470" y1="229" x2="490" y2="229" class="line"/>
-<line x1="470" y1="299" x2="490" y2="299" class="line"/>
-<line x1="470" y1="356" x2="490" y2="356" class="line"/>
-<line x1="470" y1="389" x2="490" y2="389" class="line"/>
-<line x1="470" y1="422" x2="490" y2="422" class="line"/>
-<line x1="490" y1="229" x2="490" y2="422" class="line"/>
-<line x1="490" y1="229" x2="502" y2="229" class="line"/><polygon points="510,229 502,225 502,233" class="head"/>
-
-<rect x="510" y="204" width="230" height="50" rx="6" class="box"/>
-<text x="625" y="225" class="t1" font-size="13" text-anchor="middle" font-weight="600">The edit gives the output</text>
-<text x="625" y="243" class="t2" font-size="12" text-anchor="middle">bytes of the entry and the new subtree</text>
-<line x1="625" y1="254" x2="625" y2="266" class="line"/><polygon points="625,274 621,266 629,266" class="head"/>
-
-<rect x="510" y="274" width="230" height="50" rx="6" class="box"/>
-<text x="625" y="295" class="t1" font-size="13" text-anchor="middle" font-weight="600">Duplicate or too big?</text>
-<text x="625" y="313" class="t2" font-size="12" text-anchor="middle"><tspan class="mono" font-size="11">OUTPUT_HASHES</tspan>, the AFL++ size limit</text>
-<path d="M625 324 V339 H565 V346" class="line"/><polygon points="565,354 561,346 569,346" class="head"/>
-<path d="M625 339 H685 V346" class="line"/><polygon points="685,354 681,346 689,346" class="head"/>
-<text x="557" y="349" class="t2" font-size="11" text-anchor="end">no</text>
-<text x="693" y="349" class="t2" font-size="11" text-anchor="start">yes</text>
-
-<rect x="510" y="354" width="110" height="50" rx="6" class="h3"/>
-<text x="565" y="375" class="t1" font-size="13" text-anchor="middle" font-weight="600">run</text>
-<text x="565" y="393" class="t2" font-size="12" text-anchor="middle">AFL++ runs it</text>
-<rect x="630" y="354" width="110" height="50" rx="6" class="box"/>
-<text x="685" y="375" class="t1" font-size="13" text-anchor="middle" font-weight="600">dropped</text>
-<text x="685" y="393" class="t2" font-size="12" text-anchor="middle">no run</text>
-<text x="510" y="426" class="t2" font-size="12" text-anchor="start">Each output counts as a step,</text>
-<text x="510" y="442" class="t2" font-size="12" text-anchor="start">also a dropped output.</text>
-
-<text x="20" y="466" class="t2" font-size="12" text-anchor="start">The next step starts again at check 1. N is TOKEN_MUTATION_STEPS, and W is the sum of the three step weights of the pick.</text>
-<text x="20" y="484" class="t2" font-size="12" text-anchor="start">A token step gives one token leaf a new text: a TOKEN_DICT text of its type, the text of another token</text>
-<text x="20" y="500" class="t2" font-size="12" text-anchor="start">of its type in the tree, or a boundary number.</text>
+<rect class="bg" width="760" height="426" rx="8"/>
+<g font-size="12">
+<text x="20" y="30" class="t1" font-size="16" font-weight="600">One pick of the entry [1,22]</text>
+<text x="20" y="50" class="t2">This picture: first pick, FUZZ_STEPS_MAX=8 (default 700)</text>
+<text x="20" y="84" class="t2 mono">2</text>
+<text x="38" y="84" class="t1">&lt;items&gt;</text>
+<text x="112" y="84" class="t1 mono">1,22</text>
+<text x="20" y="101" class="t2 mono">3</text>
+<text x="38" y="101" class="t1">&lt;number&gt;</text>
+<text x="112" y="101" class="t1 mono">1</text>
+<text x="20" y="118" class="t2 mono">6</text>
+<text x="38" y="118" class="t1">&lt;items&gt;</text>
+<text x="112" y="118" class="t1 mono">22</text>
+<text x="20" y="135" class="t2 mono">7</text>
+<text x="38" y="135" class="t1">&lt;number&gt;</text>
+<text x="112" y="135" class="t1 mono">22</text>
+<rect x="300" y="76" width="12" height="12" rx="2" class="h1"/>
+<text x="318" y="86" class="t2">rules: every 2nd step while pairs are left</text>
+<text x="318" y="102" class="t2">pairs: nodes 2 and 6 (&lt;number&gt; has one rule here)</text>
+<rect x="300" y="116" width="12" height="12" rx="2" class="h2"/>
+<text x="318" y="126" class="t2">draw: random, recursive, splice by weight</text>
+<text x="20" y="176" class="t2">step</text>
+<text x="20" y="200" class="t2">mutation</text>
+<text x="20" y="228" class="t2">node</text>
+<text x="20" y="252" class="t2">output</text>
+<text x="20" y="276" class="t2">result</text>
+<line x1="20" y1="184" x2="740" y2="184" class="grid"/>
+<line x1="20" y1="214" x2="740" y2="214" class="grid"/>
+<line x1="20" y1="238" x2="740" y2="238" class="grid"/>
+<line x1="20" y1="262" x2="740" y2="262" class="grid"/>
+<text x="156" y="176" class="t1" text-anchor="middle" font-weight="600">1</text>
+<rect x="128" y="189" width="56" height="20" rx="3" class="h1"/>
+<text x="156" y="203.3" class="t1" text-anchor="middle">rules</text>
+<text x="156" y="228" class="t1" text-anchor="middle">2</text>
+<text x="156" y="252" class="t1 mono" text-anchor="middle">[8]</text>
+<text x="156" y="276" class="t1" text-anchor="middle">run</text>
+<text x="216" y="176" class="t1" text-anchor="middle" font-weight="600">2</text>
+<rect x="188" y="189" width="56" height="20" rx="3" class="h2"/>
+<text x="216" y="203.3" class="t1" text-anchor="middle">random</text>
+<text x="216" y="228" class="t1" text-anchor="middle">3</text>
+<text x="216" y="252" class="t1 mono" text-anchor="middle">[5,22]</text>
+<text x="216" y="276" class="t1" text-anchor="middle">run</text>
+<text x="276" y="176" class="t1" text-anchor="middle" font-weight="600">3</text>
+<rect x="248" y="189" width="56" height="20" rx="3" class="h1"/>
+<text x="276" y="203.3" class="t1" text-anchor="middle">rules</text>
+<text x="276" y="228" class="t1" text-anchor="middle">6</text>
+<text x="276" y="252" class="t1 mono" text-anchor="middle">[1,3,4]</text>
+<text x="276" y="276" class="t1" text-anchor="middle">run</text>
+<text x="336" y="176" class="t1" text-anchor="middle" font-weight="600">4</text>
+<rect x="308" y="189" width="56" height="20" rx="3" class="h2"/>
+<text x="336" y="203.3" class="t1" text-anchor="middle">splice</text>
+<text x="336" y="228" class="t1" text-anchor="middle">7</text>
+<text x="336" y="252" class="t1 mono" text-anchor="middle">[1,7]</text>
+<text x="336" y="276" class="t1" text-anchor="middle">run</text>
+<text x="396" y="176" class="t1" text-anchor="middle" font-weight="600">5</text>
+<rect x="368" y="189" width="56" height="20" rx="3" class="h2"/>
+<text x="396" y="203" class="t1" font-size="11" text-anchor="middle">recursive</text>
+<text x="396" y="228" class="t1" text-anchor="middle">2</text>
+<text x="396" y="252" class="t1 mono" text-anchor="middle">[1,1,22]</text>
+<text x="396" y="276" class="t1" text-anchor="middle">run</text>
+<text x="456" y="176" class="t1" text-anchor="middle" font-weight="600">6</text>
+<rect x="428" y="189" width="56" height="20" rx="3" class="h2"/>
+<text x="456" y="203.3" class="t1" text-anchor="middle">random</text>
+<text x="456" y="228" class="t1" text-anchor="middle">7</text>
+<text x="456" y="252" class="t1 mono" text-anchor="middle">[1,5]</text>
+<text x="456" y="276" class="t1" text-anchor="middle">run</text>
+<text x="516" y="176" class="t1" text-anchor="middle" font-weight="600">7</text>
+<rect x="488" y="189" width="56" height="20" rx="3" class="h2"/>
+<text x="516" y="203.3" class="t1" text-anchor="middle">random</text>
+<text x="516" y="228" class="t1" text-anchor="middle">3</text>
+<text x="516" y="252" class="t1 mono" text-anchor="middle">[5,22]</text>
+<text x="516" y="276" class="t2" text-anchor="middle">dropped</text>
+<text x="576" y="176" class="t1" text-anchor="middle" font-weight="600">8</text>
+<rect x="548" y="189" width="56" height="20" rx="3" class="h2"/>
+<text x="576" y="203.3" class="t1" text-anchor="middle">splice</text>
+<text x="576" y="228" class="t1" text-anchor="middle">3</text>
+<text x="576" y="252" class="t1 mono" text-anchor="middle">[22,22]</text>
+<text x="576" y="276" class="t1" text-anchor="middle">run</text>
+<text x="636" y="176" class="t2" text-anchor="middle">9</text>
+<text x="636" y="276" class="t2" text-anchor="middle"></text>
+<text x="696" y="176" class="t2" text-anchor="middle">10</text>
+<text x="696" y="276" class="t2" text-anchor="middle"></text>
+<text x="516" y="292" class="t2" font-size="11" text-anchor="middle">= step 2</text>
+<text x="666" y="276" class="t2" text-anchor="middle">no output</text>
+<line x1="606" y1="160" x2="606" y2="298" class="line"/>
+<text x="600" y="314" class="t2" text-anchor="end">step limit</text>
+<text x="600" y="330" class="t2" text-anchor="end">or FUZZ_PICK_MS</text>
+<rect x="20" y="342" width="720" height="74" rx="6" class="box"/>
+<text x="32" y="362" class="t1" font-weight="600">With a .g4 grammar and TOKEN_MUTATION_STEPS=N</text>
+<text x="32" y="409" class="t2" font-size="11">counter</text>
+<rect x="128" y="370" width="56" height="20" rx="3" class="h2"/>
+<text x="156" y="384.3" class="t1" text-anchor="middle">draw</text>
+<text x="156" y="409" class="t1" text-anchor="middle">1000</text>
+<rect x="188" y="370" width="56" height="20" rx="3" class="h2"/>
+<text x="216" y="384.3" class="t1" text-anchor="middle">draw</text>
+<text x="216" y="409" class="t1" text-anchor="middle">2000</text>
+<rect x="248" y="370" width="56" height="20" rx="3" class="h2"/>
+<text x="276" y="384.3" class="t1" text-anchor="middle">draw</text>
+<text x="276" y="409" class="t1" text-anchor="middle">3000</text>
+<rect x="308" y="370" width="56" height="20" rx="3" class="h3"/>
+<text x="336" y="384.3" class="t1" text-anchor="middle">token</text>
+<text x="336" y="409" class="t1" text-anchor="middle">4000</text>
+<text x="386" y="362" class="t2">N = 1000, W = 3000 here</text>
+<text x="386" y="384" class="t2">+ N at each draw or token</text>
+<text x="386" y="404" class="t2">token at N + W, then minus N + W</text>
+</g>
 </svg>
