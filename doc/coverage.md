@@ -17,14 +17,13 @@ The campaign image ([campaign/Dockerfile](../campaign/Dockerfile)) has a source 
 |---|---|---|---|
 | JerryScript v3.0.0 | `/opt/coverage/jerryscript/jerry-status` | `/opt/coverage/jerryscript/src`, a copy of `/opt/jerryscript-3.0.0` with the blanked macro lines | the options of the status harness build (`build-status`): `--profile=es.next --lto=off --stack-limit=15 --error-messages=on --line-info=on --vm-throw=on --jerry-cmdline=off`, and the options of the proof file |
 | mruby 4.0.0 | `/opt/coverage/mruby/mruby-status` | `/opt/coverage/mruby/src`, a copy of `/opt/mruby-4.0.0`, with the generated sources in `src/build` | the default build configuration, as the status harness build, with the changes of [mruby.rb](../campaign/coverage/mruby.rb) and the proof file |
-| QuickJS 2021-03-27 (commit `2788d71e`) | `/opt/coverage/quickjs/qjs` | `/opt/coverage/quickjs/src`, a copy of `/opt/quickjs-2788d71e` with the generated `repl.c` and `qjscalc.c` | the options of the campaign `qjs`: `CONFIG_CLANG=y CONFIG_LTO=` |
+| QuickJS 2021-03-27 (commit `2788d71e`) | `/opt/coverage/quickjs/qjs-status` | `/opt/coverage/quickjs/src`, a copy of `/opt/quickjs-2788d71e` | the options of the campaign build: `CONFIG_CLANG=y CONFIG_LTO=`, only the library `libquickjs.a`, and the proof file |
 
-The JerryScript and mruby builds are the builds of the replay harness: the status harness ([campaign/harness](../campaign/harness)), linked with the engine libraries of a coverage build.
-The harness runs one file with the engine, as the `js-status` and `ruby-status` runs do.
-So the code of the shell (`jerry` or `mruby`), for example its option parser, is not in the build.
+Each build is the build of the replay harness: the status harness ([campaign/harness](../campaign/harness)), linked with the engine libraries of a coverage build.
+The harness runs one file with the engine, as the `js-status`, `ruby-status`, and `qjs-status` runs do.
+So the code of the shell (`jerry`, `mruby`, or `qjs`), for example its option parser, is not in the build.
 The command line is the command line of the status run.
 The proof file of the target can change the build (see [Excluded Code](#excluded-code)).
-The QuickJS build is the build of the shell `qjs`.
 
 Each build uses clang source-based coverage (`-fprofile-instr-generate -fcoverage-mapping`).
 It has no AFL++ instrumentation.
@@ -49,7 +48,7 @@ After each coverage build, [campaign/coverage/cov-check](../campaign/coverage/co
 So the image build stops if a coverage build gives no coverage data.
 With `--proofs`, `cov-check` also checks each proof of the proof file (see [Proofs](#proofs)).
 
-The image builds the JerryScript and mruby engines in layer 8, and links the harness in a late layer, after the harness sources.
+The image builds the engines in layer 8, and links the harness in a late layer, after the harness sources.
 Layer 8 gets only the inputs of the engine builds, in `tools/coverage-build/` of the context.
 These inputs are `cov-clang`, `mruby.rb`, and the option and macro lines of the proof files.
 The other coverage files (`cov-check`, `cov-traps`, `cov-trap.h`, and the full proof files) come with the late layer, in `/opt/campaign/coverage`.
@@ -123,7 +122,7 @@ llvm-cov show -instr-profile=/out/js.profdata /opt/coverage/jerryscript/jerry-st
 ```
 
 For mruby, the command is `/opt/coverage/mruby/mruby-status @@`, and the seed folder is `/work/seeds/ruby`.
-For QuickJS, the command is `/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@`, and the seed folder is `/work/seeds/qjs`.
+For QuickJS, the command is `/opt/coverage/quickjs/qjs-status /work/seeds/shims.js @@`, and the seed folder is `/work/seeds/qjs`.
 
 A campaign run uses the `afl-fuzz -t` of `--afl-timeout` (default: 1000 ms).
 So a queue entry ran in less than this time in the campaign build.
@@ -137,7 +136,7 @@ Without `--timeout-ms`, the module uses 5000 ms.
 Coverage is measured outside the fuzzers.
 The same replay measures the corpus of each tool.
 Each test case runs once in the coverage build of its target.
-The command line is that of the status run for JerryScript and mruby, and that of the campaign `qjs` for QuickJS.
+The command line is that of the status run of the target.
 The module `grammar_mutator.coverage.replay` replays a corpus and writes the reports:
 
 ```bash
@@ -251,10 +250,9 @@ The report gives the totals, the difference, and the stages in two scopes:
 - `all`: all code of the coverage build.
 - `included`: the code that the exclude list of the target does not name.
 
-The exclude list of JerryScript and mruby is `/opt/coverage/<target>/exclude.txt`.
+The exclude list of each target is `/opt/coverage/<target>/exclude.txt`.
 The image build makes it, and a tool proves each entry (see [Proofs](#proofs)).
 Code with no proof stays in the count.
-QuickJS keeps a hand-written list, [campaign/coverage/exclude/quickjs.txt](../campaign/coverage/exclude/quickjs.txt).
 Give the list with `--exclude`.
 
 An entry of a list is a path prefix of the source file names in the `llvm-cov` output; a folder ends with `/`.
@@ -263,42 +261,15 @@ The function name has no file prefix: `llvm-cov` names a static function `<file>
 A comment line above each entry gives the reason.
 The module warns about an entry that matches no file or function.
 With `--exclude-strict`, the replay fails instead (see "Strict replay" below).
-The replay of JerryScript and mruby is strict.
+The replay of each target is strict.
 
 The totals of the scope `included` are the `llvm-cov` file totals of the files that no path entry names.
 From these totals, the module removes the totals of each function that a function entry names.
 The lines of a function come from `llvm-cov report -show-functions`.
 
-#### The Hand-Written QuickJS List
-
-An entry of the QuickJS list names code that no test case can reach through the campaign command line `qjs --script -I shims.js FILE`.
-Only another option of `qjs` calls this code.
-A test case can start the coverage build itself as a child process with `os.exec`, and give it other options.
-The child writes its own raw profile (`%p` in the file name).
-So an excluded entry, for example the help text of `qjs`, can get counts.
-The effect is very small.
-Change the list only with a reason for each entry, and change this table too.
-
-QuickJS (`/opt/coverage/quickjs/src/` in front of each path).
-A test case can import the modules `std` and `os`, and it can start a worker.
-So the list names no code of these modules that a script can call:
-
-| Path | Functions | Reason |
-|---|---|---|
-| `qjs.c` | `help` | Only the option `-h` and an unknown option print the help. |
-| `qjs.c` | `js_trace_malloc_init`, `js_trace_malloc`, `js_trace_free`, `js_trace_realloc`, `js_trace_malloc_printf`, `js_trace_malloc_ptr_offset`, `js_trace_malloc_usable_size` | The memory trace allocator. Only the option `-T` uses it. |
-| `quickjs.c` | `JS_DetectModule` | With the option `--script`, `qjs` does not call it. |
-| `quickjs.c` | `JS_AddIntrinsicBigFloat`, `JS_AddIntrinsicBigDecimal`, `JS_AddIntrinsicOperators`, `JS_EnableBignumExt` | The bignum extensions. Only the options `--bignum` and `--qjscalc` add them. |
-| `quickjs.c` | `JS_SetMemoryLimit`, `JS_SetMaxStackSize` | Only the options `--memory-limit` and `--stack-size` set the limits. |
-| `quickjs.c` | `JS_ComputeMemoryUsage`, `JS_DumpMemoryUsage` | The memory usage dump. Only the option `-d` calls it. |
-| `quickjs-libc.c` | `js_std_eval_binary` | The bytecode loader of the REPL and of qjscalc. Only the option `-i`, a run with no file, and the option `--qjscalc` call it. |
-| `quickjs-libc.c` | `js_std_promise_rejection_tracker` | Only the option `--unhandled-rejection` installs it. |
-
-In the exit check of the replay, the queues cover no region of the excluded code above the seeds.
-
 #### Proofs
 
-A region leaves the count of JerryScript or mruby only through one of these proofs:
+A region leaves the count of a target only through one of these proofs:
 
 1. Not in the target. The coverage build is the build of the status harness, so the code of the shell is not in it. A build option of the proof file can also turn a feature off.
 2. Not linked. A second build of the same sources lets the linker remove each function that no kept code calls. The list of the removed functions is the proof.
@@ -311,7 +282,7 @@ A line has one of these forms:
 
 | Line | Proof | Change of the build | Check of `cov-check` |
 |---|---|---|---|
-| `option TEXT PATH` | Not in the target | JerryScript: the compile flag `TEXT`. mruby: `--without-gem=NAME` leaves out the gem `NAME` ([mruby.rb](../campaign/coverage/mruby.rb)). `PATH` is a source file or folder of the feature. | The original source holds `PATH`, and the coverage build holds no region of `PATH`. So the check shows the effect of the option, not only its text in a log. |
+| `option TEXT PATH` | Not in the target | JerryScript: the compile flag `TEXT`. mruby: `--without-gem=NAME` leaves out the gem `NAME` ([mruby.rb](../campaign/coverage/mruby.rb)). QuickJS: none; the image build stops. `PATH` is a source file or folder of the feature. | The original source holds `PATH`, and the coverage build holds no region of `PATH`. So the check shows the effect of the option, not only its text in a log. |
 | `macro NAME FILE A-B` | Dead by a macro | The lines `A` to `B` of `FILE` each become a lone backslash, so no other line moves. | See below. |
 | `trap NAME` | Trap | [cov-traps](../campaign/coverage/cov-traps) writes `traps.c` with a function `__wrap_NAME` that calls `cov_trap` of [cov-trap.h](../campaign/coverage/cov-trap.h). The link option `-Wl,--wrap=NAME` sends each call of `NAME` to it, so the archive member of `NAME` is not linked. | The binary defines `__wrap_NAME` and does not define `NAME` (`nm --defined-only`). |
 
@@ -378,19 +349,19 @@ Then the linker can remove its own copy, and the list would name code that runs.
 The function list of the coverage report and the kept functions of the second build agree.
 A replay of the test files in `tests/g4/corpus` on these builds gave these numbers:
 
-| | JerryScript | mruby |
-|---|---|---|
-| Functions of the coverage report | 2,015 | 2,736 |
-| Kept by the linker, and in the report | 1,802 | 2,554 |
-| Removed by the linker, and in the report (the list) | 199 | 74 |
-| Removed by the linker, and not in the report | 0 | 21 |
-| In the report, with no section in the second build | 14 | 108 |
-| Kept by the linker, and not in the report | 63 | 502 |
+| | JerryScript | mruby | QuickJS |
+|---|---|---|---|
+| Functions of the coverage report | 2,015 | 2,736 | 1,936 |
+| Kept by the linker, and in the report | 1,802 | 2,554 | 1,740 |
+| Removed by the linker, and in the report (the list) | 199 | 74 | 58 |
+| Removed by the linker, and not in the report | 0 | 21 | 6 |
+| In the report, with no section in the second build | 14 | 108 | 138 |
+| Kept by the linker, and not in the report | 63 | 502 | 147 |
 
 The differences have these causes. None of them excludes code that the coverage build can run:
 
-- A function of a header, for example a static function of `khash.h`: the report names the header. The linker output names the object of the source file. `--functions` leaves out the 21 removed functions that the report does not hold, so they stay in the count.
-- An unused static function: the second build does not emit it. The report holds it with no count, so it stays in the count.
+- A function of a header, for example a static function of `khash.h` or `libbf.h`: the report names the header. The linker output names the object of the source file. `--functions` leaves out the removed functions that the report does not hold (21 in mruby, 6 in QuickJS), so they stay in the count.
+- An unused static function, for example a dump function of QuickJS: the second build does not emit it. The report holds it with no count, so it stays in the count.
 - The 61 dispatch routines of the JerryScript template: the report counts them as one function of the template header. The second build names the files that include the template.
 - The harness and the traps: their objects are not below the build root, so the not-linked step skips them. They stay in the count.
 - mruby copies its headers to `src/build/host/include`, so the report can name a header two times.
@@ -406,6 +377,54 @@ python -m grammar_mutator.coverage.reachable not-linked gc/link.log SRC not-link
 ```
 
 `exclude.txt` is `not-linked.txt` and, if the proof file has a trap, the entries of `traps.c` and `cov-trap.h`.
+
+#### The Proofs of QuickJS
+
+The QuickJS build uses two proofs: not in the target, and not linked.
+Its proof file, [quickjs.txt](../campaign/coverage/proofs/quickjs.txt), has no proof line:
+
+- No option line. A test case can use all features of the status build: the `std` and `os` modules through `import()`, workers, jobs, and timers. An option would remove code that a test case can reach. The image build stops if the file gets an option line.
+- No macro line. QuickJS has no macro with an `if (false)` body. Its asserts use the `assert` of the C library, and the build keeps them. So an assert that fails is code in the count.
+- No trap line. The harness has no switch of the shell. The second build removes each function that no linked code calls.
+
+Before, QuickJS had a hand-written list for the coverage build of the shell `qjs`.
+Each entry of that list now leaves the count through a proof:
+
+| Old entry | Proof now |
+|---|---|
+| `qjs.c`: `help` and the 7 functions of the trace allocator (`js_trace_malloc` and others) | Not in the target: the build does not hold `qjs.c`. |
+| `quickjs.c`: `JS_DetectModule` | Not linked. |
+| `quickjs.c`: `JS_AddIntrinsicBigFloat`, `JS_AddIntrinsicBigDecimal`, `JS_AddIntrinsicOperators`, `JS_EnableBignumExt` | Not linked. The functions of these extensions are also not linked, for example `js_bigfloat_constructor`. |
+| `quickjs.c`: `JS_SetMemoryLimit`, `JS_SetMaxStackSize` | Not linked. |
+| `quickjs.c`: `JS_ComputeMemoryUsage`, `JS_DumpMemoryUsage` | Not linked. |
+| `quickjs-libc.c`: `js_std_eval_binary`, `js_std_promise_rejection_tracker` | Not linked. |
+
+The generated list names 58 functions: the 11 functions of the old list in `quickjs.c` and `quickjs-libc.c`, and 47 more.
+The 47 more are functions that no linked code calls.
+Examples are the API functions `JS_NewError` and `JS_WriteObject`, the functions of the bignum extensions, and the helpers of the memory usage dump.
+
+The totals of the two builds, with a replay of the QuickJS seed set (5,423 files):
+
+| Build and list | Scope | Lines | Regions |
+|---|---|---|---|
+| Before: the shell `qjs`, the hand-written list | `all` | 37,780 of 54,083 (69.86%) | 29,374 of 41,427 (70.91%) |
+| | `included` | 37,780 of 53,468 (70.66%) | 29,374 of 41,132 (71.41%) |
+| Now: the harness `qjs-status`, the generated list | `all` | 37,716 of 53,807 (70.09%) | 29,327 of 41,288 (71.03%) |
+| | `included` | 37,716 of 52,366 (72.02%) | 29,327 of 40,398 (72.60%) |
+
+The new build has no `qjs.c` (99 of 249 regions covered), and it has the harness (38 of 80 regions) and the status header (8 of 30).
+The generated list removes 890 regions, the hand-written list removed 295.
+In `quickjs.c`, the harness covers 6 more regions. Two come from the separate compile and run steps of the harness (`JS_EvalFunction`). Four are in the parser.
+The strict replay of the new build passes: no test case covers excluded code.
+
+A replay through the harness runs a test case as the shell does.
+The harness gives the same global functions, the same `scriptArgs`, and the same module loader.
+It runs `shims.js` and the test case as scripts, and runs the jobs and timers after the last file.
+The exit code is the exit code of `qjs`.
+A check ran each file through `qjs --script -I shims.js FILE` and through the harness. It used 5,423 seeds, 808 files of a Fuzzilli corpus, and 6,289 entries of an AFL++ queue.
+Each file gave the same exit code and the same standard output on both (463 queue entries exit with 1).
+So a replay of the queue of another fuzzer gives the same runs as with the shell.
+One difference: a test case that starts the coverage build with `os.exec` can give it no option, because the harness has none.
 
 #### The Not-Linked Step
 

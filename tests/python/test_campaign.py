@@ -2385,20 +2385,23 @@ class RunCampaignBuildTest(TempDirTest):
             "tools/harness/qjs-status.c",
             "tools/harness/grammar_mutator_status.h",
             "tools/seeds/quickjs.txt",
-            "tools/coverage-exclude/quickjs.txt",
             "tools/standard-texts/javascript.json",
             "tools/coverage-build/cov-clang",
             "tools/coverage-build/mruby.rb",
             "tools/coverage-build/proofs/jerryscript.txt",
             "tools/coverage-build/proofs/mruby.txt",
+            "tools/coverage-build/proofs/quickjs.txt",
             "tools/coverage/cov-check",
             "tools/coverage/cov-traps",
             "tools/coverage/cov-trap.h",
             "tools/coverage/proofs/jerryscript.txt",
             "tools/coverage/proofs/mruby.txt",
+            "tools/coverage/proofs/quickjs.txt",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(path in files, f"{path} is not in the build context")
+        # No target has a hand-written exclude list
+        self.assertEqual([f for f in files if f.startswith("tools/coverage-exclude")], [])
         self.assertEqual([f for f in files if "__pycache__" in f], [])
 
     def test_engine_layer_gets_only_the_lines_that_change_the_engine(self) -> None:
@@ -2408,12 +2411,14 @@ class RunCampaignBuildTest(TempDirTest):
         # engines again. The late layer reads the full proof files.
         self.build()
         tools = self.dir / "context-tools"
-        for target in ("jerryscript", "mruby"):
+        # The QuickJS proof file has no option or macro line, so its engine
+        # file is empty
+        for target, changes in (("jerryscript", True), ("mruby", True), ("quickjs", False)):
             with self.subTest(target=target):
                 full = (CAMPAIGN_DIR / "coverage" / "proofs" / f"{target}.txt").read_text(encoding="utf-8")
                 engine = (tools / "coverage-build" / "proofs" / f"{target}.txt").read_text(encoding="utf-8")
                 wanted = [line for line in full.splitlines() if line.startswith(("option ", "macro "))]
-                self.assertTrue(wanted)
+                self.assertEqual(bool(wanted), changes)
                 self.assertEqual(engine.splitlines(), wanted)
                 self.assertEqual((tools / "coverage" / "proofs" / f"{target}.txt").read_text(encoding="utf-8"), full)
         self.assertEqual(
@@ -3646,32 +3651,28 @@ class InContainerPlanTest(TempDirTest):
                 "timeout_ms": "5000",
             },
         )
-        # QuickJS keeps the shell build and its exclude list. qjs runs only its
-        # first file argument, so shims.js comes with -I.
+        # QuickJS: the same, with the command line of the qjs-status run
         self.assertEqual(
             runs["qjs-custom"],
             {
                 "target": "qjs",
-                "exclude": "/opt/campaign/coverage-exclude/quickjs.txt",
-                "options": "--exclude /opt/campaign/coverage-exclude/quickjs.txt",
-                "command": "/opt/coverage/quickjs/qjs --script -I /work/seeds/shims.js @@",
+                "exclude": "/opt/coverage/quickjs/exclude.txt",
+                "options": "--exclude /opt/coverage/quickjs/exclude.txt --exclude-strict",
+                "command": "/opt/coverage/quickjs/qjs-status /work/seeds/shims.js @@",
                 "timeout_ms": "5000",
             },
         )
-        self.assertTrue((CAMPAIGN_DIR / "coverage" / "exclude" / "quickjs.txt").is_file())
         self.assertEqual(runs["other-run"], {"target": "none"})
-        # The hand-written lists of JerryScript and mruby are gone
-        self.assertFalse((CAMPAIGN_DIR / "coverage" / "exclude" / "jerryscript.txt").exists())
-        self.assertFalse((CAMPAIGN_DIR / "coverage" / "exclude" / "mruby.txt").exists())
+        # The hand-written lists are gone
+        self.assertFalse((CAMPAIGN_DIR / "coverage" / "exclude").exists())
 
     def test_replay_is_strict(self) -> None:
         # The replay of the proved lists fails if a corpus covers excluded
-        # code. The hand-written QuickJS list keeps the warnings.
+        # code
         runs = self.replay_plan()
-        for name in ("js-status-2", "ruby-mixed"):
+        for name in ("js-status-2", "ruby-mixed", "qjs-custom"):
             with self.subTest(run=name):
                 self.assertEqual(runs[name]["options"], f"--exclude {runs[name]['exclude']} --exclude-strict")
-        self.assertEqual(runs["qjs-custom"]["options"], f"--exclude {runs['qjs-custom']['exclude']}")
 
     def test_replay_calls_pass_the_exclude_options(self) -> None:
         # The real replay step (replay_queues of in-container.sh) with a fake
@@ -3694,7 +3695,7 @@ class InContainerPlanTest(TempDirTest):
         script = "\n".join(
             [
                 "set -eu",
-                f"COVERAGE=/opt/coverage EXCLUDE=/opt/campaign/coverage-exclude SEEDS={self.dir}/seeds",
+                f"COVERAGE=/opt/coverage SEEDS={self.dir}/seeds",
                 f"WORK={self.dir}/work RESULT={self.dir}/result replay={self.dir}/campaign REPLAY_TIMEOUT_MS=5000",
                 f"PY=({fake})",
                 "log() { :; }",
@@ -3714,7 +3715,7 @@ class InContainerPlanTest(TempDirTest):
             "js": "--exclude /opt/coverage/jerryscript/exclude.txt --exclude-strict -- "
             "/opt/coverage/jerryscript/jerry-status",
             "ruby": "--exclude /opt/coverage/mruby/exclude.txt --exclude-strict -- /opt/coverage/mruby/mruby-status",
-            "qjs": "--exclude /opt/campaign/coverage-exclude/quickjs.txt -- /opt/coverage/quickjs/qjs",
+            "qjs": "--exclude /opt/coverage/quickjs/exclude.txt --exclude-strict -- /opt/coverage/quickjs/qjs-status",
         }
         for target, options in strict.items():
             with self.subTest(target=target):

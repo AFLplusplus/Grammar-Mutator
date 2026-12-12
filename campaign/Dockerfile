@@ -136,8 +136,8 @@ RUN cd /opt/coverage/bin \
 # step, so that a new value does not run that step again.
 ARG MAKE_JOBS
 
-# The coverage builds of JerryScript and mruby are the builds of the status
-# harnesses. This layer builds the engine libraries two times. The first
+# The coverage builds are the builds of the status harnesses. This layer
+# builds the engine libraries two times. The first
 # build uses cov-clang (in cov/ or src/build/). The second build uses
 # gc-clang for the proof "not linked" (in gc/). The late layer links the
 # harness. Each build uses the engine options of the status harness build
@@ -200,20 +200,29 @@ RUN cov=/opt/coverage/mruby \
       rm -rf "/tmp/mruby-$kind"; \
     done
 
-# QuickJS: the options of the campaign qjs. QuickJS builds in its source
-# folder, so the build runs in a copy with no files of the campaign build.
-# The copy keeps the sources that llvm-cov shows, also the generated repl.c
-# and qjscalc.c. The late layer checks the build with cov-check.
-RUN mkdir -p /opt/coverage/quickjs \
- && cp -a /opt/quickjs-2788d71e /opt/coverage/quickjs/src \
- && cd /opt/coverage/quickjs/src \
+# QuickJS: the options of the campaign build (CONFIG_CLANG=y CONFIG_LTO=),
+# and only libquickjs.a, the library of the harness. QuickJS builds in its
+# source folder, so the build runs in a copy with no files of the campaign
+# build. OBJDIR puts the objects in cov/obj or gc/obj, and the library goes
+# to cov/ or gc/. The proof file has no option line: an option would remove
+# code that a test case can reach. The build stops if it gets one.
+RUN cov=/opt/coverage/quickjs \
+ && proofs=/opt/coverage/bin/proofs/quickjs.txt \
+ && mkdir -p "$cov" \
+ && cp -a /opt/quickjs-2788d71e "$cov/src" \
+ && cd "$cov/src" \
  && make clean >/dev/null \
- && LLVM_PROFILE_FILE=/dev/null make -j"${MAKE_JOBS:-$(nproc)}" \
-      CC=/opt/coverage/bin/cov-clang CONFIG_CLANG=y CONFIG_LTO= qjs \
-      >/tmp/quickjs-cov-build.log 2>&1 \
-    || { tail -40 /tmp/quickjs-cov-build.log; exit 1; } \
- && mv qjs /opt/coverage/quickjs/ \
- && rm -rf .obj qjsc /tmp/quickjs-cov-build.log
+ && sed -n 's/^macro //p' "$proofs" | while read -r name file lines; do \
+      sed -i "${lines%-*},${lines#*-}s/.*/\\\\/" "$cov/src/$file" || exit 1; \
+    done \
+ && { ! grep '^option ' "$proofs"; } \
+ && for kind in cov gc; do \
+      LLVM_PROFILE_FILE=/dev/null make -j"${MAKE_JOBS:-$(nproc)}" \
+        CC=/opt/coverage/bin/$kind-clang CONFIG_CLANG=y CONFIG_LTO= \
+        OBJDIR="$cov/$kind/obj" libquickjs.a > "$cov/$kind.log" 2>&1 \
+        || { tail -40 "$cov/$kind.log"; exit 1; }; \
+      mv libquickjs.a "$cov/$kind/"; \
+    done
 
 # Layer 9: the mutator of one commit, built for ruby.json, for the JavaScript
 # .g4 grammar, and for the Ruby .g4 grammar. The .g4 builds reuse the ANTLR
@@ -301,8 +310,9 @@ RUN cd /opt/quickjs-2788d71e \
       python -m grammar_mutator.campaign.harness_check \
       qjs /opt/harness/qjs-status ./qjs
 
-# The coverage builds of the js-status and ruby-status harnesses, from the
-# harness sources of the working tree and the engine libraries of layer 8
+# The coverage builds of the js-status, ruby-status, and qjs-status
+# harnesses, from the harness sources of the working tree and the engine
+# libraries of layer 8
 # (doc/coverage.md). Each harness is linked two times. The coverage build
 # goes to /opt/coverage/<target>/. The build with gc-clang goes to gc/. The
 # linker writes the removed sections to gc/link.log. cov-check runs the
@@ -370,6 +380,26 @@ RUN cov=/opt/coverage/mruby \
       fi; } > "$cov/exclude.txt" \
  && rm -rf /tmp/check-rb /tmp/check-rb-out
 
-# The check of the QuickJS coverage build. "qjs -h" exits with 1, so
-# cov-check runs a short script.
-RUN /opt/campaign/coverage/cov-check /opt/coverage/quickjs/qjs -e 'print(1)'
+# QuickJS: the harness links libquickjs.a, as the qjs-status build does
+RUN cov=/opt/coverage/quickjs \
+ && bin=/opt/campaign/coverage \
+ && py=/opt/campaign/python/.venv/bin/python \
+ && flags="-O2 -I $cov/src -I /opt/campaign/harness" \
+ && libs="libquickjs.a -lm -ldl -lpthread" \
+ && cd "$cov/cov" \
+ && /opt/coverage/bin/cov-clang $flags -o "$cov/qjs-status" /opt/campaign/harness/qjs-status.c \
+      $libs \
+ && cd "$cov/gc" \
+ && /opt/coverage/bin/gc-clang $flags -o qjs-status /opt/campaign/harness/qjs-status.c \
+      $libs -Wl,--gc-sections -Wl,--print-gc-sections 2> link.log \
+    || { tail -20 link.log; exit 1; } \
+ && mkdir /tmp/check-qjs \
+ && echo 'var check = 1;' > /tmp/check-qjs/check.js \
+ && COV_CHECK_PYTHON=$py "$bin/cov-check" --proofs "$bin/proofs/quickjs.txt" \
+      --source "$cov/src" --original /opt/quickjs-2788d71e "$cov/qjs-status" /tmp/check-qjs/check.js \
+ && "$py" -m grammar_mutator.coverage.replay run /tmp/check-qjs /tmp/check-qjs-out \
+      -- "$cov/qjs-status" @@ \
+ && "$py" -m grammar_mutator.coverage.reachable not-linked link.log "$cov/src" \
+      "$cov/not-linked.txt" --build-root "$cov/gc" --functions /tmp/check-qjs-out/coverage.json \
+ && cp "$cov/not-linked.txt" "$cov/exclude.txt" \
+ && rm -rf /tmp/check-qjs /tmp/check-qjs-out

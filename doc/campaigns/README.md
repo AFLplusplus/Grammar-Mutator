@@ -513,12 +513,11 @@ and the profile steps.
 |---|---|---|
 | JerryScript v3.0.0 | `/opt/coverage/jerryscript/jerry-status` | `jerry-status shims.js @@` |
 | mruby 4.0.0 | `/opt/coverage/mruby/mruby-status` | `mruby-status @@` |
-| QuickJS 2021-03-27 | `/opt/coverage/quickjs/qjs` | `qjs --script -I shims.js @@` |
+| QuickJS 2021-03-27 | `/opt/coverage/quickjs/qjs-status` | `qjs-status shims.js @@` |
 
-The JerryScript and mruby builds are the builds of the status harness.
-They use the engine options of the status harness build, and the changes
-of the proof file of the target. The QuickJS build has the build options
-of the campaign `qjs`. `llvm-profdata` and `llvm-cov` of the same LLVM are on
+Each build is the build of the status harness of its target. It uses the
+engine options of the status harness build, and the changes of the proof
+file of the target. `llvm-profdata` and `llvm-cov` of the same LLVM are on
 the PATH of the image.
 
 To get the profile and the coverage totals of a seed set or a queue, run
@@ -567,10 +566,10 @@ working tree. The replay does these steps:
    run with an empty corpus has no archive.
 4. For a run, it uses the coverage build and the command of its target.
    The command is `jerry-status shims.js @@` for the `js-` runs. It is
-   `mruby-status @@` for the `ruby-` runs, and `qjs --script -I shims.js @@`
-   for the `qjs-` runs. The replay of the `js-` and `ruby-` runs uses the
-   proved exclude list of the image with `--exclude-strict`. Then the
-   replay fails if a corpus covers excluded code.
+   `mruby-status @@` for the `ruby-` runs, and `qjs-status shims.js @@`
+   for the `qjs-` runs. The replay of each run uses the proved exclude list
+   of the image with `--exclude-strict`. Then the replay fails if a corpus
+   covers excluded code.
 5. It stops each run after 5 times the `afl-fuzz -t` of the campaign, but
    not before 5000 ms. The `afl_timeout_ms` line of
    `versions.txt` holds `-t` (1000 for an older campaign).
