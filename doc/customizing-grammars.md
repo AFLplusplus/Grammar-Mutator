@@ -152,7 +152,8 @@ With the 1,191 mruby test seeds of the smoke campaign (see [ruby-seeds.md](ruby-
 `ruby.json` has a fixed preamble at the start of `<START>`, and its lexer drops most of the text (see [ruby-seeds.md](ruby-seeds.md#validity-of-the-outputs)).
 The local changes add three frequent forms: a keyword as a method name (`x.class`), a call after `.` with arguments and no parentheses, and `yield 1`.
 The later sigil change makes `@x` or `$!` one token, and one more seed then parses.
-The seeds that still fail use forms out of the [scope of the grammar](../grammars/g4/ruby/README.md#scope).
+The seeds that still fail often use a form out of the [scope of the grammar](../grammars/g4/ruby/README.md#scope) at the first error.
+Other frequent forms are an operator or variable symbol (`:<`, `:@a`), a method call with a constant name (`Complex(1, 2)`), and a beginless range (`(..10)`).
 
 Three 1-hour `ruby-custom` runs for each grammar used these seeds with an older prelude.
 The `.g4` runs reached 18,640 edges (mean) and the `ruby.json` runs 14,474, and the same seeds alone reach 13,426.

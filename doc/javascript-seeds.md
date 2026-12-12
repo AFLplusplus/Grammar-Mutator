@@ -124,7 +124,7 @@ These names get no shim:
 - The V8 WebAssembly test library (JerryScript has no WebAssembly), and the date library of the Mozilla tests (it is too large).
 - A harness function that holds the test code, such as `generateBinaryTests`: a shim that does nothing hides that code.
 
-**The accepted gap.** A seed can define its own throwing helper, such as `shouldBe`, so a mutated value in such a seed still throws.
+**The accepted gap.** A seed can define its own throwing helper, such as `shouldBe`, so a mutated value still throws and stops the seed early.
 
 ### filter
 

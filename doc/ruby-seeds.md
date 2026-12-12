@@ -132,7 +132,7 @@ The run is on 2026-12-07, in the campaign image, with the AFL++ instrumentation 
 |---|---:|---|---:|---:|
 | test | 43 | process: 3; duplicate: 1 | 610 | 552 (90.5%) |
 | mrbgems | 63 | network: 23; process: 8; duplicate: 4 | 896 | 638 (71.2%) |
-| benchmark | 7 | | 7 | 1 |
+| benchmark | 7 | | 7 | 1 (the other 6 take more than 1 s) |
 | total | 113 | 39 | 1,513 | 1,191 (78.7%) |
 
 Most seeds that fail the filter call a method or a constant of their test file or of a C test library.
