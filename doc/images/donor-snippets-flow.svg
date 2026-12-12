@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="404" viewBox="0 0 760 404" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">The donor snippet flow</title>
+<desc id="desc">The tool runs a reflection script in the target. The script finds the global objects, their receivers, and the candidate calls, and it runs each candidate. The tool starts the target again after a stop, cuts the kept snippets to a limit, and writes the snippet files and summary.json. The mutator reads the folder through DONOR_DIR into its chunk store.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="404" rx="8"/>
+<text x="20" y="30" class="t1" font-size="16" text-anchor="start" font-weight="600">The donor snippet flow</text>
+<text x="20" y="50" class="t2" font-size="12" text-anchor="start">One run of the tool makes the snippet files. The mutator reads them when it starts.</text>
+
+<rect x="20" y="70" width="165" height="104" rx="6" class="h1"/>
+<text x="102.5" y="94" class="t1" font-size="13" text-anchor="middle" font-weight="600">1  Target + script</text>
+<text x="102.5" y="114" class="t2" font-size="12" text-anchor="middle">the tool starts the target</text>
+<text x="102.5" y="130" class="t2" font-size="12" text-anchor="middle">of <tspan class="mono" font-size="11">--cmd</tspan> with the script</text>
+<text x="102.5" y="146" class="t2 mono" font-size="11" text-anchor="middle">reflect.js, reflect.rb</text>
+<text x="102.5" y="162" class="t2" font-size="12" text-anchor="middle">2,000 candidates a start</text>
+<line x1="185" y1="122" x2="197" y2="122" class="line"/><polygon points="205,122 197,118 197,126" class="head"/>
+
+<rect x="205" y="70" width="165" height="104" rx="6" class="h1"/>
+<text x="287.5" y="94" class="t1" font-size="13" text-anchor="middle" font-weight="600">2  Reflection</text>
+<text x="287.5" y="114" class="t2" font-size="12" text-anchor="middle">the global objects or</text>
+<text x="287.5" y="130" class="t2" font-size="12" text-anchor="middle">classes, in name order</text>
+<text x="287.5" y="146" class="t2" font-size="12" text-anchor="middle">up to 3 receivers each</text>
+<text x="287.5" y="162" class="t2" font-size="12" text-anchor="middle">an argument pool</text>
+<line x1="370" y1="122" x2="382" y2="122" class="line"/><polygon points="390,122 382,118 382,126" class="head"/>
+
+<rect x="390" y="70" width="165" height="104" rx="6" class="h1"/>
+<text x="472.5" y="94" class="t1" font-size="13" text-anchor="middle" font-weight="600">3  Candidates</text>
+<text x="472.5" y="114" class="t2" font-size="12" text-anchor="middle">each function and method</text>
+<text x="472.5" y="130" class="t2" font-size="12" text-anchor="middle">on each receiver, with</text>
+<text x="472.5" y="146" class="t2" font-size="12" text-anchor="middle">each argument list</text>
+<text x="472.5" y="162" class="t2" font-size="12" text-anchor="middle">operators, result texts</text>
+<line x1="555" y1="122" x2="567" y2="122" class="line"/><polygon points="575,122 567,118 567,126" class="head"/>
+
+<rect x="575" y="70" width="165" height="104" rx="6" class="h1"/>
+<text x="657.5" y="94" class="t1" font-size="13" text-anchor="middle" font-weight="600">4  Test runs</text>
+<text x="657.5" y="114" class="t2" font-size="12" text-anchor="middle">each candidate in a</text>
+<text x="657.5" y="130" class="t2" font-size="12" text-anchor="middle">try, or begin and rescue</text>
+<text x="657.5" y="146" class="t2" font-size="12" text-anchor="middle">no error: kept</text>
+<text x="657.5" y="162" class="t2" font-size="12" text-anchor="middle">or the target stops</text>
+
+<path d="M657.5 174 V202 H102.5 V222" class="line"/><polygon points="102.5,230 98.5,222 106.5,222" class="head"/>
+<text x="380" y="196" class="t2" font-size="12" text-anchor="middle">the results of each start</text>
+
+<rect x="20" y="230" width="165" height="104" rx="6" class="h2"/>
+<text x="102.5" y="254" class="t1" font-size="13" text-anchor="middle" font-weight="600">5  Restart rule</text>
+<text x="102.5" y="274" class="t2" font-size="12" text-anchor="middle">a stop in a probe:</text>
+<text x="102.5" y="290" class="t2" font-size="12" text-anchor="middle">skip the probe</text>
+<text x="102.5" y="306" class="t2" font-size="12" text-anchor="middle">a stop in a candidate:</text>
+<text x="102.5" y="322" class="t2" font-size="12" text-anchor="middle">run it alone, or leave it out</text>
+<line x1="185" y1="282" x2="197" y2="282" class="line"/><polygon points="205,282 197,278 197,286" class="head"/>
+
+<rect x="205" y="230" width="165" height="104" rx="6" class="h2"/>
+<text x="287.5" y="254" class="t1" font-size="13" text-anchor="middle" font-weight="600">6  Cut rule</text>
+<text x="287.5" y="274" class="t2" font-size="12" text-anchor="middle">each new text once</text>
+<text x="287.5" y="290" class="t2" font-size="12" text-anchor="middle">at most K in each group</text>
+<text x="287.5" y="306" class="t2" font-size="12" text-anchor="middle">of receiver and member</text>
+<text x="287.5" y="322" class="t2" font-size="12" text-anchor="middle">a limit for each set</text>
+<line x1="370" y1="282" x2="382" y2="282" class="line"/><polygon points="390,282 382,278 382,286" class="head"/>
+
+<rect x="390" y="230" width="165" height="104" rx="6" class="h2"/>
+<text x="472.5" y="254" class="t1" font-size="13" text-anchor="middle" font-weight="600">7  Output folder</text>
+<text x="472.5" y="274" class="t2 mono" font-size="11" text-anchor="middle">00000.js</text>
+<text x="472.5" y="290" class="t2 mono" font-size="11" text-anchor="middle">operator-00000.js</text>
+<text x="472.5" y="306" class="t2 mono" font-size="11" text-anchor="middle">text-00000.js</text>
+<text x="472.5" y="322" class="t2 mono" font-size="11" text-anchor="middle">summary.json</text>
+<line x1="555" y1="282" x2="567" y2="282" class="line"/><polygon points="575,282 567,278 567,286" class="head"/>
+
+<rect x="575" y="230" width="165" height="104" rx="6" class="h3"/>
+<text x="657.5" y="254" class="t1" font-size="13" text-anchor="middle" font-weight="600">8  Mutator</text>
+<text x="657.5" y="274" class="t2 mono" font-size="11" text-anchor="middle">DONOR_DIR=&lt;folder&gt;</text>
+<text x="657.5" y="290" class="t2" font-size="12" text-anchor="middle">without summary.json</text>
+<text x="657.5" y="306" class="t2" font-size="12" text-anchor="middle">the subtrees go to</text>
+<text x="657.5" y="322" class="t2" font-size="12" text-anchor="middle">the chunk store</text>
+
+<rect x="20" y="354" width="12" height="12" rx="2" class="h1"/>
+<text x="38" y="364" class="t2" font-size="12" text-anchor="start">in the target</text>
+<rect x="140" y="354" width="12" height="12" rx="2" class="h2"/>
+<text x="158" y="364" class="t2" font-size="12" text-anchor="start">in the tool</text>
+<rect x="250" y="354" width="12" height="12" rx="2" class="h3"/>
+<text x="268" y="364" class="t2" font-size="12" text-anchor="start">in the mutator</text>
+<text x="20" y="388" class="t2" font-size="12" text-anchor="start">After a stop, the tool starts the target again. One bad call loses the work of at most one step of 2,000 candidates.</text>
+</svg>
