@@ -142,6 +142,26 @@ class ReachableTest(unittest.TestCase):
         )
         self.assertEqual(lines, [])
 
+    def test_a_data_section_with_the_name_of_a_known_function_gives_no_entry(self) -> None:
+        # With -fdata-sections, each data object has a section with its name.
+        # A data object can have the name of a function of the coverage build.
+        known = [
+            {"name": "a.c:f", "file": str(self.root / "a.c")},
+            {"name": "h", "file": str(self.root / "mrbgems/g/src/b.c")},
+        ]
+        lines = self.not_linked(
+            gnu(".data.rel.ro.f", "a.o"),
+            gnu(".data.rel.ro.local.f", "a.o"),
+            lld(".rodata.h", "libmruby.a(b.o)"),
+            gnu(".data.h", "libmruby.a(b.o)"),
+            lld(".bss.f", "a.o"),
+            gnu(".rodata.f", "libmruby.a(b.o)"),
+            functions=known,
+        )
+        self.assertEqual(self.status, 0, self.stderr)
+        self.assertEqual(lines, [])
+        self.assertIn("left out 0", self.stdout)
+
     def test_a_removing_line_of_a_new_form_is_an_error(self) -> None:
         self.not_linked("removing unused section somewhere else .text.f of a.o")
         self.assertEqual(self.status, 1)

@@ -34,7 +34,7 @@ from unittest import mock
 
 from grammar_mutator.coverage import profile as p
 from grammar_mutator.coverage import proofs as pf
-from grammar_mutator.coverage import replay
+from grammar_mutator.coverage import reachable, replay
 from grammar_mutator.coverage import report as r
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1538,16 +1538,13 @@ class CovCheckProofsTest(CompiledTargetTest):
 
 
 class GcClangTest(CompiledTargetTest):
-    """gc-clang: one section for each function, and no inlining."""
+    """gc-clang: one section for each function and data object, and no inlining."""
 
-    def test_the_linker_removes_only_the_functions_that_no_code_calls(self) -> None:
-        source = self.tmp / "gc.c"
-        source.write_text(
-            "int used(int a) { return a + 1; }\nint unused(int a) { return a * 2; }\n"
-            "int main(int argc, char **argv) { (void)argv; return used(argc); }\n",
-            encoding="utf-8",
-        )
-        gc_clang = self.tmp / "gc-clang"
+    def gc_link(self, text: str, wrapper: str = "gc-clang", suffix: str = ".c") -> str:
+        """Compile and link TEXT with the wrapper WRAPPER and --gc-sections. Return the linker output."""
+        source = self.tmp / f"gc{suffix}"
+        source.write_text(text, encoding="utf-8")
+        gc_clang = self.tmp / wrapper
         gc_clang.symlink_to(COV_CLANG)
         env = {**os.environ, "COV_LLVM_BINDIR": str(self.bindir)}
         result = subprocess.run(
@@ -1566,13 +1563,48 @@ class GcClangTest(CompiledTargetTest):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(".text.unused", result.stderr)
+        return result.stderr
+
+    def test_the_linker_removes_only_the_functions_that_no_code_calls(self) -> None:
+        log = self.gc_link(
+            "int used(int a) { return a + 1; }\nint unused(int a) { return a * 2; }\n"
+            "int main(int argc, char **argv) { (void)argv; return used(argc); }\n"
+        )
+        self.assertIn(".text.unused", log)
         # With inlining, "used" would be a part of main, and its own copy would go
-        self.assertNotIn(".text.used", result.stderr)
+        self.assertNotIn(".text.used", log)
         self.assertNotIn(
             "__llvm_prf",
             subprocess.run(["nm", str(self.tmp / "gc")], capture_output=True, text=True, check=True).stdout,
         )
+
+    # Two tables of function pointers with the same kind of data section. Main
+    # uses one table. The names have C linkage, also in C++.
+    TABLES = (
+        '#ifdef __cplusplus\nextern "C" {\n#endif\n'
+        "int used(int a) { return a + 1; }\nint only_in_table(int a) { return a * 3; }\n"
+        "int (*used_table[])(int) = { used };\nint (*unused_table[])(int) = { only_in_table };\n"
+        "int main(int argc, char **argv) { (void)argv; return used_table[0](argc); }\n"
+        "#ifdef __cplusplus\n}\n#endif\n"
+    )
+
+    def assert_the_unused_table_and_its_function_go(self, wrapper: str, suffix: str) -> None:
+        """Link TABLES with WRAPPER. In one shared section, the used table would keep the unused table."""
+        log = self.gc_link(self.TABLES, wrapper, suffix)
+        sections = [section for _path, section in reachable.removed_sections(log)]
+        data = [section for section in sections if section.startswith(".data")]
+        self.assertTrue(any(section.endswith(".unused_table") for section in data), log)
+        self.assertFalse(any(section.endswith(".used_table") for section in data), log)
+        self.assertIn(".text.only_in_table", sections, log)
+        self.assertNotIn(".text.used", sections, log)
+
+    def test_the_linker_removes_a_function_that_only_an_unused_table_holds(self) -> None:
+        self.assert_the_unused_table_and_its_function_go("gc-clang", ".c")
+
+    def test_gc_clang_plus_plus_gives_each_data_object_a_section(self) -> None:
+        if not os.access(self.bindir / "clang++", os.X_OK):
+            self.skip_or_fail("clang++ is missing")
+        self.assert_the_unused_table_and_its_function_go("gc-clang++", ".cc")
 
 
 def short(name: str) -> str:

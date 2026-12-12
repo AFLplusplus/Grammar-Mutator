@@ -272,7 +272,7 @@ The lines of a function come from `llvm-cov report -show-functions`.
 A region leaves the count of a target only through one of these proofs:
 
 1. Not in the target. The coverage build is the build of the status harness, so the code of the shell is not in it. A build option of the proof file can also turn a feature off.
-2. Not linked. A second build of the same sources lets the linker remove each function that no kept code calls. The list of the removed functions is the proof.
+2. Not linked. A second build of the same sources lets the linker remove each function that no kept code or kept data object uses. The list of the removed functions is the proof.
 3. Dead by a macro. The body of an assert macro is `do { if (false) { ... } } while (0)` when the asserts are off. The build blanks the lines of the `if (false)` statement, so the coverage build does not hold its regions.
 4. Trap. The link replaces a function that only a switch of the shell can call with a function that stops the program.
 
@@ -333,34 +333,63 @@ For example, a macro line for a macro that no linked function uses fails, becaus
 #### The Second Build
 
 The proof "not linked" needs a second build of the same sources, options, and proof inputs, with no coverage flags.
-[cov-clang](../campaign/coverage/cov-clang), called as `gc-clang`, compiles it with `-ffunction-sections -Xclang -disable-llvm-passes`.
+[cov-clang](../campaign/coverage/cov-clang), called as `gc-clang`, compiles it with `-ffunction-sections -fdata-sections -Xclang -disable-llvm-passes`.
+So each function and each data object has its own section.
 The harness link adds `-Wl,--gc-sections -Wl,--print-gc-sections`, and keeps the output in `gc/link.log`.
 The mruby library of both builds is a thin archive, so the linker output names the folder of each object.
 Two mruby gems have a `class.c`, for example.
 
 Without the LLVM passes, nothing is inlined.
 So each call of the source stays a call in the object.
-The linker then removes a function only if no kept code calls it or takes its address.
-The optimizations of the coverage build can only remove calls.
+The linker removes a data object only if no kept section refers to it.
+It then removes a function only if no kept code calls it or takes its address, and no kept data object holds its address.
+The optimizations of the coverage build can only remove references to the functions and data objects of the target. They never add one.
+They add only references to the C library, for example to `bcmp` or `fwrite`.
 So a function that the coverage build can run is never in the list.
+Also, a table that the coverage build keeps and uses stays in the second build.
 With inlining, a function can be a part of each of its callers.
 Then the linker can remove its own copy, and the list would name code that runs.
 
+One section for each data object makes the proof stronger.
+Without it, the data objects of a file share a few sections, for example `.data` and `.rodata`. One used object keeps all objects of its section.
+A table of function pointers then keeps its functions, also when no kept code uses the table.
+For example, tables of function pointers hold the methods of the QuickJS bignum classes (BigFloat, BigDecimal, and the operators).
+Only `JS_AddIntrinsicBigFloat` and the other start functions of these classes use the tables, and the harness does not call them.
+Without the flag, these methods stay in the count.
+
+The proof is sound only under these conditions:
+
+- The not-linked step reads only the sections of functions (see [The Not-Linked Step](#the-not-linked-step)). A removed data section (`.rodata.NAME`, `.data.NAME`, `.data.rel.ro.NAME`, or `.bss.NAME`) gives no entry.
+  This is also true when `NAME` is the name of a function. For example, clang puts the jump table of a function `F` in `.rodata.F`.
+- The target reaches no code in a way that the linker cannot see.
+  Examples are a lookup by symbol name at run time, a section that only a `__start_` or `__stop_` symbol keeps, and a table in assembly.
+  A search of the three targets for `dlsym`, `__start_`, `__stop_`, section attributes, and assembly files found no such way:
+  - QuickJS: `dlsym` in `quickjs-libc.c` finds `js_init_module` in a shared library that a module import loads. It does not find code of the harness.
+  - JerryScript: the section attributes of `config.h` are in comments, and their macros are empty by default. The `.S` file is for NuttX, and the build does not use it.
+  - JerryScript: only the unit tests use the module constructors of `jerry-ext`, and the build does not hold the unit tests.
+  - mruby: no hit.
+- The link uses the GNU ld of the image with the options above. Another linker or other link options need a new check.
+
+The strict replay stays the guard (see [Strict replay](#strict-replay)).
+If a test case covers a function of the list, the replay fails.
+
 The function list of the coverage report and the kept functions of the second build agree.
-A replay of the test files in `tests/g4/corpus` on these builds gave these numbers:
+A replay of the test files in `tests/g4/corpus` on these builds gave these numbers.
+The numbers do not depend on the replayed files, because the report lists each function of the build, also with no count.
+The table needs the function list of the report, the linker output, and the function sections of the linked objects.
 
 | | JerryScript | mruby | QuickJS |
 |---|---|---|---|
 | Functions of the coverage report | 2,015 | 2,736 | 1,936 |
-| Kept by the linker, and in the report | 1,802 | 2,554 | 1,740 |
-| Removed by the linker, and in the report (the list) | 199 | 74 | 58 |
-| Removed by the linker, and not in the report | 0 | 21 | 6 |
+| Kept by the linker, and in the report | 1,802 | 2,554 | 1,650 |
+| Removed by the linker, and in the report (the list) | 199 | 74 | 148 |
+| Removed by the linker, and not in the report | 0 | 21 | 18 |
 | In the report, with no section in the second build | 14 | 108 | 138 |
-| Kept by the linker, and not in the report | 63 | 502 | 147 |
+| Kept by the linker, and not in the report | 63 | 502 | 135 |
 
 The differences have these causes. None of them excludes code that the coverage build can run:
 
-- A function of a header, for example a static function of `khash.h` or `libbf.h`: the report names the header. The linker output names the object of the source file. `--functions` leaves out the removed functions that the report does not hold (21 in mruby, 6 in QuickJS), so they stay in the count.
+- A function of a header, for example a static function of `khash.h` or `libbf.h`: the report names the header. The linker output names the object of the source file. `--functions` leaves out the removed functions that the report does not hold (21 in mruby, 18 in QuickJS), so they stay in the count.
 - An unused static function, for example a dump function of QuickJS: the second build does not emit it. The report holds it with no count, so it stays in the count.
 - The 61 dispatch routines of the JerryScript template: the report counts them as one function of the template header. The second build names the files that include the template.
 - The harness and the traps: their objects are not below the build root, so the not-linked step skips them. They stay in the count.
@@ -399,9 +428,9 @@ Each entry of that list now leaves the count through a proof:
 | `quickjs.c`: `JS_ComputeMemoryUsage`, `JS_DumpMemoryUsage` | Not linked. |
 | `quickjs-libc.c`: `js_std_eval_binary`, `js_std_promise_rejection_tracker` | Not linked. |
 
-The generated list names 58 functions: the 11 functions of the old list in `quickjs.c` and `quickjs-libc.c`, and 47 more.
-The 47 more are functions that no linked code calls.
-Examples are the API functions `JS_NewError` and `JS_WriteObject`, the functions of the bignum extensions, and the helpers of the memory usage dump.
+The generated list names 148 functions: the 11 functions of the old list in `quickjs.c` and `quickjs-libc.c`, and 137 more.
+The 137 more are functions that no kept code or kept data object uses.
+Examples are the API functions `JS_NewError` and `JS_WriteObject`, the functions and methods of the bignum extensions, and the helpers of the memory usage dump.
 
 The totals of the two builds, with a replay of the QuickJS seed set (5,423 files):
 
@@ -410,10 +439,10 @@ The totals of the two builds, with a replay of the QuickJS seed set (5,423 files
 | Before: the shell `qjs`, the hand-written list | `all` | 37,780 of 54,083 (69.86%) | 29,374 of 41,427 (70.91%) |
 | | `included` | 37,780 of 53,468 (70.66%) | 29,374 of 41,132 (71.41%) |
 | Now: the harness `qjs-status`, the generated list | `all` | 37,716 of 53,807 (70.09%) | 29,327 of 41,288 (71.03%) |
-| | `included` | 37,716 of 52,366 (72.02%) | 29,327 of 40,398 (72.60%) |
+| | `included` | 37,716 of 50,038 (75.37%) | 29,327 of 38,520 (76.13%) |
 
 The new build has no `qjs.c` (99 of 249 regions covered), and it has the harness (38 of 80 regions) and the status header (8 of 30).
-The generated list removes 890 regions, the hand-written list removed 295.
+The generated list removes 2,768 regions, the hand-written list removed 295.
 In `quickjs.c`, the harness covers 6 more regions. Two come from the separate compile and run steps of the harness (`JS_EvalFunction`). Four are in the parser.
 The strict replay of the new build passes: no test case covers excluded code.
 
