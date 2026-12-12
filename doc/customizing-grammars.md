@@ -42,7 +42,7 @@ A warning is a probable mistake.
 | `no-end` | error | Each alternative needs a rule that never ends, so the rule has no finite expansion. The build fails. |
 | `left-recursion` | error | The rule can start with itself. ANTLR rewrites direct left recursion, so the parse gives wrong rule ids (issue #28). Other left recursion stops the ANTLR step of the build. |
 | `undefined` | warning | A symbol looks like a rule name (`<name>`), but the grammar has no such rule. The generator writes the symbol as text. |
-| `unreachable` | warning | The start rule cannot reach the rule, so the generator never makes it. If no rule refers to it, the parser also accepts it as another start rule. With two or more start rules, a test case whose first tokens select none of them gets no tree. |
+| `unreachable` | warning | The start rule cannot reach the rule, so the generator never makes it. If no rule refers to it, the parser also accepts it as another start rule. Several start rules can leave a test case with no tree. |
 | `duplicate` | warning | An alternative is the same as an earlier alternative of its rule. The parser never selects the second one. |
 
 - Use `--start <KEY>` to check from another rule than the first rule.
@@ -118,6 +118,7 @@ PrivateIdentifier: '#' IdentifierStart IdentifierPart*;
 ```
 
 With the two tokens `'#'` and a name, the generator writes `# x`, which is a syntax error.
+The token `?.` of an optional member access is another example.
 With one token, the parser also rejects the space, as the language does.
 If action code of the grammar reads token types, add the new token there too.
 For example, `IsRegexPossible` in the JavaScript lexer base class lists the private name token: a `/` after it is a division.
@@ -145,29 +146,18 @@ With the 1,191 mruby test seeds of the smoke campaign (see [ruby-seeds.md](ruby-
 | Grammar | Seeds that parse with no error | Seed text in the trees | Rule nodes per tree |
 |---|---|---|---:|
 | `grammars/ruby.json` | 0 (0%) | 3.3% in tokens, 37.8% in error leaves, 58.8% lost | 13 |
-| Ruby `.g4`, with the local changes | 1,037 (87.1%) | 83.4%, all in exact trees; the other seeds get no tree | 1,329 |
+| Ruby `.g4`, with the local changes before the sigil change | 1,037 (87.1%) | 83.4%, all in exact trees; the other seeds get no tree | 1,329 |
 | Ruby `.g4`, with no change (`--no-changes`) | 853 (71.6%) | 69.3%, all in exact trees; the other seeds get no tree | 1,335 |
 
-`ruby.json` has a fixed preamble at the start of `<START>`, so no real seed can match it.
-Its lexer has only the literal tokens of the grammar, so it drops most of the text.
-The parser keeps the rest as error leaves, which the mutations cannot change one by one.
-
+`ruby.json` has a fixed preamble at the start of `<START>`, and its lexer drops most of the text (see [ruby-seeds.md](ruby-seeds.md#validity-of-the-outputs)).
 The local changes add three frequent forms: a keyword as a method name (`x.class`), a call after `.` with arguments and no parentheses, and `yield 1`.
-A later change makes a variable with a sigil, such as `@x` or `$!`, one token, and one more seed then parses.
-These forms are frequent at the first error of a seed that still fails:
+The later sigil change makes `@x` or `$!` one token, and one more seed then parses.
+The seeds that still fail use forms out of the [scope of the grammar](../grammars/g4/ruby/README.md#scope).
 
-- a symbol of an operator or a variable, for example `:<` or `:@a`;
-- a call of a method with a constant name, for example `Complex(1, 2)`;
-- a beginless range, for example `(..10)`;
-- the forms out of the [scope of the grammar](../grammars/g4/ruby/README.md#scope).
-
-The grammar also accepts some text that Ruby rejects, for example `a == b == c` and `return not x`.
-
-In the validity check, 21.8% of the `.g4` outputs ran with no error, and 1.6% of the `ruby.json` outputs.
-In three 1-hour `ruby-custom` runs for each grammar, the `.g4` grammar reached 18,640 edges (mean) and `ruby.json` 14,474.
-Both results had fewer trees than now.
-The validity check used the grammar before the local changes, and the 1-hour runs used an older seed prelude.
-So the smoke campaign uses the `.g4` grammar for its Ruby runs (see [campaigns/README.md](campaigns/README.md#the-ruby-grammar)).
+Three 1-hour `ruby-custom` runs for each grammar used these seeds with an older prelude.
+The `.g4` runs reached 18,640 edges (mean) and the `ruby.json` runs 14,474, and the same seeds alone reach 13,426.
+So the `.g4` runs found about five times as many new edges.
+The smoke campaign uses the `.g4` grammar for its Ruby runs (see [campaigns/README.md](campaigns/README.md#the-ruby-grammar)).
 
 ## Alternative Weights
 
@@ -203,6 +193,5 @@ Other frequent causes:
 
 No tool checks a grammar for ambiguity yet.
 To find a slow rule, parse large inputs, for example lists with many items, and compare the times.
-The `benchmark-<name> parse <file>...` program prints the parse time of each file.
-It is in `src/benchmark/` after a make build, and in `<build>/src/benchmark/` after a CMake build.
+The `benchmark-<name> parse <file>...` program (in `src/benchmark/` of a make build, or `<build>/src/benchmark/`) prints the parse time of each file.
 The first file includes the one-time setup time of the parser, so compare the later files.

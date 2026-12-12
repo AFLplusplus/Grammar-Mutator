@@ -4,10 +4,8 @@ JavaScript Seeds from Engine Test Suites
 This document gives a recipe that makes JavaScript seeds from the test suites of three JavaScript engines.
 It also gives the result of one run.
 
-The seeds decide the result of a campaign more than the mutation operators do.
-The grammar mutator cannot make only valid programs.
-So the seeds must bring declared variables, real API calls, and code that the engine compiles.
-Engine test suites are the best public source of such code.
+The seeds decide a campaign more than the mutation operators do, because the grammar mutator cannot make only valid programs.
+Engine test suites are the best public source of seeds with declared variables, real API calls, and code that the engine compiles.
 
 ## Quick Start
 
@@ -126,9 +124,7 @@ These names get no shim:
 - The V8 WebAssembly test library (JerryScript has no WebAssembly), and the date library of the Mozilla tests (it is too large).
 - A harness function that holds the test code, such as `generateBinaryTests`: a shim that does nothing hides that code.
 
-**The accepted gap.** Many JSTests `stress` files define their own throwing helper, such as `shouldBe`, or throw inline.
-The declaration of the seed replaces the shim, so a mutated value still throws, and the seed can stop early.
-The recipe does not change these seeds.
+**The accepted gap.** A seed can define its own throwing helper, such as `shouldBe`, so a mutated value in such a seed still throws.
 
 ### filter
 
@@ -158,10 +154,8 @@ A loaded machine gives some time-outs, so the kept count can change a little fro
 | SpiderMonkey | `js -f {shims} -f {seed}` | `js -f DEST/shims.js -f @@` |
 | QuickJS | `qjs --script -I {shims} {seed}` | `qjs --script -I DEST/shims.js @@` |
 
-Each of these shells runs its file arguments in order, in one global context.
-`qjs` runs only its first file argument, so `shims.js` comes with `-I`.
-`--script` turns off the module detection of `qjs`, so a seed that starts with `import` or `export` is a script, as in the other shells.
-A harness that runs inputs in one process must load `shims.js` itself.
+Each shell runs its file arguments in order, in one global context, but `qjs` runs only its first file argument and needs `-I`.
+`--script` turns off the module detection of `qjs`, and a harness that runs inputs in one process must load `shims.js` itself.
 
 ### Parse
 
@@ -169,9 +163,7 @@ Run `grammar_parser-javascript` once for each suite, into one `trees` folder.
 The tool keeps the trees that the folder already holds, and one process for each suite keeps the parser cache smaller.
 `count` prints the number of seeds and trees of each suite.
 
-`grammar_parser` has no time limit.
-The threads share the parser cache, so some large JSTests files parse slowly when all threads run.
-Then no new tree can come for a minute or more, but the run ends.
+The threads share the parser cache, so some large JSTests files parse slowly, but the run ends (`grammar_parser` has [no time limit](customizing-grammars.md#parse-existing-test-cases)).
 
 ## Recorded Result
 
@@ -191,17 +183,4 @@ A seed without a tree gets no grammar mutations.
 Most filter drops come from the engine, not from the recipe.
 test262 tests many built-ins that JerryScript v3.0.0 does not have, such as `Temporal`, `Intl`, and `Iterator`.
 
-On an Apple M4 with 10 cores, the parse of all seeds of one suite takes 4 to 9 minutes.
-`filter` takes 2.5 minutes for all suites.
-
-The filter run uses a JerryScript v3.0.0 release build (`MinSizeRel`) with the default heap of 512 KB:
-
-```bash
-python3 tools/build.py --profile=es.next --lto=off --stack-limit=15 \
-  --error-messages=on \
-  --compile-flag=-Wno-enum-enum-conversion \
-  --compile-flag=-Wno-unterminated-string-initialization
-```
-
-The two `--compile-flag` options are for Apple clang 21, which stops on two warnings without them.
-Another compiler can need other flags, or none.
+The last column comes from a JerryScript v3.0.0 release build with the default heap of 512 KB and the options of `campaign/Dockerfile`: `python3 tools/build.py --profile=es.next --lto=off --stack-limit=15 --error-messages=on`.

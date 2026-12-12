@@ -92,9 +92,7 @@ Each definition has the check of `test/assert.rb`, with these differences:
 
 ### Names
 
-A seed name is `<suite>_<path>_<line>.rb`, with the line of the head in the source file.
-For example, the block at line 12 of `test/t/array.rb` gives `test_array_0012.rb`.
-A benchmark gives one seed, such as `benchmark_bm_fib.rb`.
+A seed name is `<suite>_<path>_<line>.rb`, for example `test_array_0012.rb` for the block at line 12 of `test/t/array.rb`, and a benchmark name has no line.
 
 ```
 DEST/src/mruby/                         the download (not with --source)
@@ -117,10 +115,7 @@ DEST/summary.txt                        the pin, the counts, the drop reasons
 
 ### Files That Seeds Write
 
-Five kept seeds write files to the current folder: `mrbgems_mruby-io_file_0144.rb`, `_0157`, `_0170`, `_0183`, and `_0378`.
-In a seed, the global `$mrbtest_io_wfname` of their C test library is `nil`, so they create files such as `.atime` there.
-A mutated output can leave such a file, also with mode 0400.
-So run the filter and `afl-fuzz` in an empty folder.
+Five `mruby-io` seeds, such as `mrbgems_mruby-io_file_0144.rb`, write files to the current folder, so run the filter and `afl-fuzz` in an empty folder.
 
 ### filter
 
@@ -141,7 +136,6 @@ The run is on 2026-12-07, in the campaign image, with the AFL++ instrumentation 
 | total | 113 | 39 | 1,513 | 1,191 (78.7%) |
 
 Most seeds that fail the filter call a method or a constant of their test file or of a C test library.
-Six benchmarks take more than 1 s.
 
 ### Validity of the Outputs
 
