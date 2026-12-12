@@ -22,6 +22,7 @@ Each item gives the effect of a change and its cause:
 - **[A time limit for each pick](settings.md#run-limits)** (`FUZZ_PICK_MS`): more JerryScript coverage, because a slow queue entry gets at most 5 s of each pick.
 - **[Donor files with call snippets](donor-snippets.md)** ([`DONOR_DIR`](chunk-store.md#donor-files)): the largest gain on JerryScript and mruby, because splicing gets a valid call for each builtin function.
 - **[Operator and result-text snippets](donor-snippets.md#operator-snippets)**: more coverage on JerryScript and mruby, because splicing also gets operator expressions and calls with result texts as arguments.
+  Ruby gets only the calls with result texts, so the mruby gain comes from these calls.
 - **[A name dictionary of the target, and a token stage](mutations.md#token-stage)** (`TOKEN_DICT`, `TOKEN_MUTATION_STEPS`): more mruby coverage, because these names replace the text of single tokens.
 - **[Children from the chunk store](mutations.md#children-from-the-chunk-store)** (`POOL_FIRST_PERCENT`): more JerryScript coverage, because generated code takes donor calls from the store, so fewer generated parts are syntax errors.
 - **[Harness start after the common work](harness-status.md#deferred-start)**: about twice the JerryScript executions per second, because the engine start and the prelude run before the fork server.
@@ -82,7 +83,7 @@ The runs with all seeds use the same code for both setups.
 
 A test compares 3 runs with the change and 3 base runs, each with 100 seeds and 1 hour.
 A change passes when its lowest run is above the highest base run on one target, with no loss on the other target.
-The operator snippets had this test as a retest on the final setup, after the comparison.
+After the comparison, the operator snippets had this test as a retest on the setup of the comparison.
 The other tests after the comparison have 6 runs for each side.
 There, a proven gain needs a higher median and an exact one-sided Mann-Whitney p below 0.05.
 
