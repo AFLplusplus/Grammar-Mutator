@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="498" viewBox="0 0 760 498" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">The fair setup</title>
+<desc id="desc">All tools fuzz the same engine revision: each target build starts from one source tarball with the same SHA-256. All seeded runs get the same seeds, also with a seed subset; Nautilus and the seedless Fuzzilli runs get no seeds. Each tool has its own build: AFL++ uses the campaign build of afl-clang-fast, Nautilus a build with the classic AFL instrumentation, and Fuzzilli a build with the Fuzzilli patch. Each run keeps its corpus as files in queue.tar.gz. The replay runs each corpus once on one coverage build for each target, with the command of the target, so the counts of the tools compare.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="498" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">The fair setup</text>
+<text x="20.0" y="50.0" class="t2" font-size="12" text-anchor="start">Each tool gets the same engine source and the same seeds. One coverage build measures each corpus.</text>
+
+<rect x="28.0" y="66.0" width="216.0" height="56.0" rx="6" class="h2"/>
+<text x="136.0" y="90.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">1  Engine source</text>
+<text x="136.0" y="110.0" class="t2" font-size="12" text-anchor="middle">one tarball, the same SHA-256</text>
+<line x1="136.0" y1="122.0" x2="136.0" y2="142.0" class="line"/><polygon points="136.0,150.0 132.0,142.0 140.0,142.0" class="head"/>
+
+<rect x="288.0" y="66.0" width="216.0" height="56.0" rx="6" class="h2"/>
+<text x="396.0" y="90.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">2  Seed set</text>
+<text x="396.0" y="110.0" class="t2" font-size="12" text-anchor="middle">the same seeds for all seeded runs</text>
+<line x1="396.0" y1="122.0" x2="396.0" y2="142.0" class="line"/><polygon points="396.0,150.0 392.0,142.0 400.0,142.0" class="head"/>
+
+<rect x="16.0" y="150.0" width="240.0" height="300.0" rx="6" class="dash"/>
+<text x="136.0" y="170.0" class="t2" font-size="12" text-anchor="middle">a build for each tool</text>
+<rect x="288.0" y="150.0" width="216.0" height="300.0" rx="6" class="dash"/>
+<text x="396.0" y="170.0" class="t2" font-size="12" text-anchor="middle">the runs and their corpus files</text>
+
+<rect x="28.0" y="182.0" width="216.0" height="76.0" rx="6" class="h1"/>
+<text x="136.0" y="204.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">AFL++ build</text>
+<text x="136.0" y="224.0" class="t2" font-size="12" text-anchor="middle">the campaign build (afl-clang-fast)</text>
+<text x="136.0" y="240.0" class="t2" font-size="12" text-anchor="middle">mutator and dictionary runs</text>
+<line x1="244.0" y1="220.0" x2="292.0" y2="220.0" class="line"/><polygon points="300.0,220.0 292.0,216.0 292.0,224.0" class="head"/>
+<rect x="300.0" y="182.0" width="192.0" height="76.0" rx="6" class="box"/>
+<text x="396.0" y="204.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">AFL++ runs</text>
+<text x="396.0" y="224.0" class="t2" font-size="12" text-anchor="middle">the seeds</text>
+<text x="396.0" y="240.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono" font-size="11">default/queue</tspan></text>
+<line x1="492.0" y1="220.0" x2="532.0" y2="220.0" class="line"/><polygon points="540.0,220.0 532.0,216.0 532.0,224.0" class="head"/>
+
+<rect x="28.0" y="274.0" width="216.0" height="76.0" rx="6" class="h1"/>
+<text x="136.0" y="296.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">Nautilus build</text>
+<text x="136.0" y="316.0" class="t2" font-size="12" text-anchor="middle">classic AFL instrumentation</text>
+<text x="136.0" y="332.0" class="t2" font-size="12" text-anchor="middle">64 KiB map, old fork server</text>
+<line x1="244.0" y1="312.0" x2="292.0" y2="312.0" class="line"/><polygon points="300.0,312.0 292.0,308.0 292.0,316.0" class="head"/>
+<rect x="300.0" y="274.0" width="192.0" height="76.0" rx="6" class="box"/>
+<text x="396.0" y="296.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">Nautilus runs</text>
+<text x="396.0" y="316.0" class="t2" font-size="12" text-anchor="middle">no seeds</text>
+<text x="396.0" y="332.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono" font-size="11">workdir/outputs/queue</tspan></text>
+<line x1="492.0" y1="312.0" x2="532.0" y2="312.0" class="line"/><polygon points="540.0,312.0 532.0,308.0 532.0,316.0" class="head"/>
+
+<rect x="28.0" y="366.0" width="216.0" height="76.0" rx="6" class="h1"/>
+<text x="136.0" y="388.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">Fuzzilli build</text>
+<text x="136.0" y="408.0" class="t2" font-size="12" text-anchor="middle">the Fuzzilli patch, clang-18</text>
+<text x="136.0" y="424.0" class="t2" font-size="12" text-anchor="middle">QuickJS: also our patch</text>
+<line x1="244.0" y1="404.0" x2="292.0" y2="404.0" class="line"/><polygon points="300.0,404.0 292.0,400.0 292.0,408.0" class="head"/>
+<rect x="300.0" y="366.0" width="192.0" height="76.0" rx="6" class="box"/>
+<text x="396.0" y="388.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">Fuzzilli runs</text>
+<text x="396.0" y="408.0" class="t2" font-size="12" text-anchor="middle">seeds as FuzzIL (seeded runs)</text>
+<text x="396.0" y="424.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono" font-size="11">corpus/</tspan>: JavaScript files</text>
+<line x1="492.0" y1="404.0" x2="532.0" y2="404.0" class="line"/><polygon points="540.0,404.0 532.0,400.0 532.0,408.0" class="head"/>
+
+<rect x="540.0" y="182.0" width="200.0" height="260.0" rx="6" class="h3"/>
+<text x="640.0" y="206.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">3  Replay</text>
+<text x="640.0" y="230.0" class="t2" font-size="12" text-anchor="middle">one coverage build</text>
+<text x="640.0" y="246.0" class="t2" font-size="12" text-anchor="middle">for each target</text>
+<text x="640.0" y="274.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono" font-size="11">queue.tar.gz</tspan> of each run</text>
+<text x="640.0" y="302.0" class="t2" font-size="12" text-anchor="middle">each file runs once,</text>
+<text x="640.0" y="318.0" class="t2" font-size="12" text-anchor="middle">with the command</text>
+<text x="640.0" y="334.0" class="t2" font-size="12" text-anchor="middle">of the target</text>
+<text x="640.0" y="362.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono" font-size="11">coverage.json</tspan> of each run</text>
+<text x="640.0" y="390.0" class="t2" font-size="12" text-anchor="middle">the same count</text>
+<text x="640.0" y="406.0" class="t2" font-size="12" text-anchor="middle">for each tool</text>
+
+<text x="20.0" y="478.0" class="t2" font-size="12" text-anchor="start">The counts of a tool (the AFL++ edges, the coverage of Fuzzilli) do not compare. The replay counts compare.</text>
+</svg>
