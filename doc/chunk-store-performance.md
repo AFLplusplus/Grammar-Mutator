@@ -50,9 +50,11 @@ Only the splicing stage reads the store, so it gains most:
 | Random recursive | 25.1 µs | 23.8 µs | 18.8 µs | 19.3 µs |
 | Splicing | 12.1 µs | 6.14 µs | 43.1 µs | 17.9 µs |
 
+The other rows change by less than 7%, some up and some down, so only the Splicing row is a clear change.
 The Ruby campaign queue has many large stored subtrees, so a splice with no copy gains most there.
 The Ruby seeds have a small store, so their gain is small.
 Against release 1.4.0, most of the gain in the figure comes from the flat tree of release 1.5.0.
+Because of the flat tree, the time for each output grows only about 4 times from 20 to 122,616 nodes of the picked JavaScript seeds.
 
 ## Memory
 
@@ -60,9 +62,6 @@ Against release 1.4.0, most of the gain in the figure comes from the flat tree o
 
 The store memory is the growth of the heap in use while the store adds all trees of a set.
 The trees are loaded before.
-The adds are also faster.
-For the JavaScript seed trees, they take 91 ms in place of 400 ms.
-For the Ruby campaign queue, they take 196 ms in place of 989 ms.
 
 For the JavaScript seeds, most of the peak memory is the ANTLR parse cache, so the store changes the peak less there.
 For the Ruby seeds, the peak is 19.5 MiB with release 1.5.0 and 19.1 MiB with the flat chunk store.
@@ -85,10 +84,7 @@ Each cell gives the result of release 1.5.0, then the result of the flat chunk s
 | Ruby | 2 | 190.8 → 193.3 | 1% more | 6,785 → 6,650 | 6,367 → 6,719 | 0 → 0 | 209 → 186 MiB |
 
 - The heap is the clear change. At the end of the JavaScript runs, it is 35% less in both pairs. At the end of the Ruby runs, it is 9% and 11% less.
-- The executions per second change much from run to run. The run on CPU 2 was faster than the run on CPU 1 in 5 of 6 JavaScript pairs. These are the two pairs above and the four pairs of [Optional Donor Settings](#optional-donor-settings).
-- The benchmark saves 0.002 to 0.006 ms of each fuzz call. One execution takes about 5 to 10 ms, so the saving is less than 0.2%, too small for a 1-hour campaign to show.
-- Two pairs of 1 hour are too few to show a difference in edges or crashes.
-- After 1 hour, the store held 444 MiB in each JavaScript run and 13 to 15 MiB in each Ruby run. The default bound is 1024 MiB, and the store added all queue entries in each run.
+- The executions per second, the edges, and the crashes change much from run to run. The run on CPU 2 was faster than the run on CPU 1 in 5 of 6 JavaScript pairs. These six pairs include the four [donor pairs](#optional-donor-settings). The benchmark saves 0.002 to 0.006 ms of each fuzz call, less than 0.2% of one execution (about 5 to 10 ms). A 1-hour campaign cannot show this saving.
 - The release 1.4.0 bars come from the release 1.4.0 runs of [flat-tree-performance.md](flat-tree-performance.md#fuzzing-campaigns), one day earlier, with the same seeds, AFL++, and CPUs. The flat tree runs there have the code of release 1.5.0. On the two days, the same code differs by up to 12% in the Ruby heap and 1.1% in the JavaScript heap. So only the JavaScript bars show a clear change: release 1.4.0 had 7% and 6% more heap than release 1.5.0.
 
 ## Optional Donor Settings
@@ -99,21 +95,10 @@ Two settings change the choice of a splice (see [Picking a Donor](chunk-store.md
 - `SPLICE_MAX_NODES=30` keeps only subtrees of at most 30 nodes in the store (Nautilus uses 30).
 
 For each setting, two pairs of 1-hour campaigns ran the default and the setting at the same time, and the second pair swapped the CPUs.
-Each cell gives the result of the default, then the result of the setting:
-
-| Setting | Pair | JavaScript edges | Ruby edges | JavaScript queue entries | Ruby queue entries |
-|---|---:|---:|---:|---:|---:|
-| `SPLICE_RARE_DONORS=1` | 1 | 14,909 → 14,940 | 6,494 → 6,892 | 10,282 → 11,046 | 5,891 → 6,034 |
-| `SPLICE_RARE_DONORS=1` | 2 | 14,982 → 14,932 | 7,106 → 6,914 | 11,507 → 10,784 | 6,980 → 5,500 |
-| `SPLICE_MAX_NODES=30` | 1 | 14,916 → 14,936 | 8,597 → 8,695 | 10,575 → 10,481 | 7,886 → 8,143 |
-| `SPLICE_MAX_NODES=30` | 2 | 14,914 → 14,914 | 7,306 → 6,586 | 10,189 → 10,187 | 6,758 → 5,711 |
-
+They ran on earlier commits of the flat chunk store, which give the same outputs.
 Each setting gave more edges in both targets in the first pair, and the same number or fewer in the second pair.
 The spread between runs is large: the default alone reached 6,494 to 8,597 Ruby edges in the four pairs.
-The executions per second of the two runs of one pair also differ by up to 1.8 times.
 So 1-hour campaigns show no clear gain, and both settings are off by default.
-These campaigns ran on earlier commits of the flat chunk store.
-The later commits change only the memory of the hash table, not the outputs.
 
 ## How to Measure
 
@@ -121,10 +106,7 @@ Build release 1.5.0 and the flat chunk store.
 Make the seeds.
 Run the benchmark program as in [flat-tree-performance.md](flat-tree-performance.md#how-to-measure).
 
-[store-heap.c](chunk-store-performance/store-heap.c) loads all trees of a set, and then adds them to an empty store five times.
-It prints the heap growth and the median time of the adds.
-It ran two times for release 1.5.0 and the flat chunk store, once in each order.
-The add times above are the mean of the two medians.
+[store-heap.c](chunk-store-performance/store-heap.c) loads all trees of a set, adds them to an empty store five times, and prints the heap growth.
 Build it in each checkout, with the `include` folder and the libraries of that checkout:
 
 ```bash
@@ -138,10 +120,10 @@ cc -O2 -I include -o store-heap-ruby "$SRC" \
 ./store-heap-ruby text 5 ruby-queue/id*
 ```
 
-In the checkouts of releases 1.4.0 and 1.5.0, add `-DNO_STORE_COUNTS` to both `cc` commands, because they have no store counts.
-Keep `SRC` as the path of `store-heap.c` in the checkout of the flat chunk store.
-Release 1.4.0 cannot read the compact tree files of release 1.5.0 (see [Format 1](flat-tree.md#format-1)).
-So make its JavaScript seed trees with the `grammar_parser-javascript` of release 1.4.0.
+For releases 1.4.0 and 1.5.0, add `-DNO_STORE_COUNTS` to both `cc` commands.
+Keep `SRC` as the `store-heap.c` of the flat chunk store checkout.
+Release 1.4.0 cannot read the newer tree files (see [Format 1](flat-tree.md#format-1)).
+Make its JavaScript seed trees with its own `grammar_parser-javascript`.
 
 For the campaigns, run one campaign of each build at the same time, on the CPUs of [flat-tree-performance.md](flat-tree-performance.md#how-to-measure).
 In pair 1, the flat chunk store also ran `js-status` on CPU 0 (see [harness-status.md](harness-status.md)).
@@ -158,5 +140,5 @@ campaign/run-campaign.sh --seconds 3600 \
 wait
 ```
 
-For the second pair, use `--parallel 2,5` for release 1.5.0, and `--runs js-custom,ruby-custom --parallel 1,4` for the flat chunk store.
+Pair 2 swaps the CPUs: `--parallel 2,5` for release 1.5.0, and `--runs js-custom,ruby-custom --parallel 1,4` for `NEW`.
 For the donor settings, add `--env SPLICE_RARE_DONORS=1` or `--env SPLICE_MAX_NODES=30` to one of two campaigns of the same commit.

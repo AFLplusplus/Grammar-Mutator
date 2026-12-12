@@ -17,7 +17,7 @@ The flat tree changes this:
 - **One array for each tree.** Each node is a record of 28 bytes, in tree order, so a copy of a subtree is one block copy.
 - **Outputs from byte ranges.** An output is the bytes before the changed subtree, the new subtree, and the bytes after it. Only a kept output gets a tree (see [Edits](mutations.md#edits)).
 - **A splice pick in constant time.** The store keeps an array of subtrees for each node type. In release 1.4.0, a pick walks a list, so its time grows with the store.
-- **Compact tree files** (see [Tree Files](flat-tree.md#tree-files)), and **flat minimal trees**: the generated code keeps the smallest tree of each node type as flat records.
+- **Compact tree files** (see [Tree Files](flat-tree.md#tree-files)), and flat records for the smallest tree of each node type.
 
 ## Setup
 
@@ -65,9 +65,7 @@ For the JavaScript seeds, it takes 57.1 s with release 1.4.0 and 56.7 s with the
 Splicing gains least on the Ruby campaign queue.
 Each splice try copies the picked subtree into flat records and compares its text with the old subtree.
 The flat chunk store removes this copy (see [chunk-store-performance.md](chunk-store-performance.md)).
-
-The figure has no trim stage.
-The flat tree builds the tree of a successful trim step after the step, so the time of a trim step is not comparable.
+The figure leaves out the trim stage, because its times are not comparable.
 
 ## Memory and Tree Files
 
@@ -91,9 +89,8 @@ Each cell gives the result of release 1.4.0, then the result of the flat tree:
 | Ruby | 1 | 141.4 → 186.1 | 32% more | 7,134 → 7,392 | 6,058 → 6,853 | 0 → 0 |
 | Ruby | 2 | 188.4 → 230.9 | 23% more | 6,830 → 6,955 | 6,815 → 7,528 | 0 → 0 |
 
-- The gain in executions per second is smaller than the gain of a fuzz call. Most of the time of an execution is in the target and AFL++.
-- The Ruby speed changes from pair to pair, because the CPUs and their load change. In each pair, the flat tree is faster.
-- The flat tree finds 8% to 13% more queue entries, and about the same number of edges. The JavaScript runs find almost all their edges in the first 15 minutes. Two pairs of 1 hour are too few to show a difference in edges or crashes.
+- The flat tree is faster in each pair, though the speed changes from pair to pair with the CPUs and their load. The gain is smaller than the gain of a fuzz call, because most of the time of an execution is in the target and AFL++.
+- The flat tree finds 8% to 13% more queue entries, and about the same number of edges. Two pairs of 1 hour are too few to show a difference in edges or crashes.
 
 ## How to Measure
 
@@ -146,5 +143,5 @@ campaign/run-campaign.sh --seconds 3600 --runs js-custom,ruby-custom \
 wait
 ```
 
-For the second pair, use `--parallel 2,5` for release 1.4.0 and `--parallel 1,4` for the flat tree.
+Pair 2 swaps the CPUs: `--parallel 2,5` for release 1.4.0, and `--parallel 1,4` for `NEW`.
 Each campaign needs its own Docker volume, because only one campaign can use a volume at a time (see [campaigns/README.md](campaigns/README.md)).
