@@ -115,9 +115,14 @@ The seed folder and the command of each target:
 | mruby | `/work/seeds/ruby` | `/opt/coverage/mruby/mruby-status @@` |
 | QuickJS | `/work/seeds/qjs` | `/opt/coverage/quickjs/qjs-status /work/seeds/shims.js @@` |
 
-Each run reads a copy of the test case at a path of one length:
-`/tmp/gm-coverage/slot-NN/<8 digits>`. So the coverage does not depend on
-the file name.
+A target can use the path of the test case. For example, mruby makes a
+symbol of the script name, and a short symbol takes another code path. So
+each run reads a copy of the test case at a path of one length:
+`/tmp/gm-coverage/slot-NN/<8 digits>`. Each run also has its own empty
+working folder, because some test cases write files to the current folder.
+
+Two replays of one corpus can still differ a little. For example, the
+JerryScript harness seeds `Math.random` with the time.
 
 ### The stages of a queue
 
@@ -144,9 +149,13 @@ these values:
 | Regions above the seeds | The covered regions that the replay of the seed set does not cover. |
 
 A queue entry covers the code of its parent entry too. So "Unique regions"
-is the better measure of what one stage adds. A region is covered if one
-instantiation of its function covers it, so a region count can be higher
-than the `llvm-cov` total.
+is the better measure of what one stage adds.
+
+The stage values and the differences come from sets of covered regions. The
+function records with the same start in the same file count as one
+function, as in `llvm-cov`. A region is covered if one of these records
+covers it. So a region set can count more regions than the `llvm-cov` total,
+but not fewer.
 
 ### Coverage above the seeds
 
@@ -252,8 +261,10 @@ for example a macro that no linked function uses.
 An option proof changes the program, not only the count: the status build
 keeps the feature, but the coverage build does not. In JerryScript, a file
 with `import(` gives a syntax error. In mruby, a script stops at the first
-use of a socket class. To keep a feature in the count, remove its option
-line from the proof file.
+use of a socket class. The mruby build also leaves out the gem
+`mruby-error`, because only the socket gem needs it. The start code of these
+gems leaves the count, although the status build runs it for each test case.
+To keep a feature in the count, remove its option line from the proof file.
 
 #### The second build
 
@@ -284,7 +295,9 @@ The QuickJS proof file, [quickjs.txt](../campaign/coverage/proofs/quickjs.txt),
 has no proof line, so its code leaves the count only as "not in the target"
 or "not linked". An option would remove code that a test case can reach,
 for example the `std` and `os` modules. QuickJS has no dead assert macro,
-because its asserts use the `assert` of the C library.
+because its asserts use the `assert` of the C library. The harness runs a
+test case as `qjs --script -I shims.js FILE` does (see
+[harness-status.md](harness-status.md#quickjs)).
 
 #### The not-linked step
 
@@ -309,7 +322,8 @@ relative object or archive path of the log is relative to `--link-dir`
 `.text.startup.NAME`), and finds the source of each object below `SRC`.
 With `--functions COVERAGE_JSON`, the list names only the functions that the
 coverage report holds. An object with no source or with two sources is an
-error.
+error. A line with the words "removing unused section" in another form is an
+error too.
 
 `not-linked.txt` has one `FILE FUNCTION` entry for each removed function,
 sorted. A comment above each file group gives the reason and the objects:

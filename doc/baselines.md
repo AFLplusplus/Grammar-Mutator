@@ -59,7 +59,8 @@ Fuzzilli has no Ruby support, so there is no `ruby-fuzzilli` run.
   as files, and one [coverage build](coverage.md) replays each corpus.
 
 The JerryScript patch of Fuzzilli names an older revision, but it applies to
-v3.0.0 with no offset.
+v3.0.0 with no offset. So the Fuzzilli build uses v3.0.0, as the other tools
+do.
 
 ## The image
 
@@ -266,10 +267,12 @@ A Nautilus or Fuzzilli run has no AFL++ files. The collect step
 | Key | Value |
 |---|---|
 | `tool` | `nautilus` or `fuzzilli` (`afl++` for an AFL++ run with a dictionary) |
-| `stop` | `deadline`, `signal`, `exit`, `start-limit`, or `no-start` (no end of the import) |
+| `stop` | `deadline` (the time ran out), `signal`, `exit` (the tool stopped), `start-limit` (the import took too long), or `no-start` (the tool stopped in the import) |
 | `import_seconds`, `fuzz_seconds` | the import time at the start of the run, and the run time after it |
 | `execs` | all executions, also those of the import |
-| `corpus`, `crashes`, `timeouts` | the corpus files, the crash files, and the time-outs |
+| `corpus` | the corpus files for the replay |
+| `crashes` | the crash files (Fuzzilli: the unique crashes) |
+| `timeouts` | the time-outs (Fuzzilli: its count; Nautilus: its time-out files) |
 | `crashes_total` | the crashes that the tool counted |
 | `tool_coverage`, `correctness_rate`, `timeout_rate`, `tool_corpus`, `interesting_samples` | the last statistics of Fuzzilli |
 | `tool_import_seconds` | the import time that Fuzzilli logs |
