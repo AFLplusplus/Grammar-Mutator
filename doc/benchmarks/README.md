@@ -87,10 +87,11 @@ in `<build>/src/benchmark/` after a CMake build.
 ## The modes
 
 - `run` times the fuzz calls of each stage: for each entry, the rules steps
-  of one pick and `-n` calls of each other stage. In its records,
-  `skip_pct` is the share of the calls that the mutator dropped (a known
-  output, or one above the size limit). `dup_pct` and `same_pct` count only
-  the other outputs.
+  of one pick and `-n` calls of each other stage. The `steps` of a stage
+  record are the calls that used the stage. `skip_pct` is the share of the
+  calls that the mutator dropped: a known output (the duplicate check of
+  `OUTPUT_HASHES`) or one above the size limit. `dup_pct` and `same_pct`
+  count only the other outputs.
 - `digest` makes the same calls and the trim steps, and prints one hash of
   all outputs. A change that keeps the outputs keeps the hash.
 - `cache` parses the seeds and random mutants of them, and prints the
@@ -110,8 +111,8 @@ in `<build>/src/benchmark/` after a CMake build.
   options give the same files.
 
 With `TOKEN_MUTATION_STEPS` and a grammar with token keys (a `.g4` build),
-`run` also prints a `token` stage, and `outputs` also writes a `token`
-folder.
+`run` also prints a `token` stage. `outputs` then also writes a `token`
+folder, and its `outputs` record has a `token` count.
 
 ## Results
 

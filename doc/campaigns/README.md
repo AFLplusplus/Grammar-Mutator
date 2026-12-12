@@ -298,7 +298,10 @@ fuzzes each seed in turn. The limit applies before `--seed-count`, and the
 same steps get these seeds. The hashes in `versions.txt` stay the hashes of
 the full sets. `seeds-left-out.txt` in the result folder names the seeds
 that the limit leaves out. The campaign stops if the limit leaves no seed in
-a set.
+a set. `versions.txt` holds the lines `seed_count` (`N` or `all`) and
+`seed_max_bytes` (`N` or `none`). With a limit, the line
+`seed_left_out: js=A qjs=B ruby=C` gives the number of seeds that it leaves
+out of each target.
 
 The subset tool also runs alone. It prints the number of copied files:
 
