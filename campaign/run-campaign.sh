@@ -163,10 +163,11 @@ Options:
                    RANDOM_MUTATION_STEPS, RANDOM_RECURSIVE_MUTATION_STEPS,
                    SPLICING_MUTATION_STEPS, TRIMMING_STEPS,
                    PARSE_TIME_BUDGET_MS, PARSE_CACHE_STATES, OUTPUT_HASHES,
-                   RULES_MUTATION_ONCE, FUZZ_STEPS_MAX, CHUNK_STORE_MAX_MB,
-                   SPLICE_RARE_DONORS, SPLICE_MAX_NODES, REGEN_SIZE_FACTOR,
-                   POOL_FIRST_PERCENT. These names take a word or a path in
-                   the container (letters, digits, and _ . / : + -):
+                   RULES_MUTATION_ONCE, FUZZ_STEPS_MAX, FUZZ_PICK_MS,
+                   CHUNK_STORE_MAX_MB, SPLICE_RARE_DONORS, SPLICE_MAX_NODES,
+                   REGEN_SIZE_FACTOR, POOL_FIRST_PERCENT. These names
+                   take a word or a path in the container (letters, digits,
+                   and _ . / : + -):
                    ALTERNATIVE_WEIGHTS, STAGE_WEIGHTS. A mutator that does not
                    read a setting ignores it
   -h, --help       show this text
@@ -190,7 +191,7 @@ add_env() {
     SPLICING_MUTATION_STEPS|TRIMMING_STEPS|PARSE_TIME_BUDGET_MS|\
     PARSE_CACHE_STATES|OUTPUT_HASHES|RULES_MUTATION_ONCE|FUZZ_STEPS_MAX) kind=number ;;
     CHUNK_STORE_MAX_MB|SPLICE_RARE_DONORS|SPLICE_MAX_NODES) kind=number ;;
-    REGEN_SIZE_FACTOR) kind=number ;;
+    REGEN_SIZE_FACTOR|FUZZ_PICK_MS) kind=number ;;
     POOL_FIRST_PERCENT) kind=number ;;
     # A word, or a path in the container
     ALTERNATIVE_WEIGHTS|STAGE_WEIGHTS) kind=word ;;

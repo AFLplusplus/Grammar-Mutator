@@ -34,6 +34,20 @@ The limit helps most when one pick takes a long time, for example with a slow ta
 With a fast target, the limit can give fewer edges in a long campaign.
 To compare, also run with `FUZZ_STEPS_MAX=0` and `TRIMMING_STEPS=100` on your target.
 
+`FUZZ_PICK_MS` limits the wall time of a pick.
+The default is `0`, which means no limit.
+The largest value is 3,600,000 (one hour).
+The clock of a pick starts at the first `afl_custom_fuzz` call after `afl_custom_queue_get`.
+If a call comes `FUZZ_PICK_MS` ms or more after that first call, it gives no output. Each later call of the pick also gives no output, as with `FUZZ_STEPS_MAX`.
+In the mixed mode, AFL++ calls the custom stage again for the same entry after each splice round.
+These later rounds do not start the clock again, so the limit is for the whole pick.
+The limit does not apply to trim calls.
+The next `afl_custom_queue_get` starts a new pick with a new clock.
+After `FUZZ_STEPS_MAX` steps, the pick has ended, and the calls of the pick read no clock.
+Thus the time limit does not end a pick that the step limit ended first.
+The statistics file counts the picks that the time limit ended in `pick_time_limits`.
+A slow entry then takes about `FUZZ_PICK_MS` ms of fuzz time, plus the run of its last output.
+
 To give each pick the old fixed number of steps, build with `FIXED_FUZZ_COUNT=1` (CMake: `-DFIXED_FUZZ_COUNT=ON`).
 The library then exports `afl_custom_fuzz_count`.
 A pick then has the rules steps of the pick, plus the step variables of the other mutations.

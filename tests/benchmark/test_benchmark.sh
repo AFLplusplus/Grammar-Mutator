@@ -13,7 +13,8 @@ name=$1
 # Do not let the shell of the developer change the results
 unset PARSE_TIME_BUDGET_MS RULES_MUTATION_STEPS RANDOM_MUTATION_STEPS \
   RANDOM_RECURSIVE_MUTATION_STEPS SPLICING_MUTATION_STEPS TRIMMING_STEPS \
-  GRAMMAR_MUTATOR_STATS_SECONDS PARSE_CACHE_STATES OUTPUT_HASHES FUZZ_STEPS_MAX
+  GRAMMAR_MUTATOR_STATS_SECONDS PARSE_CACHE_STATES OUTPUT_HASHES FUZZ_STEPS_MAX \
+  FUZZ_PICK_MS
 
 bin=${BUILD_DIR:-.}/src
 bench=$bin/benchmark/benchmark-$name
@@ -352,6 +353,11 @@ capture "$work/d6.txt" env FUZZ_STEPS_MAX=3 "$bench" digest -n 50 -t 10 "$work/s
 [ "$status" -eq 0 ] || fail "digest with FUZZ_STEPS_MAX: exit $status"
 [ "$d1" = "$(grep '^digest ' "$work/d6.txt")" ] ||
   fail "digest: the hash depends on FUZZ_STEPS_MAX"
+# a pick time limit in the shell does not change the hash
+capture "$work/d7.txt" env FUZZ_PICK_MS=1 "$bench" digest -n 50 -t 10 "$work/seeds"
+[ "$status" -eq 0 ] || fail "digest with FUZZ_PICK_MS: exit $status"
+[ "$d1" = "$(grep '^digest ' "$work/d7.txt")" ] ||
+  fail "digest: the hash depends on FUZZ_PICK_MS"
 # another random seed gives another hash
 capture "$work/d3.txt" "$bench" digest -n 50 -t 10 -s 1 "$work/seeds"
 [ "$status" -eq 0 ] || fail "digest -s 1: exit $status"

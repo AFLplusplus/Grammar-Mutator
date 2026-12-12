@@ -66,6 +66,11 @@ typedef struct my_mutator {
   // The largest number of fuzz steps in a pick, 0 for no limit
   // (FUZZ_STEPS_MAX)
   size_t fuzz_steps_max;
+  // The longest wall time of one pick in ms, 0 for no limit (FUZZ_PICK_MS)
+  size_t fuzz_pick_ms;
+  bool   pick_clock_started;  // the first fuzz call of the pick read the clock
+  bool   pick_limited;        // the time limit ended this pick
+  uint64_t pick_start_ns;     // the time of the first fuzz call of the pick
   // The hashes of the earlier outputs and of the entries. NULL if
   // OUTPUT_HASHES=0 or if the allocation failed.
   output_hashes_t *output_hashes;
@@ -192,6 +197,16 @@ bool rules_mutation_once_from_env(void);
 // Unset or empty gives the default. Any other value gives a warning and the
 // default.
 size_t fuzz_steps_max_from_env(void);
+
+// The largest value of FUZZ_PICK_MS (one hour)
+#define FUZZ_PICK_MS_MAX 3600000
+
+// Read FUZZ_PICK_MS: a whole number from 0 to FUZZ_PICK_MS_MAX (0 for no
+// limit). Unset or empty gives 0. Any other value gives a warning and 0.
+size_t fuzz_pick_ms_from_env(void);
+
+// The clock of the time limit of a pick. A test replaces it.
+extern uint64_t (*grammar_mutator_clock_ns)(void);
 
 // Read REGEN_SIZE_FACTOR: a whole number from 0 to UINT32_MAX (0 for off).
 // Unset or empty gives 0. Any other value gives a warning and 0.

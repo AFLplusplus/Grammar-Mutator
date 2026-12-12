@@ -97,9 +97,12 @@ bool rules_mutation_once_from_env(void) {
 
 }
 
-// Read the environment variable `name`: a whole number from 0 to UINT32_MAX.
+uint64_t (*grammar_mutator_clock_ns)(void) = parse_budget_now_ns;
+
+// Read the environment variable `name`: a whole number from 0 to `limit`.
 // Unset or empty gives `def`. Any other value gives a warning and `def`.
-static size_t whole_number_from_env(const char *name, size_t def) {
+static size_t whole_number_from_env(const char *name, size_t def,
+                                    uint32_t limit) {
 
   const char *ptr = getenv(name);
   if (!ptr || !*ptr) return def;
@@ -107,13 +110,12 @@ static size_t whole_number_from_env(const char *name, size_t def) {
   uint64_t max = 0;
   for (const char *p = ptr; *p; ++p) {
 
-    if (*p < '0' || *p > '9' ||
-        max > (UINT32_MAX - (uint64_t)(*p - '0')) / 10) {
+    if (*p < '0' || *p > '9' || max > (limit - (uint64_t)(*p - '0')) / 10) {
 
       fprintf(stderr,
               "[grammar mutator] warning: %s must be a whole number "
               "from 0 to %u. The mutator uses %u.\n",
-              name, (unsigned)UINT32_MAX, (unsigned)def);
+              name, (unsigned)limit, (unsigned)def);
       return def;
 
     }
@@ -128,13 +130,20 @@ static size_t whole_number_from_env(const char *name, size_t def) {
 
 size_t fuzz_steps_max_from_env(void) {
 
-  return whole_number_from_env("FUZZ_STEPS_MAX", FUZZ_STEPS_MAX_DEFAULT);
+  return whole_number_from_env("FUZZ_STEPS_MAX", FUZZ_STEPS_MAX_DEFAULT,
+                               UINT32_MAX);
+
+}
+
+size_t fuzz_pick_ms_from_env(void) {
+
+  return whole_number_from_env("FUZZ_PICK_MS", 0, FUZZ_PICK_MS_MAX);
 
 }
 
 size_t regen_size_factor_from_env(void) {
 
-  return whole_number_from_env("REGEN_SIZE_FACTOR", 0);
+  return whole_number_from_env("REGEN_SIZE_FACTOR", 0, UINT32_MAX);
 
 }
 
@@ -313,6 +322,7 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   data->parse_cache_states = parse_cache_states_from_env();
   data->rules_mutation_once = rules_mutation_once_from_env();
   data->fuzz_steps_max = fuzz_steps_max_from_env();
+  data->fuzz_pick_ms = fuzz_pick_ms_from_env();
 
   // The configured weights. The fixed mode uses them as before.
   const size_t configured[STAGE_WEIGHTS_COUNT] = {
@@ -675,6 +685,8 @@ uint8_t afl_custom_queue_get(my_mutator_t *data, const uint8_t *filename) {
   data->rules_done_cur = NULL;
   data->status_pending = false;
   data->pick_ready = false;
+  data->pick_clock_started = false;
+  data->pick_limited = false;
   // Free the previous tree. If the last output is an edit of it, keep it for
   // `afl_custom_queue_new_entry` (as `out_base`). drop_output frees it later.
   if (data->tree_cur && data->tree_cur != data->out_base)
@@ -1286,10 +1298,33 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
 
   }
 
-  // After FUZZ_STEPS_MAX steps, the pick gives no output
-  int stage = data->fuzz_steps_max && data->pick_step >= data->fuzz_steps_max
-                  ? -1
-                  : pick_fuzz_stage(data);
+  // The clock of the pick starts at its first call. A later round of the
+  // custom stage (mixed mode) does not start it again. After FUZZ_STEPS_MAX
+  // steps, the pick has ended, so the clock is not read.
+  bool steps_done =
+      data->fuzz_steps_max && data->pick_step >= data->fuzz_steps_max;
+  if (data->fuzz_pick_ms && !data->pick_limited && !steps_done) {
+
+    uint64_t now = grammar_mutator_clock_ns();
+    if (!data->pick_clock_started) {
+
+      data->pick_clock_started = true;
+      data->pick_start_ns = now;
+
+    } else if (now - data->pick_start_ns >=
+
+               (uint64_t)data->fuzz_pick_ms * 1000000u) {
+
+      data->pick_limited = true;
+      if (unlikely(data->stats))
+        mutator_stats_count_pick_time_limit(data->stats);
+
+    }
+
+  }
+
+  // After FUZZ_STEPS_MAX steps or FUZZ_PICK_MS ms, the pick gives no output
+  int stage = data->pick_limited || steps_done ? -1 : pick_fuzz_stage(data);
   if (stage < 0) {
 
     *out_buf = NULL;

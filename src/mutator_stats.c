@@ -41,6 +41,7 @@ struct mutator_stats {
   uint64_t pick_parses, new_parses;   // the parses by callback
   uint64_t fuzz_trees, trim_trees;    // the new entries with an own tree
   uint64_t cache_clears;              // the clears of the parse cache
+  uint64_t pick_time_limits;          // the picks that FUZZ_PICK_MS ended
   uint64_t fuzz_outputs;              // the outputs of afl_custom_fuzz
   uint64_t dup_outputs, big_outputs;  // the dropped outputs, by reason
   uint64_t status[GM_RESULT_COUNT];   // the harness results, by GM_RESULT_*
@@ -155,6 +156,12 @@ void mutator_stats_set_weights(mutator_stats_t *stats,
 
 }
 
+void mutator_stats_count_pick_time_limit(mutator_stats_t *stats) {
+
+  if (stats) ++stats->pick_time_limits;
+
+}
+
 // Write one line with the current values
 static void write_line(mutator_stats_t *stats) {
 
@@ -207,6 +214,7 @@ static void write_line(mutator_stats_t *stats) {
   // The stage weights
   for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i)
     fprintf(stats->file, ", %llu", (unsigned long long)stats->weights[i]);
+  fprintf(stats->file, ", %llu", (unsigned long long)stats->pick_time_limits);
   fputc('\n', stats->file);
   fflush(stats->file);
 
@@ -262,7 +270,7 @@ void mutator_stats_open(mutator_stats_t *stats, const char *instance_dir,
         "recursive_other, recursive_none, splice_outputs, splice_ok, "
         "splice_syntax, splice_error, splice_other, splice_none, "
         "random_weight, "
-        "recursive_weight, splice_weight\n",
+        "recursive_weight, splice_weight, pick_time_limits\n",
         stats->file);
   write_line(stats);
   stats->next_ns = now_ns + stats->interval_ns;

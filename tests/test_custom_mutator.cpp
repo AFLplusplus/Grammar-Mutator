@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 
 #include <algorithm>
 #include <set>
@@ -2970,6 +2971,254 @@ TEST_F(StageWeightsMutatorTest, AdaptiveModeUsesTheDrawWeights) {
   std::vector<int> stages = stages_of_pick(mutator->data, fn, 200);
   std::set<int>    seen(stages.begin(), stages.end());
   EXPECT_EQ(seen, std::set<int>({1, 2}));
+
+}
+
+// FUZZ_PICK_MS: the time limit of one pick. The tests replace the clock of the
+// pick, so the time moves by a fixed step at each read.
+static uint64_t test_clock_ns = 0;
+static uint64_t test_clock_step_ns = 0;
+
+static uint64_t test_clock(void) {
+
+  uint64_t now = test_clock_ns;
+  test_clock_ns += test_clock_step_ns;
+  return now;
+
+}
+
+class PickTimeLimit : public RulesStageTest {
+
+ protected:
+  string entry;
+
+  void SetUp() override {
+
+    RulesStageTest::SetUp();
+    default_rules_mutation_steps = 1000;
+    test_clock_ns = 1000;
+    test_clock_step_ns = 60 * 1000000ull;
+
+  }
+
+  void TearDown() override {
+
+    grammar_mutator_clock_ns = parse_budget_now_ns;
+    unsetenv("FUZZ_PICK_MS");
+    unsetenv("FUZZ_STEPS_MAX");
+    unsetenv("GRAMMAR_MUTATOR_STATS_SECONDS");
+    RulesStageTest::TearDown();
+
+  }
+
+  // Start the mutator again with the setting (NULL for unset), with no output
+  // hashes, so that each call gives an output. Make the entry.
+  void restart_with(const char *pick_ms) {
+
+    afl_custom_deinit(mutator->data);
+    setenv("OUTPUT_HASHES", "0", 1);
+    if (pick_ms)
+      setenv("FUZZ_PICK_MS", pick_ms, 1);
+    else
+      unsetenv("FUZZ_PICK_MS");
+    mutator->data = afl_custom_init(afl, 0);
+    unsetenv("OUTPUT_HASHES");
+    ASSERT_NE(mutator->data, nullptr);
+    mutator->data->rules_mutation_once = false;
+    if (entry.empty()) {
+
+      size_t pairs = 0;
+      entry = write_entry("pick_limit", &pairs);
+
+    }
+
+    grammar_mutator_clock_ns = test_clock;
+
+  }
+
+  size_t fuzz_once() {
+
+    uint8_t *buf = nullptr;
+    return afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0,
+                           1 << 20);
+
+  }
+
+  bool get() {
+
+    return afl_custom_queue_get(mutator->data,
+                                (const uint8_t *)entry.c_str()) == 1;
+
+  }
+
+};
+
+TEST_F(PickTimeLimit, OffGivesTheSameOutputs) {
+
+  vector<string> runs[2];
+  for (int r = 0; r < 2; ++r) {
+
+    ASSERT_NO_FATAL_FAILURE(restart_with(r ? "0" : nullptr));
+    random_set_seed(77);
+    ASSERT_TRUE(get());
+    for (int i = 0; i < 50; ++i) {
+
+      uint8_t *buf = nullptr;
+      size_t   len =
+          afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20);
+      runs[r].push_back(string((const char *)buf, buf ? len : 0));
+
+    }
+
+  }
+
+  EXPECT_EQ(runs[0], runs[1]);
+  size_t given = 0;
+  for (const string &o : runs[0])
+    given += !o.empty();
+  EXPECT_EQ(given, 50u);
+
+}
+
+TEST_F(PickTimeLimit, StopsThePickAfterTheLimit) {
+
+  ASSERT_NO_FATAL_FAILURE(restart_with("100"));
+  ASSERT_TRUE(get());
+  EXPECT_GT(fuzz_once(), 0u);
+  EXPECT_GT(fuzz_once(), 0u);
+  for (int i = 0; i < 5; ++i) {
+
+    uint8_t *buf = nullptr;
+    EXPECT_EQ(
+        afl_custom_fuzz(mutator->data, nullptr, 0, &buf, nullptr, 0, 1 << 20),
+        0u)
+        << i;
+    EXPECT_EQ(buf, nullptr) << i;
+
+  }
+
+}
+
+TEST_F(PickTimeLimit, TheNextPickStartsNew) {
+
+  ASSERT_NO_FATAL_FAILURE(restart_with("100"));
+  ASSERT_TRUE(get());
+  for (int i = 0; i < 4; ++i)
+    fuzz_once();
+  EXPECT_EQ(fuzz_once(), 0u);
+  ASSERT_TRUE(get());
+  EXPECT_GT(fuzz_once(), 0u);
+  EXPECT_GT(fuzz_once(), 0u);
+  EXPECT_EQ(fuzz_once(), 0u);
+
+}
+
+TEST_F(PickTimeLimit, MixedModeKeepsTheClockOfThePick) {
+
+  // A later round of the custom stage, with no afl_custom_queue_get, does
+  // not start the clock again
+  ASSERT_NO_FATAL_FAILURE(restart_with("100"));
+  ASSERT_TRUE(get());
+  EXPECT_GT(fuzz_once(), 0u);
+  EXPECT_GT(fuzz_once(), 0u);
+  grammar_mutator_fuzz_steps(mutator->data);  // AFL++ asks for the next round
+  EXPECT_EQ(fuzz_once(), 0u);
+  EXPECT_EQ(fuzz_once(), 0u);
+
+}
+
+TEST_F(PickTimeLimit, TrimCallsHaveNoLimit) {
+
+  ASSERT_NO_FATAL_FAILURE(restart_with("100"));
+  ASSERT_TRUE(get());
+  EXPECT_GT(fuzz_once(), 0u);
+  EXPECT_GT(fuzz_once(), 0u);
+  EXPECT_EQ(fuzz_once(), 0u);  // the time limit ended the pick
+
+  // The trim calls of the same entry still give outputs, and read no clock
+  uint64_t before = test_clock_ns;
+  ASSERT_GT(afl_custom_init_trim(mutator->data, nullptr, 0), 0);
+  uint8_t *buf = nullptr;
+  EXPECT_GT(afl_custom_trim(mutator->data, &buf), 0u);
+  EXPECT_EQ(test_clock_ns, before);
+
+}
+
+TEST_F(PickTimeLimit, AStepLimitEndsThePickBeforeTheTimeLimit) {
+
+  // FUZZ_STEPS_MAX ends the pick after two steps. The later calls read no
+  // clock, so the time limit does not end (and count) this pick.
+  setenv("FUZZ_STEPS_MAX", "2", 1);
+  ASSERT_NO_FATAL_FAILURE(restart_with("100"));
+  ASSERT_TRUE(get());
+  EXPECT_GT(fuzz_once(), 0u);
+  EXPECT_GT(fuzz_once(), 0u);
+  uint64_t before = test_clock_ns;
+  for (int i = 0; i < 5; ++i)
+    EXPECT_EQ(fuzz_once(), 0u) << i;
+  EXPECT_EQ(test_clock_ns, before);
+  EXPECT_FALSE(mutator->data->pick_limited);
+
+}
+
+TEST_F(PickTimeLimit, BadValueGivesTheDefault) {
+
+  testing::internal::CaptureStderr();
+  ASSERT_NO_FATAL_FAILURE(restart_with("abc"));
+  string err = testing::internal::GetCapturedStderr();
+  EXPECT_NE(err.find("[grammar mutator] warning: FUZZ_PICK_MS must be a whole "
+                     "number from 0 to 3600000. The mutator uses 0.\n"),
+            string::npos)
+      << err;
+  EXPECT_EQ(mutator->data->fuzz_pick_ms, 0u);
+  ASSERT_TRUE(get());
+  for (int i = 0; i < 10; ++i)
+    EXPECT_GT(fuzz_once(), 0u) << i;
+
+  for (const char *value :
+       {"3600001", "-1", "1e3", " 5", "99999999999999999"}) {
+
+    setenv("FUZZ_PICK_MS", value, 1);
+    testing::internal::CaptureStderr();
+    EXPECT_EQ(fuzz_pick_ms_from_env(), 0u) << value;
+    EXPECT_NE(testing::internal::GetCapturedStderr(), "") << value;
+
+  }
+
+  setenv("FUZZ_PICK_MS", "3600000", 1);
+  EXPECT_EQ(fuzz_pick_ms_from_env(), 3600000u);
+
+}
+
+TEST_F(PickTimeLimit, CountsTheLimitedPicks) {
+
+  setenv("GRAMMAR_MUTATOR_STATS_SECONDS", "3600", 1);
+  ASSERT_NO_FATAL_FAILURE(restart_with("100"));
+  auto limited = [&]() {
+
+    ifstream       in(out_dir + "/grammar_mutator_stats");
+    vector<string> lines;
+    string         line;
+    while (getline(in, line))
+      lines.push_back(line);
+    return lines.empty() ? string() : lines.back();
+
+  };
+
+  // Two picks end by the limit, and one pick ends before it
+  for (int pick = 0; pick < 3; ++pick) {
+
+    test_clock_step_ns = pick == 2 ? 1 : 60 * 1000000ull;
+    ASSERT_TRUE(get());
+    for (int i = 0; i < 6; ++i)
+      fuzz_once();  // the calls after the limit do not count again
+
+  }
+
+  afl_custom_deinit(mutator->data);
+  mutator->data = afl_custom_init(afl, 0);  // the last line is on disk now
+  string last = limited();
+  EXPECT_EQ(last.substr(last.rfind(", ") + 2), "2") << last;
 
 }
 

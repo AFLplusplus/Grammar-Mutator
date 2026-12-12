@@ -61,6 +61,9 @@ to the JavaScript seeds. The options `--ref`, `--volume`, `--out`,
   writes the outputs, for example `--env STAGE_WEIGHTS=adaptive`.
   `versions.txt` and `settings.txt` hold the settings (`env_<NAME>` lines),
   and the settings table of the README shows them.
+  The benchmark program always turns `FUZZ_STEPS_MAX` and `FUZZ_PICK_MS`
+  off, also when `--env` sets them. So the outputs do not depend on a step
+  limit or on the speed of the computer.
 - `--afl-timeout MS` sets the time limit of one output in ms (default:
   1000). The line `timeout_ms` of `settings.txt` holds it.
 - `--validity-targets LIST` checks only these targets, separated by commas,

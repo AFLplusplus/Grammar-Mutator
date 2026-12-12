@@ -1748,6 +1748,7 @@ class RunCampaignOptionsTest(TempDirTest):
                 (["--env", "SPLICE_MAX_NODES=/x"], "the value of SPLICE_MAX_NODES must be a whole number"),
                 (["--env", "POOL_FIRST_PERCENT=101x"], "the value of POOL_FIRST_PERCENT must be a whole number"),
                 (["--env", "REGEN_SIZE_FACTOR=1.5"], "the value of REGEN_SIZE_FACTOR must be a whole number"),
+                (["--env", "FUZZ_PICK_MS=1s"], "the value of FUZZ_PICK_MS must be a whole number"),
             ],
             "validity": [
                 (argv, f"--validity cannot go with {name}")
@@ -2659,6 +2660,7 @@ class RunCampaignEnvTest(TempDirTest):
             "OUTPUT_HASHES=0",
             "RULES_MUTATION_ONCE=0",
             "FUZZ_STEPS_MAX=700",
+            "FUZZ_PICK_MS=100",
             "POOL_FIRST_PERCENT=50",
             "REGEN_SIZE_FACTOR=4",
             f"ALTERNATIVE_WEIGHTS=/opt/gm-js/{path}",
