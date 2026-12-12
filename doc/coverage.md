@@ -96,14 +96,24 @@ queues of two tools. `summary` prints one table row for each subfolder of
 `FOLDER` with a `coverage.json`. `profile` merges the runs into `PROFDATA`
 and prints the run results and the totals, with no reports.
 
-For example, in the campaign image, with the volume at `/work`:
+For example, this command makes the profile of the JavaScript seed set of
+the campaign volume:
 
 ```bash
-python -m grammar_mutator.coverage.profile /work/seeds/js js.profdata \
+docker run --rm -v grammar-mutator-campaign:/work:ro -v "$PWD/coverage:/out" \
+  grammar-mutator-campaign:<commit> \
+  uv run --project /opt/campaign/python --frozen --no-default-groups --quiet \
+  python -m grammar_mutator.coverage.profile /work/seeds/js /out/js.profdata \
   -- /opt/coverage/jerryscript/jerry-status /work/seeds/shims.js @@
 ```
 
-The mruby command has no `shims.js`.
+The seed folder and the command of each target:
+
+| Target | Seed folder | Command |
+|---|---|---|
+| JerryScript | `/work/seeds/js` | `/opt/coverage/jerryscript/jerry-status /work/seeds/shims.js @@` |
+| mruby | `/work/seeds/ruby` | `/opt/coverage/mruby/mruby-status @@` |
+| QuickJS | `/work/seeds/qjs` | `/opt/coverage/quickjs/qjs-status /work/seeds/shims.js @@` |
 
 Each run reads a copy of the test case at a path of one length:
 `/tmp/gm-coverage/slot-NN/<8 digits>`. So the coverage does not depend on
