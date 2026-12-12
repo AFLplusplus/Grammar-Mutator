@@ -94,9 +94,9 @@ Other builtins write such texts, so the tool uses the text results of the calls 
 
 1. **Collect.** Each kept call whose result is a text gives that text.
 2. **Select.** A text counts if it has 1 to 100 printable ASCII characters, and if it is not `abc`. Each group keeps its first 3 different texts, and rounds over the groups take at most 300 texts.
-3. **Evaluate again.** At least 1 second later, a new start runs the call of each selected text again. A text is used only if its call gives the same text again. This leaves out a text of the clock or with a memory address.
+3. **Evaluate again.** At least 1 second later, a new start runs the call of each selected text again. The tool uses a text only if its call gives the same text again. This leaves out a text of the clock or with a memory address.
 4. **Make the candidates.** Each function, constructor, method, and setter gets one candidate for each text, with the text as its only argument.
-5. **Keep.** A candidate is kept if it runs with no error, and the same call with `"abc"` gives an error or another result. So a call that ignores its argument gives no snippet.
+5. **Keep.** The tool keeps a candidate if it runs with no error, and the same call with `"abc"` gives an error or another result. So a call that ignores its argument gives no snippet.
 
 An example is `Date.parse("Thu Jan 01 1970 00:00:00 GMT+0000");`.
 A text with a date changes from day to day, and a clock can change between the calls of a text.
@@ -117,7 +117,7 @@ When the target stops, the tool does this:
 So one bad call loses the work of at most one step, plus one start of the target.
 For example, `"abc".repeat("88888888")` makes JerryScript exit with an out-of-memory error, and the tool counts it as `exit`.
 A slow step can reach the time limit just after a probe line.
-So a probe goes to the skip list only at its second time-out.
+So a probe goes to the skip list only at its second timeout.
 A new skipped probe can change the numbers of the candidates, so the tool then starts again from candidate 0.
 A longer `--timeout` prevents this on a busy machine.
 
@@ -138,7 +138,7 @@ The operator snippets and the calls with texts use the same rule on their own, w
 
 The rule uses no time, no random numbers, and no order of a hash table.
 So the same target and the same script give the same files with the same names on the same day.
-A time-out depends on the speed of the machine, so a slow machine can leave out a slow candidate.
+A timeout depends on the speed of the machine, so a slow machine can leave out a slow candidate.
 
 ## The Summary
 

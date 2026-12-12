@@ -142,7 +142,7 @@ The output folder must not exist, or it must be empty.
 
 `filter` prints the kept, failed, timed-out, and crashed seeds of each suite, and the name and signal of each crash.
 A crash is an engine bug or a problem of `shims.js`.
-A loaded machine gives some time-outs, so the kept count can change a little from one run to the next.
+A loaded machine gives some timeouts, so the kept count can change a little from one run to the next.
 
 #### Engines
 

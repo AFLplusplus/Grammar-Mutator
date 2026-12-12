@@ -6,7 +6,7 @@ This page lists the other documents.
 ## Guides
 
 - [settings.md](settings.md): all settings of the mutator, with their defaults and effects
-- [customizing-grammars.md](customizing-grammars.md): the JSON grammar format, ANTLR 4 grammars and their limits, and the parse time limit
+- [customizing-grammars.md](customizing-grammars.md): the JSON format and its check, ANTLR 4 grammars and their limits, ambiguous grammars, and the Ruby `.g4` grammar
 - [building-grammar-mutator.md](building-grammar-mutator.md): the full build steps, to fork the project, fix bugs, or contribute
 - [sample-fuzzing-targets.md](sample-fuzzing-targets.md): build the sample targets `json-parser` and `mruby`
 - [javascript-seeds.md](javascript-seeds.md): make JavaScript seeds from the test suites of JavaScript engines
@@ -23,12 +23,15 @@ This page lists the other documents.
 - [chunk-store.md](chunk-store.md): the store of subtrees for the splicing mutation, and the donor files
 - [statistics-file.md](statistics-file.md): the values of the statistics file
 
-## Results
+## Campaigns
 
-- [benchmarks/README.md](benchmarks/README.md): the benchmark program and how to record a result
 - [campaigns/README.md](campaigns/README.md): the smoke campaign: how to run it, its seeds, and the comparison of the tools
 - [baselines.md](baselines.md): the other fuzzers of the campaign and the rules of a fair comparison
 - [coverage.md](coverage.md): the source coverage builds of the campaign targets, the coverage replay of a corpus, and the reports
+
+## Results
+
+- [benchmarks/README.md](benchmarks/README.md): the benchmark program and how to record a result
 - [validity/README.md](validity/README.md): the validity check of the outputs of each mutation stage
 - [flat-tree-performance.md](flat-tree-performance.md): the speed and the memory of the flat tree, compared with release 1.4.0
 - [chunk-store-performance.md](chunk-store-performance.md): the speed and the memory of the flat chunk store, compared with release 1.5.0

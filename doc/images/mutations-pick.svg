@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="520" viewBox="0 0 760 520" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
 <title id="title">One pick of a queue entry</title>
-<desc id="desc">Each fuzz step of a pick does four checks in order: the step limit and the time limit, a rules turn on every second step while rules pairs are left, a token slot of the token counter (with no candidate text, no output), and else a draw by weight among the random, random recursive, and splicing mutations. The edit of the mutation gives the output. A duplicate or too big output gets no run, but it counts as a step.</desc>
+<desc id="desc">Each fuzz step of a pick does four checks in order: the step limit and the time limit, a rules turn on every second step while rules pairs are left, a token slot of the token counter (with no candidate text, no output), and else a draw by weight among the random, random recursive, and splicing mutations. The token slots take the share N / (N + W), and W is the sum of the three step weights of the pick. The edit of the mutation gives the output. A duplicate or too big output gets no run, but it counts as a step.</desc>
 
 <style>
   .bg { fill: #ffffff; }
@@ -123,7 +123,7 @@
 <text x="510" y="426" class="t2" font-size="12" text-anchor="start">Each output counts as a step,</text>
 <text x="510" y="442" class="t2" font-size="12" text-anchor="start">also a dropped output.</text>
 
-<text x="20" y="466" class="t2" font-size="12" text-anchor="start">The next step starts again at check 1. N is TOKEN_MUTATION_STEPS, and W is the sum of the three configured step weights.</text>
+<text x="20" y="466" class="t2" font-size="12" text-anchor="start">The next step starts again at check 1. N is TOKEN_MUTATION_STEPS, and W is the sum of the three step weights of the pick.</text>
 <text x="20" y="484" class="t2" font-size="12" text-anchor="start">A token step gives one token leaf a new text: a TOKEN_DICT text of its type, the text of another token</text>
 <text x="20" y="500" class="t2" font-size="12" text-anchor="start">of its type in the tree, or a boundary number.</text>
 </svg>

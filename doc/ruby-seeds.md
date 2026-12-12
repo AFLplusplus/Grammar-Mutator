@@ -108,8 +108,8 @@ DEST/summary.txt                        the pin, the counts, the drop reasons
 |---|---|
 | `no-end` | The block has no end line with the indent of its head. |
 | `empty` | The body has only white space. |
-| `process` | The body can start a shell command: `IO.popen`, `IO._popen`, `open("\|...`, `%x(`, or a pair of backticks on one line (also in a string or a comment). A mutated command would run in a shell on each run. |
-| `network` | The body uses a socket class, such as `Socket`, `Addrinfo`, or `TCPSocket`. A mutated address would make each run send packets. |
+| `process` | The body can start a shell command: `IO.popen`, `IO._popen`, `open("\|...`, `%x(`, or a pair of backticks on one line. The filter also finds these forms in a string or a comment. A mutated command runs in a shell on each run. |
+| `network` | The body uses a socket class, such as `Socket`, `Addrinfo`, or `TCPSocket`. A mutated address makes each run send packets. |
 | `too-large` | The seed has more than 16,384 bytes. It parses slowly, and one mutation changes only a small part of it. |
 | `duplicate` | An earlier seed has the same bytes. |
 

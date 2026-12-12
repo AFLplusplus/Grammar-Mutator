@@ -55,7 +55,8 @@ uv run python -m grammar_mutator.grammar.alternatives grammars/ruby.json > weigh
 ```
 
 Add `--contains TEXT` to list only the alternatives whose text has `TEXT`.
-Then remove the alternatives that you do not change, and set the weights.
+Then remove the alternatives that you do not change.
+Set the weights of the alternatives that stay.
 For a `.g4` grammar, use the JSON grammar of the build: `grammars/g4_grammar.json`, or `f1/grammar.json` in a CMake build folder.
 
 To check a weight file against the grammar, add `--check`:

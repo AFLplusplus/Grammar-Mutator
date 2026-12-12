@@ -62,7 +62,7 @@ Because of the flat tree, the time for each output grows only about 4 times from
 ![Store memory and peak memory](images/chunk-store-performance-memory.svg)
 
 The store memory is the growth of the heap in use while the store adds all trees of a set.
-The trees are loaded before.
+All trees are in memory before the adds start.
 
 For the JavaScript seeds, most of the peak memory is the ANTLR parse cache, so the store changes the peak less there.
 For the Ruby seeds, the peak is 19.5 MiB with release 1.5.0 and 19.1 MiB with the flat chunk store.

@@ -1,4 +1,4 @@
-# Source coverage
+# Source Coverage
 
 The AFL++ edge count of a run depends on the instrumentation of AFL++, its
 map size, and its hash collisions. Other fuzzers count their coverage in
@@ -6,7 +6,7 @@ other ways. Source coverage counts the lines, regions, and functions of the
 target sources that a corpus runs. One coverage build measures the corpus of
 each tool in the same way, so the results of two tools compare.
 
-## How it works
+## How It Works
 
 The campaign image builds each target two times: a coverage build, and a
 second build that proves which functions no test case can reach. The proof
@@ -16,7 +16,7 @@ reachable code that the list does not name (scope `included`).
 
 ![The reachable code](images/coverage-reachable.svg)
 
-## The coverage builds
+## The Coverage Builds
 
 | Target | Coverage binary | Build options |
 |---|---|---|
@@ -42,7 +42,7 @@ After each coverage build, [cov-check](../campaign/coverage/cov-check) runs
 the binary once and prints the totals line of `llvm-cov report`. If a step
 fails, or if `llvm-cov` gives no totals line, the image build stops.
 
-### Add a target
+### Add a Target
 
 1. Copy the engine source to `/opt/coverage/<target>/`. Do not change the
    campaign build.
@@ -50,10 +50,10 @@ fails, or if `llvm-cov` gives no totals line, the image build stops.
    `CC=/opt/coverage/bin/cov-clang` and once with `gc-clang`.
 3. Set `LLVM_PROFILE_FILE=/dev/null` for the builds, so that the tools that
    the build runs write no profile.
-4. Link the harness with each build, and run the steps of
-   [The not-linked step](#the-not-linked-step).
+4. Link the harness with each build.
+5. Run the steps of [The Not-Linked Step](#the-not-linked-step).
 
-## Replay a corpus
+## Replay a Corpus
 
 Each run of the coverage binary writes a raw profile to the file of
 `LLVM_PROFILE_FILE`. The profile runtime makes an empty file at the start
@@ -89,7 +89,7 @@ python -m grammar_mutator.coverage.profile CORPUS PROFDATA [--timeout-ms N] [--j
 
 `run` writes the merged profile `corpus.profdata` to `OUT`, and
 `seeds.profdata` for `--seeds`. It also writes the reports `coverage.json`
-(see [The JSON report](#the-json-report)) and `coverage.md`. The reports
+(see [The JSON Report](#the-json-report)) and `coverage.md`. The reports
 name each run that wrote no profile ("lost runs"). `diff` compares the
 profiles of two corpora `A` and `B` of one coverage build, for example the
 queues of two tools. `summary` prints one table row for each subfolder of
@@ -124,7 +124,7 @@ working folder, because some test cases write files to the current folder.
 Two replays of one corpus can still differ a little. For example, the
 JerryScript harness seeds `Math.random` with the time.
 
-### The stages of a queue
+### The Stages of a Queue
 
 AFL++ puts the stage that found a queue entry in the `op:` part of the file
 name. The replay groups the test cases by this label:
@@ -157,7 +157,7 @@ function, as in `llvm-cov`. A region is covered if one of these records
 covers it. So a region set can count more regions than the `llvm-cov` total,
 but not fewer.
 
-### Coverage above the seeds
+### Coverage above the Seeds
 
 With `--seeds` or `--seeds-profile`, the report gives the regions and
 functions above the seeds and only in the seeds. An AFL++ queue holds the
@@ -166,7 +166,7 @@ keeps the AFL++ coverage, not the source coverage. Replay the seed set once
 for each target. Give its profile to the replay of each queue with
 `--seeds-profile`.
 
-## Excluded code
+## Excluded Code
 
 A coverage build can hold code that no test case can reach. So the report
 gives each value in the scopes `all` and `included`. The exclude list of
@@ -256,7 +256,7 @@ with an error, `cov-traps` writes no `traps.c` and prints no option.
 The check also fails when a proof names code that the build does not hold,
 for example a macro that no linked function uses.
 
-#### The effect of an option
+#### The Effect of an Option
 
 An option proof changes the program, not only the count: the status build
 keeps the feature, but the coverage build does not. In JerryScript, a file
@@ -266,7 +266,7 @@ use of a socket class. The mruby build also leaves out the gem
 gems leaves the count, although the status build runs it for each test case.
 To keep a feature in the count, remove its option line from the proof file.
 
-#### The second build
+#### The Second Build
 
 The proof "not linked" needs a second build of the same sources, options,
 and proof inputs, with no coverage flags. `gc-clang` (a link to
@@ -289,17 +289,18 @@ The proof is sound only under these conditions:
 The strict replay stays the guard: if a test case covers a function of the
 list, the replay fails.
 
-#### The proofs of QuickJS
+#### The Proofs of QuickJS
 
 The QuickJS proof file, [quickjs.txt](../campaign/coverage/proofs/quickjs.txt),
 has no proof line, so its code leaves the count only as "not in the target"
-or "not linked". An option would remove code that a test case can reach,
-for example the `std` and `os` modules. QuickJS has no dead assert macro,
-because its asserts use the `assert` of the C library. The harness runs a
-test case as `qjs --script -I shims.js FILE` does (see
+or "not linked". A test case can reach each feature of the status build,
+for example the `std` and `os` modules, so the file has no option line.
+QuickJS has no dead assert macro, because its asserts use the `assert` of
+the C library. The harness runs a test case as
+`qjs --script -I shims.js FILE` does (see
 [harness-status.md](harness-status.md#quickjs)).
 
-#### The not-linked step
+#### The Not-Linked Step
 
 The image runs these steps for each target (see the late layer of
 [campaign/Dockerfile](../campaign/Dockerfile)):
@@ -338,7 +339,7 @@ all, excluded, and reachable regions:
 python -m grammar_mutator.coverage.reachable report EXCLUDE COVERAGE_JSON
 ```
 
-#### Strict replay
+#### Strict Replay
 
 `replay.py run ... --exclude FILE --exclude-strict` checks the list against
 the corpus. After the replay and the reports, the run fails with exit code 3
@@ -354,7 +355,7 @@ in these cases:
 Without `--exclude-strict`, the behavior does not change. The replay of a
 campaign is strict for each target.
 
-## The JSON report
+## The JSON Report
 
 `coverage.md` gives the runs, the totals, the stages, the lost runs, and the
 files. It also gives the coverage above the seeds and only in the seeds.
@@ -388,7 +389,7 @@ The fields of a scope:
 `diff --json` writes an object with `format`, `version`, `a` and `b` (the
 names), `exclude`, and `scopes`, with one difference for each scope.
 
-## Replay a campaign
+## Replay a Campaign
 
 `campaign/run-campaign.sh --replay DIR` replays the queues of the campaign
 result `DIR` in the campaign image.

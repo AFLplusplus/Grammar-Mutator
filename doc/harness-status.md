@@ -57,7 +57,7 @@ The record has these fields:
 
 ## Deferred Start
 
-A harness that is built with an AFL++ compiler (`afl-clang-fast`, `afl-clang-lto`, or `afl-gcc-fast`) can start the fork server late.
+An AFL++ compiler (`afl-clang-fast`, `afl-clang-lto`, or `afl-gcc-fast`) lets a harness start the fork server late.
 AFL++ calls this the deferred fork server.
 Each run is then a copy of the process at the call of `__AFL_INIT()`, so the work before the call runs only once:
 

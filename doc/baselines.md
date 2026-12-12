@@ -178,7 +178,7 @@ the run.
 Nautilus has no time limit, so the run step
 (`grammar_mutator.campaign.baselines run`) stops it with SIGINT at the end
 of the time. Nautilus writes its queue to `WORKDIR/outputs/queue`, the
-crashes to `outputs/signaled`, and the time-outs to `outputs/timeout`.
+crashes to `outputs/signaled`, and the timeouts to `outputs/timeout`.
 
 ### Fuzzilli
 
@@ -267,12 +267,12 @@ A Nautilus or Fuzzilli run has no AFL++ files. The collect step
 | Key | Value |
 |---|---|
 | `tool` | `nautilus` or `fuzzilli` (`afl++` for an AFL++ run with a dictionary) |
-| `stop` | `deadline` (the time ran out), `signal`, `exit` (the tool stopped), `start-limit` (the import took too long), or `no-start` (the tool stopped in the import) |
+| `stop` | How the run ended. `deadline`: the time ran out. `signal`: the run step got SIGINT or SIGTERM. `exit`: the tool stopped. `start-limit`: the import took too long. `no-start`: the tool stopped in the import. |
 | `import_seconds`, `fuzz_seconds` | the import time at the start of the run, and the run time after it |
 | `execs` | all executions, also those of the import |
 | `corpus` | the corpus files for the replay |
 | `crashes` | the crash files (Fuzzilli: the unique crashes) |
-| `timeouts` | the time-outs (Fuzzilli: its count; Nautilus: its time-out files) |
+| `timeouts` | the timeouts (Fuzzilli: its count; Nautilus: its timeout files) |
 | `crashes_total` | the crashes that the tool counted |
 | `tool_coverage`, `correctness_rate`, `timeout_rate`, `tool_corpus`, `interesting_samples` | the last statistics of Fuzzilli |
 | `tool_import_seconds` | the import time that Fuzzilli logs |
@@ -319,7 +319,7 @@ all corpus files run in the targets with the target commands above. The
 collect step writes the corpus files to `queue.tar.gz` in the result folder
 of the run (members `queue/<name>`), as an AFL++ run keeps its queue. An
 empty corpus gives no archive. So `--replay` replays these runs as it
-replays the AFL++ runs (see [Replay a campaign](coverage.md#replay-a-campaign)).
+replays the AFL++ runs (see [Replay a Campaign](coverage.md#replay-a-campaign)).
 
 ## Limits
 

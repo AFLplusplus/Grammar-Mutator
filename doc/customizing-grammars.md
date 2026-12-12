@@ -103,7 +103,7 @@ The tool skips a file that it cannot parse, prints the reason, and goes on:
 - `syntax error`: ANTLR rejects the file.
 - `parser limit`: the nesting is too deep (more than 200000 parser rule levels), or the grammar code throws an error.
 - `duplicate name`: another file already has this tree name.
-- `no match`: a bug. Please report it with the file.
+- `no match`: a bug. Report it with the file.
 
 A queue entry with no tree stays in the queue, but the custom mutator does not change it (see [Failed Parses](parsing.md#failed-parses)).
 
@@ -153,7 +153,8 @@ With the 1,191 mruby test seeds of the smoke campaign (see [ruby-seeds.md](ruby-
 The local changes add three frequent forms: a keyword as a method name (`x.class`), a call after `.` with arguments and no parentheses, and `yield 1`.
 The later sigil change makes `@x` or `$!` one token, and one more seed then parses.
 The seeds that still fail often use a form out of the [scope of the grammar](../grammars/g4/ruby/README.md#scope) at the first error.
-Other frequent forms are an operator or variable symbol (`:<`, `:@a`), a method call with a constant name (`Complex(1, 2)`), and a beginless range (`(..10)`).
+Three other frequent forms at the first error are not in that scope list.
+They are an operator or variable symbol (`:<`, `:@a`), a method call with a constant name (`Complex(1, 2)`), and a beginless range (`(..10)`).
 
 Three 1-hour `ruby-custom` runs for each grammar used these seeds with an older prelude.
 The `.g4` runs reached 18,640 edges (mean) and the `ruby.json` runs 14,474, and the same seeds alone reach 13,426.

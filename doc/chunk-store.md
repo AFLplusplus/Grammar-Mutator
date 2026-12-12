@@ -93,7 +93,7 @@ The mutator copies the records of the chunk into a tree only if AFL++ keeps the 
 
 `CHUNK_STORE_MAX_MB` limits the memory of the store.
 Before an add, the store calculates how much it grows if all nodes of the entry are new.
-If it would go above the limit, it does not add the entry, and it keeps the chunks that it has.
+If this growth goes above the limit, the store does not add the entry, and it keeps the chunks that it has.
 The donor files go into the store first, so they share the limit with the queue entries.
 `full_adds` in the [statistics file](statistics-file.md) counts the new queue entries that the store did not add.
 `chunks` and `chunk_kb` show the size of the store.

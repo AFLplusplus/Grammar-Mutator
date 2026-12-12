@@ -176,7 +176,8 @@ The file is a JSON object from a token type to a list of texts.
 The key of a token type is its key in the JSON grammar of the build: `grammars/g4_grammar.json`, or `f1/grammar.json` in a CMake build folder.
 A text is a JSON string of 1 to 256 bytes, and it can hold any byte, also `\u0000`.
 The mutator removes repeated texts, and it reads each object of a repeated key.
-If the file is bad, the mutator prints a message and stops at the start.
+If the mutator cannot read the file, or the file is bad, it prints a message and stops at the start.
+A bad file has a format error, an unknown token type, or a text of 0 or more than 256 bytes.
 To find the problems before a run, check the file against the parse map of the build:
 
 ```bash
