@@ -4,6 +4,17 @@
 
    Usage: mruby-status FILE...
 
+   Built with an AFL++ compiler (afl-clang-fast, afl-clang-lto, or
+   afl-gcc-fast), the fork server starts late. It starts after the engine
+   start and after the run of all files but the last. Each run then reads and
+   runs only the last file, in a copy of that state.
+
+   An error of an earlier file gives its exit code and no report. It happens
+   before the fork server starts, so afl-fuzz stops at its start. In a build
+   with no deferred start (for example gcc in QEMU mode), the error happens
+   in each run. The statistics file then counts each run in `status_none` and
+   `<stage>_none`.
+
    The harness runs one file as the `mruby` command runs its program file:
    ARGV is empty, $0 is the file name, and $DEBUG is false. A compiled mruby
    file (RITE) runs as compiled code. More files run in order in the same
@@ -13,8 +24,8 @@
    - a parse error or a code generation error of the last file:
      GM_RESULT_SYNTAX;
    - an exception of the run of the last file: GM_RESULT_ERROR;
-   - an error or a call of `exit` in an earlier file: GM_RESULT_OTHER (the
-     run stops there);
+   - an error or a call of `exit` in an earlier file: no report (the run
+     stops there);
    - else GM_RESULT_OK. A call of `exit` in the last file also gives
      GM_RESULT_OK.
 
@@ -245,7 +256,6 @@ int main(int argc, char **argv) {
 
     mrb_print_error(mrb);
     mrb_close(mrb);
-    gm_status_report(status, GM_RESULT_OTHER, 0, GM_STOP_NONE);
     return 1;
 
   }
@@ -262,12 +272,20 @@ int main(int argc, char **argv) {
 
   uint32_t result = GM_RESULT_OK, error = 0, stop = GM_STOP_NONE;
   int      code = 0;
+  bool     started = false;  // true when a run reports on its own file
   uint8_t *src = NULL;
 
   for (int i = 1; i < argc; ++i) {
 
     bool   last = i == argc - 1;
     size_t len = 0;
+    if (last) {
+
+      harness_start();
+      started = true;
+
+    }
+
     free(src);
     src = read_file(argv[i], &len);
     if (!src) {
@@ -299,25 +317,18 @@ int main(int argc, char **argv) {
       // A call of exit ends the run with its status, as in mruby. In an
       // earlier file, the last file does not run.
       code = MRB_EXC_EXIT_STATUS(mrb, exc);
-      if (last) {
-
-        stop = backtrace_offset(mrb, exc, argv[i], src, len);
-
-      } else {
-
-        result = GM_RESULT_OTHER;
-        error = error_class(mrb, exc);
-        stop = GM_STOP_NONE;
-
-      }
-
+      if (last) stop = backtrace_offset(mrb, exc, argv[i], src, len);
       break;
 
     }
 
     code = 1;
+    // mruby prints a run error. The parser and the code generator print
+    // their errors.
+    if (ran == RAN_ERROR) mrb_print_error(mrb);
+    if (!last) break;  // an earlier file gives no report
     error = exc ? error_class(mrb, exc) : ran == RAN_SYNTAX ? ERROR_SYNTAX : 0;
-    if (!last || ran == RAN_OTHER) {
+    if (ran == RAN_OTHER) {
 
       result = GM_RESULT_OTHER;
       stop = GM_STOP_NONE;
@@ -333,14 +344,11 @@ int main(int argc, char **argv) {
 
     }
 
-    // mruby prints a run error. The parser and the code generator print
-    // their errors.
-    if (ran == RAN_ERROR) mrb_print_error(mrb);
     break;
 
   }
 
-  gm_status_report(status, result, error, stop);
+  if (started) gm_status_report(status, result, error, stop);
   mrb_gc_arena_restore(mrb, ai);
   mrb_ccontext_free(mrb, c);
   mrb_close(mrb);

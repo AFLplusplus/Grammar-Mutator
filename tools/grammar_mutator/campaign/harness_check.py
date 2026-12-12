@@ -144,7 +144,8 @@ def jerry_cases(case: Case, other: Other) -> None:
         1,
     )
 
-    case("error in an earlier file", [b"zz;\n", b"print(1)\n"], OTHER, ERROR_REFERENCE, STOP_NONE, 1)
+    # The common work gives no report (the fork server has not started)
+    case("error in an earlier file", [b"zz;\n", b"print(1)\n"], NONE, ERROR_NONE, STOP_NONE, 1)
 
     case("thrown value that is not an error", [b"throw 5;\n"], ERROR, ERROR_NONE, 0, 1)
 
@@ -211,8 +212,9 @@ def mruby_cases(case: Case, other: Other) -> None:
     # As with "mruby -r", each file has its own top-level local variables
     case("own local variables of each file", [b"x = 1\n", b"p x\n"], ERROR, MRB_NO_METHOD, 0, 1)
 
-    case("error in an earlier file", [b"zz\n", b"puts 1\n"], OTHER, MRB_NO_METHOD, STOP_NONE, 1)
-    case("parse error in an earlier file", [b"b = )\n", b"puts 1\n"], OTHER, MRB_SYNTAX, STOP_NONE, 1)
+    # The common work gives no report (the fork server has not started)
+    case("error in an earlier file", [b"zz\n", b"puts 1\n"], NONE, MRB_NONE, STOP_NONE, 1)
+    case("parse error in an earlier file", [b"b = )\n", b"puts 1\n"], NONE, MRB_NONE, STOP_NONE, 1)
 
     # Bytes that are not valid Ruby text: a result, no crash
     other("NUL byte", b"a = 1\x00\n")

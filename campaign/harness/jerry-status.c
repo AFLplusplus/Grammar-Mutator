@@ -4,6 +4,18 @@
 
    Usage: jerry-status FILE...
 
+   Built with an AFL++ compiler (afl-clang-fast, afl-clang-lto, or
+   afl-gcc-fast), the fork server starts late. It starts after the engine
+   start and after the run of all files but the last (the helper script
+   shims.js). Each run then reads and runs only the last file, in a copy of
+   that state.
+
+   A failure of an earlier file gives exit code 1 and no report. It happens
+   before the fork server starts, so afl-fuzz stops at its start. In a build
+   with no deferred start (for example gcc in QEMU mode), the failure happens
+   in each run. The statistics file then counts each run in `status_none` and
+   `<stage>_none`.
+
    The harness runs the files in order, as the `jerry` shell does, with the
    same global functions (assert, gc, print, sourceName, createRealm) and the
    same handler for rejected promises. It reports on the last file:
@@ -11,7 +23,7 @@
    - a parse exception of the last file: GM_RESULT_SYNTAX;
    - an exception of the run of the last file, or of a job after it:
      GM_RESULT_ERROR;
-   - an exception of an earlier file: GM_RESULT_OTHER;
+   - an exception of an earlier file: no report;
    - else GM_RESULT_OK.
 
    `error` is the jerry_error_t value of the exception (JERRY_ERROR_NONE for a
@@ -235,12 +247,20 @@ int main(int argc, char **argv) {
 
   uint32_t result = GM_RESULT_OK, error = 0, stop = GM_STOP_NONE;
   int      code = 1;
+  bool     started = false;  // true when a run reports on its own file
   uint8_t *src = NULL;
 
   for (int i = 1; i < argc; ++i) {
 
     bool   last = i == argc - 1;
     size_t len = 0;
+    if (last) {
+
+      harness_start();
+      started = true;
+
+    }
+
     free(src);
     src = read_file(argv[i], &len);
     if (!src) {
@@ -263,9 +283,15 @@ int main(int argc, char **argv) {
 
     if (jerry_value_is_exception(parsed)) {
 
-      result = last ? GM_RESULT_SYNTAX : GM_RESULT_OTHER;
-      error = error_class(parsed);
-      stop = last ? parse_error_offset(parsed) : GM_STOP_NONE;
+      // An earlier file gives no report
+      if (last) {
+
+        result = GM_RESULT_SYNTAX;
+        error = error_class(parsed);
+        stop = parse_error_offset(parsed);
+
+      }
+
       jerryx_print_unhandled_exception(parsed);
       goto exit;
 
@@ -275,10 +301,14 @@ int main(int argc, char **argv) {
     jerry_value_free(parsed);
     if (jerry_value_is_exception(ran)) {
 
-      result = last ? GM_RESULT_ERROR : GM_RESULT_OTHER;
-      error = error_class(ran);
-      stop =
-          last ? offset_of(src, len, throw_line, throw_column) : GM_STOP_NONE;
+      if (last) {
+
+        result = GM_RESULT_ERROR;
+        error = error_class(ran);
+        stop = offset_of(src, len, throw_line, throw_column);
+
+      }
+
       jerryx_print_unhandled_exception(ran);
       goto exit;
 
@@ -306,7 +336,7 @@ int main(int argc, char **argv) {
   code = 0;
 
 exit:
-  gm_status_report(status, result, error, stop);
+  if (started) gm_status_report(status, result, error, stop);
   jerry_cleanup();
   free(src);
   return code;
