@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.7.0 (2026-12-12)
+
+<!-- Release notes generated using configuration in .github/release.yml at stable -->
+
+## What's Changed
+* build: move the Python tools into one package that uv manages by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/119
+* feat: count the harness results of each mutation stage by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/120
+* feat: add QuickJS as a target of the smoke campaign by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/121
+* feat: use seeds from the mruby tests in the Ruby campaign runs by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/122
+* feat: add source coverage builds of the campaign targets by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/123
+* feat: replay campaign queues on the coverage builds by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/124
+* feat: add the Ruby .g4 grammar to the campaign and a check of JSON grammars by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/125
+* feat: run Fuzzilli, Nautilus, and AFL++ with a dictionary in the campaign by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/126
+* feat: add REGEN_SIZE_FACTOR to size the regenerated subtree by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/127
+* feat: add POOL_FIRST_PERCENT to take generated children from the chunk store by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/128
+* feat: add ALTERNATIVE_WEIGHTS to weight the alternatives of the grammar by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/129
+* feat: add adaptive weights for the random, recursive, and splicing mutations by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/130
+* feat: resume stopped campaigns by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/131
+* fix: correct rule ids and UTF-8 terminals, and test every sample grammar by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/132
+* ci: run fewer CI jobs by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/133
+* test: remove repeated unit tests by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/134
+* feat: add the comparison options to the campaign by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/138
+* feat: prove the excluded code of the coverage reports by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/139
+* feat: add a report that compares the tools of a campaign by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/140
+* perf: start the status harnesses after the engine start by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/142
+* feat: add FUZZ_PICK_MS to limit the time of one pick by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/143
+* feat: add DONOR_DIR with donor files for the chunk store by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/144
+* feat: add a tool that makes donor snippets by reflection by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/145
+* feat: add texts for token types and a token stage by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/146
+* feat: add operator and result-text donor snippets by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/148
+* feat: add standard literal texts for JavaScript by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/153
+* fix: accept three more forms in the Ruby .g4 grammar by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/147
+* fix: write a Ruby variable with a sigil as one token by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/151
+* fix: write a JS private name and ?. as one token each by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/152
+* feat: prove the excluded code of the QuickJS coverage build by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/149
+* feat: give each data object a section in the second build by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/150
+* docs: shorten the documents and add figures by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/157
+* docs: add the efficacy results of the mutator by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/158
+
+
+**Full Changelog**: https://github.com/AFLplusplus/Grammar-Mutator/compare/v1.6.0...v1.7.0
+
 ## 1.6.0 (2026-12-07)
 
 <!-- Release notes generated using configuration in .github/release.yml at stable -->
