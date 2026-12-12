@@ -63,7 +63,7 @@ release 1.4.0, in the same order. A campaign changes only through speed.
 
 ## Time for Each Fuzz Call
 
-![Time for each fuzz call, release 1.4.0 and the flat tree](flat-tree-performance/time-per-call.svg)
+![Time for each fuzz call, release 1.4.0 and the flat tree](images/flat-tree-performance-time-per-call.svg)
 
 | Seeds | Stored subtrees | Calls | Release 1.4.0 | Flat tree | Change |
 |---|---:|---:|---:|---:|---:|
@@ -84,7 +84,7 @@ release 1.4.0 and 58.8 s with the flat tree.
 
 ## Time for Each Mutation Stage
 
-![Time for each output by mutation stage](flat-tree-performance/stage-times.svg)
+![Time for each output by mutation stage](images/flat-tree-performance-stage-times.svg)
 
 | Stage | JavaScript seeds, 1.4.0 | JavaScript seeds, flat tree | Ruby campaign queue, 1.4.0 | Ruby campaign queue, flat tree |
 |---|---:|---:|---:|---:|
@@ -103,7 +103,7 @@ subtree.
 
 ## Memory and Tree Files
 
-![Peak memory and tree file size](flat-tree-performance/memory-and-files.svg)
+![Peak memory and tree file size](images/flat-tree-performance-memory-and-files.svg)
 
 | Measure | Release 1.4.0 | Flat tree | Change |
 |---|---:|---:|---:|
@@ -118,7 +118,7 @@ separate nodes, so the flat tree changes the peak less there.
 
 ## Fuzzing Campaigns
 
-![Executions per second in two campaign pairs](flat-tree-performance/campaigns.svg)
+![Executions per second in two campaign pairs](images/flat-tree-performance-campaigns.svg)
 
 Each cell gives the result of release 1.4.0, then the result of the flat
 tree.

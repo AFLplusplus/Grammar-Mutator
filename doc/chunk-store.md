@@ -17,7 +17,7 @@ A leaf chunk keeps its value in a byte buffer.
 Any other chunk keeps the ids of the chunks of its children in an array of ids.
 So equal subtrees share one chunk, also when they are parts of larger subtrees.
 
-![The chunk store after the queue entries [1,22] and [22]](chunk-store/chunk-store.svg)
+![The chunk store after the queue entries [1,22] and [22]](images/chunk-store.svg)
 
 The figure uses the example grammar of [flat-tree.md](flat-tree.md#node-records).
 The entry `[1,22]` adds ten chunks, one for each node.

@@ -72,7 +72,7 @@ as release 1.5.0, in the same order. While the store stays below
 
 ## Time for Each Fuzz Call
 
-![Time for each fuzz call and for each splice](chunk-store-performance/time.svg)
+![Time for each fuzz call and for each splice](images/chunk-store-performance-time.svg)
 
 | Seeds | Stored subtrees | Calls | Release 1.5.0 | Flat chunk store | Change |
 |---|---:|---:|---:|---:|---:|
@@ -123,7 +123,7 @@ tree (see [flat-tree-performance.md](flat-tree-performance.md)).
 
 ## Memory
 
-![Store memory and peak memory](chunk-store-performance/memory.svg)
+![Store memory and peak memory](images/chunk-store-performance-memory.svg)
 
 | Measure | Release 1.5.0 | Flat chunk store | Change |
 |---|---:|---:|---:|
@@ -148,7 +148,7 @@ JavaScript seed trees and 31.7 MiB for the Ruby campaign queue.
 
 ## Fuzzing Campaigns
 
-![Heap of the fuzzer at the end of the 1-hour campaigns](chunk-store-performance/campaigns.svg)
+![Heap of the fuzzer at the end of the 1-hour campaigns](images/chunk-store-performance-campaigns.svg)
 
 Each cell gives the result of release 1.5.0, then the result of the flat
 chunk store. The heap is the heap of the `afl-fuzz` process at the end of

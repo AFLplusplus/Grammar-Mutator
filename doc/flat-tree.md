@@ -12,7 +12,7 @@ Each node comes before its children, and the records of its subtree come right a
 So the subtree of node `i` is the record range `[i, i + size)`.
 All leaf values are in one byte buffer, `vals`.
 
-![The tree of the input [1,22] and its ten node records](flat-tree/flat-tree.svg)
+![The tree of the input [1,22] and its ten node records](images/flat-tree.svg)
 
 The figure uses a small example grammar.
 `<array>` holds `[`, a list of numbers, and `]`.

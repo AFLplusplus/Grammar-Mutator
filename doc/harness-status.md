@@ -13,7 +13,7 @@ The channel is a System V shared memory segment that holds one status record.
 The target gets the id of the segment from an environment variable.
 So the harness needs no file, no pipe, and no library of the mutator:
 
-![The status channel between the mutator, the shared record, and the harness](harness-status/channel.svg)
+![The status channel between the mutator, the shared record, and the harness](images/harness-status-channel.svg)
 
 1. `afl_custom_init` makes the segment before AFL++ starts the target. It puts the id of the segment in the environment variable `GRAMMAR_MUTATOR_STATUS_SHM_ID`. The target gets this variable from `afl-fuzz`.
 2. The harness attaches the segment once, with `gm_status_attach()`.

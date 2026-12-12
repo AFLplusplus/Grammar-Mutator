@@ -114,7 +114,7 @@ Each mutation and each trim step uses one replacement.
 The output is the bytes of the tree, with the bytes of each donor in place of the bytes of its node.
 The byte offsets of the nodes (`byte_off` in [flat-tree.md](flat-tree.md#node-records)) give the cut points, so the mutator writes the output without a new tree:
 
-![The output of an edit](mutations/edit.svg)
+![The output of an edit](images/mutations-edit.svg)
 
 The mutator builds the tree of an output only if AFL++ keeps the output as a new queue entry, or if a trim step succeeds.
 The new queue entry then gets this tree, and the mutator does not parse it.
