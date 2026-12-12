@@ -33,10 +33,6 @@ This page lists the other documents.
 - [flat-tree-performance.md](flat-tree-performance.md): the speed and the memory of the flat tree, compared with release 1.4.0
 - [chunk-store-performance.md](chunk-store-performance.md): the speed and the memory of the flat chunk store, compared with release 1.5.0
 
-The dated folders hold the recorded results:
-
-- Benchmarks: [2026-11-27](benchmarks/2026-11-27/README.md), [2026-11-27-2](benchmarks/2026-11-27-2/README.md)
-- Campaigns: [2026-11-29](campaigns/2026-11-29/README.md), [2026-11-29-2](campaigns/2026-11-29-2/README.md), [2026-11-29-3](campaigns/2026-11-29-3/README.md), [2026-12-01](campaigns/2026-12-01/README.md), [2026-12-01-2](campaigns/2026-12-01-2/README.md), [2026-12-02](campaigns/2026-12-02/README.md), [2026-12-02-2](campaigns/2026-12-02-2/README.md), [2026-12-02-3](campaigns/2026-12-02-3/README.md), [2026-12-02-4](campaigns/2026-12-02-4/README.md)
-- Validity: [2026-12-02](validity/2026-12-02/README.md)
+The README of each results folder lists its dated result folders: [benchmarks](benchmarks/README.md), [campaigns](campaigns/README.md), and [validity](validity/README.md).
 
 [TODO.md](TODO.md) lists ideas for future work.
