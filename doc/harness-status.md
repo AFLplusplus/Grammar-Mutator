@@ -74,14 +74,12 @@ The QuickJS harness has no deferred start.
 Each run starts with the same state of the engine.
 So the random seed of the engine (for example `Math.random` in JerryScript, or `Random` in mruby) is the same in each run.
 
-In the JerryScript and mruby harnesses, the work before the call never gives a report.
-If an earlier file fails, the harness prints the error and stops.
-The exit code is 1, or for mruby the status of a call of `exit`.
-With the deferred start, this happens before the fork server starts.
+In the JerryScript and mruby harnesses, a failed earlier file gives no report.
+The harness prints the error and stops before the fork server starts.
 So `afl-fuzz` stops at the start with "Fork server handshake failed".
 Set `AFL_DEBUG_CHILD=1` to see the error of the harness above this message.
-A build with no deferred start (for example gcc in QEMU mode) has the same failure in each run, with no report.
-The statistics file then counts these runs in `status_none` and `<stage>_none`.
+With another compiler, each run has the same failure and gives no report.
+The statistics file counts these runs in `status_none` and `<stage>_none`.
 
 ## Sample Harnesses
 
@@ -119,16 +117,15 @@ The harness compiles with the flags of `mruby-config`, because these flags chang
 
 ### QuickJS
 
-[campaign/harness/qjs-status.c](../campaign/harness/qjs-status.c) is a sample harness for QuickJS (version 2021-03-27, commit `2788d71e`).
-It runs the files of its command line as `qjs --script -I FILE ... LAST_FILE` does.
+[campaign/harness/qjs-status.c](../campaign/harness/qjs-status.c) runs its files as `qjs --script -I FILE ... LAST_FILE` does, for QuickJS 2021-03-27 (commit `2788d71e`).
 Each file is a script, also if it starts with `import` or `export`.
-For the last file, an exception of the compile step gives `GM_RESULT_SYNTAX`.
-An exception of the run gives `GM_RESULT_ERROR`, also for a `SyntaxError` (for example from `JSON.parse`).
+For the last file, a compile exception gives `GM_RESULT_SYNTAX`.
+A run exception gives `GM_RESULT_ERROR`, also a `SyntaxError` at run time (for example of `JSON.parse`).
 An exception of an earlier file gives `GM_RESULT_OTHER`.
-QuickJS gives the line of an error, but not the column.
-So the stop offset of an error is `GM_STOP_NONE`. For `GM_RESULT_OK`, it is the length of the last file.
+For an error, the stop offset is `GM_STOP_NONE`, because QuickJS gives no column.
+For `GM_RESULT_OK`, it is the length of the last file.
 
-The two JavaScript harnesses use the numbers of `jerry_error_t`, so they give the same number for the same class:
+Both JavaScript harnesses use the numbers of `jerry_error_t`:
 
 | Class | Exception |
 |---:|---|
@@ -143,11 +140,11 @@ The two JavaScript harnesses use the numbers of `jerry_error_t`, so they give th
 | 8 | `AggregateError` |
 | 9 | `InternalError` (QuickJS only: a full stack or full memory) |
 
-The class comes from the first of these prototypes in the prototype chain of the error object.
-So a subclass gets the class of its base, and a change of the `name` property does not change the class.
+The class is the first of these prototypes in the prototype chain of the error object.
+So a subclass gets the class of its base, and the `name` property does not change the class.
 
-After the last file, each JavaScript harness runs the jobs and the timers as the shell of its engine does.
-In both, an unhandled rejection of a promise gives `GM_RESULT_OK`.
+After the last file, both harnesses run the jobs and the timers as their engine shells do.
+An unhandled rejection of a promise gives `GM_RESULT_OK`.
 An exception of a job gives `GM_RESULT_ERROR` in jerry-status.
-In qjs-status, an exception of a job or of a timer keeps `GM_RESULT_OK`, because `qjs` keeps the exit code 0.
+In qjs-status, an exception of a job or a timer keeps `GM_RESULT_OK`, because `qjs` keeps the exit code 0.
 A job that calls `std.exit()` ends the run before the report.

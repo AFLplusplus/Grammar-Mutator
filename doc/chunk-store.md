@@ -32,15 +32,13 @@ The store also has these parts:
 
 ## Adding a Queue Entry
 
-The mutator adds the tree of each new queue entry to the store (`chunk_store_add_tree`):
-
-1. A pass from the last record to the first gives the hash of each subtree, the children before their parent.
-2. If the store has the root, the add stops, and the seen count of the root increases.
-3. Else a pass in pre-order looks up each node. A known subtree gives its chunk id, and the pass skips it. A new node gets a new chunk and goes into the pick list of its type.
-4. Each new chunk gets the ids of its children.
-
+The mutator adds the tree of each new queue entry to the store (`chunk_store_add_tree`).
+A first pass hashes each subtree, the children before their parent.
+If the store has the root, the add stops there, and the seen count of the root increases.
+Else a pass in pre-order skips each known subtree and gives each new node a new chunk.
 Each pass visits each record at most once.
 The add reserves all memory first, so it cannot stop halfway.
+
 A new chunk has the seen count 1.
 Each later place in a new entry adds 1, but not a place inside a larger known subtree.
 So in the figure, `c1`, `c6`, and `c9` have the count 2, but `c7` and `c8` inside `c6` keep 1.

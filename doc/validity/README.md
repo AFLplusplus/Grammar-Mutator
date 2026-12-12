@@ -82,10 +82,8 @@ depend on the speed.
 JerryScript names the error in "Unhandled exception: <Name>". The rules of
 each target are in `TARGETS` (see [How to add a target](#how-to-add-a-target)).
 
-The check runs each output by its relative path in the folder of the
-outputs, so that a message is the same on each run. It keeps the first
-64 KiB of what the target prints. The message is the line that holds the
-error, or else the first line that is not empty.
+The message is the line that holds the error, or else the first line that
+is not empty. The check reads only the first 64 KiB that the target prints.
 
 ## What a result folder holds
 
@@ -108,17 +106,11 @@ error message.
 
 ## How to add a target
 
-Add one entry to the target table (`TARGETS`) of
-`tools/grammar_mutator/campaign/validity.py`. The entry has these fields:
-
-- the command of the target;
-- the rule that reads an error name, and the rule that removes the path
-  from a message;
-- the heading and the grammar name;
-- the name of the mutator build, if it is not the name of the target.
-
-The campaign image must also have the target program, a seed set in
-`/work/seeds/<target>`, and the mutator of the grammar in `/opt/gm-<build>`.
+Add one entry to `TARGETS` in `tools/grammar_mutator/campaign/validity.py`.
+The entry gives the command, the error rules, the heading, the grammar, and
+the mutator build (only if it is not the target name). The campaign image
+must also have the target program, a seed set in `/work/seeds/<target>`, and
+the mutator in `/opt/gm-<build>`.
 
 ## How to compare two results
 
