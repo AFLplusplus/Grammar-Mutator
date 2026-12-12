@@ -52,15 +52,19 @@ static const char *kHeader =
     "recursive_ok, recursive_syntax, recursive_error, recursive_other, "
     "recursive_none, splice_outputs, splice_ok, splice_syntax, splice_error, "
     "splice_other, splice_none, random_weight, recursive_weight, "
-    "splice_weight, pick_time_limits";
+    "splice_weight, pick_time_limits, donor_files, donor_failed";
 // The number of values in a line
-static const size_t kColumns = 51;
+static const size_t kColumns = 53;
 // The first stage column, and the columns of each stage: outputs, ok,
 // syntax, error, other, none
 static const size_t kStageColumn = 23;
 static const size_t kStageWidth = 6;
 // The first of the three columns of the stage weights
-static const size_t   kWeightColumn = 47;
+static const size_t kWeightColumn = 47;
+// The column of pick_time_limits
+static const size_t kPickLimitColumn = 50;
+// The column of donor_files; donor_failed comes after it
+static const size_t   kDonorColumn = 51;
 static const uint64_t kSecond = 1000000000ull;
 
 // The lines of the file "path", without the line ends
@@ -114,6 +118,7 @@ class MutatorStatsFile : public ::testing::Test {
 
     // A value in the shell must not change the tests
     unsetenv("PARSE_CACHE_STATES");
+    unsetenv("DONOR_DIR");
     unsetenv("OUTPUT_HASHES");
     string tmpl = (fs::temp_directory_path() / "gm_stats_XXXXXX").string();
     ASSERT_NE(mkdtemp(tmpl.data()), nullptr);
@@ -383,7 +388,7 @@ static void stats_weight_check(const vector<string> &first,
 
 }
 
-// The picks that the time limit ended: the last column
+// The picks that the time limit ended
 static void stats_pick_limit_act(mutator_stats_t *stats) {
 
   mutator_stats_count_pick_time_limit(stats);
@@ -395,11 +400,38 @@ static void stats_pick_limit_act(mutator_stats_t *stats) {
 static void stats_pick_limit_check(const vector<string> &first,
                                    const vector<string> &last) {
 
-  EXPECT_EQ(first.back(), "0");
-  EXPECT_EQ(last.back(), "2");
+  EXPECT_EQ(first[kPickLimitColumn], "0");
+  EXPECT_EQ(last[kPickLimitColumn], "2");
   EXPECT_EQ(vector<string>(last.begin() + kWeightColumn,
                            last.begin() + kWeightColumn + 3),
             vector<string>({"0", "0", "0"}));
+  EXPECT_EQ(vector<string>(last.begin() + kDonorColumn, last.end()),
+            vector<string>({"0", "0"}));
+
+}
+
+// The donor files that gave a tree, and the donor files that failed
+static void stats_donor_before(mutator_stats_t *stats) {
+
+  mutator_stats_set_donors(stats, 2, 1);
+
+}
+
+static void stats_donor_act(mutator_stats_t *stats) {
+
+  mutator_stats_set_donors(stats, 5, 3);
+  mutator_stats_set_donors(nullptr, 9, 9);  // does nothing
+
+}
+
+static void stats_donor_check(const vector<string> &first,
+                              const vector<string> &last) {
+
+  EXPECT_EQ(vector<string>(first.begin() + kDonorColumn, first.end()),
+            vector<string>({"2", "1"}));
+  EXPECT_EQ(vector<string>(last.begin() + kDonorColumn, last.end()),
+            vector<string>({"5", "3"}));
+  EXPECT_EQ(last[kPickLimitColumn], "0");
 
 }
 
@@ -415,6 +447,7 @@ TEST_F(MutatorStatsFile, ColumnsOfTheCounts) {
       {"weights", stats_weight_before, stats_weight_act, stats_weight_check},
       {"pick_time_limits", nullptr, stats_pick_limit_act,
        stats_pick_limit_check},
+      {"donors", stats_donor_before, stats_donor_act, stats_donor_check},
 
   };
 
@@ -971,6 +1004,44 @@ TEST_F(MutatorStatsMutator, SameOutputsWithStats) {
   EXPECT_TRUE(fs::exists(stats_file(dir / "out1" / "default")));
   EXPECT_EQ(hashes[0].size(), hashes[1].size());
   EXPECT_EQ(hashes[0], hashes[1]);
+
+}
+
+class DonorDir : public MutatorStatsMutator {};
+
+// The donor files of DONOR_DIR have their own two columns. Their parses do
+// not count in the columns of the parses of queue entries.
+TEST_F(DonorDir, HasItsStatisticsColumns) {
+
+  fs::path instance = dir / "out" / "default";
+  fs::path donors = dir / "donors";
+  fs::create_directories(donors);
+  write_entry(donors, "a", valid);
+  write_entry(donors, "b", kNotUtf8);
+  write_entry(donors, "c", valid);
+  setenv("DONOR_DIR", donors.c_str(), 1);
+  ASSERT_NO_FATAL_FAILURE(start("3600", instance));
+  unsetenv("DONOR_DIR");
+  EXPECT_EQ(queue_get(write_entry(instance / "queue", "a", valid)), 1);
+  stop();
+
+  vector<string> lines = read_lines(stats_file(instance));
+  ASSERT_EQ(lines.size(), 3u);
+  EXPECT_EQ(lines[0], kHeader);
+  for (size_t i = 1; i < lines.size(); ++i) {
+
+    vector<string> fields = split_fields(lines[i]);
+    ASSERT_EQ(fields.size(), kColumns);
+    EXPECT_EQ(fields[kDonorColumn], "2");
+    EXPECT_EQ(fields[kDonorColumn + 1], "1");
+
+  }
+
+  vector<string> last = split_fields(lines.back());
+  EXPECT_EQ(last[1], "1");  // parses: only the parse of the queue entry
+  EXPECT_EQ(last[2], "0");  // failed_parses
+  EXPECT_EQ(last[7], "1");  // pick_parses
+  EXPECT_EQ(last[8], "0");  // new_parses
 
 }
 

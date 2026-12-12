@@ -50,6 +50,8 @@ struct mutator_stats {
   uint64_t stage_status[MUTATOR_STAGE_COUNT][GM_RESULT_COUNT];
   // The weights of the random, random recursive, and splicing mutations
   uint64_t weights[STAGE_WEIGHTS_COUNT];
+  // The donor files of DONOR_DIR that gave a tree, and that failed
+  uint64_t donor_files, donor_failed;
 
 };
 
@@ -162,6 +164,15 @@ void mutator_stats_count_pick_time_limit(mutator_stats_t *stats) {
 
 }
 
+void mutator_stats_set_donors(mutator_stats_t *stats, uint64_t files,
+                              uint64_t failed) {
+
+  if (!stats) return;
+  stats->donor_files = files;
+  stats->donor_failed = failed;
+
+}
+
 // Write one line with the current values
 static void write_line(mutator_stats_t *stats) {
 
@@ -215,7 +226,8 @@ static void write_line(mutator_stats_t *stats) {
   for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i)
     fprintf(stats->file, ", %llu", (unsigned long long)stats->weights[i]);
   fprintf(stats->file, ", %llu", (unsigned long long)stats->pick_time_limits);
-  fputc('\n', stats->file);
+  fprintf(stats->file, ", %llu, %llu\n", (unsigned long long)stats->donor_files,
+          (unsigned long long)stats->donor_failed);
   fflush(stats->file);
 
 }
@@ -270,7 +282,8 @@ void mutator_stats_open(mutator_stats_t *stats, const char *instance_dir,
         "recursive_other, recursive_none, splice_outputs, splice_ok, "
         "splice_syntax, splice_error, splice_other, splice_none, "
         "random_weight, "
-        "recursive_weight, splice_weight, pick_time_limits\n",
+        "recursive_weight, splice_weight, pick_time_limits, donor_files, "
+        "donor_failed\n",
         stats->file);
   write_line(stats);
   stats->next_ns = now_ns + stats->interval_ns;

@@ -74,6 +74,16 @@ add_test(
   NAME test_custom_mutator
   COMMAND test_custom_mutator)
 
+add_executable(test_donor_dir test_donor_dir.cpp)
+target_link_libraries(test_donor_dir
+  PRIVATE gtest_main
+  PRIVATE grammarmutator)
+target_include_directories(test_donor_dir
+  PRIVATE ${CMAKE_SOURCE_DIR}/third_party/rxi_map)
+add_test(
+  NAME test_donor_dir
+  COMMAND test_donor_dir)
+
 # Test suite 2:
 # test the tree APIs
 add_executable(test_tree test_tree.cpp)

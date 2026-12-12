@@ -168,8 +168,8 @@ Options:
                    REGEN_SIZE_FACTOR, POOL_FIRST_PERCENT. These names
                    take a word or a path in the container (letters, digits,
                    and _ . / : + -):
-                   ALTERNATIVE_WEIGHTS, STAGE_WEIGHTS. A mutator that does not
-                   read a setting ignores it
+                   ALTERNATIVE_WEIGHTS, STAGE_WEIGHTS, DONOR_DIR. A mutator
+                   that does not read a setting ignores it
   -h, --help       show this text
 EOF
 }
@@ -194,7 +194,7 @@ add_env() {
     REGEN_SIZE_FACTOR|FUZZ_PICK_MS) kind=number ;;
     POOL_FIRST_PERCENT) kind=number ;;
     # A word, or a path in the container
-    ALTERNATIVE_WEIGHTS|STAGE_WEIGHTS) kind=word ;;
+    ALTERNATIVE_WEIGHTS|STAGE_WEIGHTS|DONOR_DIR) kind=word ;;
     *) die "--env: $name is not a mutator setting" ;;
   esac
   case "$1" in

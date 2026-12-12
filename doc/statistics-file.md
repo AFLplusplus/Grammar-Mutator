@@ -21,11 +21,12 @@ The values come in these groups:
 | Stages | `<stage>_outputs`, `<stage>_ok`, `<stage>_syntax`, `<stage>_error`, `<stage>_other`, `<stage>_none` for each stage | [Results for Each Stage](#results-for-each-stage) |
 | Stage weights | `random_weight`, `recursive_weight`, `splice_weight` | [Stage Weights](#stage-weights) |
 | Pick time limits | `pick_time_limits` | [Fuzz Steps](mutations.md#fuzz-steps) |
+| Donor files | `donor_files`, `donor_failed` | [Donor Files](chunk-store.md#donor-files) |
 
 The file starts with this header line:
 
 ```
-# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, status_ok, status_syntax, status_error, status_other, status_none, chunks, chunk_kb, full_adds, rules_outputs, rules_ok, rules_syntax, rules_error, rules_other, rules_none, random_outputs, random_ok, random_syntax, random_error, random_other, random_none, recursive_outputs, recursive_ok, recursive_syntax, recursive_error, recursive_other, recursive_none, splice_outputs, splice_ok, splice_syntax, splice_error, splice_other, splice_none, random_weight, recursive_weight, splice_weight, pick_time_limits
+# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, status_ok, status_syntax, status_error, status_other, status_none, chunks, chunk_kb, full_adds, rules_outputs, rules_ok, rules_syntax, rules_error, rules_other, rules_none, random_outputs, random_ok, random_syntax, random_error, random_other, random_none, recursive_outputs, recursive_ok, recursive_syntax, recursive_error, recursive_other, recursive_none, splice_outputs, splice_ok, splice_syntax, splice_error, splice_other, splice_none, random_weight, recursive_weight, splice_weight, pick_time_limits, donor_files, donor_failed
 ```
 
 Each line after it holds these values:
@@ -33,9 +34,9 @@ Each line after it holds these values:
 | Value | Meaning |
 |---|---|
 | `unix_time` | The time of the line, in seconds since 1970 |
-| `parses` | The number of test cases that the mutator parsed. The mutator parses only a test case that has no usable tree file. |
-| `failed_parses` | The number of parses that gave no tree |
-| `limit_parses` | The number of parses that passed the time limit (see `PARSE_TIME_BUDGET_MS`) |
+| `parses` | The number of queue entries that the mutator parsed. The mutator parses only a test case that has no usable tree file. The parses of the donor files do not count. |
+| `failed_parses` | The number of parses of queue entries that gave no tree |
+| `limit_parses` | The number of parses of queue entries that passed the time limit (see `PARSE_TIME_BUDGET_MS`) |
 | `parser_states` | The number of states in the prediction cache of the ANTLR parser |
 | `lexer_states` | The number of states in the prediction cache of the ANTLR lexer |
 | `heap_kb` | The heap in use of the whole `afl-fuzz` process, in KB |
@@ -59,6 +60,8 @@ Each line after it holds these values:
 | `<stage>_ok`, `<stage>_syntax`, `<stage>_error`, `<stage>_other`, `<stage>_none` | The runs of the fuzz outputs of the stage, by the result that the harness reported, as for the `status_` values |
 | `random_weight`, `recursive_weight`, `splice_weight` | The weights of the random, random recursive, and splicing mutations. See [Stage Weights](#stage-weights). |
 | `pick_time_limits` | The picks that `FUZZ_PICK_MS` ended. A pick counts once. The value stays 0 with no limit. |
+| `donor_files` | The donor files of `DONOR_DIR` that gave their subtrees to the chunk store. See [Donor Files](chunk-store.md#donor-files). |
+| `donor_failed` | The donor files that the chunk store did not get. These are empty files, files above 1 MiB, files that the mutator cannot read, and files that give no tree. Also the files after the store became full count. |
 
 `parses` is the sum of `pick_parses` and `new_parses`.
 
@@ -83,7 +86,7 @@ The [campaign report](campaigns/README.md) shows a table of these values when th
 
 ## Stage Weights
 
-The 3 values before the last one are the weights of the random, random recursive, and splicing mutations.
+The 3 values after the stage values are the weights of the random, random recursive, and splicing mutations.
 With `STAGE_WEIGHTS=fixed` (the default), they are the weights of the draw, and they do not change.
 These are the step variables, but a value above 1,073,741,823 shows as 1,073,741,823.
 With `STAGE_WEIGHTS=adaptive`, they are the current weights, which change after each 1,000 fuzz outputs (see [Adaptive Weights](mutations.md#adaptive-weights)).

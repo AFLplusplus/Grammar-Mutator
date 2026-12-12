@@ -36,10 +36,20 @@ void chunk_store_init(void);
 // full (CHUNK_STORE_MAX_CHUNKS), it adds nothing and counts a full add.
 void chunk_store_add_tree(tree_t *tree);
 
+// The result of chunk_store_keep_tree
+typedef enum {
+
+  CHUNK_STORE_ADDED,     // the store has the tree now
+  CHUNK_STORE_FULL,      // the bound or CHUNK_STORE_MAX_CHUNKS stopped the add
+  CHUNK_STORE_NO_MEMORY  // memory ran out
+
+} chunk_store_add_t;
+
 // Add the subtrees of an entry that the store took before (a picked entry,
-// or an entry after a trim), as chunk_store_add_tree does. A stop at the
-// bound does not count as a full add.
-void chunk_store_keep_tree(tree_t *tree);
+// or an entry after a trim), or of a donor file, as chunk_store_add_tree
+// does. It does not change the seen counts. A stop at the bound does not
+// count as a full add. If the add stops, the store does not change.
+chunk_store_add_t chunk_store_keep_tree(tree_t *tree);
 
 // The largest number of chunks (the hash table holds twice as many slots)
 #define CHUNK_STORE_MAX_CHUNKS (UINT32_C(1) << 30)

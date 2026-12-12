@@ -386,18 +386,20 @@ static size_t growth(uint32_t cap, size_t need, size_t elem) {
 }
 
 // Add a tree. `entry` is true for a new queue entry: then a stop at the bound
-// counts as a full add.
-static void add_tree(tree_t *tree, bool entry) {
+// counts as a full add. If the bound stops the add, or if memory runs out,
+// the store does not change.
+static chunk_store_add_t add_tree(tree_t *tree, bool entry) {
 
-  if (!tree || !tree->ft.n) return;
+  if (!tree || !tree->ft.n) return CHUNK_STORE_ADDED;
   const ftree_t *t = &tree->ft;
   uint32_t       n = t->n;
 
-  uint64_t *hashes = malloc((size_t)n * sizeof(uint64_t));
-  uint32_t *text = malloc((size_t)n * sizeof(uint32_t));
-  uint32_t *ids = malloc((size_t)n * sizeof(uint32_t));
-  uint32_t *need = NULL;   // the nodes of each type, at most new
-  uint32_t *fresh = NULL;  // the records of the new chunks
+  uint64_t         *hashes = malloc((size_t)n * sizeof(uint64_t));
+  uint32_t         *text = malloc((size_t)n * sizeof(uint32_t));
+  uint32_t         *ids = malloc((size_t)n * sizeof(uint32_t));
+  uint32_t         *need = NULL;   // the nodes of each type, at most new
+  uint32_t         *fresh = NULL;  // the records of the new chunks
+  chunk_store_add_t result = CHUNK_STORE_FULL;
   if (!hashes || !text || !ids) goto oom;
   hash_subtree(t, 0, hashes, text);
 
@@ -406,6 +408,7 @@ static void add_tree(tree_t *tree, bool entry) {
   if (known != CHUNK_NONE) {
 
     if (entry && seens[known] < UINT32_MAX) ++seens[known];
+    result = CHUNK_STORE_ADDED;
     goto done;
 
   }
@@ -597,10 +600,12 @@ static void add_tree(tree_t *tree, bool entry) {
 
   }
 
+  result = CHUNK_STORE_ADDED;
   goto done;
 
 oom:
   perror("chunk_store_add_tree (out of memory)");
+  result = CHUNK_STORE_NO_MEMORY;
 
 done:
   free(hashes);
@@ -608,6 +613,7 @@ done:
   free(ids);
   free(need);
   free(fresh);
+  return result;
 
 }
 
@@ -617,9 +623,9 @@ void chunk_store_add_tree(tree_t *tree) {
 
 }
 
-void chunk_store_keep_tree(tree_t *tree) {
+chunk_store_add_t chunk_store_keep_tree(tree_t *tree) {
 
-  add_tree(tree, false);
+  return add_tree(tree, false);
 
 }
 

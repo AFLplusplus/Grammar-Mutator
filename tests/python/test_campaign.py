@@ -2667,6 +2667,7 @@ class RunCampaignEnvTest(TempDirTest):
             # A path value and a word value
             "ALTERNATIVE_WEIGHTS=/opt/gm-js/grammars/g4/javascript/w-1.json",
             "STAGE_WEIGHTS=adaptive",
+            "DONOR_DIR=/opt/gm-js/snippets/js",
         ]
         for setting in settings:
             with self.subTest(case=setting):

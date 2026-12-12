@@ -3194,6 +3194,7 @@ TEST_F(PickTimeLimit, CountsTheLimitedPicks) {
 
   setenv("GRAMMAR_MUTATOR_STATS_SECONDS", "3600", 1);
   ASSERT_NO_FATAL_FAILURE(restart_with("100"));
+  // The value of the column pick_time_limits in the last line
   auto limited = [&]() {
 
     ifstream       in(out_dir + "/grammar_mutator_stats");
@@ -3201,7 +3202,28 @@ TEST_F(PickTimeLimit, CountsTheLimitedPicks) {
     string         line;
     while (getline(in, line))
       lines.push_back(line);
-    return lines.empty() ? string() : lines.back();
+    if (lines.size() < 2) return string();
+    auto fields = [](const string &text) {
+
+      vector<string> out;
+      size_t         start = 0, end;
+      while ((end = text.find(", ", start)) != string::npos) {
+
+        out.push_back(text.substr(start, end - start));
+        start = end + 2;
+
+      }
+
+      out.push_back(text.substr(start));
+      return out;
+
+    };
+
+    vector<string> header = fields(lines.front());
+    vector<string> last = fields(lines.back());
+    auto   column = std::find(header.begin(), header.end(), "pick_time_limits");
+    size_t index = column - header.begin();
+    return index < last.size() ? last[index] : string();
 
   };
 
@@ -3217,8 +3239,7 @@ TEST_F(PickTimeLimit, CountsTheLimitedPicks) {
 
   afl_custom_deinit(mutator->data);
   mutator->data = afl_custom_init(afl, 0);  // the last line is on disk now
-  string last = limited();
-  EXPECT_EQ(last.substr(last.rfind(", ") + 2), "2") << last;
+  EXPECT_EQ(limited(), "2");
 
 }
 
