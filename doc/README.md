@@ -35,6 +35,7 @@ This page lists the other documents.
 - [validity/README.md](validity/README.md): the validity check of the outputs of each mutation stage
 - [flat-tree-performance.md](flat-tree-performance.md): the speed and the memory of the flat tree, compared with release 1.4.0
 - [chunk-store-performance.md](chunk-store-performance.md): the speed and the memory of the flat chunk store, compared with release 1.5.0
+- [efficacy-results.md](efficacy-results.md): the reachable code that release 1.7.0 covers, compared with other fuzzers and with the setup before the release
 
 The README of each results folder lists its dated result folders: [benchmarks](benchmarks/README.md), [campaigns](campaigns/README.md), and [validity](validity/README.md).
 

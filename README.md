@@ -1,6 +1,8 @@
 # Grammar Mutator - AFL++
 
 [![Grammar Mutator CI](https://github.com/AFLplusplus/Grammar-Mutator/actions/workflows/main.yml/badge.svg)](https://github.com/AFLplusplus/Grammar-Mutator/actions/workflows/main.yml)
+[![Release](https://img.shields.io/github/v/release/AFLplusplus/Grammar-Mutator)](https://github.com/AFLplusplus/Grammar-Mutator/releases)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 A grammar-based custom mutator for AFL++ to handle highly-structured inputs.
 
@@ -10,6 +12,7 @@ A grammar-based custom mutator for AFL++ to handle highly-structured inputs.
 ## Contents
 
 - [Overview](#overview)
+- [Results](#results)
 - [Quick Start](#quick-start)
 - [Prerequisites](#prerequisites)
 - [Building the Grammar Mutator](#building-the-grammar-mutator)
@@ -36,6 +39,27 @@ This repository includes:
 
 The [Nautilus paper](https://www.syssec.ruhr-uni-bochum.de/media/emma/veroeffentlichungen/2018/12/17/NDSS19-Nautilus.pdf) explains tree-based mutation and trimming.
 A [fuzzing writeup on Apache](https://securitylab.github.com/research/fuzzing-apache-1) uses the AFL++ Grammar Mutator.
+
+## Results
+
+In a comparison of 1-hour runs, Grammar-Mutator covers more reachable code than Fuzzilli, Nautilus, and AFL++ with a dictionary.
+Each of its runs is above each run of the other tools, on three script engines:
+
+| Target | Grammar-Mutator (median share of the reachable code) | Lead over the best other tool |
+|---|---:|---|
+| JerryScript 3.0.0 | 87.8% | +6.2 points over Fuzzilli with seeds |
+| mruby 4.0.0 | 69.3% | +19.0 points over AFL++ with a dictionary |
+| QuickJS | 70.0% | +3.4 points over Fuzzilli with seeds |
+
+![Share of the reachable code that each tool covers in 1 hour](doc/images/efficacy-results-comparison.svg)
+
+Three changes of release 1.7.0 give the largest gains.
+They are custom-only mode, donor calls of the builtin functions, and about 10 times as many JerryScript executions per second.
+
+This is a comparison of 1-hour runs, not a comprehensive evaluation.
+Each tool had 3 runs of 1 hour, with the same 100 seeds, on one machine.
+QuickJS is a held-out target: no setting was tuned on it.
+[efficacy-results.md](doc/efficacy-results.md) gives the setup, the gain of each change, and the commands.
 
 ## Quick Start
 

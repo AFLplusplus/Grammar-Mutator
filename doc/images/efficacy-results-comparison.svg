@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="628" viewBox="0 0 760 628" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">Covered reachable code in the final comparison</title>
+<desc id="desc">Median share of the reachable regions. JerryScript: Grammar-Mutator 87.8%, Fuzzilli, seeded 81.7%, seeds alone 60.8%; mruby: Grammar-Mutator 69.3%, AFL++ with a dictionary 50.3%, seeds alone 30.5%; QuickJS: Grammar-Mutator 70.0%, Fuzzilli, seeded 66.6%, seeds alone 47.9%. Each Grammar-Mutator run is above each run of the other tools.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="628" rx="8"/>
+<g font-size="12">
+<text x="20" y="30" class="t1" font-size="16" font-weight="600">Covered reachable code in the final comparison</text>
+<text x="20" y="50" class="t2">100 seeds, 3 runs of 1 hour for each tool. Fuzzilli has no Ruby support.</text>
+<line x1="20" y1="72" x2="44" y2="72" class="line"/>
+<line x1="20" y1="69" x2="20" y2="75" class="line"/>
+<line x1="44" y1="69" x2="44" y2="75" class="line"/>
+<circle cx="32" cy="72" r="4" class="t2"/>
+<text x="52" y="76" class="t2">median run, and the lowest to the highest run</text>
+<line x1="330" y1="65" x2="330" y2="79" class="dash"/>
+<text x="338" y="76" class="t2">the 100 seeds alone</text>
+<text x="740" y="76" class="t2" text-anchor="end">median</text>
+<text x="340" y="100" class="t2" font-size="11" text-anchor="middle">20%</text>
+<text x="427.5" y="100" class="t2" font-size="11" text-anchor="middle">40%</text>
+<text x="515" y="100" class="t2" font-size="11" text-anchor="middle">60%</text>
+<text x="602.5" y="100" class="t2" font-size="11" text-anchor="middle">80%</text>
+<text x="690" y="100" class="t2" font-size="11" text-anchor="middle">100%</text>
+<text x="20" y="130" class="t1" font-size="14" font-weight="600">JerryScript v3.0.0<tspan class="t2" dx="8" font-size="12" font-weight="400">42,192 reachable regions</tspan></text>
+<line x1="340" y1="136" x2="340" y2="256" class="grid"/>
+<line x1="427.5" y1="136" x2="427.5" y2="256" class="grid"/>
+<line x1="515" y1="136" x2="515" y2="256" class="grid"/>
+<line x1="602.5" y1="136" x2="602.5" y2="256" class="grid"/>
+<line x1="690" y1="136" x2="690" y2="256" class="grid"/>
+<line x1="518.5" y1="134" x2="518.5" y2="258" class="dash"/>
+<text x="518.5" y="270" class="t2" font-size="11" text-anchor="middle">seeds alone 60.8%</text>
+<rect x="14" y="137" width="732" height="18" rx="3" class="h1"/>
+<text x="28" y="150" class="t1" font-weight="600">Grammar-Mutator</text>
+<line x1="636.6" y1="146" x2="639.4" y2="146" class="line"/>
+<line x1="636.6" y1="143" x2="636.6" y2="149" class="line"/>
+<line x1="639.4" y1="143" x2="639.4" y2="149" class="line"/>
+<circle cx="636.7" cy="146" r="4" class="t1"/>
+<text x="740" y="150" class="t1" text-anchor="end" font-weight="600">87.8%</text>
+<text x="28" y="170" class="t1">Fuzzilli, seeded</text>
+<line x1="515" y1="166" x2="612.7" y2="166" class="line"/>
+<line x1="515" y1="163" x2="515" y2="169" class="line"/>
+<line x1="612.7" y1="163" x2="612.7" y2="169" class="line"/>
+<circle cx="609.8" cy="166" r="6" class="bg"/>
+<circle cx="609.8" cy="166" r="4" class="t2"/>
+<text x="740" y="170" class="t1" text-anchor="end">81.7%</text>
+<text x="28" y="190" class="t1">Fuzzilli, no seeds</text>
+<line x1="598.6" y1="186" x2="604.8" y2="186" class="line"/>
+<line x1="598.6" y1="183" x2="598.6" y2="189" class="line"/>
+<line x1="604.8" y1="183" x2="604.8" y2="189" class="line"/>
+<circle cx="604" cy="186" r="6" class="bg"/>
+<circle cx="604" cy="186" r="4" class="t2"/>
+<text x="740" y="190" class="t1" text-anchor="end">80.4%</text>
+<text x="28" y="210" class="t1">AFL++, dictionary, no deterministic stage</text>
+<line x1="570.8" y1="206" x2="572" y2="206" class="line"/>
+<line x1="570.8" y1="203" x2="570.8" y2="209" class="line"/>
+<line x1="572" y1="203" x2="572" y2="209" class="line"/>
+<circle cx="571.7" cy="206" r="6" class="bg"/>
+<circle cx="571.7" cy="206" r="4" class="t2"/>
+<text x="740" y="210" class="t1" text-anchor="end">72.9%</text>
+<text x="28" y="230" class="t1">AFL++ with a dictionary</text>
+<line x1="566.4" y1="223" x2="566.4" y2="229" class="line"/>
+<line x1="566.6" y1="223" x2="566.6" y2="229" class="line"/>
+<circle cx="566.6" cy="226" r="6" class="bg"/>
+<circle cx="566.6" cy="226" r="4" class="t2"/>
+<text x="740" y="230" class="t1" text-anchor="end">71.8%</text>
+<text x="28" y="250" class="t1">Nautilus, no seeds</text>
+<line x1="483.3" y1="246" x2="514.4" y2="246" class="line"/>
+<line x1="483.3" y1="243" x2="483.3" y2="249" class="line"/>
+<line x1="514.4" y1="243" x2="514.4" y2="249" class="line"/>
+<circle cx="490.4" cy="246" r="6" class="bg"/>
+<circle cx="490.4" cy="246" r="4" class="t2"/>
+<text x="740" y="250" class="t1" text-anchor="end">54.4%</text>
+<text x="20" y="302" class="t1" font-size="14" font-weight="600">mruby 4.0.0<tspan class="t2" dx="8" font-size="12" font-weight="400">62,021 reachable regions</tspan></text>
+<line x1="340" y1="308" x2="340" y2="388" class="grid"/>
+<line x1="427.5" y1="308" x2="427.5" y2="388" class="grid"/>
+<line x1="515" y1="308" x2="515" y2="388" class="grid"/>
+<line x1="602.5" y1="308" x2="602.5" y2="388" class="grid"/>
+<line x1="690" y1="308" x2="690" y2="388" class="grid"/>
+<line x1="385.8" y1="306" x2="385.8" y2="390" class="dash"/>
+<text x="385.8" y="402" class="t2" font-size="11" text-anchor="middle">seeds alone 30.5%</text>
+<rect x="14" y="309" width="732" height="18" rx="3" class="h1"/>
+<text x="28" y="322" class="t1" font-weight="600">Grammar-Mutator</text>
+<line x1="554.9" y1="318" x2="560.1" y2="318" class="line"/>
+<line x1="554.9" y1="315" x2="554.9" y2="321" class="line"/>
+<line x1="560.1" y1="315" x2="560.1" y2="321" class="line"/>
+<circle cx="555.8" cy="318" r="4" class="t1"/>
+<text x="740" y="322" class="t1" text-anchor="end" font-weight="600">69.3%</text>
+<text x="28" y="342" class="t1">AFL++ with a dictionary</text>
+<line x1="471.8" y1="338" x2="478.6" y2="338" class="line"/>
+<line x1="471.8" y1="335" x2="471.8" y2="341" class="line"/>
+<line x1="478.6" y1="335" x2="478.6" y2="341" class="line"/>
+<circle cx="472.6" cy="338" r="6" class="bg"/>
+<circle cx="472.6" cy="338" r="4" class="t2"/>
+<text x="740" y="342" class="t1" text-anchor="end">50.3%</text>
+<text x="28" y="362" class="t1">AFL++, dictionary, no deterministic stage</text>
+<line x1="467.3" y1="358" x2="470.5" y2="358" class="line"/>
+<line x1="467.3" y1="355" x2="467.3" y2="361" class="line"/>
+<line x1="470.5" y1="355" x2="470.5" y2="361" class="line"/>
+<circle cx="468.3" cy="358" r="6" class="bg"/>
+<circle cx="468.3" cy="358" r="4" class="t2"/>
+<text x="740" y="362" class="t1" text-anchor="end">49.3%</text>
+<text x="28" y="382" class="t1">Nautilus, no seeds</text>
+<line x1="409.4" y1="378" x2="417.5" y2="378" class="line"/>
+<line x1="409.4" y1="375" x2="409.4" y2="381" class="line"/>
+<line x1="417.5" y1="375" x2="417.5" y2="381" class="line"/>
+<circle cx="415.9" cy="378" r="6" class="bg"/>
+<circle cx="415.9" cy="378" r="4" class="t2"/>
+<text x="740" y="382" class="t1" text-anchor="end">37.4%</text>
+<text x="20" y="434" class="t1" font-size="14" font-weight="600">QuickJS 2788d71e<tspan class="t2" dx="8" font-size="12" font-weight="400">38,520 reachable regions</tspan></text>
+<line x1="340" y1="440" x2="340" y2="560" class="grid"/>
+<line x1="427.5" y1="440" x2="427.5" y2="560" class="grid"/>
+<line x1="515" y1="440" x2="515" y2="560" class="grid"/>
+<line x1="602.5" y1="440" x2="602.5" y2="560" class="grid"/>
+<line x1="690" y1="440" x2="690" y2="560" class="grid"/>
+<line x1="462.2" y1="438" x2="462.2" y2="562" class="dash"/>
+<text x="462.2" y="574" class="t2" font-size="11" text-anchor="middle">seeds alone 47.9%</text>
+<rect x="14" y="441" width="732" height="18" rx="3" class="h1"/>
+<text x="28" y="454" class="t1" font-weight="600">Grammar-Mutator</text>
+<line x1="558.5" y1="447" x2="558.5" y2="453" class="line"/>
+<line x1="559.3" y1="447" x2="559.3" y2="453" class="line"/>
+<circle cx="558.6" cy="450" r="4" class="t1"/>
+<text x="740" y="454" class="t1" text-anchor="end" font-weight="600">70.0%</text>
+<text x="28" y="474" class="t1">Fuzzilli, seeded</text>
+<line x1="540.1" y1="470" x2="547.6" y2="470" class="line"/>
+<line x1="540.1" y1="467" x2="540.1" y2="473" class="line"/>
+<line x1="547.6" y1="467" x2="547.6" y2="473" class="line"/>
+<circle cx="543.8" cy="470" r="6" class="bg"/>
+<circle cx="543.8" cy="470" r="4" class="t2"/>
+<text x="740" y="474" class="t1" text-anchor="end">66.6%</text>
+<text x="28" y="494" class="t1">Fuzzilli, no seeds</text>
+<line x1="531.9" y1="490" x2="535.2" y2="490" class="line"/>
+<line x1="531.9" y1="487" x2="531.9" y2="493" class="line"/>
+<line x1="535.2" y1="487" x2="535.2" y2="493" class="line"/>
+<circle cx="535" cy="490" r="6" class="bg"/>
+<circle cx="535" cy="490" r="4" class="t2"/>
+<text x="740" y="494" class="t1" text-anchor="end">64.6%</text>
+<text x="28" y="514" class="t1">AFL++ with a dictionary</text>
+<line x1="494.3" y1="510" x2="496.1" y2="510" class="line"/>
+<line x1="494.3" y1="507" x2="494.3" y2="513" class="line"/>
+<line x1="496.1" y1="507" x2="496.1" y2="513" class="line"/>
+<circle cx="495.9" cy="510" r="6" class="bg"/>
+<circle cx="495.9" cy="510" r="4" class="t2"/>
+<text x="740" y="514" class="t1" text-anchor="end">55.6%</text>
+<text x="28" y="534" class="t1">AFL++, dictionary, no deterministic stage</text>
+<line x1="494.3" y1="527" x2="494.3" y2="533" class="line"/>
+<line x1="494.6" y1="527" x2="494.6" y2="533" class="line"/>
+<circle cx="494.5" cy="530" r="6" class="bg"/>
+<circle cx="494.5" cy="530" r="4" class="t2"/>
+<text x="740" y="534" class="t1" text-anchor="end">55.3%</text>
+<text x="28" y="554" class="t1">Nautilus, no seeds</text>
+<line x1="464.9" y1="550" x2="473.6" y2="550" class="line"/>
+<line x1="464.9" y1="547" x2="464.9" y2="553" class="line"/>
+<line x1="473.6" y1="547" x2="473.6" y2="553" class="line"/>
+<circle cx="468.4" cy="550" r="6" class="bg"/>
+<circle cx="468.4" cy="550" r="4" class="t2"/>
+<text x="740" y="554" class="t1" text-anchor="end">49.3%</text>
+<text x="340" y="596" class="t2" font-size="11" text-anchor="middle">20%</text>
+<text x="427.5" y="596" class="t2" font-size="11" text-anchor="middle">40%</text>
+<text x="515" y="596" class="t2" font-size="11" text-anchor="middle">60%</text>
+<text x="602.5" y="596" class="t2" font-size="11" text-anchor="middle">80%</text>
+<text x="690" y="596" class="t2" font-size="11" text-anchor="middle">100%</text>
+<text x="690" y="614" class="t2" text-anchor="end">Share of the reachable regions that a run covers (higher is better; the axis starts at 20%)</text>
+</g>
+</svg>

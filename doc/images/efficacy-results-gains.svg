@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="632" viewBox="0 0 760 632" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">What each change gave</title>
+<desc id="desc">The median gain in covered regions of each change in its own test. The largest are the donor files (+2,095 on JerryScript, +5,820 on mruby) and custom-only mode (+1,857 and +3,843). Each test had its own base, so the gains do not add up. A 6-run test of the operator snippets gives +210 on JerryScript, a proven gain, and +355 on mruby.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="632" rx="8"/>
+<g font-size="12">
+<text x="20" y="30" class="t1" font-size="16" font-weight="600">What each change gave</text>
+<text x="20" y="50" class="t2">Median covered regions with the change minus without it. Each test has its own base, so the gains do not add up.</text>
+<rect x="20" y="62" width="12" height="12" rx="2" class="h1"/>
+<text x="38" y="72" class="t2">JerryScript</text>
+<rect x="123.1" y="62" width="12" height="12" rx="2" class="h2"/>
+<text x="141.1" y="72" class="t2">mruby</text>
+<rect x="189.9" y="62" width="12" height="12" rx="2" class="h3"/>
+<text x="207.9" y="72" class="t2">QuickJS</text>
+<text x="300" y="100" class="t2" font-size="11" text-anchor="middle">0</text>
+<text x="413.3" y="100" class="t2" font-size="11" text-anchor="middle">2,000</text>
+<text x="526.7" y="100" class="t2" font-size="11" text-anchor="middle">4,000</text>
+<text x="640" y="100" class="t2" font-size="11" text-anchor="middle">6,000</text>
+<text x="20" y="130" class="t1" font-size="13" font-weight="600">Tests before the comparison: 3 runs for each side</text>
+<line x1="300" y1="136" x2="300" y2="411" class="grid"/>
+<line x1="413.3" y1="136" x2="413.3" y2="411" class="grid"/>
+<line x1="526.7" y1="136" x2="526.7" y2="411" class="grid"/>
+<line x1="640" y1="136" x2="640" y2="411" class="grid"/>
+<path d="M300,139.5 h102.2 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-102.2 z" class="h1"/>
+<text x="411.2" y="148.5" class="t1" font-size="11">+1,857</text>
+<path d="M300,152.5 h214.8 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-214.8 z" class="h2"/>
+<text x="523.8" y="161.5" class="t1" font-size="11">+3,843</text>
+<text x="28" y="155" class="t1">Custom-only mode</text>
+<path d="M300,174.5 h16.4 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-16.4 z" class="h1"/>
+<text x="325.4" y="183.5" class="t1" font-size="11">+342</text>
+<text x="306" y="196.5" class="t2" font-size="11">no test: no mruby seed is above the limit</text>
+<text x="28" y="190" class="t1">No huge seeds (seed size limit)</text>
+<path d="M300,209.5 h59.2 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-59.2 z" class="h1"/>
+<text x="368.2" y="218.5" class="t1" font-size="11">+1,097</text>
+<path d="M300,222.5 h25.8 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-25.8 z" class="h2"/>
+<text x="334.8" y="231.5" class="t2" font-size="11">+508, no clear change</text>
+<text x="28" y="225" class="t1">Time limit of 200 ms</text>
+<path d="M300,244.5 h70.2 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-70.2 z" class="h1"/>
+<text x="379.2" y="253.5" class="t1" font-size="11">+1,292</text>
+<path d="M300,257.5 h53.2 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-53.2 z" class="h2"/>
+<text x="362.2" y="266.5" class="t2" font-size="11">+992, no clear change</text>
+<text x="28" y="260" class="t1">Time limit of 5 s for each pick</text>
+<path d="M300,279.5 h115.7 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-115.7 z" class="h1"/>
+<text x="424.7" y="288.5" class="t1" font-size="11">+2,095</text>
+<path d="M300,292.5 h326.8 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-326.8 z" class="h2"/>
+<text x="635.8" y="301.5" class="t1" font-size="11">+5,820</text>
+<text x="28" y="295" class="t1">Donor files with call snippets</text>
+<path d="M300,314.5 h10.5 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-10.5 z" class="h1"/>
+<text x="319.5" y="323.5" class="t2" font-size="11">+239, no clear change</text>
+<path d="M300,327.5 h79 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-79 z" class="h2"/>
+<text x="388" y="336.5" class="t1" font-size="11">+1,447</text>
+<text x="28" y="330" class="t1">Name dictionary and token stage</text>
+<path d="M300,349.5 h43.1 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-43.1 z" class="h1"/>
+<text x="352.1" y="358.5" class="t1" font-size="11">+813</text>
+<path d="M300,362.5 h27.6 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-27.6 z" class="h2"/>
+<text x="336.6" y="371.5" class="t2" font-size="11">+540, no clear change</text>
+<text x="28" y="365" class="t1">Children from the chunk store</text>
+<path d="M300,384.5 h49.2 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-49.2 z" class="h1"/>
+<text x="358.2" y="393.5" class="t1" font-size="11">+921</text>
+<path d="M300,397.5 h76.8 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-76.8 z" class="h2"/>
+<text x="385.8" y="406.5" class="t1" font-size="11">+1,408</text>
+<text x="28" y="400" class="t1">Harness start after the common work</text>
+<line x1="300" y1="136" x2="300" y2="411" class="line"/>
+<text x="20" y="440" class="t1" font-size="13" font-weight="600">Retest after the comparison: 3 runs for each side</text>
+<line x1="300" y1="446" x2="300" y2="476" class="grid"/>
+<line x1="413.3" y1="446" x2="413.3" y2="476" class="grid"/>
+<line x1="526.7" y1="446" x2="526.7" y2="476" class="grid"/>
+<line x1="640" y1="446" x2="640" y2="476" class="grid"/>
+<path d="M300,449.5 h27.6 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-27.6 z" class="h1"/>
+<text x="336.6" y="458.5" class="t2" font-size="11">+540, no clear change; 6 runs: +210, a proven gain</text>
+<path d="M300,462.5 h32.5 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-32.5 z" class="h2"/>
+<text x="341.5" y="471.5" class="t1" font-size="11">+626; 6 runs: +355</text>
+<text x="28" y="465" class="t1">Operator and result-text snippets</text>
+<line x1="300" y1="446" x2="300" y2="476" class="line"/>
+<text x="20" y="505" class="t1" font-size="13" font-weight="600">Tests after the comparison: 6 runs for each side</text>
+<line x1="300" y1="511" x2="300" y2="585" class="grid"/>
+<line x1="413.3" y1="511" x2="413.3" y2="585" class="grid"/>
+<line x1="526.7" y1="511" x2="526.7" y2="585" class="grid"/>
+<line x1="640" y1="511" x2="640" y2="585" class="grid"/>
+<path d="M300,514.5 h6.2 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-6.2 z" class="h1"/>
+<text x="315.2" y="523.5" class="t1" font-size="11">+162</text>
+<text x="28" y="523.5" class="t1">JavaScript private names and ?. as one token</text>
+<path d="M300,536.5 h-1 a1,1 0 0 0 -1,1 v7.9 a1,1 0 0 0 1,1 h1 z" class="h2"/>
+<text x="306" y="545.5" class="t2" font-size="11">−37, no clear change</text>
+<text x="28" y="545.5" class="t1">Ruby variable with a sigil as one token</text>
+<path d="M300,558.5 h1.2 a1.2,1.2 0 0 1 1.2,1.2 v7.5 a1.2,1.2 0 0 1 -1.2,1.2 h-1.2 z" class="h1"/>
+<text x="308.5" y="567.5" class="t2" font-size="11">+43.5, no clear change</text>
+<path d="M300,571.5 h34.4 a3,3 0 0 1 3,3 v4 a3,3 0 0 1 -3,3 h-34.4 z" class="h3"/>
+<text x="343.4" y="580.5" class="t1" font-size="11">+660.5</text>
+<text x="28" y="574" class="t1">Standard literal texts</text>
+<line x1="300" y1="511" x2="300" y2="585" class="line"/>
+<text x="300" y="600" class="t2" font-size="11" text-anchor="middle">0</text>
+<text x="413.3" y="600" class="t2" font-size="11" text-anchor="middle">2,000</text>
+<text x="526.7" y="600" class="t2" font-size="11" text-anchor="middle">4,000</text>
+<text x="640" y="600" class="t2" font-size="11" text-anchor="middle">6,000</text>
+<text x="470" y="618" class="t2" text-anchor="middle">Gain in covered reachable regions (median)</text>
+</g>
+</svg>
