@@ -149,13 +149,14 @@ A time-out depends on the speed of the machine, so a slow machine can leave out 
 - `probes_left_out`: the probes that stopped the target, by cause.
 - `cut`: the limit, *K* (`per_group`, or `null` with no cut), and the number of groups.
 - `operators` and `texts`: `null` for a set that is off. Else the `candidates`, `kept` (before the duplicates and the cut), `snippets`, `left_out`, `probes_left_out`, `cut`, and `target_starts` of the set.
-- Only in `texts`: `collected`, `selected`, `unstable`, `used_texts`, `unstable_texts`, and the cause `no_change` (the text does not change the result).
+- Only in `texts`: `collected`, `selected`, `unstable`, `used_texts`, `unstable_texts`, and the cause `no_change`. A candidate has this cause if its text does not change the result, or if the two `"abc"` calls gave two results.
 
 In each set, `snippets` plus the sum of `left_out` is `candidates`.
 The lines of the two sets have the prefixes `operator_` and `text_`, for example `operator_candidates` and `text_collected`.
 
 ## Limits
 
-- Reflection finds no syntax forms, such as classes, generators, or `async` functions. So the snippets add nothing to the code of the parser and the interpreter loop.
+- Reflection finds only the functions of the target and their receivers. It finds no syntax forms, such as classes, generators, or `async` functions. So the snippets add nothing to the code of the parser and the interpreter loop.
+- A call that needs a special argument that no builtin writes gives an error, so it is left out.
 - A target without reflection (for example without `Object.getOwnPropertyNames`, or without `instance_methods`) gives few snippets.
 - An operator snippet has one operator. It does not reach code that needs a longer program, such as a Promise job or the garbage collector.

@@ -88,6 +88,7 @@ So a test case with an alternative of weight 0 still gets a tree, and the mutati
 
 A key that matches no nonterminal or no alternative gives a warning, and the mutator ignores its weight.
 A repeated key also gives a warning. The mutator reads each object of a repeated nonterminal, and the last weight of an alternative counts.
+The mutator prints at most 10 warnings about keys, and then the number of the other warnings.
 A bad file, or a weight outside 0 to 1e9, gives a warning, and the mutator then uses no weights.
 
 ## The JavaScript Weight File

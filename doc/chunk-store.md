@@ -43,6 +43,7 @@ Each pass visits each record at most once.
 The add reserves all memory first, so it cannot stop halfway.
 A new chunk has the seen count 1.
 Each later place in a new entry adds 1, but not a place inside a larger known subtree.
+So in the figure, `c1`, `c6`, and `c9` have the count 2, but `c7` and `c8` inside `c6` keep 1.
 A picked entry, a trimmed entry, or a donor file adds its new subtrees but does not change the seen counts (`chunk_store_keep_tree`).
 
 ## Donor Files
