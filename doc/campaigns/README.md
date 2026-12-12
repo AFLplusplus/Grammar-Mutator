@@ -272,12 +272,13 @@ the result folder, and stop if `--seed-max-bytes` gives another value. A
 result older than the option has no line, and it used no limit. The
 `seed_max_bytes` line must be the same when you compare two results.
 
-### Name dictionary
+### Target dictionary
 
 With a small seed set, the test cases hold few names of the builtin
 functions of a target (for example `clz32` or `each_with_index`). The names
 are strings in the target program. `--token-dict` makes a dictionary of names
-from these strings:
+from these strings, and adds the standard literal texts of the language of
+the target:
 
 ```bash
 campaign/run-campaign.sh --runs js-status,js-mixed,js-afl-dict --seed-count 100 --token-dict
@@ -309,6 +310,19 @@ mutator (a keyword is not a name). The data of the targets is in
 | Ruby | `<IDENTIFIER__type>` | `[a-z_][A-Za-z0-9_]*[?!]?` |
 | Ruby | `<CONSTANT__type>` | `[A-Z][A-Za-z0-9_]*` |
 
+Then the tool adds the files of standard literal texts of the language of
+the target (`--texts`, see
+[grammars/standard-texts](../../grammars/standard-texts/README.md)). These
+texts come from the language standard, not from the target. The tool checks
+the keys of the texts against the token keys of the parse map of the
+mutator build (`--parse-map`). The JavaScript targets (JerryScript and
+QuickJS) get the same file, with texts for `<RegularExpressionLiteral>` and
+`<StringLiteral>`. For example, `/\p{Script=Greek}/u` and `"NFKD"`. The Ruby
+target has no file for now, so its dictionary holds only names. The texts of
+a key come after its names, and the tool keeps each text once. It does not
+remove a terminal from these texts, because each text is a full literal.
+The image holds the files in `/opt/campaign/standard-texts`.
+
 A status harness gives some hundreds to some thousands of texts. The rule has
 three accepted limits:
 
@@ -321,10 +335,17 @@ three accepted limits:
   `ruby.json` with `--ruby-grammar json`), not the union of both grammars that
   `--mixed-dict` uses.
 
-The tool stops, and the campaign stops, if a key gets no text or if the ELF
-file has a broken section table. The container makes the dictionary of a
-target only if a run uses it. A Ruby mutator run with `--ruby-grammar json`
-and no mixed run or AFL++ run with a dictionary uses none.
+The tool stops, and the campaign stops, in three cases:
+
+- A key gets no name.
+- The ELF file has a broken section table.
+- A file of standard texts is bad. For example, it is not JSON, or it has a
+  key that is not a token key of the build. A text of 0 bytes or of more
+  than 256 bytes also makes it bad.
+
+The container makes the dictionary of a target only if a run uses it. A
+Ruby mutator run with `--ruby-grammar json` and no mixed run or AFL++ run
+with a dictionary uses none.
 
 Each run gets the dictionary like this:
 
@@ -333,11 +354,16 @@ Each run gets the dictionary like this:
   `--ruby-grammar json` gets no `TOKEN_DICT`, because the JSON grammar has no
   token key.
 - Each mixed run and each AFL++ run with a dictionary also gets
-  `names.dict`, the same names as an AFL++ dictionary, as an `afl-fuzz -x`
+  `names.dict`, the same texts as an AFL++ dictionary, as an `afl-fuzz -x`
   option after the dictionary of the grammar (`--mixed-dict`, or the
-  dictionary of the AFL++ run). So the AFL++ baseline gets the same names.
-  AFL++ takes at most four `-x` options, and a token of at most 128 bytes.
-  A run has at most two options and a name has at most 64 bytes.
+  dictionary of the AFL++ run). So the AFL++ baseline gets the same names
+  and standard texts. AFL++ takes at most four `-x` options, and a token of
+  at most 128 bytes. A run has at most two options, a name has at most 64
+  bytes, and a standard text has at most 128 bytes. A longer text of a
+  file of standard texts stays in `token-dict.json`, but `names.dict` leaves
+  it out, and `make.txt` gets the line `left_out`. A non-ASCII byte gets a
+  `\xNN` escape. With more than 256 tokens, AFL++ uses the tokens with a
+  random chance in its deterministic stage.
 - The Nautilus and Fuzzilli runs get nothing.
 
 The campaign sets `TOKEN_DICT` itself, so `--env TOKEN_DICT=...` cannot go
@@ -348,12 +374,16 @@ the option. `--resume` and `--replay` take the value from the result folder.
 They stop if `--token-dict` is given and the campaign did not use it. A result
 older than the option has no line, and it used no dictionary. The folder of
 the work volume `token-dict/<target>/` keeps `token-dict.json`, `names.dict`,
-and `make.txt` (the number of texts for each key), and a resume uses them
-again. The result folder of each run keeps `token-dict.json` and
+and `make.txt` (the number of texts for each key, the line `names`, and
+the line `left_out` if `names.dict` leaves out texts), and a resume uses
+them again. The result folder of each run keeps `token-dict.json` and
 `names.dict`. The `run.txt` of a run has the line `token_dict_texts` (the
 number of texts for each key, for a run with `TOKEN_DICT`) and the line
-`names_dictionary_texts` (the number of different texts, for a run with
-`names.dict`).
+`names_dictionary_texts` (the number of different texts of `names.dict`,
+for a run with `names.dict`). A JavaScript run has a count for
+`<Identifier>`, `<RegularExpressionLiteral>`, and `<StringLiteral>`. A
+campaign that started before the standard texts keeps its dictionary on a
+resume.
 
 The subset tool also runs alone. It prints the number of copied files:
 
@@ -710,7 +740,7 @@ Options:
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A second result on the same day adds `-2`, a third adds `-3`, and so on. With `--validity`, the default is `doc/validity/<UTC date>`. With `--replay DIR`, the default is `DIR/coverage`. |
 | `--seed-count N` | all seeds | Use only the first `N` seeds of each seed set, in the order of the SHA-256 of their content. All runs, the validity check, and the replay get this subset. `--resume` and `--replay` take the value of the result folder. It cannot go with `--fuzzilli-seed-sample`. See [Seed subsets](#seed-subsets). |
 | `--seed-max-bytes N` | no limit | Leave out the seeds of more than `N` bytes (1 to 1073741824). The limit applies before `--seed-count`. All runs, the validity check, and the replay get the same seeds. `--resume` and `--replay` take the value of the result folder. It cannot go with `--fuzzilli-seed-sample`. See [Size limit of a seed](#size-limit-of-a-seed). |
-| `--token-dict` | off | Make a dictionary of names from the strings of the status harness of each target. Each mutator run gets it as `TOKEN_DICT`, and each mixed run and each AFL++ run with a dictionary gets it as a second `afl-fuzz -x` dictionary. `--resume` and `--replay` take the value of the result folder. It cannot go with `--validity` or with `--env TOKEN_DICT`. See [Name dictionary](#name-dictionary). |
+| `--token-dict` | off | Make a dictionary for each target: the names from the strings of its status harness, and the standard literal texts of its language. Each mutator run gets it as `TOKEN_DICT`, and each mixed run and each AFL++ run with a dictionary gets it as a second `afl-fuzz -x` dictionary. `--resume` and `--replay` take the value of the result folder. It cannot go with `--validity` or with `--env TOKEN_DICT`. See [Target dictionary](#target-dictionary). |
 | `--donor-snippets` | off | Give each mutator run the donor snippets of its target as `DONOR_DIR`. A snippet is one small call of a builtin function that the status harness of the target finds by reflection, one operator expression (JavaScript), or a call with a result text as its argument. The container makes them for each target of a mutator run before the runs. The other fuzzers get nothing. `--resume` and `--replay` take the value of the result folder. It cannot go with `--validity` or with `--env DONOR_DIR`. See [Donor snippets](#donor-snippets). |
 | `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). The settings of `--env` reach the benchmark program of the check, and `--afl-timeout` sets its time limit. It cannot go with `--runs`, `--seconds`, `--parallel`, `--repeat`, `--only`, or `--resume`. It also cannot go with `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, or `--fuzzilli-max-instructions`. It also cannot go with `--new-seed-sets`, `--harness`, `--mixed-dict`, `--mixed-no-det`, `--afl-dict-no-det`, `--token-dict`, or `--donor-snippets`. |
 | `--validity-targets LIST` | all targets | Check only these targets of the validity check, separated by commas, for example `js,ruby`. Only with `--validity`. |
@@ -967,8 +997,8 @@ already, and the script does not change them.
   - `afl-fuzz-end.txt`: the end of the AFL++ output, only if the run failed;
   - `grammar.dict`: the dictionary of an AFL++ run with a dictionary, or of
     a mixed run with `--mixed-dict`;
-  - `token-dict.json` and `names.dict`: the dictionary of names of the
-    target, with `--token-dict` (see [Name dictionary](#name-dictionary));
+  - `token-dict.json` and `names.dict`: the dictionary of the target,
+    with `--token-dict` (see [Target dictionary](#target-dictionary));
   - `crashes.tar.gz`: the crash files of an AFL++ run (`crashes/<name>`,
     and `crashes/crashes.<time>/<name>` for the old files of a resumed
     run), without `README.txt`, only if the run has crash files. Git

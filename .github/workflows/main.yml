@@ -233,6 +233,10 @@ jobs:
       run: tests/g4/run_matcher_tests.sh
     - name: grammar_parser tests
       run: tests/g4/test_grammar_parser.sh "${{ matrix.grammar }}"
+    - name: Standard literal texts
+      # The lexer reads each text of the file as one token of its type
+      if: matrix.grammar == 'javascript'
+      run: tests/g4/check_standard_texts.sh javascript grammars/standard-texts/javascript.json
     - name: afl_custom_queue_get tests
       run: tests/g4/test_queue_get.sh "${{ matrix.grammar }}"
     - name: Generate test cases

@@ -106,12 +106,14 @@
 # for each line, as TARGET/NAME, in the hash order) and the line
 # seed_left_out of versions.txt (the number for each target).
 #
-# With --token-dict, the script makes a dictionary of names for each target
-# of the runs from the strings of the status harness of the target (see
+# With --token-dict, the script makes a dictionary for each target of the
+# runs: the names from the strings of the status harness of the target, and
+# the standard literal texts of its language, if it has a file of them (see
 # make_token_dict). Each mutator run gets the file as its setting TOKEN_DICT
 # (not a Ruby run with --ruby-grammar json: its grammar has no token key).
-# Each mixed run and each AFL++ run with a dictionary also gets the names as
-# a second afl-fuzz dictionary (-x), after the dictionary of the grammar.
+# Each mixed run and each AFL++ run with a dictionary also gets the same
+# texts as a second afl-fuzz dictionary (-x), after the dictionary of the
+# grammar.
 #
 # With --donor-snippets, the script makes donor snippets for each target of
 # the mutator runs: one small call for each builtin function that the status
@@ -345,7 +347,7 @@ seed_count=
 # The size limit of a seed in bytes (empty: no limit). run-campaign.sh checks
 # it.
 seed_max_bytes=
-# yes: the runs get the dictionary of names of their target (--token-dict)
+# yes: the runs get the dictionary of their target (--token-dict)
 token_dict=no
 # yes: the mutator runs get the donor snippets of their target
 # (--donor-snippets)
@@ -691,8 +693,8 @@ fi
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 RUNS_DIR=$WORK/runs/$stamp
 
-# The folder of the dictionary of names (--token-dict) of the target of the
-# run $1, in the work folder of the campaign (see make_token_dict). It holds
+# The folder of the dictionary (--token-dict) of the target of the run $1,
+# in the work folder of the campaign (see make_token_dict). It holds
 # token-dict.json (the setting TOKEN_DICT), names.dict (the AFL++ dictionary),
 # and make.txt (the counts of the texts).
 token_dict_folder() {
@@ -709,10 +711,19 @@ token_dict_folder() {
 # the grammar of the mutator are no names. Only this grammar counts: the
 # Ruby json grammar has the names of many methods as terminals, and the Ruby
 # .g4 grammar must get them as names.
+# TOKEN_TEXTS holds the files of standard literal texts of the language of
+# the target (grammars/standard-texts in the repository, standard-texts in
+# the campaign tools). JavaScript has one file. Ruby has none for now.
+# TOKEN_PARSE_MAP is the parse map of the mutator build. The tool checks
+# the keys of the texts against its token keys.
 token_target() {
+  TOKEN_TEXTS=()
+  TOKEN_PARSE_MAP=
   case "$1" in
     js|qjs)
       TOKEN_ARGS=(--token '<Identifier>=[A-Za-z_$][A-Za-z0-9_$]*')
+      TOKEN_TEXTS=("$TOOLS/standard-texts/javascript.json")
+      TOKEN_PARSE_MAP=$OPT/gm-js/grammars/g4_parse_map.json
       TOKEN_GRAMMAR=$OPT/gm-js/grammars/g4_grammar.json
       TOKEN_PROGRAM=$JERRY_STATUS
       if [ "$1" = qjs ]; then
@@ -731,21 +742,35 @@ token_target() {
   esac
 }
 
-# Make the dictionary of names of the target of the run $1 (once for each
-# campaign: a resume keeps it). The names are the strings of the status
-# harness of the target, because it holds the engine. The files do not depend
-# on a seed, on coverage, or on a result of a run.
+# Make the dictionary of the target of the run $1 (once for each campaign: a
+# resume keeps it). The names are the strings of the status harness of the
+# target, because it holds the engine. The standard texts (TOKEN_TEXTS) come
+# after them. The files do not depend on a seed, on coverage, or on a result
+# of a run. make.txt has these lines:
+# - KEY=N for each key;
+# - names=N, the number of texts of names.dict;
+# - left_out=N, only if names.dict leaves out texts of more than 128 bytes.
 make_token_dict() {
-  local folder
+  local folder file what
+  local -a texts=()
   folder=$(token_dict_folder "$1")
   [ ! -f "$folder/make.txt" ] || return 0
   token_target "${1%%-*}"
+  what="the strings of $TOKEN_PROGRAM"
+  for file in ${TOKEN_TEXTS[@]+"${TOKEN_TEXTS[@]}"}; do
+    if [ ${#texts[@]} -eq 0 ]; then
+      texts=(--parse-map "$TOKEN_PARSE_MAP")
+    fi
+    texts+=(--texts "$file")
+    what="$what and the texts of $file"
+  done
   mkdir -p "$folder"
-  log "${1%%-*}: make the dictionary of names from the strings of $TOKEN_PROGRAM"
+  log "${1%%-*}: make the dictionary from $what"
   "${PY[@]}" -m grammar_mutator.grammar.token_dict strings "$TOKEN_PROGRAM" "${TOKEN_ARGS[@]}" \
-    --grammar "$TOKEN_GRAMMAR" --out "$folder/token-dict.json" --afl-dict "$folder/names.dict" \
+    --grammar "$TOKEN_GRAMMAR" ${texts[@]+"${texts[@]}"} \
+    --out "$folder/token-dict.json" --afl-dict "$folder/names.dict" \
     > "$folder/make.tmp" 2>&1 \
-    || { cat "$folder/make.tmp"; die "${1%%-*}: the dictionary of names failed"; }
+    || { cat "$folder/make.tmp"; die "${1%%-*}: the dictionary of the target failed"; }
   mv "$folder/make.tmp" "$folder/make.txt"
 }
 
@@ -918,7 +943,7 @@ plan_run() {
       fi
       ;;
   esac
-  # The dictionary of names of the target (--token-dict, see
+  # The dictionary of the target (--token-dict, see
   # make_token_dict). A mutator run gets it as TOKEN_DICT, if its grammar has
   # the token keys (not the Ruby json grammar). A mixed run and an AFL++ run
   # with a dictionary get its AFL++ dictionary.
@@ -955,7 +980,7 @@ plan_run() {
 # CPU number, or "any" to let AFL++ pick the CPU. INPUT ($2) is the seed
 # folder, or - to continue the run. TIME ($3) is the run time in seconds.
 # The dictionary of the grammar is the file grammar.dict of the output
-# folder. The dictionary of names comes after it.
+# folder. The dictionary of the target (names.dict) comes after it.
 afl_command() {
   AFL_CMD=(afl-fuzz)
   if [ "$1" != any ]; then
@@ -1135,7 +1160,7 @@ start_checks() {
     # checked once.
     base=${INSTANCE_RUN[$run]:-$run}
     program=
-    # The strings of the status harness make the dictionary of names
+    # The strings of the status harness make the dictionary of the target
     need=no
     case "$harness:${base#*-}" in
       *:status|status:mixed|status:afl-dict) need=yes ;;
@@ -1632,7 +1657,7 @@ else
 fi
 mkdir -p "$RUNS_DIR"
 
-# --token-dict: the dictionary of names of each target that has a run that
+# --token-dict: the dictionary of each target that has a run that
 # uses it (a mutator run with a token key, a mixed run, or an AFL++ run with
 # a dictionary) in this start. The status harness of the
 # target exists (start_checks).
@@ -1857,14 +1882,14 @@ start_run() {
           echo "dictionary_grammars: ${RUN_DICT[*]#"$OPT"/}"
         } >> "$dest/run.txt"
       fi
-      # The dictionary of names of the target (see plan_run). A run that
+      # The dictionary of the target (see plan_run). A run that
       # continues keeps its files in the result folder.
       if [ -n "$RUN_TOKEN_DICT$RUN_NAMES_DICT" ] && [ -z "$left" ]; then
         token_folder=$(token_dict_folder "$run")
         cp "$token_folder/token-dict.json" "$token_folder/names.dict" "$dest/"
         {
           if [ -n "$RUN_TOKEN_DICT" ]; then
-            echo "token_dict_texts: $(grep -v '^names=' "$token_folder/make.txt" | tr '\n' ' ' | sed 's/ $//')"
+            echo "token_dict_texts: $(grep '^<' "$token_folder/make.txt" | tr '\n' ' ' | sed 's/ $//')"
           fi
           if [ -n "$RUN_NAMES_DICT" ]; then
             echo "names_dictionary_texts: $(sed -n 's/^names=//p' "$token_folder/make.txt")"

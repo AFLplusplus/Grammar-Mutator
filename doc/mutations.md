@@ -314,6 +314,10 @@ A CMake build writes the parse map to `f1/parse_map.json` in the build folder.
 A file that the check accepts is a file that the mutator accepts.
 The check is stricter in one point: the file must be UTF-8.
 
+The folder `grammars/standard-texts` has files in this format with literal texts from the language standard.
+For example, `javascript.json` gives `<RegularExpressionLiteral>` texts such as `/\p{Script=Greek}/u`.
+A campaign with `--token-dict` adds them to the names of each target (see [Target dictionary](campaigns/README.md#target-dictionary)).
+
 **Generator.** The random and the rules mutations can write dictionary texts.
 The generator then makes some nodes of a token type with dictionary texts as one token node with one dictionary text.
 `TOKEN_DICT_PERCENT` (default 50) sets the share of these nodes in percent.
