@@ -370,7 +370,8 @@ SKELETON = """\
 {block}
 """
 
-STAGES = ("seed", "rules", "random", "recursive", "splice", "trim")
+# The token row shows only for a check with token outputs (TOKEN_MUTATION_STEPS)
+STAGES = ("seed", "rules", "random", "recursive", "splice", "token", "trim")
 # A named error class with at least this share of the outputs (not the
 # seeds) of a target gets its own column
 MIN_SHARE = 0.01
@@ -468,10 +469,11 @@ def render_target(target: str, title: str, rows: list, settings: dict) -> str:
         ]
         return cells
 
-    table_rows = [row_cells(stage, [r for r in rows if r[0] == stage]) for stage in STAGES]
+    made = outputs_counts(settings.get(f"outputs_{target}", ""))
+    shown = [s for s in STAGES if s != "token" or "token" in made or any(r[0] == s for r in rows)]
+    table_rows = [row_cells(stage, [r for r in rows if r[0] == stage]) for stage in shown]
     table_rows.append(row_cells("all", outputs))
 
-    made = outputs_counts(settings.get(f"outputs_{target}", ""))
     not_written = f"empty outputs not written: {made.get('empty', NO_VALUE)}"
     # A newer outputs record also counts the outputs that the mutator dropped
     if "dropped" in made:

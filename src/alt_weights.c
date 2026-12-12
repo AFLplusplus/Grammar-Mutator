@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "alt_weights.h"
+#include "json_reader.h"
 #include "f1_c_fuzz.h"
 #include "helpers.h"
 #include "utils.h"
@@ -112,18 +113,8 @@ int alt_weights_pick(uint32_t type, int n) {
 
 }
 
-/* The JSON reader. It reads only the shape of a weight file: an object of
-  objects of numbers. It decodes each string in place, into the bytes of the
-  file buffer, because the decoded text is never longer than its source. */
-
-typedef struct {
-
-  char       *buf;  // the file, with a NUL byte after its end
-  const char *p;    // the read position
-  const char *end;
-  const char *error;  // the first error, or NULL
-
-} reader_t;
+/* The weight file reader. It reads only the shape of a weight file: an object
+  of objects of numbers (json_reader.h reads the strings). */
 
 // One weight of the file: the text of an alternative and its weight. The
 // text points into the file buffer.
@@ -156,172 +147,14 @@ typedef struct {
 
 } file_t;
 
-static bool fail(reader_t *r, const char *error) {
-
-  if (!r->error) r->error = error;
-  return false;
-
-}
-
-static void skip_space(reader_t *r) {
-
-  while (r->p < r->end &&
-         (*r->p == ' ' || *r->p == '\t' || *r->p == '\n' || *r->p == '\r'))
-    ++r->p;
-
-}
-
-static bool expect(reader_t *r, char c) {
-
-  skip_space(r);
-  if (r->p >= r->end || *r->p != c) return false;
-  ++r->p;
-  return true;
-
-}
-
-// Read four hex digits
-static bool read_hex4(reader_t *r, uint32_t *out) {
-
-  if (r->end - r->p < 4) return false;
-  uint32_t v = 0;
-  for (int i = 0; i < 4; ++i) {
-
-    char c = r->p[i];
-    v <<= 4;
-    if (c >= '0' && c <= '9')
-      v |= (uint32_t)(c - '0');
-    else if (c >= 'a' && c <= 'f')
-      v |= (uint32_t)(c - 'a' + 10);
-    else if (c >= 'A' && c <= 'F')
-      v |= (uint32_t)(c - 'A' + 10);
-    else
-      return false;
-
-  }
-
-  r->p += 4;
-  *out = v;
-  return true;
-
-}
-
-// Write a code point as UTF-8. A lone surrogate gets its three bytes, as
-// Python writes it with "surrogatepass".
-static char *put_utf8(char *w, uint32_t c) {
-
-  if (c < 0x80) {
-
-    *w++ = (char)c;
-
-  } else if (c < 0x800) {
-
-    *w++ = (char)(0xC0 | (c >> 6));
-    *w++ = (char)(0x80 | (c & 0x3F));
-
-  } else if (c < 0x10000) {
-
-    *w++ = (char)(0xE0 | (c >> 12));
-    *w++ = (char)(0x80 | ((c >> 6) & 0x3F));
-    *w++ = (char)(0x80 | (c & 0x3F));
-
-  } else {
-
-    *w++ = (char)(0xF0 | (c >> 18));
-    *w++ = (char)(0x80 | ((c >> 12) & 0x3F));
-    *w++ = (char)(0x80 | ((c >> 6) & 0x3F));
-    *w++ = (char)(0x80 | (c & 0x3F));
-
-  }
-
-  return w;
-
-}
-
-// Read a JSON string and decode it in place. On success, `*out` points to the
-// decoded bytes and `*len` gets their number.
-static bool read_string(reader_t *r, const char **out, size_t *len) {
-
-  if (!expect(r, '"')) return fail(r, "a string must follow");
-  char *start = r->buf + (r->p - r->buf) - 1;  // the decoded bytes go here
-  char *w = start;
-  while (true) {
-
-    if (r->p >= r->end) return fail(r, "a string has no end");
-    unsigned char c = (unsigned char)*r->p++;
-    if (c == '"') break;
-    if (c < 0x20) return fail(r, "a string has a control character");
-    if (c != '\\') {
-
-      *w++ = (char)c;
-      continue;
-
-    }
-
-    if (r->p >= r->end) return fail(r, "a string has no end");
-    char     e = *r->p++;
-    uint32_t code;
-    switch (e) {
-
-      case '"':
-      case '\\':
-      case '/':
-        *w++ = e;
-        break;
-      case 'b':
-        *w++ = '\b';
-        break;
-      case 'f':
-        *w++ = '\f';
-        break;
-      case 'n':
-        *w++ = '\n';
-        break;
-      case 'r':
-        *w++ = '\r';
-        break;
-      case 't':
-        *w++ = '\t';
-        break;
-      case 'u':
-        if (!read_hex4(r, &code)) return fail(r, "a \\u escape is not valid");
-        // A high surrogate and a low surrogate give one code point
-        if (code >= 0xD800 && code < 0xDC00 && r->end - r->p >= 6 &&
-            r->p[0] == '\\' && r->p[1] == 'u') {
-
-          const char *save = r->p;
-          uint32_t    low;
-          r->p += 2;
-          if (read_hex4(r, &low) && low >= 0xDC00 && low < 0xE000)
-            code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
-          else
-            r->p = save;
-
-        }
-
-        w = put_utf8(w, code);
-        break;
-      default:
-        return fail(r, "a string has an escape that is not valid");
-
-    }
-
-  }
-
-  *out = start;
-  *len = (size_t)(w - start);
-  return true;
-
-}
-
 // Read a JSON number that is a weight from 0 to ALT_WEIGHT_MAX
-static bool read_weight(reader_t *r, double *out) {
+static bool read_weight(json_reader_t *r, double *out) {
 
-  skip_space(r);
+  json_skip_space(r);
   const char *s = r->p, *q = r->p;
   if (q < r->end && *q == '-') ++q;
   if (q >= r->end || *q < '0' || *q > '9')
-    return fail(r, "a weight is not a number");
+    return json_fail(r, "a weight is not a number");
   if (*q == '0')
     ++q;
   else
@@ -331,7 +164,7 @@ static bool read_weight(reader_t *r, double *out) {
 
     ++q;
     if (q >= r->end || *q < '0' || *q > '9')
-      return fail(r, "a weight is not a number");
+      return json_fail(r, "a weight is not a number");
     while (q < r->end && *q >= '0' && *q <= '9')
       ++q;
 
@@ -342,7 +175,7 @@ static bool read_weight(reader_t *r, double *out) {
     ++q;
     if (q < r->end && (*q == '+' || *q == '-')) ++q;
     if (q >= r->end || *q < '0' || *q > '9')
-      return fail(r, "a weight is not a number");
+      return json_fail(r, "a weight is not a number");
     while (q < r->end && *q >= '0' && *q <= '9')
       ++q;
 
@@ -351,76 +184,69 @@ static bool read_weight(reader_t *r, double *out) {
   // The file buffer ends with a NUL byte, so strtod stops in the buffer
   char  *stop = NULL;
   double v = strtod(s, &stop);
-  if (stop != q) return fail(r, "a weight is not a number");
+  if (stop != q) return json_fail(r, "a weight is not a number");
   if (!isfinite(v) || v < 0 || v > ALT_WEIGHT_MAX)
-    return fail(r, "a weight is not a number from 0 to 1e9");
+    return json_fail(r, "a weight is not a number from 0 to 1e9");
   r->p = q;
   *out = v;
   return true;
 
 }
 
-// Make room for one more item in a list of `n` items. Return the list, or
-// NULL if memory runs out. The old list then stays.
-static void *grow(void *items, size_t *cap, size_t n, size_t size) {
-
-  if (n < *cap) return items;
-  size_t new_cap = *cap ? *cap * 2 : 16;
-  void  *p = realloc(items, new_cap * size);
-  if (p) *cap = new_cap;
-  return p;
-
-}
-
 // Read the weight file in `r` into the objects and entries of `f`
-static bool read_file(reader_t *r, file_t *f) {
+static bool read_file(json_reader_t *r, file_t *f) {
 
-  if (!expect(r, '{')) return fail(r, "the file is not a JSON object");
-  if (!expect(r, '}')) {
+  if (!json_expect(r, '{'))
+    return json_fail(r, "the file is not a JSON object");
+  if (!json_expect(r, '}')) {
 
     do {
 
       object_t o;
-      if (!read_string(r, &o.name, &o.name_len)) return false;
-      if (!expect(r, ':')) return fail(r, "a colon must follow a key");
-      if (!expect(r, '{'))
-        return fail(r, "the value of a nonterminal is not a JSON object");
+      if (!json_read_string(r, &o.name, &o.name_len)) return false;
+      if (!json_expect(r, ':'))
+        return json_fail(r, "a colon must follow a key");
+      if (!json_expect(r, '{'))
+        return json_fail(r, "the value of a nonterminal is not a JSON object");
       o.first = f->n_entries;
-      if (!expect(r, '}')) {
+      if (!json_expect(r, '}')) {
 
         do {
 
           entry_t e;
-          if (!read_string(r, &e.text, &e.text_len)) return false;
-          if (!expect(r, ':')) return fail(r, "a colon must follow a key");
+          if (!json_read_string(r, &e.text, &e.text_len)) return false;
+          if (!json_expect(r, ':'))
+            return json_fail(r, "a colon must follow a key");
           if (!read_weight(r, &e.weight)) return false;
-          entry_t *entries =
-              grow(f->entries, &f->cap_entries, f->n_entries, sizeof(entry_t));
-          if (!entries) return fail(r, "out of memory");
+          entry_t *entries = json_grow(f->entries, &f->cap_entries,
+                                       f->n_entries, sizeof(entry_t));
+          if (!entries) return json_fail(r, "out of memory");
           f->entries = entries;
           f->entries[f->n_entries++] = e;
 
-        } while (expect(r, ','));
+        } while (json_expect(r, ','));
 
-        if (!expect(r, '}')) return fail(r, "a comma or a brace must follow");
+        if (!json_expect(r, '}'))
+          return json_fail(r, "a comma or a brace must follow");
 
       }
 
       o.count = f->n_entries - o.first;
-      object_t *objects =
-          grow(f->objects, &f->cap_objects, f->n_objects, sizeof(object_t));
-      if (!objects) return fail(r, "out of memory");
+      object_t *objects = json_grow(f->objects, &f->cap_objects, f->n_objects,
+                                    sizeof(object_t));
+      if (!objects) return json_fail(r, "out of memory");
       f->objects = objects;
       f->objects[f->n_objects++] = o;
 
-    } while (expect(r, ','));
+    } while (json_expect(r, ','));
 
-    if (!expect(r, '}')) return fail(r, "a comma or a brace must follow");
+    if (!json_expect(r, '}'))
+      return json_fail(r, "a comma or a brace must follow");
 
   }
 
-  skip_space(r);
-  if (r->p != r->end) return fail(r, "text follows the JSON object");
+  json_skip_space(r);
+  if (r->p != r->end) return json_fail(r, "text follows the JSON object");
   return true;
 
 }
@@ -589,8 +415,8 @@ bool alt_weights_load(const char *path, size_t *unknown) {
 
   }
 
-  reader_t r = {buf, buf, buf + len, NULL};
-  file_t   f = {NULL, 0, 0, NULL, 0, 0};
+  json_reader_t r = {buf, buf, buf + len, NULL};
+  file_t        f = {NULL, 0, 0, NULL, 0, 0};
   if (!read_file(&r, &f)) {
 
     fprintf(stderr,

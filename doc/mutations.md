@@ -2,7 +2,7 @@ Mutations and Trimming
 ===
 
 The mutator changes the tree of a test case, not its bytes.
-This document explains the fuzz steps, the edits that give the outputs, the four mutations, the dropped outputs, and trimming.
+This document explains the fuzz steps, the edits that give the outputs, the four mutations, the token stage, the dropped outputs, and trimming.
 The examples use the tree of `[1,22]` in [flat-tree.md](flat-tree.md#node-records).
 The [Configuration](../README.md#configuration) section of the README lists the settings.
 
@@ -18,6 +18,7 @@ The other steps pick the random, random recursive, or splicing mutation.
 The three step variables are their weights, so equal values give equal shares.
 In a tree with no recursion, the random recursive mutation has the weight 0.
 With `STAGE_WEIGHTS=adaptive`, the weights change during the run (see [Adaptive Weights](#adaptive-weights)).
+With `TOKEN_MUTATION_STEPS`, a share of the steps are token steps (see [Token Stage](#token-stage)).
 
 AFL++ can double the steps of a pick at each new find in the pick, up to a limit.
 So a pick can have thousands of steps.
@@ -50,7 +51,7 @@ A slow entry then takes about `FUZZ_PICK_MS` ms of fuzz time, plus the run of it
 
 To give each pick the old fixed number of steps, build with `FIXED_FUZZ_COUNT=1` (CMake: `-DFIXED_FUZZ_COUNT=ON`).
 The library then exports `afl_custom_fuzz_count`.
-A pick then has the rules steps of the pick, plus the step variables of the other mutations.
+A pick then has the rules steps of the pick, plus the step variables of the other mutations, plus `TOKEN_MUTATION_STEPS`.
 The random recursive mutation counts only for a tree with a recursion.
 The steps still mix the mutations.
 `FUZZ_STEPS_MAX` also limits this number.
@@ -174,6 +175,8 @@ The limit for a replaced node is then min(1000, max(`minimal cost`, 32, F × `by
 `minimal cost` is the length of the shortest text that the grammar allows for the node type.
 Below the minimal cost, the generator builds a stored minimal tree and ignores the rule index.
 So the floor keeps the forced rule of the rules mutation.
+A forced rule can still cost more than the limit, and its children then get minimal trees.
+Each subtree reports the length of its text to its parent, also a minimal tree.
 The fixed floor of 32 bytes lets an empty node get a subtree.
 Without it, a node with no text and a minimal cost of 0 gets the limit 0, and only empty text fits.
 The random mutation then fails on such nodes, which are about 17% of the nonterminals of generated trees.
@@ -226,6 +229,102 @@ The picks follow `SPLICE_RARE_DONORS`, and `SPLICE_MAX_NODES` limits the chunks,
 The default 0 turns the setting off.
 With the setting off, the generator does not call the hook, so the random draws and the outputs do not change.
 A bad value gives a warning and 0.
+
+### Token Stage
+
+A `.g4` grammar has token types: the keys of its lexer rules, for example `<Identifier>` or `<NUMBER>`.
+A parsed token is a node of its token type with one leaf, which holds the text of the token.
+The node has an unknown rule (`RULE_ID_UNKNOWN`).
+A generated token is a subtree of single characters.
+A JSON grammar has no token types, so the settings of this section do nothing with a JSON grammar.
+If one of them is set, the mutator prints one warning.
+
+**Token steps.** `TOKEN_MUTATION_STEPS=N` turns on the stage `token` (`op:gm-token`).
+A token step replaces the text of one token node of the tree.
+The new subtree has the shape of a parsed token: a token node with one leaf.
+So the chunk store and the trim use it as they use a parsed token.
+The text of the tree of a kept output is the output bytes.
+The tree can differ from the tree that the parser gives for these bytes.
+For example, the lexer can read a dictionary text such as `-0` as two tokens.
+
+The candidate texts of a token node come from three sources:
+
+- The dictionary texts of its type (`TOKEN_DICT`).
+- The texts of the other token nodes of its type in the tree.
+- The boundary numbers 0, 1, 127, 128, 255, 256, 32767, 32768, 65535, 65536, 2147483647, 2147483648, 4294967295, 4294967296, 9007199254740991, 9007199254740992, and 18446744073709551615. Only a node whose text has only decimal digits gets them.
+
+A text equal to the text of the node is not a candidate.
+A step picks a token node with a candidate, with an even chance for each node.
+Then it picks a source with an even chance among the sources that have a candidate.
+Then it picks a text of the source.
+So a type with many dictionary texts does not hide the other sources.
+A tree with no candidate gives no output for the step, and AFL++ does no run.
+The first token step of a pick finds the token nodes and their candidates.
+The other token steps of the pick use this list.
+
+**Share of the token steps.** N is a weight, as the step variables of the other mutations are.
+The rules steps keep their turns: while the entry has rules pairs left for the pick, every second step is a rules step.
+Each other step is a slot.
+The token steps are the share N / (N + W) of the slots.
+W is the sum of the step variables of the random, random recursive, and splicing mutations of the pick.
+The random recursive mutation counts only for a tree with a recursion.
+For example, `TOKEN_MUTATION_STEPS=1000` with the default step variables gives one quarter of the slots.
+If W is 0, each slot is a token step.
+
+A counter gives the places of the token steps, with no random draw.
+Each slot adds N to the counter.
+When the counter reaches N + W, the slot is a token step, and the counter loses N + W.
+The counter runs over the whole run, not over one pick.
+So the share does not depend on the length of a pick, on `FUZZ_STEPS_MAX`, or on the [adaptive weights](#adaptive-weights).
+A slot that is not a token step uses the old draw among the other three mutations.
+With N = 0, the counter does not change, and the steps are the same as without the token stage.
+With `FIXED_FUZZ_COUNT`, a pick has N more steps, and the token steps are the same share of its slots.
+The token outputs do not count for the adaptive weights.
+So the update after each 1,000 outputs counts only the outputs of the other mutations.
+
+**Dictionary.** `TOKEN_DICT=<file>` gives texts for the token types.
+The file is a JSON object from a token type to a list of texts:
+
+```json
+{
+  "<Identifier>": ["Math", "clz32", "Symbol"],
+  "<DecimalLiteral>": ["-0", "1e308"]
+}
+```
+
+The key of a token type is its key in the JSON grammar of the build.
+This is `grammars/g4_grammar.json`, or `f1/grammar.json` in a CMake build folder.
+A text is a JSON string of 1 to 256 bytes.
+A text can hold any byte, also a NUL byte (`\u0000`).
+The mutator removes repeated texts, and it reads each object of a repeated key.
+The mutator stops at the start with a message in these cases:
+
+- It cannot read the file.
+- The file is not a JSON object of lists of strings.
+- A text has 0 bytes or more than 256 bytes.
+- A key is not a token type of the grammar.
+
+To find these problems before a run, check the file against the parse map of the build:
+
+```bash
+uv run python -m grammar_mutator.grammar.token_dict_check grammars/g4_parse_map.json names.json
+```
+
+A CMake build writes the parse map to `f1/parse_map.json` in the build folder.
+A file that the check accepts is a file that the mutator accepts.
+The check is stricter in one point: the file must be UTF-8.
+
+**Generator.** The random and the rules mutations can write dictionary texts.
+The generator then makes some nodes of a token type with dictionary texts as one token node with one dictionary text.
+`TOKEN_DICT_PERCENT` (default 50) sets the share of these nodes in percent.
+The node has the shape of a parsed token.
+The text can be longer than the length limit of the node.
+The later children of the parent then get their smallest trees.
+If the limit of a node is below its shortest text, the generator copies a minimal tree that the build made.
+The token nodes in that copy keep their texts.
+The root of a rules step keeps its rule, so the generator does not replace it.
+`grammar_generator-<name>` and the trim do not use the dictionary.
+With `TOKEN_DICT_PERCENT=0`, or with no dictionary, the generator makes the same random draws as without the settings.
 
 ## Dropped Outputs
 

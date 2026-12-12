@@ -24,6 +24,7 @@
 #include "stage_weights.h"
 #include "map.h"
 #include "grammar_mutator_status.h"
+#include "token_texts.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -152,7 +153,7 @@ typedef struct my_mutator {
 
   // Fuzzing
   // The stage of the current fuzz step: 0 rules, 1 random, 2 random
-  // recursive, 3 splicing mutation
+  // recursive, 3 splicing, 4 token mutation
   uint8_t cur_fuzzing_stage;
 
   // The stage of the last output, for `afl_custom_describe`. UINT8_MAX if the
@@ -165,6 +166,18 @@ typedef struct my_mutator {
   size_t total_random_mutation_steps;
   size_t total_random_recursive_mutation_steps;
   size_t total_splicing_mutation_steps;
+  // TOKEN_MUTATION_STEPS (0 for a grammar with no token key), and the token
+  // weight of this pick
+  size_t token_mutation_steps;
+  size_t total_token_mutation_steps;
+  // The counter of the places of the token steps, for the whole run: each
+  // slot adds the token weight, and a slot that reaches the sum of the
+  // weights is a token step
+  uint64_t token_acc;
+  // The token nodes of `tree_cur`. The first token step of a pick finds them
+  // (`token_list_ready`).
+  token_list_t token_list;
+  bool         token_list_ready;
 
   // STAGE_WEIGHTS. In the adaptive mode, the current weights of
   // `stage_weights` take the place of the three weights of the pick that are
@@ -221,6 +234,14 @@ size_t regen_size_factor_from_env(void);
 // empty gives 0. Any other value gives a warning and 0.
 uint32_t pool_first_percent_from_env(void);
 
+// Read TOKEN_MUTATION_STEPS: a whole number from 0 to UINT32_MAX (0 for off).
+// Unset or empty gives 0. Any other value gives a warning and 0.
+size_t token_mutation_steps_from_env(void);
+
+// Read TOKEN_DICT_PERCENT: a whole number from 0 to 100. Unset or empty gives
+// TOKEN_DICT_PERCENT_DEFAULT. Any other value gives a warning and the default.
+uint32_t token_dict_percent_from_env(void);
+
 // The largest donor file: 1 MiB, the largest test case of AFL++ (MAX_FILE)
 #define DONOR_MAX_BYTES ((size_t)1 << 20)
 
@@ -247,8 +268,9 @@ size_t  afl_custom_trim(my_mutator_t *data, uint8_t **out_buf);
 int32_t afl_custom_post_trim(my_mutator_t *data, int success);
 
 // Set up the fuzz stage of the current entry, and return the old step count.
-// This count is the rules steps of the pick plus the three step counts, at
-// most FUZZ_STEPS_MAX. The first afl_custom_fuzz call of a pick calls it.
+// This count is the rules steps of the pick plus the four step counts (with
+// the token steps), at most FUZZ_STEPS_MAX. The first afl_custom_fuzz call of a
+// pick calls it.
 uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data);
 #ifdef FIXED_FUZZ_COUNT
 uint32_t afl_custom_fuzz_count(my_mutator_t *data, const uint8_t *buf,

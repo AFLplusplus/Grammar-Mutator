@@ -575,6 +575,21 @@ class ReportTest(unittest.TestCase):
             out,
         )
 
+    def test_token_stage_columns(self) -> None:
+        # A run without the token stage has no token column
+        out = self.render()
+        self.assertNotIn("Token", out)
+        token = "stage entry=0 stage=token steps=40 us_per_output=3.0 avg_bytes=133 dup_pct=10.0 same_pct=2.5\n"
+        write(self.dir, "ruby-run.txt", RUBY_RUN.replace("trim entry=0 ", token + "trim entry=0 "))
+        out = self.render()
+        self.assertIn(
+            "| Grammar | Entry | Bytes | Nodes | Rules | Random | Recursive | Splice | Token | Trim (µs/step) |", out
+        )
+        self.assertIn("| ruby | 0 | 131 | 3 | 9.0 | 1.0 | – | 2.1 | 3.0 | 0.5 |", out)
+        self.assertIn("| ruby | 244 | 344 | 175 | 4,641 | 5.7 | 15 | 6.5 | – | 5.7 |", out)
+        self.assertIn("| Splice dup % | Splice same % | Token dup % | Token same % |", out)
+        self.assertIn("| ruby | 0 | 0.0 | 0.0 | 66.5 | 25.0 | – | – | 46.2 | 22.9 | 10.0 | 2.5 |", out)
+
     def test_cache_clears_column(self) -> None:
         # A file of an older benchmark has no clears: no column, no note
         write(self.dir, "ruby-cache.txt", RUBY_CACHE)

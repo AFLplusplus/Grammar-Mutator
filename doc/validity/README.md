@@ -19,12 +19,14 @@ For each target, the check:
    tests (`mruby`, the default) or the generated seeds (`generated`).
    `--ruby-grammar` selects the grammar of the Ruby mutator (see
    [../campaigns/README.md](../campaigns/README.md#the-ruby-grammar));
-2. writes the outputs of the mutator with the `outputs` mode of the
-   benchmark program (see [../benchmarks/README.md](../benchmarks/README.md)):
-   up to 25 outputs of each mutation stage (`rules`, `random`, `recursive`,
-   `splice`) for each seed, and up to 25 trim steps. Each trim step fails,
-   so each trim output is the seed with one change. The seeds themselves are
-   the `seed` row, as a reference;
+2. writes the outputs of the mutator with the `outputs` mode of the benchmark
+   program (see [../benchmarks/README.md](../benchmarks/README.md)): up to
+   25 outputs of each mutation stage (`rules`, `random`, `recursive`,
+   `splice`) for each seed, and up to 25 trim steps. With
+   `--env TOKEN_MUTATION_STEPS=N` and a grammar with token keys (a `.g4`
+   build), the check also writes up to N token outputs for each seed, and
+   the report has a `token` row. Each trim step fails, so each trim output is the seed
+   with one change. The seeds themselves are the `seed` row, as a reference;
 3. runs each output in the target with a time limit of 1 s (the `-t 1000`
    of the campaign runs; `--afl-timeout` changes both) and names its result
    class. It runs one output for each CPU of the container at the same

@@ -240,6 +240,17 @@ add_test(
   NAME test_stage_weights
   COMMAND test_stage_weights)
 
+# Test suite: the token texts and the token stage
+add_executable(test_token_texts test_token_texts.cpp)
+target_link_libraries(test_token_texts
+  PRIVATE gtest_main
+  PRIVATE grammarmutator)
+add_test(
+  NAME test_token_texts
+  COMMAND test_token_texts)
+target_include_directories(test_token_texts
+  PRIVATE ${CMAKE_SOURCE_DIR}/third_party/rxi_map)
+
 # Test suite 14:
 # test the flat tree
 add_executable(test_flat_tree test_flat_tree.cpp)

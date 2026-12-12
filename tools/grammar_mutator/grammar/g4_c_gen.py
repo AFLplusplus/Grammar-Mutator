@@ -206,6 +206,18 @@ def table_symbols(
     return result
 
 
+def token_keys_of(parse_map: Any) -> list[str]:
+    """Return the token keys of a parse map. Raise GrammarError for a bad map."""
+    if not isinstance(parse_map, dict) or parse_map.get("version") != PARSE_MAP_VERSION:
+        msg = f"the parse map is not a JSON object of version {PARSE_MAP_VERSION}"
+        raise GrammarError(msg)
+    token_keys = parse_map.get("token_keys")
+    if not isinstance(token_keys, dict) or not all(isinstance(k, str) for k in token_keys):
+        msg = "the parse map has no object of token keys"
+        raise GrammarError(msg)
+    return list(token_keys)
+
+
 def build_tables(grammar: dict[str, list[list[str]]], parse_map: dict[str, Any]) -> list[KeyTable]:
     """Check the grammar and the parse map, and return the table of each key.
 

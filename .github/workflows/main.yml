@@ -164,6 +164,9 @@ jobs:
         version: "0.13.10"
     - name: Install dependencies
       uses: ./.github/actions/setup
+      with:
+        # The token stage tests also run under Valgrind
+        valgrind: ${{ matrix.build == 'make' && matrix.grammar == 'json' && 'true' || 'false' }}
     - name: Select the grammar files
       run: |
         case "${{ matrix.grammar }}" in
@@ -201,6 +204,18 @@ jobs:
         REQUIRE_COVERAGE_TEST: 1
         COV_LLVM_BINDIR: /usr/lib/llvm-18/bin
       run: make -f GNUmakefile test-python
+    - name: Token stage tests
+      # The unit tests of the token texts and the token stage need a token
+      # key, so they run with a .g4 grammar: the JSON grammar is the smallest
+      # one. The other unit tests run with the JSON grammars. The test runs
+      # under Valgrind too, and the benchmark program shows the token stage.
+      if: matrix.build == 'make' && matrix.grammar == 'json'
+      run: |
+        make -C tests test_token_texts GRAMMAR_FILENAME=json
+        (cd tests && ./test_token_texts)
+        (cd tests && valgrind --leak-check=full --errors-for-leak-kinds=definite \
+          --error-exitcode=99 ./test_token_texts)
+        tests/benchmark/check_token_stage.sh json tests/g4/corpus/json
     - name: Compile with CMake
       if: matrix.build == 'cmake'
       run: |

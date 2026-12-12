@@ -2,6 +2,7 @@
 #define __TREE_MUTATION_H__
 
 #include "tree.h"
+#include "token_texts.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -151,6 +152,20 @@ bool random_recursive_mutation(tree_t *tree, uint8_t n, size_t max_growth,
  *              counts, or counts of 0).
  */
 bool splicing_mutation(tree_t *tree, tree_edit_t *edit);
+
+/**
+ * Replace the text of one token node (TOKEN_MUTATION_STEPS). The step picks a
+ * token node of the list that has a candidate text, with an even chance.
+ * Then it picks a source of candidates with an even chance among the sources
+ * that have one, and a text of the source. The new subtree is a token node in
+ * the shape of a parsed token (token_node_add).
+ * @param  tree A parsing tree
+ * @param  list The token nodes of the tree (token_list_build)
+ * @param  edit Receives the output
+ * @return      False, with no output, if no token node has a candidate or if
+ *              memory runs out
+ */
+bool token_mutation(tree_t *tree, const token_list_t *list, tree_edit_t *edit);
 
 #ifdef __cplusplus
 

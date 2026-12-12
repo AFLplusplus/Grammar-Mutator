@@ -416,6 +416,24 @@ class ReportTest(TempDirTest):
         self.assertEqual(by_stage["random"][1], "0")
         self.assertEqual(by_stage["random"][2:], ["—"] * 6)
 
+    def test_token_row(self) -> None:
+        # The outputs of the token stage get their own row, between splice
+        # and trim. A check without them has no token row.
+        token = "".join(f"token\ttoken/s0002-{k:05d}\t{cls}\t\n" for k, cls in enumerate(["ok"] * 3 + ["SyntaxError"]))
+        write(self.result / "results-js.tsv", results_lines() + token)
+        settings = (self.result / "settings.txt").read_text(encoding="utf-8")
+        write(self.result / "settings.txt", settings.replace("splice=0 trim", "splice=0 token=4 trim"))
+        text = v.render(self.result)
+        part = text[text.index("## JavaScript (JerryScript)") :]
+        rows = [[c.strip() for c in line.strip("|").split("|")] for line in part.splitlines() if line.startswith("| ")]
+        self.assertEqual(
+            [r[0] for r in rows[1:9]],
+            ["seed", "rules", "random", "recursive", "splice", "token", "trim", "all"],
+        )
+        by_stage = {r[0]: r for r in rows[1:9]}
+        self.assertEqual(by_stage["token"][1:4], ["4", "75.0%", "25.0%"])
+        self.assertEqual(by_stage["all"][1], "204")
+
     def test_settings_table_shows_the_mutator_settings(self) -> None:
         def rows() -> list:
             text = v.render(self.result)

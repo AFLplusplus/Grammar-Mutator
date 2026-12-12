@@ -1455,3 +1455,41 @@ TEST_F(PoolFirstTest, RandomMutationUsesTheStore) {
   tree_free(donor);
 
 }
+
+// A forced rule above the limit (a rules step with REGEN_SIZE_FACTOR) leaves a
+// negative length for the children. Each of them gets its minimal tree, and
+// must give the length of that tree.
+TEST(TreeMutationTest, AForcedRuleAboveTheLimitGivesTheLengthOfItsText) {
+
+  random_set_seed(1);
+  ftree_t t;
+  ftree_init(&t);
+  size_t n_types = sizeof(gen_funcs) / sizeof(gen_funcs[0]), over = 0;
+  for (uint32_t type = 1; type < n_types; ++type) {
+
+    int max_len = (int)node_min_lens[type];
+    for (size_t rule = 0; rule < node_num_rules[type]; ++rule) {
+
+      ftree_clear(&t);
+      int consumed = 0;
+      ASSERT_NE(gen_funcs[type](&t, FT_NONE, max_len, &consumed, (int)rule),
+                FT_NONE);
+      ASSERT_FALSE(t.oom);
+      EXPECT_EQ((uint32_t)consumed, t.vals_len)
+          << node_type_str((int)type) << " rule=" << rule;
+      // The case of the fault: two or more children, above the limit
+      size_t children = 0;
+      for (uint32_t k = 1; k < t.n; k += t.nodes[k].size)
+        if (t.nodes[k].type) ++children;
+      if (children >= 2 && t.vals_len > (uint32_t)max_len) ++over;
+
+    }
+
+  }
+
+  ftree_free(&t);
+  if (!over)
+    GTEST_SKIP() << "no rule with two or more children costs more than the "
+                    "minimal cost of its type";
+
+}

@@ -29,7 +29,7 @@ import sys
 
 from grammar_mutator.grammar.alternatives import alternative_text
 from grammar_mutator.grammar.f1_common import LimitFuzzer
-from grammar_mutator.grammar.g4_c_gen import c_string_body, cpp_string
+from grammar_mutator.grammar.g4_c_gen import GrammarError, c_string_body, cpp_string, token_keys_of
 from grammar_mutator.grammar.tree_file import FT_NONE, TERM_ID, Node, flat_records
 
 
@@ -144,9 +144,16 @@ class PyCompiledFuzzer(PooledFuzzer):
 
 
 class CFuzzer(PyCompiledFuzzer):
-    def __init__(self, grammar):
+    def __init__(self, grammar, token_keys=()):
         super().__init__(grammar)
         assert self.ordered_grammar
+        # The token keys of a .g4 grammar (the parse map). A JSON grammar has
+        # none.
+        self.token_keys = set(token_keys)
+        unknown = sorted(self.token_keys - set(self.grammar_keys))
+        if unknown:
+            msg = f"the token key {unknown[0]} is not a key"
+            raise GrammarError(msg)
 
     def gen_rule_src(self, rule, min_rule_cost):
         res = []
@@ -209,6 +216,10 @@ class CFuzzer(PyCompiledFuzzer):
         name = self.k_to_s(k)
         kid = self.k_to_id(k)
         result = []
+        # A minimal tree also sets *consumed to the length of its text. A
+        # token text above its limit, or a forced rule above its limit (with
+        # REGEN_SIZE_FACTOR), gives a negative limit to the next children.
+        # Each of them then gets a minimal tree.
         result.append(
             f"""
 uint32_t gen_node_{name}(ftree_t *t, uint32_t parent, int max_len,
@@ -216,8 +227,10 @@ uint32_t gen_node_{name}(ftree_t *t, uint32_t parent, int max_len,
   uint32_t node = FT_NONE;
   int val;
 
+{self.token_hook_src(k)}
   if (max_len < {min_cost}) {{
     val = map_rand({len(cheap_trees)});
+    *consumed = (int)pool_vals_len_k{kid}[val];
     return ftree_append_records(t, parent, pool_nodes_k{kid}[val],
                                 pool_n_k{kid}[val],
                                 (const uint8_t *)pool_vals_k{kid}[val],
@@ -259,6 +272,18 @@ uint32_t gen_node_{name}(ftree_t *t, uint32_t parent, int max_len,
   return node;
 }""")
         return "\n".join(result)
+
+    def token_hook_src(self, k):
+        # The generator of a token key gives the node to the token hook first,
+        # if the caller did not fix the rule
+        if k not in self.token_keys:
+            return ""
+        name = self.k_to_s(k)
+        return f"""
+  if (gen_token_hook && rule_index < 0) {{
+    node = gen_token_hook(t, parent, NODE_{name.upper()}, consumed);
+    if (node != FT_NONE) return node;
+  }}"""
 
     def ser_tree_pool_defs(self):
         # Each minimal tree as static flat records and value bytes. The
@@ -349,6 +374,10 @@ size_t node_num_rules[%d] = {
         node_num_rules = [f"{len(self.grammar[k])}," for k in self.grammar_keys]
         return result % (len(self.grammar_keys) + 1, "\n  ".join(node_num_rules))
 
+    def token_table_defs(self):
+        flags = ", ".join("1" if k in self.token_keys else "0" for k in self.grammar_keys)
+        return f"const uint8_t node_type_is_token[{len(self.grammar_keys) + 1}] = {{0, {flags}}};"
+
     def alt_key_defs(self):
         # The keys of the alternative weights (alt_weights.h): the JSON key of
         # each node type, and the text of each rule (alternative_text) in rule
@@ -401,6 +430,19 @@ extern gen_func_t gen_funcs[%(num_nodes)d];
 typedef bool (*gen_child_hook_t)(ftree_t *t, uint32_t parent, uint32_t type,
                                  int max_len, int *consumed);
 extern gen_child_hook_t gen_child_hook;
+
+// 1 for a node type that is a token key of a .g4 grammar, else 0. A JSON
+// grammar has no token key.
+extern const uint8_t node_type_is_token[%(num_nodes)d];
+
+// The token hook. If it is not NULL, the generated function of a token key
+// calls it first, unless the caller gives a rule. A hook that adds a node of
+// the type `type` under `parent` sets `*consumed` to the length of its text
+// and returns the node. If it returns FT_NONE, the generator builds the node.
+// The default is NULL.
+typedef uint32_t (*gen_token_hook_t)(ftree_t *t, uint32_t parent,
+                                     uint32_t type, int *consumed);
+extern gen_token_hook_t gen_token_hook;
 extern size_t node_min_lens[%(num_nodes)d];
 extern size_t node_num_rules[%(num_nodes)d];
 // The keys of the alternative weights: the JSON key of each node type, and the
@@ -438,6 +480,10 @@ static inline int map_rand(int v) {
 
 static int get_random_len(int num_subnodes, int total_remaining_len) {
   int ret = total_remaining_len;
+  // A token text, or a forced rule above the limit (a rules step with
+  // REGEN_SIZE_FACTOR), can use more than its budget. The children then get
+  // their smallest trees, with no draw.
+  if (total_remaining_len < 0) return ret;
   int temp = 0;
   for (int i = 0; i < num_subnodes - 1; ++i) {
     temp = map_rand(total_remaining_len + 1);
@@ -447,6 +493,7 @@ static int get_random_len(int num_subnodes, int total_remaining_len) {
 }
 
 gen_child_hook_t gen_child_hook = NULL;
+gen_token_hook_t gen_token_hook = NULL;
 
 // Add a non-terminal child of the type `type` under `parent`. The hook adds
 // it, or else the generator `gen` builds it.
@@ -462,6 +509,7 @@ static inline void gen_child(gen_func_t gen, uint32_t type, ftree_t *t,
 %(fuzz_fn_array_defs)s
 %(node_cost_array_defs)s
 %(node_num_rules_array_defs)s
+%(token_table_defs)s
 %(alt_key_defs)s
 
 tree_t *gen_init__(int max_len) {
@@ -483,6 +531,7 @@ tree_t *gen_init__(int max_len) {
             "node_type_str_defs": self.node_type_str_defs(),
             "node_cost_array_defs": self.node_cost_array_defs(),
             "node_num_rules_array_defs": self.node_num_rules_array_defs(),
+            "token_table_defs": self.token_table_defs(),
             "alt_key_defs": self.alt_key_defs(),
         }
 
@@ -492,25 +541,35 @@ tree_t *gen_init__(int max_len) {
         return self.gen_fuzz_hdr(), self.gen_fuzz_src()
 
 
-def main(grammar, root_dir):
+def main(grammar, root_dir, token_keys=()):
     random.seed(0)  # Fixed seed
 
     c_grammar = grammar
 
     hdr_path = os.path.join(root_dir, "include/f1_c_fuzz.h")
     src_path = os.path.join(root_dir, "src/f1_c_fuzz.c")
-    fuzz_hdr, fuzz_src = CFuzzer(c_grammar).fuzz_src()
+    fuzz_hdr, fuzz_src = CFuzzer(c_grammar, token_keys).fuzz_src()
     with open(hdr_path, "w") as f:
         print(fuzz_hdr, file=f)
     with open(src_path, "w") as f:
         print(fuzz_src, file=f)
 
 
-if __name__ == "__main__":
-    if len(sys.argv) < 3:
-        print(sys.argv[0] + " </path/to/grammar/file> </path/to/output/dir>")
-        sys.exit(1)
+def cli(argv):
+    """Run the command. The parse map of a .g4 build gives the token keys."""
+    if len(argv) not in (2, 3):
+        print(sys.argv[0] + " </path/to/grammar/file> </path/to/output/dir> [</path/to/parse/map>]")
+        return 1
 
-    grammar_file_path = sys.argv[1]
-    with open(grammar_file_path) as fp:
-        main(json.load(fp), sys.argv[2])
+    with open(argv[0]) as fp:
+        grammar = json.load(fp)
+    token_keys = []
+    if len(argv) == 3:
+        with open(argv[2]) as fp:
+            token_keys = token_keys_of(json.load(fp))
+    main(grammar, argv[1], token_keys)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(cli(sys.argv[1:]))

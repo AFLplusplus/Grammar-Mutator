@@ -173,6 +173,21 @@ void mutator_stats_set_donors(mutator_stats_t *stats, uint64_t files,
 
 }
 
+// Write the values of one stage: the outputs, then the harness results in the
+// order ok, syntax, error, other, none
+static void write_stage(mutator_stats_t *stats, int s) {
+
+  const uint64_t *r = stats->stage_status[s];
+  fprintf(stats->file, ", %llu, %llu, %llu, %llu, %llu, %llu",
+          (unsigned long long)stats->stage_outputs[s],
+          (unsigned long long)r[GM_RESULT_OK],
+          (unsigned long long)r[GM_RESULT_SYNTAX],
+          (unsigned long long)r[GM_RESULT_ERROR],
+          (unsigned long long)r[GM_RESULT_OTHER],
+          (unsigned long long)r[GM_RESULT_NONE]);
+
+}
+
 // Write one line with the current values
 static void write_line(mutator_stats_t *stats) {
 
@@ -208,26 +223,20 @@ static void write_line(mutator_stats_t *stats) {
           (unsigned long long)chunk_store_count(),
           (unsigned long long)(chunk_store_bytes() / 1024),
           (unsigned long long)chunk_store_full_adds());
-  // For each stage: the outputs, then ok, syntax, error, other, none
-  for (int s = 0; s < MUTATOR_STAGE_COUNT; ++s) {
-
-    const uint64_t *r = stats->stage_status[s];
-    fprintf(stats->file, ", %llu, %llu, %llu, %llu, %llu, %llu",
-            (unsigned long long)stats->stage_outputs[s],
-            (unsigned long long)r[GM_RESULT_OK],
-            (unsigned long long)r[GM_RESULT_SYNTAX],
-            (unsigned long long)r[GM_RESULT_ERROR],
-            (unsigned long long)r[GM_RESULT_OTHER],
-            (unsigned long long)r[GM_RESULT_NONE]);
-
-  }
+  // For each of the first four stages: the outputs, then ok, syntax, error,
+  // other, none
+  for (int s = 0; s < MUTATOR_STAGE_TOKEN; ++s)
+    write_stage(stats, s);
 
   // The stage weights
   for (int i = 0; i < STAGE_WEIGHTS_COUNT; ++i)
     fprintf(stats->file, ", %llu", (unsigned long long)stats->weights[i]);
   fprintf(stats->file, ", %llu", (unsigned long long)stats->pick_time_limits);
-  fprintf(stats->file, ", %llu, %llu\n", (unsigned long long)stats->donor_files,
+  fprintf(stats->file, ", %llu, %llu", (unsigned long long)stats->donor_files,
           (unsigned long long)stats->donor_failed);
+  // The token stage is newer than the other columns, so it comes last
+  write_stage(stats, MUTATOR_STAGE_TOKEN);
+  fputc('\n', stats->file);
   fflush(stats->file);
 
 }
@@ -283,7 +292,8 @@ void mutator_stats_open(mutator_stats_t *stats, const char *instance_dir,
         "splice_syntax, splice_error, splice_other, splice_none, "
         "random_weight, "
         "recursive_weight, splice_weight, pick_time_limits, donor_files, "
-        "donor_failed\n",
+        "donor_failed, token_outputs, token_ok, token_syntax, token_error, "
+        "token_other, token_none\n",
         stats->file);
   write_line(stats);
   stats->next_ns = now_ns + stats->interval_ns;

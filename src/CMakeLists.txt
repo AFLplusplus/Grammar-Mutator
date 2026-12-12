@@ -20,12 +20,14 @@ add_library(grammarmutator SHARED
   alt_weights.c
   chunk_store.c
   flat_tree.c
+  json_reader.c
   list.c
   mutator_stats.c
   output_hashes.c
   parse_budget.c
   parse_cache.c
   stage_weights.c
+  token_texts.c
   tree.c
   tree_mutation.c
   tree_trimming.c

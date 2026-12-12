@@ -22,11 +22,12 @@ The values come in these groups:
 | Stage weights | `random_weight`, `recursive_weight`, `splice_weight` | [Stage Weights](#stage-weights) |
 | Pick time limits | `pick_time_limits` | [Fuzz Steps](mutations.md#fuzz-steps) |
 | Donor files | `donor_files`, `donor_failed` | [Donor Files](chunk-store.md#donor-files) |
+| Token stage | `token_outputs`, `token_ok`, `token_syntax`, `token_error`, `token_other`, `token_none` | [Results for Each Stage](#results-for-each-stage) |
 
 The file starts with this header line:
 
 ```
-# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, status_ok, status_syntax, status_error, status_other, status_none, chunks, chunk_kb, full_adds, rules_outputs, rules_ok, rules_syntax, rules_error, rules_other, rules_none, random_outputs, random_ok, random_syntax, random_error, random_other, random_none, recursive_outputs, recursive_ok, recursive_syntax, recursive_error, recursive_other, recursive_none, splice_outputs, splice_ok, splice_syntax, splice_error, splice_other, splice_none, random_weight, recursive_weight, splice_weight, pick_time_limits, donor_files, donor_failed
+# unix_time, parses, failed_parses, limit_parses, parser_states, lexer_states, heap_kb, pick_parses, new_parses, fuzz_trees, trim_trees, cache_clears, fuzz_outputs, dup_outputs, big_outputs, status_ok, status_syntax, status_error, status_other, status_none, chunks, chunk_kb, full_adds, rules_outputs, rules_ok, rules_syntax, rules_error, rules_other, rules_none, random_outputs, random_ok, random_syntax, random_error, random_other, random_none, recursive_outputs, recursive_ok, recursive_syntax, recursive_error, recursive_other, recursive_none, splice_outputs, splice_ok, splice_syntax, splice_error, splice_other, splice_none, random_weight, recursive_weight, splice_weight, pick_time_limits, donor_files, donor_failed, token_outputs, token_ok, token_syntax, token_error, token_other, token_none
 ```
 
 Each line after it holds these values:
@@ -67,8 +68,9 @@ Each line after it holds these values:
 
 ## Results for Each Stage
 
-The 24 values after `full_adds` give the outputs and the harness results for each stage of the fuzz stage.
-The stages come in this order, with six values each:
+The 24 values after `full_adds` and the last 6 values give the outputs and the harness results for each stage of the fuzz stage.
+The stages come in this order, with six values each.
+The token stage is newer than the other columns, so its values come last, after the donor values:
 
 | Stage | Prefix | Label in the queue file names |
 |---|---|---|
@@ -76,17 +78,18 @@ The stages come in this order, with six values each:
 | Random mutation | `random_` | `op:gm-random` |
 | Random recursive mutation | `recursive_` | `op:gm-recursive` |
 | Splicing mutation | `splice_` | `op:gm-splice` |
+| Token mutation | `token_` | `op:gm-token` |
 
 The stage of an output is the stage that `afl_custom_describe` gives for it.
 So a test of a change to one stage can read the validity of the outputs of that stage.
-The sum of `<stage>_outputs` over the four stages is `fuzz_outputs`.
-The sum of `<stage>_ok` over the four stages is `status_ok`, and the same for the other results.
+The sum of `<stage>_outputs` over the five stages is `fuzz_outputs`.
+The sum of `<stage>_ok` over the five stages is `status_ok`, and the same for the other results.
 A dropped output counts in `<stage>_outputs`, but it has no run, so it has no result.
 The [campaign report](campaigns/README.md) shows a table of these values when the file has them.
 
 ## Stage Weights
 
-The 3 values after the stage values are the weights of the random, random recursive, and splicing mutations.
+The 3 values `random_weight`, `recursive_weight`, and `splice_weight` are the weights of the random, random recursive, and splicing mutations.
 With `STAGE_WEIGHTS=fixed` (the default), they are the weights of the draw, and they do not change.
 These are the step variables, but a value above 1,073,741,823 shows as 1,073,741,823.
 With `STAGE_WEIGHTS=adaptive`, they are the current weights, which change after each 1,000 fuzz outputs (see [Adaptive Weights](mutations.md#adaptive-weights)).

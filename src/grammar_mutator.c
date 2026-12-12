@@ -38,6 +38,7 @@
 #include "tree_trimming.h"
 #include "chunk_store.h"
 #include "parse_cache.h"
+#include "token_texts.h"
 #include "utils.h"
 
 // default number of mutations of three mutation strategies
@@ -149,10 +150,18 @@ size_t regen_size_factor_from_env(void) {
 
 }
 
-uint32_t pool_first_percent_from_env(void) {
+size_t token_mutation_steps_from_env(void) {
 
-  const char *ptr = getenv("POOL_FIRST_PERCENT");
-  if (!ptr || !*ptr) return 0;
+  return whole_number_from_env("TOKEN_MUTATION_STEPS", 0, UINT32_MAX);
+
+}
+
+// Read the environment variable `name`: a whole number from 0 to 100. Unset
+// or empty gives `def`. Any other value gives a warning and `def`.
+static uint32_t percent_from_env(const char *name, uint32_t def) {
+
+  const char *ptr = getenv(name);
+  if (!ptr || !*ptr) return def;
 
   uint32_t percent = 0;
   for (const char *p = ptr; *p; ++p) {
@@ -160,9 +169,10 @@ uint32_t pool_first_percent_from_env(void) {
     if (*p < '0' || *p > '9' || percent * 10 + (uint32_t)(*p - '0') > 100) {
 
       fprintf(stderr,
-              "[grammar mutator] warning: POOL_FIRST_PERCENT must be a whole "
-              "number from 0 to 100. The mutator uses 0.\n");
-      return 0;
+              "[grammar mutator] warning: %s must be a whole number from 0 to "
+              "100. The mutator uses %u.\n",
+              name, (unsigned)def);
+      return def;
 
     }
 
@@ -171,6 +181,18 @@ uint32_t pool_first_percent_from_env(void) {
   }
 
   return percent;
+
+}
+
+uint32_t pool_first_percent_from_env(void) {
+
+  return percent_from_env("POOL_FIRST_PERCENT", 0);
+
+}
+
+uint32_t token_dict_percent_from_env(void) {
+
+  return percent_from_env("TOKEN_DICT_PERCENT", TOKEN_DICT_PERCENT_DEFAULT);
 
 }
 
@@ -333,6 +355,16 @@ my_mutator_t *afl_custom_init(afl_t *afl, unsigned int seed) {
   data->fuzz_steps_max = fuzz_steps_max_from_env();
   data->fuzz_pick_ms = fuzz_pick_ms_from_env();
 
+  // A bad dictionary stops the start. A grammar with no token key does not
+  // read the values, so that it gives one warning only.
+  bool tokens = token_keys_exist();
+  data->token_mutation_steps = tokens ? token_mutation_steps_from_env() : 0;
+  token_list_init(&data->token_list);
+  if (!token_texts_load_from_env(
+          &data->token_mutation_steps,
+          tokens ? token_dict_percent_from_env() : TOKEN_DICT_PERCENT_DEFAULT))
+    exit(EXIT_FAILURE);
+
   // The configured weights. The fixed mode uses them as before.
   const size_t configured[STAGE_WEIGHTS_COUNT] = {
 
@@ -454,12 +486,14 @@ void afl_custom_deinit(my_mutator_t *data) {
   map_deinit(&data->rules_done);
   mutator_stats_free(data->stats);
   status_close(data);
+  token_list_free(&data->token_list);
 
   free(data->fuzz_buf);
   free(data);
 
   chunk_store_clear();
   alt_weights_clear();
+  token_dict_clear();
 
 }
 
@@ -1284,6 +1318,8 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
   data->total_random_mutation_steps = 0;
   data->total_random_recursive_mutation_steps = 0;
   data->total_splicing_mutation_steps = 0;
+  data->total_token_mutation_steps = 0;
+  data->token_list_ready = false;
   if (!data->tree_cur) return 0;
 
   /* Compute the sizes again: the random and splicing stages pick a node with
@@ -1325,6 +1361,7 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
   }
 
   data->total_splicing_mutation_steps = default_splicing_mutation_steps;
+  data->total_token_mutation_steps = data->token_mutation_steps;
 
   // find `node` and `rule_id`
   data->cur_rules_mutation_node = FT_NONE;
@@ -1337,12 +1374,13 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
   }
 
   // The old step count. The sum stops at UINT32_MAX and at FUZZ_STEPS_MAX.
-  size_t   counts[4] = {data->total_rules_mutation_steps,
-                        data->total_random_mutation_steps,
-                        data->total_random_recursive_mutation_steps,
-                        data->total_splicing_mutation_steps};
+  size_t counts[5] = {
+
+      data->total_rules_mutation_steps, data->total_random_mutation_steps,
+      data->total_random_recursive_mutation_steps,
+      data->total_splicing_mutation_steps, data->total_token_mutation_steps};
   uint64_t total = 0;
-  for (int i = 0; i < 4; ++i)
+  for (int i = 0; i < 5; ++i)
     total += counts[i] < UINT32_MAX ? counts[i] : UINT32_MAX;
   if (data->fuzz_steps_max && total > data->fuzz_steps_max)
     total = data->fuzz_steps_max;
@@ -1350,19 +1388,60 @@ uint32_t grammar_mutator_fuzz_steps(my_mutator_t *data) {
 
 }
 
+// Put into `weights` the step counts of the random, random recursive, and
+// splicing mutations of the pick, and return their sum. A count above
+// STAGE_WEIGHT_MAX counts as STAGE_WEIGHT_MAX, so that the sums fit
+// random_below.
+static uint64_t pick_weights(const my_mutator_t *data, uint64_t weights[3]) {
+
+  weights[0] = data->total_random_mutation_steps;
+  weights[1] = data->total_random_recursive_mutation_steps;
+  weights[2] = data->total_splicing_mutation_steps;
+  uint64_t sum = 0;
+  for (int i = 0; i < 3; ++i) {
+
+    if (weights[i] > STAGE_WEIGHT_MAX) weights[i] = STAGE_WEIGHT_MAX;
+    sum += weights[i];
+
+  }
+
+  return sum;
+
+}
+
 /* Pick the stage of the next fuzz step. While the pick has rules pairs left,
-  every second step is a rules step (0). The other steps pick the random (1),
-  random recursive (2), or splicing (3) mutation, with their step counts as
-  weights. In the adaptive mode, the draw weight of a stage takes the place of
-  a step count that is not 0. A weight above STAGE_WEIGHT_MAX counts as
-  STAGE_WEIGHT_MAX, so that the sum fits random_below. If one side has no
-  step, the other side takes the step. Return -1 if neither side has one. */
+  every second step is a rules step (0). Each other step is a slot. The token
+  stage (4) takes the share N / (N + W) of the slots: N is the token weight,
+  and W is the sum of pick_weights. A counter for the whole run gives the
+  places of the token steps, with no random draw. The other slots pick the
+  random (1), random recursive (2), or splicing (3) mutation, with their step
+  counts as weights. In the adaptive mode, the draw weight of a stage takes
+  the place of a step count that is not 0. If one side has no step, the
+  other side takes the step. Return -1 if neither side has one. */
 static int pick_fuzz_stage(my_mutator_t *data) {
 
   bool     rules = data->rules_steps_pick < data->total_rules_mutation_steps;
-  uint64_t weights[3] = {data->total_random_mutation_steps,
-                         data->total_random_recursive_mutation_steps,
-                         data->total_splicing_mutation_steps};
+  uint64_t weights[3];
+  uint64_t base = pick_weights(data, weights);
+  uint64_t token = data->total_token_mutation_steps;
+  if (token > STAGE_WEIGHT_MAX) token = STAGE_WEIGHT_MAX;
+  uint64_t all = base + token;
+  if (rules && (all == 0 || data->pick_step % 2 == 0)) return 0;
+
+  if (token) {
+
+    // The step counts of the next pick can be smaller
+    if (data->token_acc >= all) data->token_acc %= all;
+    data->token_acc += token;
+    if (data->token_acc >= all) {
+
+      data->token_acc -= all;
+      return MUTATOR_STAGE_TOKEN;
+
+    }
+
+  }
+
   uint64_t sum = 0;
   for (int i = 0; i < 3; ++i) {
 
@@ -1373,7 +1452,6 @@ static int pick_fuzz_stage(my_mutator_t *data) {
 
   }
 
-  if (rules && (sum == 0 || data->pick_step % 2 == 0)) return 0;
   if (sum == 0) return -1;
 
   uint64_t r = random_below((uint32_t)sum);
@@ -1407,9 +1485,11 @@ void afl_custom_splice_optout(__attribute__((unused)) my_mutator_t *data) {
 
 }
 
-// The labels of the stages 0 to 3 in the file names of the found cases
-static const char *const stage_labels[] = {"op:gm-rules", "op:gm-random",
-                                           "op:gm-recursive", "op:gm-splice"};
+// The labels of the stages 0 to 4 in the file names of the found cases
+static const char *const stage_labels[] = {
+
+    "op:gm-rules", "op:gm-random", "op:gm-recursive", "op:gm-splice",
+    "op:gm-token"};
 
 // AFL++ adds the result to the name of a case that the last output found, in
 // `queue/`, `crashes/`, or `hangs/`. Return NULL if there is no label. AFL++
@@ -1548,6 +1628,23 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
       // splicing mutation
       ok = splicing_mutation(tree, edit);
       break;
+    case MUTATOR_STAGE_TOKEN:
+      // token mutation. The first token step of the pick finds the token
+      // nodes. A tree with no candidate text gives no output.
+      if (!data->token_list_ready)
+        data->token_list_ready =
+            data->cur_bytes_ok && token_list_build(&data->token_list, tree);
+      if (!data->token_list_ready ||
+          !token_mutation(tree, &data->token_list, edit)) {
+
+        tree_edit_clear(edit);
+        *out_buf = NULL;
+        return 0;
+
+      }
+
+      ok = true;
+      break;
     default:
       // pick_fuzz_stage gives no other value
       *out_buf = NULL;
@@ -1611,7 +1708,9 @@ size_t afl_custom_fuzz(my_mutator_t *data, __attribute__((unused)) uint8_t *buf,
     result = MUTATOR_OUTPUT_DUP;
   if (unlikely(data->stats))
     mutator_stats_count_output(data->stats, data->described_stage, result);
+  // The token outputs do not count for the adaptive weights
   if (data->stage_weights_mode == STAGE_WEIGHTS_ADAPTIVE &&
+      data->described_stage != MUTATOR_STAGE_TOKEN &&
       stage_weights_count_output(&data->stage_weights, data->described_stage))
     set_stats_weights(data);
   if (result != MUTATOR_OUTPUT_RUN) {

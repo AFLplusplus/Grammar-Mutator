@@ -195,11 +195,12 @@ all: build
 # under make -j, and make 3.81 has no grouped targets. The rule of the source
 # file runs the generator only if the source file is missing. f1_c_gen
 # imports other modules of the grammar subpackage, so a change in any module
-# of the subpackage makes the generated code again.
-F1_GEN = $(PYTHON) -m grammar_mutator.grammar.f1_c_gen $(GRAMMAR_JSON) $(CURDIR)
+# of the subpackage makes the generated code again. The parse map of a .g4
+# build gives the token keys.
+F1_GEN = $(PYTHON) -m grammar_mutator.grammar.f1_c_gen $(GRAMMAR_JSON) $(CURDIR) $(if $(G4_FILES),$(PARSE_MAP))
 GRAMMAR_MODULES = $(wildcard $(GRAMMAR_TOOLS)/*.py)
 
-include/f1_c_fuzz.h: $(GRAMMAR_MODULES) .grammar $(GRAMMAR_JSON)
+include/f1_c_fuzz.h: $(GRAMMAR_MODULES) .grammar $(GRAMMAR_JSON) $(if $(G4_FILES),$(PARSE_MAP))
 	$(F1_GEN)
 
 src/f1_c_fuzz.c: include/f1_c_fuzz.h

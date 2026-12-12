@@ -30,12 +30,14 @@ from pathlib import Path
 START_MARKER = "<!-- report.py: start of the generated part -->"
 END_MARKER = "<!-- report.py: end of the generated part -->"
 
-STAGES = ("rules", "random", "recursive", "splice")
+# The token stage gets columns only if a file has a token record
+STAGES = ("rules", "random", "recursive", "splice", "token")
 STAGE_TITLES = {
     "rules": "Rules",
     "random": "Random",
     "recursive": "Recursive",
     "splice": "Splice",
+    "token": "Token",
 }
 MISSING = "–"
 
@@ -573,12 +575,17 @@ def run_rows(result: Result) -> list:
     ]
 
 
+def shown_stages(runs: list) -> list:
+    """The stages of the tables: the token stage only if a file has it."""
+    return [s for s in STAGES if s != "token" or any(s in e.stages for run in runs for e in run.entries)]
+
+
 def time_rows(runs: list) -> list:
     rows = []
     for run in runs:
         for e in run.entries:
             row = [run.grammar, e.name, count(e.bytes), count(e.nodes)]
-            for s in STAGES:
+            for s in shown_stages(runs):
                 rec = e.stages.get(s)
                 row.append(MISSING if rec is None else us(rec.number("us_per_output")))
             row.append(MISSING if e.trim_us is None else us(e.trim_us))
@@ -604,7 +611,7 @@ def rate_rows(runs: list, skip: bool) -> list:
     for run in runs:
         for e in run.entries:
             row = [run.grammar, e.name]
-            for s in STAGES:
+            for s in shown_stages(runs):
                 rec = e.stages.get(s)
                 if rec is None:
                     row += [MISSING] * (3 if skip else 2)
@@ -802,7 +809,7 @@ def render(result: Result) -> str:
     runs = sorted(result.runs, key=lambda r: r.grammar)
     digests = sorted(result.digests, key=lambda d: d.grammar)
     caches = sorted(result.caches, key=lambda c: c.grammar)
-    stage_titles = [STAGE_TITLES[s] for s in STAGES]
+    stage_titles = [STAGE_TITLES[s] for s in shown_stages(runs)]
     skip = has_skip(runs)
     rate_titles = []
     for title in stage_titles:
