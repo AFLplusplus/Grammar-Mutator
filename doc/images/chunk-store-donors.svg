@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="408" viewBox="0 0 760 408" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">Two sources, one chunk store</title>
+<desc id="desc">The donor files of DONOR_DIR go into the chunk store at the start, and the queue entries go in during the run. The splicing mutation and the generated children of the random and rules mutations pick their subtrees from this one store.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="408" rx="8"/>
+<text x="20" y="30" class="t1" font-size="16" text-anchor="start" font-weight="600">Two sources, one chunk store</text>
+<text x="20" y="50" class="t2" font-size="12" text-anchor="start">The donor files go in at the start. The queue entries go in during the run. Two kinds of steps pick from the store.</text>
+
+<rect x="20" y="70" width="210" height="124" rx="6" class="h2"/>
+<text x="125" y="94" class="t1" font-size="13" text-anchor="middle" font-weight="600">1  Donor files</text>
+<text x="125" y="114" class="t2 mono" font-size="11" text-anchor="middle">DONOR_DIR=&lt;folder&gt;</text>
+<text x="125" y="132" class="t2" font-size="12" text-anchor="middle">at the start, in name order</text>
+<text x="125" y="148" class="t2" font-size="12" text-anchor="middle">parsed with the time limit</text>
+<text x="125" y="164" class="t2" font-size="12" text-anchor="middle">no tree file, no run</text>
+<text x="125" y="180" class="t2" font-size="12" text-anchor="middle">the seen counts stay</text>
+<line x1="230" y1="132" x2="267" y2="132" class="line"/><polygon points="275,132 267,128 267,136" class="head"/>
+
+<rect x="20" y="214" width="210" height="124" rx="6" class="h1"/>
+<text x="125" y="238" class="t1" font-size="13" text-anchor="middle" font-weight="600">2  Queue entries</text>
+<text x="125" y="258" class="t2" font-size="12" text-anchor="middle">during the run</text>
+<text x="125" y="276" class="t2" font-size="12" text-anchor="middle">a new entry: the seen counts</text>
+<text x="125" y="292" class="t2" font-size="12" text-anchor="middle">of its subtrees increase</text>
+<text x="125" y="310" class="t2" font-size="12" text-anchor="middle">a picked or trimmed entry:</text>
+<text x="125" y="326" class="t2" font-size="12" text-anchor="middle">only its new subtrees</text>
+<line x1="230" y1="276" x2="267" y2="276" class="line"/><polygon points="275,276 267,272 267,280" class="head"/>
+
+<rect x="275" y="70" width="210" height="268" rx="6" class="box"/>
+<text x="380" y="98" class="t1" font-size="13" text-anchor="middle" font-weight="600">Chunk store</text>
+<text x="380" y="120" class="t2" font-size="12" text-anchor="middle">each unique subtree once</text>
+<text x="380" y="136" class="t2" font-size="12" text-anchor="middle">a pick list for each node type</text>
+<text x="380" y="152" class="t2" font-size="12" text-anchor="middle">a seen count for each chunk</text>
+<line x1="295" y1="168" x2="465" y2="168" class="grid"/>
+<text x="380" y="188" class="t2 mono" font-size="11" text-anchor="middle">CHUNK_STORE_MAX_MB</text>
+<text x="380" y="204" class="t2" font-size="12" text-anchor="middle">one memory limit for both;</text>
+<text x="380" y="220" class="t2" font-size="12" text-anchor="middle">the donor files go in first</text>
+<text x="380" y="244" class="t2 mono" font-size="11" text-anchor="middle">SPLICE_MAX_NODES</text>
+<text x="380" y="260" class="t2" font-size="12" text-anchor="middle">no chunk above this size</text>
+<text x="380" y="284" class="t2 mono" font-size="11" text-anchor="middle">SPLICE_RARE_DONORS</text>
+<text x="380" y="300" class="t2" font-size="12" text-anchor="middle">a pick prefers a chunk</text>
+<text x="380" y="316" class="t2" font-size="12" text-anchor="middle">with a low seen count</text>
+<line x1="485" y1="132" x2="522" y2="132" class="line"/><polygon points="530,132 522,128 522,136" class="head"/>
+<line x1="485" y1="276" x2="522" y2="276" class="line"/><polygon points="530,276 522,272 522,280" class="head"/>
+
+<rect x="530" y="70" width="210" height="124" rx="6" class="h3"/>
+<text x="635" y="94" class="t1" font-size="13" text-anchor="middle" font-weight="600">Splicing mutation</text>
+<text x="635" y="114" class="t2 mono" font-size="11" text-anchor="middle">op:gm-splice</text>
+<text x="635" y="132" class="t2" font-size="12" text-anchor="middle">a random node of the entry</text>
+<text x="635" y="148" class="t2" font-size="12" text-anchor="middle">gets a chunk of its type</text>
+
+<rect x="530" y="214" width="210" height="124" rx="6" class="h3"/>
+<text x="635" y="238" class="t1" font-size="13" text-anchor="middle" font-weight="600">Generated children</text>
+<text x="635" y="258" class="t2 mono" font-size="11" text-anchor="middle">POOL_FIRST_PERCENT</text>
+<text x="635" y="276" class="t2" font-size="12" text-anchor="middle">random and rules mutations:</text>
+<text x="635" y="292" class="t2" font-size="12" text-anchor="middle">a child below the new root</text>
+<text x="635" y="308" class="t2" font-size="12" text-anchor="middle">gets a chunk of its type</text>
+<text x="635" y="324" class="t2" font-size="12" text-anchor="middle">that fits its limit</text>
+
+<text x="20" y="368" class="t2" font-size="12" text-anchor="start">A donor file does not raise a seen count. So the seen counts of SPLICE_RARE_DONORS show how often</text>
+<text x="20" y="386" class="t2" font-size="12" text-anchor="start">the new queue entries meet a subtree.</text>
+</svg>
