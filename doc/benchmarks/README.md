@@ -86,38 +86,32 @@ in `<build>/src/benchmark/` after a CMake build.
 
 ## The modes
 
-- `run` measures the time of the fuzz calls of each stage. For each entry,
-  it makes the rules steps of one pick and `-n` calls for each other stage.
-  The random recursive stage runs only for a tree with a recursion. Each
-  call picks its stage, so the `steps` of a stage record are the calls that
-  used the stage. The mutator drops a known output and an output above the
-  size limit, as in AFL++ (`OUTPUT_HASHES`). `skip_pct` counts these calls.
-  `dup_pct` and `same_pct` count only the other outputs.
-- `digest` makes the same calls, a new entry from the last output of each
-  seed, and the trim steps. It prints one hash of all outputs, so a change
-  that keeps the outputs keeps the hash.
-- `cache` measures the ANTLR parse cache. It parses the seeds, and then
-  random mutants of them. At each interval, it prints the number of cached
-  prediction states, the heap in use, and the time of a parse. It clears
-  the cache as the mutator does (`PARSE_CACHE_STATES`; `0` for no limit).
-- `outputs` does not measure time. It writes each output of the mutator to
-  a file, so that a target can run it. The validity check uses this mode
-  (see [../validity/README.md](../validity/README.md)):
+- `run` times the fuzz calls of each stage: for each entry, the rules steps
+  of one pick and `-n` calls of each other stage. In its records,
+  `skip_pct` is the share of the calls that the mutator dropped (a known
+  output, or one above the size limit). `dup_pct` and `same_pct` count only
+  the other outputs.
+- `digest` makes the same calls and the trim steps, and prints one hash of
+  all outputs. A change that keeps the outputs keeps the hash.
+- `cache` parses the seeds and random mutants of them, and prints the
+  cached prediction states, the heap, and the parse time at each interval.
+  It clears the cache as the mutator does (`PARSE_CACHE_STATES`).
+- `outputs` writes each output to a file, so that a target can run it. The
+  validity check uses it (see [../validity/README.md](../validity/README.md)):
 
   ```bash
   benchmark-<name> outputs -s 1 -n 25 -t 25 SEED_DIR OUT_DIR
   ```
 
-  The mode writes each seed with a tree and its outputs to OUT_DIR, in the
-  folders `seed`, `rules`, `random`, `recursive`, `splice`, and `trim`.
-  Each trim step fails, so each trim output is the seed with
-  one change. `OUT_DIR/outputs.tsv` has one line for each file: the stage,
-  the path, the seed name, and the size in bytes. OUT_DIR must be missing
-  or empty. The same options give the same files.
+  OUT_DIR must be missing or empty. The mode writes each seed with a tree
+  and its outputs to the folders `seed`, `rules`, `random`, `recursive`,
+  `splice`, and `trim`. `OUT_DIR/outputs.tsv` has one line for each file:
+  the stage, the path, the seed name, and the size in bytes. The same
+  options give the same files.
 
 With `TOKEN_MUTATION_STEPS` and a grammar with token keys (a `.g4` build),
-the `run` mode also prints a `token` stage record. The `outputs` mode then
-writes a folder `token`, and its `outputs` record has a `token` count.
+`run` also prints a `token` stage, and `outputs` also writes a `token`
+folder.
 
 ## Results
 

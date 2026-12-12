@@ -36,8 +36,8 @@ report then has a `token` row.
 | JavaScript (QuickJS) | `qjs --script -I shims.js FILE` (QuickJS 2021-03-27, commit `2788d71e`) |
 
 The QuickJS target uses the JavaScript mutator build and the QuickJS seed
-set. QuickJS is a held-out target: do not tune a mutator setting or a
-grammar on its results.
+set. Do not tune a mutator setting or a grammar on the QuickJS results.
+QuickJS is a held-out target.
 
 ## How to run the check
 
@@ -49,10 +49,9 @@ requirements):
 campaign/run-campaign.sh --validity
 ```
 
-The check takes a few minutes. The options of the image, the volume, the
-result folder, and the Ruby seeds and grammar (`--ruby-seeds`,
-`--ruby-grammar`) work as for a campaign (see `run-campaign.sh --help`).
-These options change the check:
+The options of the image, the volume, the result folder, and the Ruby seeds
+and grammar (`--ruby-seeds`, `--ruby-grammar`) work as for a campaign (see
+`run-campaign.sh --help`). These options change the check:
 
 - `--env NAME=VALUE` gives a mutator setting to the benchmark program, for
   example `--env STAGE_WEIGHTS=adaptive`. The program always turns
@@ -100,9 +99,7 @@ error, or else the first line that is not empty.
 - `settings.txt`: the settings of the check (`timeout_ms`, and an
   `env_<NAME>` line for each `--env`) and the counts of the `outputs` mode.
   `work_folder` is the folder of the outputs in the volume.
-- `platform.txt`, `versions.txt`: as for a campaign. With a seed subset,
-  `versions.txt` holds `seed_count`, `seed_max_bytes`, and `seed_left_out`,
-  and `seeds-left-out.txt` names the seeds that the limit leaves out.
+- `platform.txt`, `versions.txt`: as for a campaign.
 
 The check writes its files only at its end, so a check that stops early
 leaves no result. The outputs stay in the Docker volume, in
@@ -127,12 +124,11 @@ The campaign image must also have the target program, a seed set in
 
 - Compare only results with the same settings and seed sets.
 - Check the tree counts. A seed that starts or stops to parse adds or
-  removes about 125 outputs, so the shares of all classes move.
-- With the same commit and settings, the outputs are the same. A change to
-  the mutator can make other random choices and so other outputs. A class
-  share of a stage comes from up to 1,250 outputs. So a difference of less
-  than about 4 percentage points can come from chance. For the "all" row
-  (up to 6,250 outputs), the limit is about 2 points.
+  removes up to 125 outputs, so the shares of all classes move.
+- The same commit and settings give the same outputs, but a change to the
+  mutator can make other random choices. A class share of a stage comes
+  from up to 1,250 outputs, so a difference below about 4 percentage points
+  can come from chance.
 - The timeouts depend on the speed of the computer.
 
 `make test-python` checks that the generated part of each committed result

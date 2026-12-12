@@ -33,7 +33,7 @@ It attaches the segment once, and writes one record at the end of each run:
 #include "grammar_mutator_status.h"
 
 int main(int argc, char **argv) {
-  gm_status_t *status = gm_status_attach();  // NULL without the mutator
+  gm_status_t *status = gm_status_attach();
   /* ... read the input, parse it, and run it ... */
   if (parse_failed)
     gm_status_report(status, GM_RESULT_SYNTAX, error_class, stop_offset);
@@ -74,7 +74,7 @@ The QuickJS harness has no deferred start.
 Each run starts with the same state of the engine.
 So the random seed of the engine (for example `Math.random` in JerryScript, or `Random` in mruby) is the same in each run.
 
-The work before the call never gives a report.
+In the JerryScript and mruby harnesses, the work before the call never gives a report.
 If an earlier file fails, the harness prints the error and stops.
 The exit code is 1, or for mruby the status of a call of `exit`.
 With the deferred start, this happens before the fork server starts.
@@ -96,9 +96,7 @@ It compares the record with the expected record, and the exit code with that of 
 [campaign/harness/jerry-status.c](../campaign/harness/jerry-status.c) runs the files of its command line as the `jerry` shell of JerryScript v3.0.0 does.
 The error class is the `jerry_error_t` value of an unhandled exception (see the table of [QuickJS](#quickjs)).
 For a parse error, the stop offset is the location in the error message.
-For a run error, it is the location of the last throw in the input.
-This location is exact only to the line.
-It can be in an earlier statement on the same line, and in top-level code on an earlier line.
+For a run error, it is the location of the last throw in the input, exact only to the line.
 
 ### mruby
 
@@ -116,8 +114,7 @@ For the last file, the results are:
 
 The error class is the place of the exception class in the list at the top of the file (4 is `NoMethodError`).
 For a parse error, the stop offset is the bad token if the token has one byte.
-The default build of mruby 4.0.0 has no mruby-exit gem.
-So in the campaign image, `exit` is an undefined method, and it gives `GM_RESULT_ERROR` with `NoMethodError`.
+The campaign image has the default build of mruby 4.0.0 with no mruby-exit gem, so there `exit` gives `GM_RESULT_ERROR` with `NoMethodError`.
 The harness compiles with the flags of `mruby-config`, because these flags change the data structures of mruby.
 
 ### QuickJS

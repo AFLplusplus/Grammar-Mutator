@@ -40,11 +40,9 @@ The mutations pick a random nonterminal node or a random recursion.
 A recursion is a parent and a child of the same type, such as nodes 2 and 6 in the figure.
 So a node with two children of its own type has two recursions.
 For each node, the tree keeps two counts: the nonterminal nodes and the recursions in its subtree (`nt_size` and `re_size` in `tree_t`).
-A pick starts at the root:
-
-1. A node pick takes the node itself with the chance 1 / count. A recursion pick takes each recursion from the node to a child with the chance 1 / count.
-2. Else the pick goes to a child, with a chance in proportion to the count of the child, and starts again at step 1.
-
+A pick starts at the root.
+At each node, it takes the node, or each recursion from the node to a child, with the chance 1 / count.
+Else it goes on to a child, with a chance in proportion to the count of the child.
 So each nonterminal node, or each recursion, has the same chance.
 The rules mutation and the trimming visit the nonterminal nodes and the recursions in pre-order, from the lists `nt_list` and `re_list` of the tree.
 

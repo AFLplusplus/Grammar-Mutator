@@ -47,7 +47,7 @@ Each line after it holds these values:
 | `donor_files` | The donor files of `DONOR_DIR` that gave their subtrees to the chunk store. See [Donor Files](chunk-store.md#donor-files). |
 | `donor_failed` | The donor files that the chunk store did not get: empty files, files above 1 MiB, unreadable files, and files that give no tree. The files after the store became full also count. |
 
-`-1` means that the value is not known. For example, `heap_kb` is `-1` on a platform without malloc statistics.
+`-1` means that the value is not known, for example `heap_kb` on a platform without malloc statistics.
 
 ## Results for Each Stage
 
@@ -76,7 +76,7 @@ The [campaign report](campaigns/README.md) shows a table of these values.
 With `STAGE_WEIGHTS=fixed` (the default), they are the step variables, and they do not change.
 With `STAGE_WEIGHTS=adaptive`, they are the current weights, which change after each 1,000 fuzz outputs (see [Adaptive Weights](mutations.md#adaptive-weights)).
 The file shows them rounded to whole numbers, and at least 1 for a mutation that is not off.
-In a tree with no recursion, the random recursive mutation has the weight 0, but its column does not show this.
+The `recursive_weight` column does not show the weight 0 of a tree with no recursion.
 
 ## When the Mutator Writes a Line
 
