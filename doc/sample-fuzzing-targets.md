@@ -1,7 +1,7 @@
 Building Fuzzing Targets
 ===
 
-In this document, we show how to compile two fuzzing targets:
+This page shows how to build two fuzzing targets with the AFL++ compilers:
 
 - `json-parser`
 - `mruby`
@@ -20,7 +20,7 @@ afl-clang examples/test_json.c -I. libjsonparser.a -lm -o test_json
 ## `mruby`
 
 mruby 4.0.0 builds with the AFL++ compilers and its default build
-configuration. The `mruby` shell reads the test case file, so it needs no
+configuration. The `mruby` command reads the test case file, so it needs no
 harness. The build needs Ruby, `rake`, `bison`, and `gperf`.
 
 ```bash
@@ -33,13 +33,13 @@ CC=afl-clang-fast CXX=afl-clang-fast++ LD=afl-clang-fast rake -m -j"$(nproc)"
 # Target: ./bin/mruby @@
 ```
 
-The smoke campaign image (`campaign/Dockerfile`) uses the same commands.
+The campaign image (`campaign/Dockerfile`) uses the same commands.
 [ruby-seeds.md](ruby-seeds.md) makes seeds from the tests and benchmarks of
 mruby 4.0.0.
 
 ## JavaScript Seeds
 
-This document does not build a JavaScript engine. For the JavaScript grammar,
+This page does not build a JavaScript engine. For the JavaScript grammar,
 [javascript-seeds.md](javascript-seeds.md) makes seeds from the test suites
 of JavaScript engines. It also gives the JerryScript v3.0.0 build that its
 filter uses.
