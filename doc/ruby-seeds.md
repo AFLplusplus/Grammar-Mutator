@@ -251,9 +251,10 @@ text.
 The mruby seeds give the AFL++ stages (the `ruby-mixed` run) real code, and
 the runs start with more coverage. To use the seeds in the grammar stages,
 the mutator needs a grammar of more of the language. The Ruby `.g4` grammar
-(`grammars/g4/ruby/`) parses 853 of the 1,191 seeds, and its trees hold all
-of their text. With this grammar, the validity check gave 21.8% of 4,471
-outputs with no error (37 of the 50 sample seeds have a tree). The smoke
+(`grammars/g4/ruby/`, with its local changes) parses 1,036 of the 1,191
+seeds, and its trees hold all of their text. Before the local changes, it
+parsed 853 seeds. With that older grammar, the validity check gave 21.8% of
+4,471 outputs with no error (37 of the 50 sample seeds have a tree). The smoke
 campaign uses it for its Ruby runs. See
 [customizing-grammars.md](customizing-grammars.md#the-ruby-g4-grammar).
 

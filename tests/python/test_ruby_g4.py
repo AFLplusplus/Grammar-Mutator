@@ -111,6 +111,29 @@ class RubyGrammarTest(unittest.TestCase):
             with self.subTest(helper=helper.name):
                 self.assertEqual(syntax_errors(self.lexer, self.parser, helper.source), [])
 
+    def test_accepts_keyword_method_names_and_calls_with_no_parentheses(self) -> None:
+        # The changes of grammar_mutator.grammar.fetch_g4 add these forms
+        for text in [
+            "x.class\n",
+            "x.end\n",
+            "x&.class\n",
+            "Foo::end\n",
+            "obj.then { |v| v }\n",
+            "puts x\n",
+            "assert_equal 1, y\n",
+            "foo.bar 1, 2\n",
+            "foo.bar :a, b: 1\n",
+            "def m\n  yield 1, 2\nend\n",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(syntax_errors(self.lexer, self.parser, text), [])
+
+    def test_accepts_the_corpus(self) -> None:
+        for path in sorted((ROOT / "tests/g4/corpus/ruby").iterdir()):
+            with self.subTest(file=path.name):
+                text = path.read_bytes().decode()
+                self.assertEqual(syntax_errors(self.lexer, self.parser, text), [])
+
     def test_parser_reports_errors(self) -> None:
         # The check of the helpers is not empty: the grammar has no splat in
         # a rescue clause

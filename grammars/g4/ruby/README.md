@@ -8,11 +8,20 @@ before a build. Git ignores them here.
 - Source: <https://github.com/antlr/grammars-v4/tree/master/ruby>
 - Pinned commit: `ed7602ed3793c0d64db51c3eec804d0803a0d87a` (grammars-v4
   added the grammar in commit `cea559fe397f1cad27b837874d0792811765b26d`)
-- SHA-256 of the files (`sha256sum -c` reads these lines):
+- SHA-256 of the files at the pinned commit (with `--no-changes`,
+  `sha256sum -c` reads these lines):
 
 ```
 a7acf738ce75cadd069e13bf38cb7e54cccf09f6009fb51ba49bc6210b3f83b4  RubyLexer.g4
 dd6683bcb0d09729fea5b7d47eb4c234200b7ac988c3b53a3223b2b6a09e3033  RubyParser.g4
+```
+
+- SHA-256 of the files after the [local changes](#local-changes) (the
+  default fetch):
+
+```
+a7acf738ce75cadd069e13bf38cb7e54cccf09f6009fb51ba49bc6210b3f83b4  RubyLexer.g4
+a52568fa23d8a089ec14d93030dc0a60a2fa2101c253a3f5d5d80aa56af54384  RubyParser.g4
 ```
 
 ## Fetch and Build
@@ -25,14 +34,51 @@ make GRAMMAR_FILE="grammars/g4/ruby/RubyLexer.g4 grammars/g4/ruby/RubyParser.g4"
 ```
 
 The fetch step checks out the `ruby` folder of the pinned commit with git
-(2.27 or later) and checks the SHA-256 of each file. It writes the files
-only if both checks pass. The files have no local changes.
+(2.27 or later) and checks the SHA-256 of each file. Then it applies the
+local changes and checks the SHA-256 of the changed file. It writes the
+files only if all checks pass. To get the files with no change, add
+`--no-changes`.
 
 The grammar has no action code, so it needs no `G4_SUPPORT_DIR`. The start
 rule is `program`, the first parser rule. The build makes
 `libgrammarmutator-ruby.so`, `grammar_generator-ruby`, and
 `grammar_parser-ruby`. The image of the smoke campaign fetches the files in
 the same way (see [campaigns/README.md](../../../doc/campaigns/README.md#the-ruby-grammar)).
+
+## Local Changes
+
+The fetch module (`RUBY_CHANGES` in
+`tools/grammar_mutator/grammar/fetch_g4.py`) holds a short list of changes
+to `RubyParser.g4`. Each change replaces one line, or a part of one line,
+that is in the file exactly one time. So the repository holds almost no
+text of the upstream files. The changes let the parser accept these forms:
+
+- a keyword as a method name after `.`, `&.`, or `::`, for example
+  `x.class`, `x.end`, or `obj.then`;
+- a method call after `.` with arguments and no parentheses, for example
+  `foo.bar 1, 2`;
+- `yield` with arguments and no parentheses, for example `yield 1`.
+
+In the last two forms, the first argument must be a simple operand. A simple
+operand is a literal, a variable, a name, `self`, `nil`, `true`, `false`, a
+lambda, or a `key:` pair. Ruby reads `if`, `unless`, `while`, and `until` after a
+method name as a modifier, not as an argument. A full expression as the
+first argument makes the parser look ahead to the end of the file at each
+modifier. Then the parse of the seeds takes more than two times as long.
+
+The parser does not see spaces, so it cannot tell `foo.bar -1` from
+`foo.bar - 1`. Some calls get a tree that is not the Ruby tree:
+
+- `foo.bar -1` parses as `(foo.bar) - 1`;
+- `foo.bar x + 1` parses as `(foo.bar x) + 1`;
+- `foo.bar x.y` parses as `(foo.bar x).y`.
+
+The tree keeps all of the text, so the mutator can use it. But
+`foo.bar x + 1, y` does not parse.
+
+With the changes, 1,036 of the 1,191 mruby seeds parse, not 853. No seed
+that parsed before fails now. See
+[customizing-grammars.md](../../../doc/customizing-grammars.md#the-ruby-g4-grammar).
 
 ## License
 
@@ -57,11 +103,11 @@ parse of the mruby test seeds):
 - `case`/`in` pattern matching and the flip-flop operator;
 - character literals (`?a`), rational and complex literals (`3r`, `2i`),
   `BEGIN`/`END`, `__END__`, `_1`, and `it`;
-- a keyword as a method name after a dot (for example `x.class` or
-  `e.next`);
 - a splat in a `rescue` clause (`rescue *list => e`) and in a `when`
   clause;
-- `yield` with arguments but no parentheses (`yield 1`);
+- a method call after `.` with no parentheses and a complex first
+  argument, for example `foo.bar x + 1, y` (see
+  [Local Changes](#local-changes));
 - `class A::B`;
 - an expression that continues on the next line after a comma, for example
   a long argument list or array;

@@ -178,7 +178,8 @@ jobs:
           ruby) echo "G4_FILES=$RUBY_G4" >> "$GITHUB_ENV" ;;
         esac
     # The repository does not hold the Ruby grammar (upstream gives no
-    # license). The fetch module checks the SHA-256 of each file.
+    # license). The fetch module checks the SHA-256 of each file. Then it
+    # applies the local changes and checks the SHA-256 of the changed file.
     - name: Fetch the Ruby grammar
       if: matrix.grammar == 'ruby'
       run: uv run --frozen python -m grammar_mutator.grammar.fetch_g4 ruby
