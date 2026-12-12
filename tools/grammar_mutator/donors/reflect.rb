@@ -20,12 +20,28 @@
 #   REFLECT_FROM = <n>        the first candidate to test
 #   REFLECT_TO = <n>          the script stops before this candidate
 #   REFLECT_SKIP = [...]      the probes not to do
+#   REFLECT_MODE = '...'      the candidates: "calls" (the calls of the
+#                             builtins), "check" (only the calls of
+#                             REFLECT_PICK), or "texts" (the calls with the
+#                             texts). Ruby has no mode "ops": its operators
+#                             are methods, so the calls have them.
+#   REFLECT_TEXTS = [...]     the texts of mode texts
+#   REFLECT_PICK = [...]      the numbers of the calls of mode check, in
+#                             order. They get the new numbers 0, 1, ...
 # The script prints the lines of reflect.js: @@PROBE, @@POOL, @@TRY,
-# @@KEEP, @@THROW, @@CANDIDATES, and @@DONE.
+# @@KEEP, @@TEXT, @@THROW, @@SAME, @@CANDIDATES, and @@DONE.
 
 FROM = Object.const_defined?(:REFLECT_FROM) ? REFLECT_FROM : 0
 TO = Object.const_defined?(:REFLECT_TO) ? REFLECT_TO : nil
 SKIP = Object.const_defined?(:REFLECT_SKIP) ? REFLECT_SKIP : []
+MODE = Object.const_defined?(:REFLECT_MODE) ? REFLECT_MODE : "calls"
+TEXTS = Object.const_defined?(:REFLECT_TEXTS) ? REFLECT_TEXTS : []
+PICK = {}
+(Object.const_defined?(:REFLECT_PICK) ? REFLECT_PICK : []).each { |i| PICK[i] = true }
+# The place of text k in the code of a candidate of mode texts: \x01k\x01
+PH = 1.chr
+# Mode texts uses the texts only for the candidates, not for the probes
+$texts_on = false
 
 # Each line goes out at once, if the engine has buffered output
 $stdout.sync = true if $stdout.respond_to?(:sync=)
@@ -93,8 +109,10 @@ end
 # The argument lists for a method of arity a, each an array of codes: []
 # once, then one list for each pool entry k with n arguments pool[k],
 # pool[k+1], ... An unknown arity (-1, all C methods of mruby) gives lists
-# of 1 and of 2 arguments.
+# of 1 and of 2 arguments. In mode texts, a method gets one list for each
+# text: the text alone.
 def arg_lists(a)
+  return (0...TEXTS.size).map { |k| [PH + k.to_s + PH] } if MODE == "texts" && $texts_on
   counts = if a < 0
              n = -a - 1
              n < 1 ? [1, 2] : [[n, 4].min]
@@ -158,6 +176,7 @@ def call_code(obj, m, args, block)
 end
 
 $count = 0
+$picked = 0
 
 def exact_class?(val, mod)
   val.class == mod
@@ -178,21 +197,79 @@ def test_code(code, block)
   block ? code[0, code.size - BLOCK.size] + TEST_BLOCK : code
 end
 
+# A Ruby string literal in single quotes (no interpolation)
+def text_literal(t)
+  "'" + t.gsub("\\") { "\\\\" }.gsub("'") { "\\'" } + "'"
+end
+
+def result_sig(x)
+  "#{x.class}|#{x.inspect}"
+rescue Exception
+  "?"
+end
+
+# Mode texts: the call with the text must run with no error, and the same
+# call with "abc" must fail or give another result. The "abc" call runs
+# twice: two different results drop the candidate.
+def add_text(idx, code, key)
+  i = code.index(PH)
+  j = code.index(PH, i + 1)
+  k = code[i + 1, j - i - 1].to_i
+  real = code[0, i] + text_literal(TEXTS[k]) + code[j + 1, code.size]
+  plain = code[0, i] + "\"abc\"" + code[j + 1, code.size]
+  puts "@@TRY #{idx} " + jstr(real) + " " + jstr(key)
+  r = nil
+  begin
+    r = eval(real)
+  rescue Exception
+    puts "@@THROW #{idx}"
+    return
+  end
+  keep = true
+  begin
+    a1 = eval(plain)
+    a2 = eval(plain)
+    s1 = result_sig(a1)
+    keep = s1 == result_sig(a2) && s1 != result_sig(r)
+  rescue Exception
+    keep = true
+  end
+  puts(keep ? "@@KEEP #{idx}" : "@@SAME #{idx}")
+end
+
 def add(code, key, block = false)
   return if code.nil?
+  # Mode texts has no call with a block
+  return if MODE == "texts" && block
   idx = $count
   $count += 1
+  if MODE == "check"
+    return unless PICK.key?(idx)
+    idx = $picked
+    $picked += 1
+  end
   return if idx < FROM
   raise ReflectStop if TO && idx >= TO
+  if MODE == "texts"
+    add_text(idx, code, key)
+    return
+  end
   puts "@@TRY #{idx} " + jstr(code) + " " + jstr(key)
   ok = true
+  r = nil
   $__calls = 0
   begin
-    eval(test_code(code, block))
+    r = eval(test_code(code, block))
   rescue Exception
     ok = false
   end
   puts(ok ? "@@KEEP #{idx}" : "@@THROW #{idx}")
+  if ok && r.is_a?(String) && r.size > 0 && r.size <= 100
+    begin
+      puts "@@TEXT #{idx} " + jstr(r)
+    rescue Exception
+    end
+  end
 end
 
 def add_calls(obj, m, arity)
@@ -290,6 +367,7 @@ end
 extra.each { |e| POOL << e }
 puts "@@POOL [" + POOL.map { |c| jstr(c) }.join(", ") + "]"
 
+$texts_on = true
 begin
   world.each do |name, mod|
     (mod.singleton_methods rescue []).sort.each do |m|
@@ -305,6 +383,8 @@ begin
     end
     hosts.each do |hname, hmod|
       recv = mod.is_a?(Class) ? receivers[hname] : receivers[hname].first(1)
+      # Mode texts uses only the first receiver of a class
+      recv = recv.first(1) if MODE == "texts"
       recv.each do |rc, _|
         obj = recv_expr(rc)
         own.each { |m| add_calls(obj, m, arity_of(mod, m, :instance)) }
@@ -321,7 +401,7 @@ begin
       end
     end
   end
-  puts "@@CANDIDATES #{$count}"
+  puts "@@CANDIDATES #{MODE == "check" ? $picked : $count}"
 rescue ReflectStop
 end
 puts "@@DONE"
