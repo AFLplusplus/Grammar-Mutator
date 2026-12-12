@@ -35,6 +35,7 @@ Its fuzz call times and peak memory values are each within 1.5% of release 1.5.0
 The `digest` mode gives the same two hashes as in [flat-tree-performance.md](flat-tree-performance.md#the-outputs-stay-the-same), for release 1.5.0 and for the flat chunk store.
 So the flat chunk store makes the same test cases as release 1.5.0, in the same order.
 While the store stays below `CHUNK_STORE_MAX_MB`, a campaign changes only through speed.
+In the two campaign pairs below, the store held at most 444 MiB of the default 1024 MiB, and it added all queue entries.
 
 ## Time for Each Fuzz Call
 
@@ -84,8 +85,14 @@ Each cell gives the result of release 1.5.0, then the result of the flat chunk s
 | Ruby | 2 | 190.8 → 193.3 | 1% more | 6,785 → 6,650 | 6,367 → 6,719 | 0 → 0 | 209 → 186 MiB |
 
 - The heap is the clear change. At the end of the JavaScript runs, it is 35% less in both pairs. At the end of the Ruby runs, it is 9% and 11% less.
-- The executions per second, the edges, and the crashes change much from run to run. The run on CPU 2 was faster than the run on CPU 1 in 5 of 6 JavaScript pairs. These six pairs include the four [donor pairs](#optional-donor-settings). The benchmark saves 0.002 to 0.006 ms of each fuzz call, less than 0.2% of one execution (about 5 to 10 ms). A 1-hour campaign cannot show this saving.
-- The release 1.4.0 bars come from the release 1.4.0 runs of [flat-tree-performance.md](flat-tree-performance.md#fuzzing-campaigns), one day earlier, with the same seeds, AFL++, and CPUs. The flat tree runs there have the code of release 1.5.0. On the two days, the same code differs by up to 12% in the Ruby heap and 1.1% in the JavaScript heap. So only the JavaScript bars show a clear change: release 1.4.0 had 7% and 6% more heap than release 1.5.0.
+- The executions per second, the edges, and the crashes change much from run to run. In 5 of 6 JavaScript pairs, the run on CPU 2 was faster than the run on CPU 1. These six pairs include the four [donor pairs](#optional-donor-settings).
+- The benchmark saves 0.002 to 0.006 ms of each fuzz call. This is less than 0.2% of one execution (about 5 to 10 ms), so a 1-hour campaign cannot show it.
+
+The release 1.4.0 bars come from the release 1.4.0 runs of [flat-tree-performance.md](flat-tree-performance.md#fuzzing-campaigns).
+They ran one day earlier, with the same seeds, AFL++, and CPUs.
+The flat tree runs there have the code of release 1.5.0.
+On the two days, the same code differs by up to 12% in the Ruby heap and 1.1% in the JavaScript heap.
+So only the JavaScript bars show a clear change: release 1.4.0 had 7% and 6% more heap than release 1.5.0.
 
 ## Optional Donor Settings
 
