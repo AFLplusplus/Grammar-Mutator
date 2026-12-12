@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="396" viewBox="0 0 760 396" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">The campaign flow</title>
+<desc id="desc">Steps 1 to 4 are one start of campaign/run-campaign.sh. 1: it builds the image from the mutator commit of --ref and the tools of the working tree. 2: it makes the seed sets, checks their hashes, and cuts the subset. 3: it runs the mutator runs and the other fuzzers, with no network by default. 4: it writes the result folder, with queue.tar.gz for each run. Two later commands use the result folder. 5: run-campaign.sh --replay runs each corpus on the coverage build of its target. 6: grammar_mutator.campaign.compare compares the tools by the covered regions.</desc>
+
+<style>
+  .bg { fill: #ffffff; }
+  .t1 { fill: #191919; }
+  .t2 { fill: #666666; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; fill: none; }
+  .line { stroke: #8c8c8c; stroke-width: 1.2; fill: none; }
+  .dash { stroke: #b3b3b3; stroke-width: 1; stroke-dasharray: 4 4; fill: none; }
+  .head { fill: #8c8c8c; }
+  .box { fill: #ffffff; stroke: #b3b3b3; stroke-width: 1; }
+  .loop { fill: none; stroke: #b3b3b3; stroke-width: 1; }
+  .h1 { fill: #257de0; fill-opacity: 0.14; stroke: #257de0; stroke-width: 1; }
+  .h2 { fill: #f47230; fill-opacity: 0.16; stroke: #f47230; stroke-width: 1; }
+  .h3 { fill: #00b894; fill-opacity: 0.16; stroke: #00b894; stroke-width: 1; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #191919; }
+    .t1 { fill: #efefef; }
+    .t2 { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .line { stroke: #8a8a8a; }
+    .dash { stroke: #5a5a5a; }
+    .head { fill: #8a8a8a; }
+    .box { fill: #191919; stroke: #5a5a5a; }
+    .loop { stroke: #5a5a5a; }
+    .h1 { fill: #338ced; fill-opacity: 0.24; stroke: #338ced; }
+    .h2 { fill: #e76624; fill-opacity: 0.26; stroke: #e76624; }
+    .h3 { fill: #00a888; fill-opacity: 0.26; stroke: #00a888; }
+  }
+</style>
+<rect class="bg" width="760" height="396" rx="8"/>
+<text x="20.0" y="30.0" class="t1" font-size="16" text-anchor="start" font-weight="600">The campaign flow</text>
+<text x="20.0" y="50.0" class="t2" font-size="12" text-anchor="start">One start of run-campaign.sh does steps 1 to 4. Two later commands measure and compare the corpora.</text>
+
+<rect x="20.0" y="70.0" width="165.0" height="104.0" rx="6" class="h1"/>
+<text x="102.5" y="94.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">1  Image build</text>
+<text x="102.5" y="114.0" class="t2" font-size="12" text-anchor="middle">mutator of <tspan class="mono">--ref</tspan></text>
+<text x="102.5" y="130.0" class="t2" font-size="12" text-anchor="middle">tools of the working tree</text>
+<text x="102.5" y="146.0" class="t2" font-size="12" text-anchor="middle">AFL++ and the targets</text>
+<text x="102.5" y="162.0" class="t2" font-size="12" text-anchor="middle">coverage builds</text>
+<line x1="185.0" y1="122.0" x2="197.0" y2="122.0" class="line"/><polygon points="205.0,122.0 197.0,118.0 197.0,126.0" class="head"/>
+
+<rect x="205.0" y="70.0" width="165.0" height="104.0" rx="6" class="h1"/>
+<text x="287.5" y="94.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">2  Seed sets</text>
+<text x="287.5" y="114.0" class="t2" font-size="12" text-anchor="middle">download the suites once</text>
+<text x="287.5" y="130.0" class="t2" font-size="12" text-anchor="middle">select the named seeds</text>
+<text x="287.5" y="146.0" class="t2" font-size="12" text-anchor="middle">check the hashes</text>
+<text x="287.5" y="162.0" class="t2" font-size="12" text-anchor="middle">subset and size limit</text>
+<line x1="370.0" y1="122.0" x2="382.0" y2="122.0" class="line"/><polygon points="390.0,122.0 382.0,118.0 382.0,126.0" class="head"/>
+
+<rect x="390.0" y="70.0" width="165.0" height="104.0" rx="6" class="h1"/>
+<text x="472.5" y="94.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">3  Runs</text>
+<text x="472.5" y="114.0" class="t2" font-size="12" text-anchor="middle">mutator runs</text>
+<text x="472.5" y="130.0" class="t2" font-size="12" text-anchor="middle">AFL++ with a dictionary</text>
+<text x="472.5" y="146.0" class="t2" font-size="12" text-anchor="middle">Nautilus, Fuzzilli</text>
+<text x="472.5" y="162.0" class="t2" font-size="12" text-anchor="middle">no network</text>
+<line x1="555.0" y1="122.0" x2="567.0" y2="122.0" class="line"/><polygon points="575.0,122.0 567.0,118.0 567.0,126.0" class="head"/>
+
+<rect x="575.0" y="70.0" width="165.0" height="104.0" rx="6" class="h1"/>
+<text x="657.5" y="94.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">4  Result folder</text>
+<text x="657.5" y="114.0" class="t2 mono" font-size="12" text-anchor="middle">versions.txt</text>
+<text x="657.5" y="130.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono">run.txt</tspan> of each run</text>
+<text x="657.5" y="146.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono">queue.tar.gz</tspan> of each run</text>
+<text x="657.5" y="162.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono">README.md</tspan> report</text>
+
+<path d="M657.5 174.0 V204.0 H145.0 V232.0" class="line"/><polygon points="145.0,240.0 141.0,232.0 149.0,232.0" class="head"/>
+<text x="400.0" y="197.0" class="t2" font-size="12" text-anchor="middle">after the campaign: the result folder <tspan class="mono">DIR</tspan></text>
+
+<rect x="20.0" y="240.0" width="250.0" height="104.0" rx="6" class="h3"/>
+<text x="145.0" y="264.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">5  Replay</text>
+<text x="145.0" y="284.0" class="t2 mono" font-size="11" text-anchor="middle">run-campaign.sh --replay DIR</text>
+<text x="145.0" y="300.0" class="t2" font-size="12" text-anchor="middle">the seed sets again, same hashes</text>
+<text x="145.0" y="316.0" class="t2" font-size="12" text-anchor="middle">each corpus on the coverage build</text>
+<text x="145.0" y="332.0" class="t2" font-size="12" text-anchor="middle">reports in <tspan class="mono">DIR/coverage</tspan></text>
+<line x1="270.0" y1="292.0" x2="302.0" y2="292.0" class="line"/><polygon points="310.0,292.0 302.0,288.0 302.0,296.0" class="head"/>
+
+<rect x="310.0" y="240.0" width="260.0" height="104.0" rx="6" class="h3"/>
+<text x="440.0" y="264.0" class="t1" font-size="13" text-anchor="middle" font-weight="600">6  Compare</text>
+<text x="440.0" y="284.0" class="t2 mono" font-size="11" text-anchor="middle">grammar_mutator.campaign.compare</text>
+<text x="440.0" y="300.0" class="t2" font-size="12" text-anchor="middle"><tspan class="mono">coverage.json</tspan> of each run</text>
+<text x="440.0" y="316.0" class="t2" font-size="12" text-anchor="middle">regions, A12, p, verdict</text>
+<text x="440.0" y="332.0" class="t2" font-size="12" text-anchor="middle">a Markdown report</text>
+
+<rect x="592.0" y="262.0" width="12.0" height="12.0" rx="2" class="h1"/>
+<text x="610.0" y="272.0" class="t2" font-size="12" text-anchor="start">one campaign</text>
+<rect x="592.0" y="286.0" width="12.0" height="12.0" rx="2" class="h3"/>
+<text x="610.0" y="296.0" class="t2" font-size="12" text-anchor="start">later commands</text>
+
+<text x="20.0" y="376.0" class="t2" font-size="12" text-anchor="start">The replay measures the corpus of each tool on one coverage build, so the tools can be compared.</text>
+</svg>
