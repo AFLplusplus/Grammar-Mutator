@@ -20,8 +20,8 @@ dd6683bcb0d09729fea5b7d47eb4c234200b7ac988c3b53a3223b2b6a09e3033  RubyParser.g4
   default fetch):
 
 ```
-a7acf738ce75cadd069e13bf38cb7e54cccf09f6009fb51ba49bc6210b3f83b4  RubyLexer.g4
-a52568fa23d8a089ec14d93030dc0a60a2fa2101c253a3f5d5d80aa56af54384  RubyParser.g4
+69ec8d50118fe8e60f3ed372afcfe4004fbfe117c9714eb74114ba1c828d0a6c  RubyLexer.g4
+a5ebb037472acd31839457b9ed06911e4963f4abddf5fa3dfeb9668680bc58e3  RubyParser.g4
 ```
 
 ## Fetch and Build
@@ -35,7 +35,7 @@ make GRAMMAR_FILE="grammars/g4/ruby/RubyLexer.g4 grammars/g4/ruby/RubyParser.g4"
 
 The fetch step checks out the `ruby` folder of the pinned commit with git
 (2.27 or later) and checks the SHA-256 of each file. Then it applies the
-local changes and checks the SHA-256 of the changed file. It writes the
+local changes and checks the SHA-256 of each changed file. It writes the
 files only if all checks pass. To get the files with no change, add
 `--no-changes`.
 
@@ -49,9 +49,23 @@ the same way (see [campaigns/README.md](../../../doc/campaigns/README.md#the-rub
 
 The fetch module (`RUBY_CHANGES` in
 `tools/grammar_mutator/grammar/fetch_g4.py`) holds a short list of changes
-to `RubyParser.g4`. Each change replaces one line, or a part of one line,
-that is in the file exactly one time. So the repository holds almost no
-text of the upstream files. The changes let the parser accept these forms:
+to `RubyLexer.g4` and `RubyParser.g4`. Each change replaces one line, or a
+part of one line, that is in its file exactly one time. So the repository
+holds almost no text of the upstream files.
+
+The lexer changes make a variable with a sigil one token, as in Ruby.
+Examples are `@x`, `@@x`, `$g`, and the special global variables, such as
+`$0`, `$1`, `$_`, and `$!`. Upstream has the sigil and the name as two
+tokens. The generator writes a space after each token, so it wrote `@ x`,
+which Ruby rejects. Now the parser also rejects `@ x`. A name after a sigil
+can start with an upper-case letter, for example `@Foo` or `$DEBUG`. A
+numbered reference has no leading zero, so `$01` is not a name.
+
+The token does not have the option variables, such as `$-w`. These names
+are rare in programs, and no seed of the smoke campaign uses one. So the
+token stays small.
+
+The parser changes let the parser accept these forms:
 
 - a keyword as a method name after `.`, `&.`, or `::`, for example
   `x.class`, `x.end`, or `obj.then`;
@@ -76,7 +90,7 @@ The parser does not see spaces, so it cannot tell `foo.bar -1` from
 The tree keeps all of the text, so the mutator can use it. But
 `foo.bar x + 1, y` does not parse.
 
-With the changes, 1,036 of the 1,191 mruby seeds parse, not 853. No seed
+With the changes, 1,037 of the 1,191 mruby seeds parse, not 853. No seed
 that parsed before fails now. See
 [customizing-grammars.md](../../../doc/customizing-grammars.md#the-ruby-g4-grammar).
 

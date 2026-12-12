@@ -442,6 +442,56 @@ test_seeds_dir_that_is_not_a_folder_exits_2() {
 "
 }
 
+# The generator writes a space after each token. A variable with a sigil
+# (@x, @@x, $g) must be one token, because Ruby rejects "@ x". The check reads
+# the variableRef nodes of the trees of generated outputs. A string literal
+# has no variableRef node, so the check sees only variables.
+test_ruby_generated_variables() {
+  if [ "$name" != ruby ]; then
+    echo "    skipped: only for the Ruby grammar"
+    return
+  fi
+  # The test runs in its own folder, so the path must not be relative (as
+  # for the parser above)
+  case ${BUILD_DIR:-} in
+    "") header=$root/include/f1_c_fuzz.h ;;
+    /*) header=$BUILD_DIR/f1/include/f1_c_fuzz.h ;;
+    *) header=$root/$BUILD_DIR/f1/include/f1_c_fuzz.h ;;
+  esac
+  # The node type of a tree node is its number in the enum of the header
+  node_id=$(awk '/^enum node_type/ { on = 1; n = -1; next }
+    on && $1 ~ /^NODE_/ { n++ }
+    on && $1 == "NODE_VARIABLEREF," { print n; exit }' "$header")
+  if [ -z "$node_id" ]; then
+    fail "no NODE_VARIABLEREF in $header"
+    return
+  fi
+  generator=$(dirname "$parser")/grammar_generator-$name
+  "$generator" 200 1000 seeds generated_trees 1 > generator_log 2>&1
+  run seeds trees
+  expect_code 0
+  py -c 'import sys
+from pathlib import Path
+from grammar_mutator.grammar.tree_file import deserialize
+def text(node):
+    return node.val if not node.children else "".join(text(c) for c in node.children)
+node_id = int(sys.argv[2])
+split = 0
+sigils = 0
+for path in sorted(Path(sys.argv[1]).iterdir()):
+    stack = [deserialize(path.read_bytes())]
+    while stack:
+        node = stack.pop()
+        stack.extend(node.children)
+        if node.id == node_id and text(node).startswith(("@", "$")):
+            sigils += 1
+            # Only the separator after the token is a space
+            split += any(c.isspace() for c in text(node).rstrip())
+print(f"split {split}, variables with a sigil {sigils > 0}")' trees "$node_id" > counts
+  expect_file counts "split 0, variables with a sigil True
+"
+}
+
 all_tests="
 test_is_a_program
 test_writes_trees_and_reports_skips
@@ -463,6 +513,7 @@ test_duplicate_names_follow_the_file_system
 test_refuses_trees_in_the_seeds_folder
 test_prints_undecodable_file_names
 test_seeds_dir_that_is_not_a_folder_exits_2
+test_ruby_generated_variables
 "
 if [ $# -gt 0 ]; then
   all_tests=$*

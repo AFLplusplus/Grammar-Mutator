@@ -204,6 +204,36 @@ class FetchTest(unittest.TestCase):
         fetch_g4.fetch("c", self.dest)
         self.assertEqual(len(self.calls), 2)  # no download for the last fetch
 
+    def test_changes_of_two_files(self) -> None:
+        # Each changed file has its own hash
+        lexer = LEXER.replace(b"A: 'a';", b"A: 'a'+;")
+        fetch_g4.GRAMMARS["c"] = Grammar(
+            commit=TEST_GRAMMAR.commit,
+            folder="t",
+            files=TEST_GRAMMAR.files,
+            dest="grammars/g4/t",
+            changes=(*CHANGED_GRAMMAR.changes, Change("TLexer.g4", "A: 'a';", "A: 'a'+;")),
+            changed={**CHANGED_GRAMMAR.changed, "TLexer.g4": sha(lexer)},
+        )
+        fetch_g4.fetch("c", self.dest)
+        self.assertEqual((self.dest / "TLexer.g4").read_bytes(), lexer)
+        self.assertEqual((self.dest / "TParser.g4").read_bytes(), CHANGED_PARSER)
+        self.assertTrue(fetch_g4.has_pinned_files("c", self.dest))
+        # A wrong hash of the lexer file stops the fetch
+        fetch_g4.GRAMMARS["c"] = Grammar(
+            commit=TEST_GRAMMAR.commit,
+            folder="t",
+            files=TEST_GRAMMAR.files,
+            dest="grammars/g4/t",
+            changes=fetch_g4.GRAMMARS["c"].changes,
+            changed={**CHANGED_GRAMMAR.changed, "TLexer.g4": sha(LEXER)},
+        )
+        other = Path(self.tmp.name) / "other"
+        with self.assertRaises(SystemExit) as ctx:
+            fetch_g4.fetch("c", other)
+        self.assertIn(f"TLexer.g4: after the changes, the SHA-256 is {sha(lexer)}", str(ctx.exception))
+        self.assertFalse(other.exists())
+
     def test_no_changes_writes_the_fetched_files(self) -> None:
         status, _ = self.run_main(["--dest", str(self.dest), "--no-changes", "c"])
         self.assertEqual(status, 0)

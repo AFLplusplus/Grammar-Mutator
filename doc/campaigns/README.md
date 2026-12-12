@@ -667,7 +667,7 @@ three 1-hour `ruby-custom` runs for each grammar gave these results:
 
 These runs used an older seed prelude. With the current prelude, 853 seeds
 had a `.g4` tree, and 21.8% of the `.g4` outputs of the validity check ran
-with no error. With the local changes of the grammar, 1,036 seeds have a
+with no error. With the local changes of the grammar, 1,037 seeds have a
 tree. The runs were not done again, because the edge ranges of the two
 grammars are far apart.
 
@@ -681,7 +681,7 @@ The repository does not hold the Ruby `.g4` files (upstream gives no
 license). The image build fetches them with the fetch module of the mutator
 commit (`grammar_mutator.grammar.fetch_g4`). The module checks out the
 pinned grammars-v4 commit and checks the SHA-256 of each file. Then it
-applies its local changes and checks the SHA-256 of the changed file. A mutator commit with neither
+applies its local changes and checks the SHA-256 of each changed file. A mutator commit with neither
 the files nor the module gets no `.g4` build. Its Ruby runs use
 `ruby.json`, also with `--ruby-grammar g4`. To compare such a commit
 with a newer commit, give `--ruby-grammar json` to both campaigns. The
