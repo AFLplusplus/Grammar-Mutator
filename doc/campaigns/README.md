@@ -36,7 +36,9 @@ package, the harnesses, the seed sets, and the proof files. The script warns
 if the working tree has changes.
 
 The work data stays in a Docker volume, because a bind mount on macOS is
-slow. Each run starts the target in its own folder,
+slow. On a Linux host, the container writes the result files as root, and
+the script gives them to the user at the end. Each run starts the target in
+its own folder,
 `runs/<UTC time>/<run>/work` in the volume, because some seeds write files
 (see [ruby-seeds.md](../ruby-seeds.md#files-that-seeds-write)).
 
@@ -174,14 +176,7 @@ Choose the CPUs with care:
 - Do not use CPU 0. It gets the most interrupts.
 
 `lscpu -e` shows the core (`CORE`) and the L3 cache (the last number of
-`L1d:L1i:L2:L3`) of each CPU. On a Ryzen 5 3600X, CPU n and CPU n+6 are one
-core. CPUs 0 to 2 share one L3 cache, and CPUs 3 to 5 share the other. This
-command puts one JavaScript run and one Ruby run on each L3 cache, and
-keeps CPUs 0 and 3 free:
-
-```bash
-campaign/run-campaign.sh --parallel 1,4,2,5
-```
+`L1d:L1i:L2:L3`) of each CPU.
 
 The time of a run starts after its dry run, so the JavaScript runs start
 and stop later. The runs at the same time share the L3 cache and the
@@ -194,7 +189,7 @@ performance cores and the efficiency cores.
 A test of a mutator change needs more than one run of each setup.
 `--repeat N` runs each selected run N times. Repeat i of a run has its own
 result folder, `<run>-<i>`. For example, this command runs two repeats of
-each status run for 1 hour, each on its own core:
+each status run for 1 hour, each on its own CPU:
 
 ```bash
 campaign/run-campaign.sh --runs js-status,ruby-status --repeat 2 \
@@ -204,16 +199,15 @@ campaign/run-campaign.sh --runs js-status,ruby-status --repeat 2 \
 ### Run one run again
 
 To run one run again, for example after a failure, give the old result
-folder and the run:
+folder and the run. The run replaces its folder:
 
 ```bash
 campaign/run-campaign.sh --out doc/campaigns/<date> --runs js-mixed
 ```
 
-The run replaces its folder. The report notes a run of another mutator
-commit or run mode than `versions.txt`. In a parallel campaign, give the
-CPU of the run again, for example `--parallel 4`. The run then runs alone,
-so the report notes another run mode.
+In a parallel campaign, also give the CPU of the run, for example
+`--parallel 4`. The report notes a run of another run mode or mutator commit
+than `versions.txt`.
 
 ### Resume a stopped campaign
 
@@ -248,21 +242,9 @@ The mutator starts its statistics again (see
 
 The volume keeps the AFL++ output folders of each campaign in
 `runs/<UTC time>/`, and each mutator commit adds an image. To see the
-space, run `docker system df -v`. To remove the output folders of the old
-campaigns, the work data, or the old images:
-
-```bash
-docker run --rm -v grammar-mutator-campaign:/work ubuntu:24.04 \
-  sh -c 'rm -rf /work/runs/*'
-docker volume rm grammar-mutator-campaign
-docker images --format '{{.Repository}}:{{.Tag}}' grammar-mutator-campaign \
-  | xargs docker rmi
-docker images --format '{{.Repository}}:{{.Tag}}' grammar-mutator-baselines \
-  | xargs docker rmi
-```
-
-On a Linux host, the container writes its files as root. At the end, the
-script gives the files of the campaign to the user who runs it.
+space, run `docker system df -v`. To free it, remove the volume
+`grammar-mutator-campaign` and the old images of `grammar-mutator-campaign`
+and `grammar-mutator-baselines`.
 
 ## Seeds
 
@@ -286,9 +268,6 @@ A change of a seed recipe or of `shims.js` can change the content behind
 the same names. So the campaign compares the hashes with `hashes.txt`. If a
 hash is different, the campaign stops before the first run. Then make new
 seed sets.
-
-The results before 2026-12-07 used the generated Ruby set and `ruby.json`.
-Do not compare their Ruby runs with newer Ruby runs.
 
 ### Seed subsets
 
@@ -355,30 +334,14 @@ New seed sets start a new baseline: do not compare a result with a result
 of other seed sets. The filter and `afl-cmin` use time limits, so a second
 pass gives a different JavaScript set.
 
-### Make the QuickJS list again
-
-To make only the QuickJS list and `hashes.txt` again from the committed
-sets, run the `filter` step and the `hashes` step in the image. `IMAGE` is
-the image of a campaign. `VOLUME` is the volume of a campaign with the
-committed sets and with all seeds (no `--seed-count` and no
-`--seed-max-bytes`):
-
-```bash
-PY="uv run --project /opt/campaign/python --frozen --no-default-groups --quiet python"
-docker run --rm -v VOLUME:/work IMAGE sh -c "
-  rm -rf /work/qjs-kept
-  $PY -m grammar_mutator.seeds.javascript filter -j \$(nproc) \
-    --cmd '/opt/quickjs-2788d71e/qjs --script -I {shims} {seed}' \
-    --shims /work/seeds/shims.js /work/seeds/js /work/qjs-kept >&2
-  ls /work/qjs-kept | LC_ALL=C sort" > campaign/seeds/quickjs.txt
-docker run --rm -v VOLUME:/work IMAGE sh -c "
-  $PY -m grammar_mutator.campaign.collect hashes /work/seeds/js \
-    /work/seeds/ruby-mruby /work/seeds/ruby-generated /work/seeds/shims.js \
-    /work/qjs-kept" > campaign/seeds/hashes.txt
-```
-
-`-j $(nproc)` gives one run for each CPU of the container. The default of
-`-j` counts all CPUs of the host, and more runs give more timeouts.
+`quickjs.txt` comes from the `filter` step of the JavaScript seed recipe
+(see [javascript-seeds.md](../javascript-seeds.md#filter)), with
+`--cmd '/opt/quickjs-2788d71e/qjs --script -I {shims} {seed}'` and
+`-j $(nproc)`. To make only this list again, run this step in the image on
+the full JavaScript seeds of a campaign volume. Then run
+`grammar_mutator.campaign.collect hashes` to write `hashes.txt` again. The
+filter has a time limit of 1 s for each seed. So a second pass on a loaded
+machine can give a different list.
 
 ## Target dictionary
 
@@ -393,29 +356,15 @@ campaign/run-campaign.sh --runs js-status,js-mixed,js-afl-dict --seed-count 100 
 ```
 
 Before the first run, the tool `grammar_mutator.grammar.token_dict` makes
-the dictionary of each target, if a run uses it. The tool reads the status
-harness of the target, because the harness holds the engine. It runs no
-program, and it uses no seed, no coverage, and no result of a run:
+the dictionary of each target, if a run uses it. It reads the strings of
+the status harness of the target, which holds the engine. It runs no
+program, and it uses no seed, no coverage, and no result of a run. The
+names, without the terminals of the grammar, go to these token keys:
 
-1. It reads the strings of the `.rodata` sections of the ELF file. A string
-   has 2 to 64 printable ASCII characters, with NUL bytes around it.
-2. For each token key of the target, it keeps each string that the pattern
-   of the key matches from its start to its end.
-3. It removes each string that is a terminal of the grammar of the mutator
-   build, because a keyword is not a name.
-4. It adds the standard literal texts of the language (see
-   [grammars/standard-texts](../../grammars/standard-texts/README.md)). Only
-   JavaScript has a file for now.
-
-| Target | Token key | Pattern |
+| Target | Names | Standard texts (see [grammars/standard-texts](../../grammars/standard-texts/README.md)) |
 |---|---|---|
-| JavaScript, QuickJS | `<Identifier>` | `[A-Za-z_$][A-Za-z0-9_$]*` |
-| Ruby | `<IDENTIFIER__type>` | `[a-z_][A-Za-z0-9_]*[?!]?` |
-| Ruby | `<CONSTANT__type>` | `[A-Z][A-Za-z0-9_]*` |
-
-The tool does not find a name that the linker keeps only as the end of a
-longer string. For example, `prototype` is not in the JerryScript
-dictionary.
+| JavaScript, QuickJS | `<Identifier>` | `<RegularExpressionLiteral>`, `<StringLiteral>` |
+| Ruby | `<IDENTIFIER__type>`, `<CONSTANT__type>` | none for now |
 
 Each run gets the dictionary like this:
 
@@ -457,9 +406,10 @@ campaign/run-campaign.sh --replay /path/to/campaign-result --ref <mutator commit
 Give the mutator commit of the campaign with `--ref`, so that the image
 comes from the cache. The replay makes the seed sets again, so the campaign
 must have used the seed sets of `campaign/seeds`. Also give the
-`--ruby-seeds` of the campaign. The reports go to `DIR/coverage`, or to
-`--out`. [coverage.md](../coverage.md) tells the coverage builds, the steps
-of the replay, and the reports.
+`--ruby-seeds` of the campaign. The script stops if a seed hash or the Ruby
+seed set is not the one of the campaign. The reports go to `DIR/coverage`,
+or to `--out`. [coverage.md](../coverage.md) tells the coverage builds, the
+steps of the replay, and the reports.
 
 A committed result has no queue archive, because Git ignores it. Keep the
 result folders with the archives on a local disk, for example with `--out`
@@ -467,43 +417,37 @@ outside the repository.
 
 ## Compare the tools
 
-A campaign can run several tools on a target, with repeats. After the
-replay, one command compares the tools:
+After the replay, one command compares the tools of a campaign:
 
 ```bash
 uv run python -m grammar_mutator.campaign.compare /path/to/campaign-result \
   [--subject js-mixed,ruby-mixed] [--margin 1.0] [--json out.json]
 ```
 
-The command reads `coverage.json` of each run in the newest replay folder
-(`coverage`, `coverage-2`, and so on), and prints Markdown. Without a replay
-folder, it reads `DIR/<run>/`. The first line of the output names the
-folder. `--json` also writes the data to a file.
-
-The target of a run is the part of its name before the first `-`. The tool
-is the rest, for example `mixed` or `afl-dict`. The subject is the `mixed`
-run of each target, unless `--subject` names other runs. The command exits
-with 1 if a `--subject` run has no reports. It also exits with 1 if two
-reports of one target give different reachable regions.
+It reads `coverage.json` of each run in the newest replay folder
+(`coverage`, `coverage-2`, and so on), or in `DIR/<run>/` without one. It
+prints Markdown, and `--json` also writes the data. The target of a run is
+the part of its name before the first `-`, and the tool is the rest. The
+subject is the `mixed` run of each target, unless `--subject` names other
+runs. The command exits with 1 if a `--subject` run has no reports, or if
+the reports of one target give different reachable regions.
 
 For each target, the report has:
 
-- A table of the included regions of each run, with the median, the lowest,
-  and the highest run. It also gives the median regions above the seeds,
-  and the row `seeds` for the seed set.
-- The columns A12 and p, which compare the subject with each tool. A12 is
-  the Vargha-Delaney measure: the chance that a subject run covers more than
-  a run of the tool. A tie counts half. p is the exact two-sided
-  Mann-Whitney U test p-value, or `n/a` for more than 10 runs.
-- The reachable regions: the included total of the coverage build.
-- The verdict. It is `met` if every run of the subject covers more regions
-  than every run of each other tool. Also, the median of the subject must
-  lead the best other median by at least `--margin` points of the reachable
-  regions. A target with fewer than 3 runs of a tool gets no verdict.
-- For each other tool, the 20 files where it covers more than the subject.
-  For each function, the value is the highest covered regions in a run of
-  the tool minus the highest in a run of the subject. Only positive values
-  count. The table gives the sum for each file and its 3 largest functions.
+- A table of the included regions of each run: the median, the lowest, the
+  highest, and the median above the seeds. The row `seeds` gives the seed
+  set, and a line gives the reachable regions.
+- The columns A12 and p. A12 (Vargha-Delaney) is the chance that a subject
+  run covers more than a run of the tool, and a tie counts half. p is the
+  exact two-sided Mann-Whitney U p-value, or `n/a` for more than 10 runs.
+- The verdict: `met` if every subject run covers more regions than every
+  run of each other tool. Also, the subject median must lead the best other
+  median by at least `--margin` points of the reachable regions. Fewer than
+  3 runs of a tool give no verdict.
+- For each other tool, the 20 files where it covers more than the subject,
+  each with its 3 largest functions. The value of a function is its highest
+  covered regions in a tool run minus the highest in a subject run. Only a
+  value above 0 counts.
 
 ## The Ruby grammar
 
@@ -518,11 +462,8 @@ many new edges as the `ruby.json` runs (see
 The repository does not hold the Ruby `.g4` files, because upstream gives
 no license. The image build fetches them with the fetch module of the
 mutator commit (`grammar_mutator.grammar.fetch_g4`), which checks the
-SHA-256 of each file. A mutator commit with neither the files nor the
-module gets no `.g4` build. Its Ruby runs use `ruby.json`, also with
-`--ruby-grammar g4`. To compare such a commit with a newer commit, give
-`--ruby-grammar json` to both campaigns. The generated Ruby seed set always
-comes from the `ruby.json` build.
+SHA-256 of each file. The generated Ruby seed set always comes from the
+`ruby.json` build.
 
 ## What a result folder holds
 
@@ -581,23 +522,15 @@ the validity by stage, the stage weights, and the parse cache. The
 
 ## Results
 
-- [2026-11-29](2026-11-29/README.md): release 1.3.0, the committed seed
-  sets, and the AFL++ defaults. This is the first baseline.
-- [2026-11-29-2](2026-11-29-2/README.md): as 2026-11-29, but at most 100
-  mutations of each kind for each queue entry.
-- [2026-11-29-3](2026-11-29-3/README.md): as 2026-11-29-2, and also at most
-  100 trimming steps.
-- [2026-12-01](2026-12-01/README.md): the first baseline on a Linux host
-  with an AMD Ryzen 5 3600X, with the four runs at the same time. Do not
-  compare it with the results above.
-- [2026-12-01-2](2026-12-01-2/README.md): as 2026-11-29-3, on the machine
-  of 2026-12-01.
-- [2026-12-02](2026-12-02/README.md): the first of four campaigns that
-  choose the default of `TRIMMING_STEPS`, with at most 100 trimming steps.
-  Its README compares the four results.
-- [2026-12-02-2](2026-12-02-2/README.md): as 2026-12-02, but at most 200
-  trimming steps.
-- [2026-12-02-3](2026-12-02-3/README.md): as 2026-12-02, and also at most
-  100 mutations of each kind for each queue entry.
-- [2026-12-02-4](2026-12-02-4/README.md): as 2026-12-02-3, but at most 200
-  trimming steps.
+These results used the generated Ruby seed set and `ruby.json`. Do not
+compare their Ruby runs with newer Ruby runs.
+
+- [2026-11-29](2026-11-29/README.md): the first baseline (release 1.3.0).
+- [2026-11-29-2](2026-11-29-2/README.md): at most 100 mutations of each kind.
+- [2026-11-29-3](2026-11-29-3/README.md): also at most 100 trimming steps.
+- [2026-12-01](2026-12-01/README.md): the first baseline on a Linux host.
+- [2026-12-01-2](2026-12-01-2/README.md): 2026-11-29-3 on the Linux host.
+- [2026-12-02](2026-12-02/README.md): the `TRIMMING_STEPS` choice, 100 steps.
+- [2026-12-02-2](2026-12-02-2/README.md): 200 trimming steps.
+- [2026-12-02-3](2026-12-02-3/README.md): 100 trimming steps and 100 mutations.
+- [2026-12-02-4](2026-12-02-4/README.md): 200 trimming steps and 100 mutations.
