@@ -310,6 +310,7 @@ afl-fuzz -i seeds -o out -- /path/to/target @@
 - [javascript-seeds.md](doc/javascript-seeds.md): make JavaScript seeds from the test suites of JavaScript engines
 - [ruby-seeds.md](doc/ruby-seeds.md): make Ruby seeds from the tests and benchmarks of mruby
 - [alternative-weights.md](doc/alternative-weights.md): make some alternatives of a grammar rare with a weight file
+- [donor-snippets.md](doc/donor-snippets.md): make donor files for `DONOR_DIR`, one small call for each builtin function of a target, by reflection
 - [harness-status.md](doc/harness-status.md): report the result of each run of the target to the mutator
 - [coverage.md](doc/coverage.md): the source coverage builds of the campaign targets, the coverage replay of a corpus, and the coverage reports
 - [building-grammar-mutator.md](doc/building-grammar-mutator.md): the full build instructions, to fork the project, fix bugs, or contribute

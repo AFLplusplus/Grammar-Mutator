@@ -366,6 +366,49 @@ bytes count, before `COUNT`. A limit that leaves no file is an error with
 the exit status 3. `--left-out FILE` writes the names of the files over the
 limit to `FILE`.
 
+### Donor snippets
+
+With a small seed set, the test cases hold few calls of the builtin
+functions of a target. `--donor-snippets` makes one small call for each
+builtin function that the target finds by reflection, and gives these
+snippets to each mutator run as donor files (the setting `DONOR_DIR`, see
+[Donor Files](../chunk-store.md#donor-files)):
+
+```bash
+campaign/run-campaign.sh --runs js-status,js-afl-dict --seed-count 100 --donor-snippets
+```
+
+The container makes the snippets once for each target of a mutator run,
+before the first run. The tool is `grammar_mutator.donors.reflect` (see
+[donor-snippets.md](../donor-snippets.md)). Its target command is the status
+harness of the target with the arguments of a fuzzing run, under
+`stdbuf -oL`. For JavaScript and QuickJS, the harness runs `shims.js` first.
+The tool uses no seed, no coverage, and no result of a run. A QuickJS
+target gets snippets only if a QuickJS mutator run is in the campaign.
+
+Each run gets the snippets like this:
+
+- Each mutator run (custom, mixed, and status) gets `DONOR_DIR` with the
+  folder of the snippets of its target. A Ruby run with
+  `--ruby-grammar json` gets them too.
+- The AFL++ runs with a dictionary, and the Nautilus and Fuzzilli runs, get
+  nothing. So the snippets are an input gain of the mutator runs only.
+  Report this gain apart when you compare the tools.
+
+The campaign sets `DONOR_DIR` itself, so `--env DONOR_DIR=...` cannot go
+with `--donor-snippets`. `--donor-snippets` cannot go with `--validity`.
+
+`versions.txt` gets the line `donor_snippets: yes`, or `donor_snippets: no`
+without the option, and the line `donor_snippets_<target>: N` (the number of
+snippets) for each target. `--resume` and `--replay` take the value from the
+result folder. They stop if `--donor-snippets` is given and the campaign did
+not use it. A result older than the option has no line, and it used no
+snippets. The folder of the work volume `donor-snippets/<target>/` keeps
+`snippets/`, `summary.json`, and `make.txt` (the counts), and a resume uses
+them again. The result folder gets `donor-snippets-<target>.tar.gz` (the
+snippets) and `donor-snippets-<target>.json` (the summary). The `run.txt`
+of a mutator run has the line `donor_snippets` (the number of snippets).
+
 ### Make new seed sets
 
 ```bash
@@ -666,7 +709,8 @@ Options:
 | `--seed-count N` | all seeds | Use only the first `N` seeds of each seed set, in the order of the SHA-256 of their content. All runs, the validity check, and the replay get this subset. `--resume` and `--replay` take the value of the result folder. It cannot go with `--fuzzilli-seed-sample`. See [Seed subsets](#seed-subsets). |
 | `--seed-max-bytes N` | no limit | Leave out the seeds of more than `N` bytes (1 to 1073741824). The limit applies before `--seed-count`. All runs, the validity check, and the replay get the same seeds. `--resume` and `--replay` take the value of the result folder. It cannot go with `--fuzzilli-seed-sample`. See [Size limit of a seed](#size-limit-of-a-seed). |
 | `--token-dict` | off | Make a dictionary of names from the strings of the status harness of each target. Each mutator run gets it as `TOKEN_DICT`, and each mixed run and each AFL++ run with a dictionary gets it as a second `afl-fuzz -x` dictionary. `--resume` and `--replay` take the value of the result folder. It cannot go with `--validity` or with `--env TOKEN_DICT`. See [Name dictionary](#name-dictionary). |
-| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). The settings of `--env` reach the benchmark program of the check, and `--afl-timeout` sets its time limit. It cannot go with `--runs`, `--seconds`, `--parallel`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--mixed-dict`, `--mixed-no-det`, `--afl-dict-no-det`, or `--token-dict`. |
+| `--donor-snippets` | off | Give each mutator run the donor snippets of its target as `DONOR_DIR`. A snippet is one small call of a builtin function that the status harness of the target finds by reflection. The container makes them for each target of a mutator run before the runs. The other fuzzers get nothing. `--resume` and `--replay` take the value of the result folder. It cannot go with `--validity` or with `--env DONOR_DIR`. See [Donor snippets](#donor-snippets). |
+| `--validity` | off | Run the validity check in place of the fuzzing runs. See [../validity/README.md](../validity/README.md). The settings of `--env` reach the benchmark program of the check, and `--afl-timeout` sets its time limit. It cannot go with `--runs`, `--seconds`, `--parallel`, `--repeat`, `--only`, or `--resume`. It also cannot go with `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, or `--fuzzilli-max-instructions`. It also cannot go with `--new-seed-sets`, `--harness`, `--mixed-dict`, `--mixed-no-det`, `--afl-dict-no-det`, `--token-dict`, or `--donor-snippets`. |
 | `--validity-targets LIST` | all targets | Check only these targets of the validity check, separated by commas, for example `js,ruby`. Only with `--validity`. |
 | `--replay DIR` | off | Replay the queues of the campaign result `DIR` on the coverage builds, in place of the fuzzing runs. The campaign must have used the seed sets of `campaign/seeds`. See [Replay the queues](#replay-the-queues). It cannot go with `--runs`, `--seconds`, `--parallel`, `--env`, `--repeat`, `--only`, `--resume`, `--fuzzilli-import-mode`, `--fuzzilli-seed-sample`, `--fuzzilli-max-instructions`, `--new-seed-sets`, `--harness`, `--afl-timeout`, `--mixed-dict`, `--mixed-no-det`, `--afl-dict-no-det`, or `--validity`. |
 | `--resume` | off | Continue a stopped campaign in the result folder of `--out`. See [Resume a stopped campaign](#resume-a-stopped-campaign). It cannot go with `--new-seed-sets`. |

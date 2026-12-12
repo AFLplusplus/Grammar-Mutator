@@ -673,11 +673,11 @@ def _table(header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
-def engine_template(cmd: str) -> list[str]:
+def engine_template(cmd: str, placeholder: str = "{seed}") -> list[str]:
     """Split the engine command of `filter --cmd`.
 
-    Stop with a CliError if the command is empty, has no `{seed}`, or names
-    an engine that cannot run.
+    Stop with a CliError if the command is empty, has no `placeholder`, or
+    names an engine that cannot run.
     """
     try:
         template = shlex.split(cmd)
@@ -685,8 +685,8 @@ def engine_template(cmd: str) -> list[str]:
         raise CliError(f"[-] Cannot split --cmd: {err}") from err
     if not template:
         raise CliError("[-] Empty --cmd")
-    if not any("{seed}" in arg for arg in template):
-        raise CliError("[-] --cmd has no {seed}")
+    if not any(placeholder in arg for arg in template):
+        raise CliError(f"[-] --cmd has no {placeholder}")
     if shutil.which(template[0]) is None:
         raise CliError(f"[-] Cannot run {template[0]}")
     return template

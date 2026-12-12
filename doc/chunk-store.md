@@ -54,6 +54,7 @@ A donor file is not a queue entry.
 It gets no tree file and no run, and AFL++ does not know it.
 The splicing mutation and [the children of generated subtrees](#children-of-generated-subtrees) can then pick its subtrees.
 For example, a donor folder can hold one small program for each builtin function of the target.
+[donor-snippets.md](donor-snippets.md) describes a tool that makes such a folder by reflection.
 
 The mutator reads the files in the byte order of their names, not in the order of the folder.
 So two runs with the same folder give the same store.
