@@ -492,6 +492,142 @@ print(f"split {split}, variables with a sigil {sigils > 0}")' trees "$node_id" >
 "
 }
 
+# A JavaScript private name (#x) and the optional member access (?.) are
+# each one token. A space in them is a syntax error, as in the language.
+test_javascript_private_names() {
+  if [ "$name" != javascript ]; then
+    echo "    skipped: only for the JavaScript grammar"
+    return
+  fi
+  mkdir seeds
+  printf 'class A { #x = 1; get() { return this.#x; } }\n' > seeds/field.js
+  printf 'class A { #enum; #if() {} static #class; }\n' > seeds/reserved.js
+  printf 'class A { #x; static has(o) { return #x in o; } }\n' > seeds/in.js
+  printf 'class A { #x; static get(o) { return o?.#x; } }\n' > seeds/optional.js
+  printf 'a?.b?.(1)?.[0]?.c.d;\n' > seeds/member.js
+  printf 'class A { #x; m() { return this.#x / 2 / 1; } }\n' > seeds/division.js
+  printf '#!/usr/bin/env node\nlet a = 1;\n' > seeds/hashbang.js
+  printf 'class A { # x = 1; }\n' > seeds/split_name.js
+  printf 'class A { #x; m() { return this.# x; } }\n' > seeds/split_use.js
+  printf 'a ? . b;\n' > seeds/split_optional.js
+  run seeds trees
+  expect_code 0
+  for f in field reserved in optional member division hashbang; do
+    expect_tree "trees/$f.js" "$(cat "seeds/$f.js")
+"
+  done
+  expect_file stderr "[!] split_name.js: syntax error
+[!] split_optional.js: syntax error
+[!] split_use.js: syntax error
+"
+}
+
+# subtree_texts TREE: the text of each subtree of TREE, with no blanks at the
+# start and at the end, one on each line
+subtree_texts() {
+  if [ ! -f "$1" ]; then
+    fail "no tree file $1"
+    return
+  fi
+  py -c 'import sys
+from grammar_mutator.grammar.tree_file import deserialize
+texts = {}
+def walk(node):
+    if not node.children:
+        return node.val
+    text = "".join(walk(child) for child in node.children)
+    texts[text.strip()] = True
+    return text
+sys.setrecursionlimit(100000)
+walk(deserialize(open(sys.argv[1], "rb").read()))
+sys.stdout.write("".join(t + "\n" for t in texts))' "$1"
+}
+
+# expect_subtree TREE TEXT: a subtree of TREE has exactly TEXT
+expect_subtree() {
+  subtree_texts "$1" > "$dir/subtrees"
+  if ! grep -qxF -- "$2" "$dir/subtrees"; then
+    fail "$1 has no subtree \"$2\""
+  fi
+}
+
+# expect_no_subtree TREE TEXT: no subtree of TREE has exactly TEXT
+expect_no_subtree() {
+  subtree_texts "$1" > "$dir/subtrees"
+  if grep -qxF -- "$2" "$dir/subtrees"; then
+    fail "$1 has the subtree \"$2\""
+  fi
+}
+
+# The tree of "#x in obj" has the operator precedence of the language:
+# PrivateIdentifier in ShiftExpression
+test_javascript_private_in_tree() {
+  if [ "$name" != javascript ]; then
+    echo "    skipped: only for the JavaScript grammar"
+    return
+  fi
+  mkdir seeds
+  printf 'class A { #x; m(a, b) { return #x in a < b; } }\n' > seeds/relational.js
+  printf 'class A { #x; m(a, b) { return #x in a << b; } }\n' > seeds/shift.js
+  printf 'class A { #x; m(a, b) { return a?.#x in b; } }\n' > seeds/optional.js
+  run seeds trees
+  expect_code 0
+  expect_file stderr ""
+  # (#x in a) < b
+  expect_subtree trees/relational.js '#x in a'
+  expect_no_subtree trees/relational.js 'a < b'
+  # #x in (a << b)
+  expect_subtree trees/shift.js '#x in a << b'
+  expect_subtree trees/shift.js 'a << b'
+  # (a?.#x) in b
+  expect_subtree trees/optional.js 'a?.#x'
+  expect_no_subtree trees/optional.js '#x in b'
+}
+
+# The generator writes a private name and the optional member access with no
+# space, and the parser gives a tree for such a test case again
+test_javascript_generated_private_names() {
+  if [ "$name" != javascript ]; then
+    echo "    skipped: only for the JavaScript grammar"
+    return
+  fi
+  generator=$(dirname "$parser")/grammar_generator-$name
+  "$generator" 200 200 seeds generated_trees 1 > generator_log 2>&1
+  run seeds trees
+  expect_code 0
+  # Each token of a tree is a leaf. A literal of a parser rule is a leaf with
+  # no token node above it. A split private name has the literal "#", and a
+  # split optional member access has the literals "?" and ".". The check
+  # skips the token nodes: a template string has one token for each
+  # character, for example "#".
+  py -c 'import re, sys
+from pathlib import Path
+from grammar_mutator.grammar.tree_file import deserialize
+TOKEN_NODE = 0xFFFFFFFF
+split = 0
+names = 0
+optional = 0
+for path in sorted(Path(sys.argv[1]).iterdir()):
+    literals = []
+    stack = [(deserialize(path.read_bytes()), 0)]
+    while stack:
+        node, parent_rule = stack.pop()
+        if node.children:
+            stack.extend((child, node.rule_id) for child in reversed(node.children))
+        elif re.match(r"#[A-Za-z_$\\]", node.val):
+            names += 1
+        elif node.val.strip() and parent_rule != TOKEN_NODE:
+            literals.append(node.val)
+    for i, literal in enumerate(literals):
+        if literal == "#" or (literal == "?" and literals[i + 1 : i + 2] == ["."]):
+            split += 1
+        elif literal == "?.":
+            optional += 1
+print(f"split {split}, private names {names > 0}, ?. {optional > 0}")' trees > counts
+  expect_file counts "split 0, private names True, ?. True
+"
+}
+
 all_tests="
 test_is_a_program
 test_writes_trees_and_reports_skips
@@ -514,6 +650,9 @@ test_refuses_trees_in_the_seeds_folder
 test_prints_undecodable_file_names
 test_seeds_dir_that_is_not_a_folder_exits_2
 test_ruby_generated_variables
+test_javascript_private_names
+test_javascript_private_in_tree
+test_javascript_generated_private_names
 "
 if [ $# -gt 0 ]; then
   all_tests=$*

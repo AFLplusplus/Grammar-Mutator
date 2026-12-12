@@ -202,6 +202,12 @@ Static       : 'static'     {this.IsStrictMode()}?;
 /// Identifier Names and Identifiers
 
 Identifier: IdentifierStart IdentifierPart*;
+
+/// Private Names
+
+// One token, as in the language: no space is allowed after '#'
+PrivateIdentifier: '#' IdentifierStart IdentifierPart*;
+
 /// String Literals
 StringLiteral:
     ('"' DoubleStringCharacter* '"' | '\'' SingleStringCharacter* '\'') {this.ProcessStringLiteral();}

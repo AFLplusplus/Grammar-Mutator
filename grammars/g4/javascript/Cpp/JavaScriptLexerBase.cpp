@@ -94,6 +94,7 @@ bool JavaScriptLexerBase::IsRegexPossible()
     
     switch (lastTokenType) {
         case JavaScriptLexer::Identifier:
+        case JavaScriptLexer::PrivateIdentifier:
         case JavaScriptLexer::NullLiteral:
         case JavaScriptLexer::BooleanLiteral:
         case JavaScriptLexer::This:
