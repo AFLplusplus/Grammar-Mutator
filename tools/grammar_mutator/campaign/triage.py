@@ -301,10 +301,33 @@ def read_builds(out: Path) -> list:
     return builds
 
 
+def other_outcomes(entry: dict, inputs: list, engine_builds: list, results: dict) -> dict:
+    """Return {build: {outcome: count}} for the inputs of ENTRY that do not show its key on a build.
+
+    A build of the engine is in the result if it ran some inputs of the key
+    and did not give the key for all of them. An input that gives another
+    key there counts as "other report": the functions of the frames can have
+    other names in another version.
+    """
+    found = {}
+    for build in engine_builds:
+        counts = dict.fromkeys(OTHER_OUTCOMES, 0)
+        for name in inputs:
+            result = results[build].get(name)
+            if result is None or result.get("key") == entry["key"]:
+                continue
+            outcome = result["outcome"]
+            counts["other report" if outcome == "report" else outcome] += 1
+        if any(counts.values()):
+            found[build] = counts
+    return found
+
+
 def merge(builds: list, sources: dict) -> dict:
     """Return the report data: the keys of all builds and a summary of each build."""
     entries: dict = {}
     summary = {}
+    results = {data["build"]: {result["input"]: result for result in data["results"]} for data in builds}
     for data in builds:
         build = data["build"]
         keys = set()
@@ -339,6 +362,7 @@ def merge(builds: list, sources: dict) -> dict:
     for entry in entries.values():
         sizes = entry.pop("sizes")
         inputs = sorted(sizes)
+        engine_builds = sorted(build for build in results if engine_of(build) == entry["engine"])
         smallest = min(inputs, key=lambda name: (sizes[name], name))
         runs = sorted({run for name in inputs for run in sources.get(name, [])})
         entry.update(
@@ -347,6 +371,7 @@ def merge(builds: list, sources: dict) -> dict:
             smallest=smallest,
             smallest_size=sizes[smallest],
             upstream=any(build.endswith(UPSTREAM_SUFFIX) for build in entry["builds"]),
+            other_builds=other_outcomes(entry, inputs, engine_builds, results),
             runs=runs,
         )
         keys.append(entry)
@@ -369,9 +394,16 @@ def key_table(keys: list) -> list:
         builds = ", ".join(f"{build} {count}" for build, count in sorted(entry["builds"].items()))
         runs = entry["runs"]
         shown = f"{len(runs)} ({', '.join(runs[:3])}{', ...' if len(runs) > 3 else ''})" if runs else "-"
+        upstream = "yes" if entry["upstream"] else "no"
+        others = "; ".join(
+            f"{build}: " + ", ".join(f"{outcome} {count}" for outcome, count in counts.items() if count)
+            for build, counts in entry["other_builds"].items()
+        )
+        if others:
+            upstream += f" ({others})"
         lines.append(
             f"| {entry['engine']} | {cell(kind)} | {cell(' < '.join(entry['frames']) or '-')} | {builds} "
-            f"| {'yes' if entry['upstream'] else 'no'} | {entry['count']} "
+            f"| {upstream} | {entry['count']} "
             f"| `{entry['smallest']}` ({entry['smallest_size']} bytes) | {shown} |"
         )
     return lines

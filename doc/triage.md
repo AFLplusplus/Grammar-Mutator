@@ -96,5 +96,11 @@ How to read a row: "Builds" gives the inputs of the key on each build. "On
 upstream" is yes if the upstream build shows the key, so the bug is still
 there. "Runs" gives the run folders that found the inputs.
 
+A "no" does not always mean that upstream fixed the bug. The parentheses
+give the outcome of the inputs of the key on each build that does not show
+the key. "Other report" means a report with other frames: a function can have
+another name in the other version. Read the row of that report too, and
+compare the two before you decide that a bug is fixed.
+
 The crash inputs stay in the result folder. Do not put a crash input of a
 bug that is not public into the repository, a test, or a pull request.

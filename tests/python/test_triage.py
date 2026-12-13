@@ -172,6 +172,8 @@ if name == "sleep":
     time.sleep(10)
 if name == "clean":
     sys.exit(0)
+if name == "exit":
+    sys.exit(1)
 print("program output " * 10)
 sys.stderr.write(Path(sys.argv[2], name).read_text())
 sys.exit(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
@@ -262,6 +264,30 @@ class RunAndReportTest(unittest.TestCase):
         text = (self.out / "report.md").read_text()
         self.assertIn("heap-buffer-overflow", text)
         self.assertIn("mrb_vm_exec < mrb_vm_run < mrb_load_exec", text)
+
+    def test_report_gives_the_other_build_outcome_of_a_key(self) -> None:
+        # Each input gives the heap overflow on the campaign build. On the
+        # upstream build, one input gives a report with other frames (renamed
+        # functions), one runs past the time limit, and one exits with an error.
+        (self.reports / "renamed").write_text(ASAN.replace("ecma_string_copy", "ecma_string_copy_new"))
+        for name in ("a", "b", "c"):
+            self.write_input(name, "asan")
+        self.run_build("jerryscript-campaign")
+        self.write_input("a", "renamed")
+        self.write_input("b", "sleep")
+        self.write_input("c", "exit")
+        self.run_build("jerryscript-upstream", "--timeout-ms", "300")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(triage.main(["report", str(self.out)]), 0)
+        data = json.loads((self.out / "report.json").read_text())
+        keys = {entry["key"]: entry for entry in data["keys"]}
+        entry = keys["heap-buffer-overflow | ecma_string_copy < ecma_op_concat < vm_loop"]
+        self.assertFalse(entry["upstream"])
+        self.assertEqual(
+            entry["other_builds"], {"jerryscript-upstream": {"other report": 1, "timeout": 1, "exit": 1, "clean": 0}}
+        )
+        row = next(line for line in (self.out / "report.md").read_text().splitlines() if "ecma_string_copy <" in line)
+        self.assertIn("| no (jerryscript-upstream: other report 1, timeout 1, exit 1) |", row)
 
     def test_report_counts_stack_overflows_apart(self) -> None:
         (self.reports / "deep").write_text(STACK_OVERFLOW)
