@@ -5,13 +5,14 @@
 # the build. SAN_DEFINES adds flags of one engine, for example -DMRB_DEBUG
 # for the assertions of mruby. The link san-clang++ is the C++ compiler.
 #
-# Five UBSan checks are off, in all builds, so that the campaign and upstream
-# builds have the same checks. Each stops an unchanged engine on an empty
-# input or on a small normal program: pointer-overflow (JerryScript adds 0 to
-# a null pointer), function (QuickJS 2788d71e calls a function through a
-# pointer of another type), float-cast-overflow (JerryScript and QuickJS
-# 2788d71e convert a large number to int), and shift-base and
-# nonnull-attribute (QuickJS 2788d71e).
+# Five UBSan checks are off in all builds, so that the campaign and upstream
+# builds have the same checks. Each check stops an unchanged engine on an
+# empty input or on a small normal program:
+# - pointer-overflow: JerryScript adds 0 to a null pointer;
+# - function: QuickJS 2788d71e calls a function through another type;
+# - float-cast-overflow: JerryScript and QuickJS 2788d71e convert a large
+#   number to int;
+# - shift-base and nonnull-attribute: QuickJS 2788d71e.
 # Stack-use-after-return detection is off: it moves the local variables to
 # the heap, and the stack limit checks of the engines then see an overflow
 # at each call.
