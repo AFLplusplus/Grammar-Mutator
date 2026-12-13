@@ -247,26 +247,29 @@ def normalize(target: str, message: str) -> str:
     return TARGETS[target].normalize(message)
 
 
-def run_output(cmd: list, timeout_ms: int, cwd: Path | None = None, env: dict | None = None) -> tuple:
+def run_output(
+    cmd: list, timeout_ms: int, cwd: Path | None = None, env: dict | None = None, *, keep_stdout: bool = True
+) -> tuple:
     """Run one command in its own process group, in the folder CWD.
 
     ENV is the environment of the command (default: the environment of
     this process). Return the exit code (negative for a signal, None after
     the time limit), whether the time limit stopped it, and the start of its
-    output.
+    output. The output is stdout and stderr, or only stderr if KEEP_STDOUT
+    is false (stdout then goes to /dev/null).
     """
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stdout=subprocess.PIPE if keep_stdout else subprocess.DEVNULL,
+        stderr=subprocess.STDOUT if keep_stdout else subprocess.PIPE,
         start_new_session=True,
         cwd=cwd,
         env=env,
     )
     kept = bytearray()
-    stdout = proc.stdout
-    assert stdout is not None  # stdout=PIPE
+    stdout = proc.stdout if keep_stdout else proc.stderr
+    assert stdout is not None  # a PIPE
 
     # Read all output, so that the target never waits for the pipe, but
     # keep only the first OUTPUT_LIMIT bytes. Nothing goes to a file.
