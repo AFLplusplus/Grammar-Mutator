@@ -48,14 +48,20 @@ RUN mkdir -p /opt/triage/upstream \
       echo "quickjs-campaign: 2788d71e823b522b178db3b3660ce93689534e6d"; \
       echo "quickjs-upstream: 1cbb32a0b5d235b04cfffb55889958b4ea147fed"; } > /opt/triage/versions.txt
 
-# Each build ends with two checks. The harness must hold the ASan runtime (a
-# build with no sanitizer finds nothing). The harness must run an empty
-# input with exit code 0, also with shims.js for the JavaScript targets, as
-# in the runs.
+# Each build ends with three checks, because a build with no sanitizer finds
+# nothing. The engine library must call the ASan and UBSan checks. (The
+# harness always holds the sanitizer runtime, so only the library tells if the
+# engine build used san-clang.) The harness must hold the ASan runtime. The
+# harness must run an empty input with exit code 0, also with shims.js for the
+# JavaScript targets, as in the runs.
 ENV TRIAGE_SHIMS=/opt/campaign/python/tools/grammar_mutator/seeds/shims.js
 RUN { echo '#!/bin/sh'; \
-      echo '# Usage: triage-check HARNESS [FILE...]: check one triage build'; \
+      echo '# triage-check: check one triage build. Usage: triage-check LIBRARY HARNESS [FILE...]'; \
       echo 'set -eu'; \
+      echo 'for call in "U __asan_report_load" "U __ubsan_handle_"; do'; \
+      echo '  nm "$1" 2>/dev/null | grep -q "$call" || { echo "$1 has no $call" >&2; exit 1; }'; \
+      echo 'done'; \
+      echo 'shift'; \
       echo 'nm "$1" | grep -q __asan_report || { echo "$1 has no ASan runtime" >&2; exit 1; }'; \
       echo ': > /tmp/triage-empty'; \
       echo 'ASAN_OPTIONS=detect_leaks=0 "$@" /tmp/triage-empty'; \
@@ -82,7 +88,8 @@ RUN for version in campaign upstream; do \
         -I /opt/campaign/harness -o "$out/jerry-status" /opt/campaign/harness/jerry-status.c \
         "$out/build/lib/libjerry-ext.a" "$out/build/lib/libjerry-core.a" \
         "$out/build/lib/libjerry-port.a" -lm \
-      && /opt/triage/bin/triage-check "$out/jerry-status" "$TRIAGE_SHIMS" || exit 1; \
+      && /opt/triage/bin/triage-check "$out/build/lib/libjerry-core.a" "$out/jerry-status" "$TRIAGE_SHIMS" \
+      || exit 1; \
     done
 
 # mruby: the default build configuration, as the campaign build, with
@@ -103,7 +110,7 @@ RUN for version in campaign upstream; do \
       SAN_DEFINES=-DMRB_DEBUG /opt/triage/bin/san-clang $("$config" --cflags) -I /opt/campaign/harness \
         -o "$out/mruby-status" /opt/campaign/harness/mruby-status.c \
         $("$config" --ldflags) $("$config" --libs) \
-      && /opt/triage/bin/triage-check "$out/mruby-status" || exit 1; \
+      && /opt/triage/bin/triage-check "$out/src/build/host/lib/libmruby.a" "$out/mruby-status" || exit 1; \
     done
 
 # QuickJS: the options of the campaign build (CONFIG_CLANG=y CONFIG_LTO=),
@@ -122,5 +129,5 @@ RUN for version in campaign upstream; do \
       attrs=; [ "$version" = campaign ] || attrs=-DQJS_STATUS_IMPORT_ATTRIBUTES; \
       /opt/triage/bin/san-clang $attrs -I "$out/src" -I /opt/campaign/harness -o "$out/qjs-status" \
         /opt/campaign/harness/qjs-status.c "$out/src/libquickjs.a" -lm -ldl -lpthread \
-      && /opt/triage/bin/triage-check "$out/qjs-status" "$TRIAGE_SHIMS" || exit 1; \
+      && /opt/triage/bin/triage-check "$out/src/libquickjs.a" "$out/qjs-status" "$TRIAGE_SHIMS" || exit 1; \
     done

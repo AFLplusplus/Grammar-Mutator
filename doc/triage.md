@@ -63,9 +63,9 @@ stops an unchanged engine on an empty input or on a small normal program:
 - The QuickJS harness uses the module loader with import attributes on
   upstream (`QJS_STATUS_IMPORT_ATTRIBUTES`).
 
-Each build ends with two checks: the harness holds the ASan runtime, and an
-empty input exits with code 0. `/opt/triage/versions.txt` names the source
-of each build.
+Each build ends with three checks. The engine library calls the ASan and
+UBSan checks. The harness holds the ASan runtime. An empty input exits with
+code 0. `/opt/triage/versions.txt` names the source of each build.
 
 ## The Report
 

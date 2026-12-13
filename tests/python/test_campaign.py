@@ -2541,6 +2541,20 @@ class RunCampaignBuildTest(TempDirTest):
         self.assertIn(f"-t grammar-mutator-triage:{short}", calls[1])
         self.assertEqual(files, {"Dockerfile", "san-clang"})
 
+    def test_each_triage_build_checks_its_engine_library(self) -> None:
+        # The harness always holds the sanitizer runtime, so the check of a
+        # build must also look at the engine library: an engine built with
+        # another compiler has no references to the sanitizers.
+        text = (CAMPAIGN_DIR / "triage" / "Dockerfile").read_text(encoding="utf-8")
+        calls = re.findall(r"/opt/triage/bin/triage-check (\S+) (\S+)", text)
+        self.assertEqual(len(calls), 3, calls)
+        for library, harness in calls:
+            with self.subTest(harness=harness):
+                self.assertTrue(library.strip('"').endswith('.a"') or library.strip('"').endswith(".a"), library)
+        script = text[text.index("triage-check: check one triage build") :]
+        self.assertIn("U __asan_report_load", script)
+        self.assertIn("U __ubsan_handle_", script)
+
     def test_image_of_the_other_fuzzers_follows_only(self) -> None:
         # A start (or a resume) with --only builds the image of the other
         # fuzzers only if one of its runs is a Nautilus or Fuzzilli run
