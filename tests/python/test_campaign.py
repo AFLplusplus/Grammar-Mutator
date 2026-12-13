@@ -22,10 +22,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -5316,6 +5318,53 @@ class InContainerTriageTest(TempDirTest):
         self.assertTrue(all(c.split()[1] == shims for c in js_calls), js_calls)
         self.assertEqual(len(rb_calls), 2, calls)
         self.assertTrue(all(len(c.split()) == 2 for c in rb_calls), rb_calls)
+
+    def test_triage_stops_at_once_and_leaves_no_result(self) -> None:
+        # A stop ends the current step: it does not wait for the runs, and it
+        # writes no README.md (the mark of a finished triage)
+        builds = self.dir / "triage"
+        write(builds / "versions.txt", "jerryscript-campaign: v3.0.0\n")
+        slow = '#!/bin/sh\necho "$0" >> "$FAKE_HARNESS_LOG"\nsleep 8\n'
+        for build in ("jerryscript-campaign", "jerryscript-upstream"):
+            write(builds / build / "jerry-status", slow)
+            (builds / build / "jerry-status").chmod(0o755)
+        tools = self.dir / "tools"
+        write(tools / "python" / "tools" / "grammar_mutator" / "seeds" / "shims.js", "// shims\n")
+        results = self.dir / "results"
+        write_crash_archive(results / "js-status-1" / "crashes.tar.gz", {"id:000000,sig:11": b"x"})
+        harness_log = self.dir / "harness.log"
+        harness_log.write_text("")
+        out = self.dir / "out"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
+        env.update(
+            GM_PYTHON=sys.executable,
+            GM_TRIAGE=str(builds),
+            GM_TOOLS=str(tools),
+            FAKE_HARNESS_LOG=str(harness_log),
+            TMPDIR=str(self.dir),
+        )
+        proc = subprocess.Popen(
+            ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--result", str(out), "--triage", str(results)],
+            cwd=self.dir,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline = time.monotonic() + 30
+        while not harness_log.read_text() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(harness_log.read_text(), "the harness did not start")
+        proc.send_signal(signal.SIGTERM)
+        try:
+            _, err = proc.communicate(timeout=4)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            self.fail("in-container.sh did not stop within 4 s")
+        self.assertEqual(proc.returncode, 130, err)
+        self.assertIn("in-container.sh: stopped", err)
+        self.assertFalse((out / "README.md").exists())
 
     def test_triage_without_crash_files_stops(self) -> None:
         results = self.dir / "results"

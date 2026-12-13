@@ -641,17 +641,32 @@ read_or_unknown() {
 # versions.txt (campaign/triage/Dockerfile)
 TRIAGE=${GM_TRIAGE:-/opt/triage}
 
+# A stop of the triage ends the current step at once. It writes no
+# README.md, so the result does not look finished. (on_stop is for the runs
+# of a campaign.)
+triage_stop() {
+  trap '' INT TERM HUP
+  echo "in-container.sh: stopped" >&2
+  if [ -n "$step_pid" ]; then
+    kill -TERM "$step_pid" 2>/dev/null || true
+    wait "$step_pid" || true
+  fi
+  exit 130
+}
+
 # --triage: collect the AFL++ crash files below $triage (one copy of each
 # content), run them on the campaign and upstream builds of their engine,
 # and write the report to $RESULT. The JavaScript builds run shims.js before
-# the input, as the runs do.
+# the input, as the runs do. Each module command is a step, so that a stop
+# does not wait for its end.
 triage_main() {
   local work folder engine harness version build
   local -a shims
+  trap triage_stop INT TERM HUP
   work=$(mktemp -d "${TMPDIR:-/tmp}/gm-triage.XXXXXX")
   mkdir -p "$RESULT"
   log "collect the AFL++ crash files below $triage"
-  "${PY[@]}" -m grammar_mutator.campaign.triage collect "$triage" "$work/inputs" \
+  step "${PY[@]}" -m grammar_mutator.campaign.triage collect "$triage" "$work/inputs" \
     || die "the collection of the crash files failed"
   set -- "$work/inputs"/*/
   [ -d "$1" ] || { rm -rf "$work"; die "no AFL++ crash file below $triage"; }
@@ -666,12 +681,12 @@ triage_main() {
     for version in campaign upstream; do
       build=$engine-$version
       log "run the inputs of $engine on $build"
-      "${PY[@]}" -m grammar_mutator.campaign.triage run "$folder" "$RESULT" --build "$build" \
+      step "${PY[@]}" -m grammar_mutator.campaign.triage run "$folder" "$RESULT" --build "$build" \
         -- "$TRIAGE/$build/$harness" "${shims[@]}" @@ \
         || die "the run of the inputs on $build failed"
     done
   done
-  "${PY[@]}" -m grammar_mutator.campaign.triage report "$RESULT" \
+  step "${PY[@]}" -m grammar_mutator.campaign.triage report "$RESULT" \
     --sources "$work/inputs/sources.json" --inputs "$work/inputs" \
     || die "the triage report failed"
   {
