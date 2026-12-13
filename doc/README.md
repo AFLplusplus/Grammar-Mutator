@@ -28,6 +28,7 @@ This page lists the other documents.
 - [campaigns/README.md](campaigns/README.md): the smoke campaign: how to run it, its seeds, and the comparison of the tools
 - [baselines.md](baselines.md): the other fuzzers of the campaign and the rules of a fair comparison
 - [coverage.md](coverage.md): the source coverage builds of the campaign targets, the coverage replay of a corpus, and the reports
+- [triage.md](triage.md): the sanitizer builds of the campaign targets, the replay of the crash files, and the report of the bugs
 
 ## Results
 
