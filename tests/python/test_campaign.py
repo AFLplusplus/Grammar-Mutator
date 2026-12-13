@@ -2154,6 +2154,11 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--triage", folder, "--donor-snippets"], "--triage cannot go with --donor-snippets"),
             (["--triage", folder, "--seed-count", "100"], "--triage cannot go with --seed-count"),
             (["--triage", folder, "--seed-max-bytes", "100"], "--triage cannot go with --seed-max-bytes"),
+            # The triage container has no network, no Ruby seeds or grammar, and no volume
+            (["--triage", folder, "--allow-network"], "--triage cannot go with --allow-network"),
+            (["--triage", folder, "--ruby-seeds", "generated"], "--triage cannot go with --ruby-seeds"),
+            (["--triage", folder, "--ruby-grammar", "json"], "--triage cannot go with --ruby-grammar"),
+            (["--triage", folder, "--volume", "other"], "--triage cannot go with --volume"),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -5121,7 +5126,7 @@ class InContainerSeedsTest(TempDirTest):
 class RunCampaignTriageTest(TempDirTest):
     """run-campaign.sh --triage with a fake docker."""
 
-    def triage(self, *args: str, result_file: str = "README.md") -> tuple:
+    def triage(self, *args: str, result_file: str = "README.md", env: dict | None = None) -> tuple:
         """Run --triage on a results folder; return the result, the docker calls, and the folder."""
         bin_dir = self.dir / "bin"
         write(bin_dir / "docker", FAKE_DOCKER_RESULT)
@@ -5137,6 +5142,7 @@ class RunCampaignTriageTest(TempDirTest):
             FAKE_DOCKER_LOG=str(log),
             FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
             FAKE_RESULT_FILE=result_file,
+            **(env or {}),
         )
         result = subprocess.run(
             ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--triage", str(results), *args],
@@ -5172,6 +5178,39 @@ class RunCampaignTriageTest(TempDirTest):
         result, _, results = self.triage()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((results / "triage-2" / "README.md").is_file())
+
+    def test_triage_needs_an_empty_out_folder(self) -> None:
+        # A build file or a README.md of an earlier triage would go into the new report
+        out = self.dir / "old"
+        write(out / "jerryscript-campaign.json", "{}")
+        result, calls, _ = self.triage("--out", str(out))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"--triage: --out {out} is not empty", result.stderr)
+        self.assertEqual([c for c in calls if c.startswith("run ")], [])
+
+    def test_triage_gives_only_its_files_to_the_user(self) -> None:
+        result, calls, _ = self.triage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        chown = [c for c in calls if " chown " in c]
+        self.assertEqual(len(chown), 1, calls)
+        self.assertIn(" /result/README.md", chown[0])
+        self.assertFalse(chown[0].endswith(" /result"), chown[0])
+
+    def test_triage_runs_while_a_campaign_uses_the_volume(self) -> None:
+        # The triage uses no volume, so a running campaign does not stop it
+        result, calls, _ = self.triage(env={"FAKE_PS_ID": "abc123"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len([c for c in calls if "in-container.sh" in c and c.startswith("run ")]), 1)
+
+    def test_triage_gives_the_tools_commit_to_the_container(self) -> None:
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=CAMPAIGN_DIR, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        result, calls, _ = self.triage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = next(c for c in calls if "in-container.sh" in c and c.startswith("run "))
+        self.assertIn(f" -e GM_TOOLS_COMMIT={head} ", run)
+        self.assertRegex(run, r" -e GM_WORKING_TREE=(clean|changed) ")
 
     def test_triage_with_no_result_removes_its_folder(self) -> None:
         result, _, results = self.triage(result_file="")
@@ -5232,6 +5271,8 @@ class InContainerTriageTest(TempDirTest):
             GM_TOOLS=str(tools),
             GM_MUTATOR_COMMIT="abc123",
             GM_IMAGE_ID="sha256:fake",
+            GM_TOOLS_COMMIT="def456",
+            GM_WORKING_TREE="clean",
             FAKE_HARNESS_LOG=str(harness_log),
             TMPDIR=str(self.dir),
         )
@@ -5263,6 +5304,8 @@ class InContainerTriageTest(TempDirTest):
         self.assertIn("jerryscript-campaign: v3.0.0\n", versions)
         self.assertIn("mutator_commit: abc123\n", versions)
         self.assertIn("image_id: sha256:fake\n", versions)
+        self.assertIn("tools_commit: def456\n", versions)
+        self.assertIn("working_tree: clean\n", versions)
         self.assertTrue((out / "README.md").is_file())
         # The JavaScript builds get shims.js before the input, as in the runs
         calls = harness_log.read_text().splitlines()
@@ -5575,6 +5618,7 @@ FAKE_DOCKER_RESULT = """#!/bin/sh
 echo "$*" >> "$FAKE_DOCKER_LOG"
 case "$1" in
   info) echo "$FAKE_DOCKER_INFO" ;;
+  ps) echo "${FAKE_PS_ID:-}" ;;
   image) echo sha256:fake ;;
   run)
     prev=

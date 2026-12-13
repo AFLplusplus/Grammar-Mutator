@@ -254,11 +254,14 @@ ref=HEAD
 parallel=
 new_seed_sets=no
 ruby_seeds=mruby
+ruby_seeds_set=no
 allow_network=no
 ruby_grammar=g4
+ruby_grammar_set=no
 build_only=no
 no_build=no
 volume=grammar-mutator-campaign
+volume_set=no
 out=
 validity=no
 replay=
@@ -314,16 +317,16 @@ while [ $# -gt 0 ]; do
     --resume) resume=yes; run_options="$run_options --resume" ;;
     --cpuset-cpus) [ $# -ge 2 ] || die "--cpuset-cpus needs a value"; cpuset=$2; cpuset_set=yes; shift ;;
     --new-seed-sets) new_seed_sets=yes; run_options="$run_options --new-seed-sets" ;;
-    --ruby-seeds) [ $# -ge 2 ] || die "--ruby-seeds needs a value"; ruby_seeds=$2; shift ;;
+    --ruby-seeds) [ $# -ge 2 ] || die "--ruby-seeds needs a value"; ruby_seeds=$2; ruby_seeds_set=yes; shift ;;
     --allow-network) allow_network=yes ;;
-    --ruby-grammar) [ $# -ge 2 ] || die "--ruby-grammar needs a value"; ruby_grammar=$2; shift ;;
+    --ruby-grammar) [ $# -ge 2 ] || die "--ruby-grammar needs a value"; ruby_grammar=$2; ruby_grammar_set=yes; shift ;;
     --validity) validity=yes ;;
     --replay) [ $# -ge 2 ] || die "--replay needs a value"; replay=$2; shift ;;
     --triage) [ $# -ge 2 ] || die "--triage needs a value"; triage=$2; shift ;;
     --build-only) build_only=yes ;;
     --no-build) no_build=yes ;;
     --jobs) [ $# -ge 2 ] || die "--jobs needs a value"; jobs=$2; jobs_set=yes; shift ;;
-    --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; shift ;;
+    --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; volume_set=yes; shift ;;
     --out) [ $# -ge 2 ] || die "--out needs a value"; out=$2; shift ;;
     --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; replay_refused="$replay_refused --env"; shift ;;
     --aflpp-commit) [ $# -ge 2 ] || die "--aflpp-commit needs a value"; aflpp_commit=$2; aflpp_commit_set=yes; shift ;;
@@ -427,7 +430,16 @@ if [ -n "$triage" ]; then
   [ "$donor_snippets_set" = no ] || die "--triage cannot go with --donor-snippets"
   [ "$seed_count_set" = no ] || die "--triage cannot go with --seed-count"
   [ "$seed_max_bytes_set" = no ] || die "--triage cannot go with --seed-max-bytes"
+  # The triage container has no network, no Ruby seeds or grammar, and no volume
+  [ "$allow_network" = no ] || die "--triage cannot go with --allow-network"
+  [ "$ruby_seeds_set" = no ] || die "--triage cannot go with --ruby-seeds"
+  [ "$ruby_grammar_set" = no ] || die "--triage cannot go with --ruby-grammar"
+  [ "$volume_set" = no ] || die "--triage cannot go with --volume"
   [ -d "$triage" ] || die "--triage: $triage is not a folder"
+  # A file of an earlier triage in --out would go into the new report
+  if [ -n "$out" ] && [ -d "$out" ] && [ -n "$(ls -A "$out")" ]; then
+    die "--triage: --out $out is not empty"
+  fi
   triage=$(cd "$triage" && pwd)
 fi
 if [ "$resume" = yes ]; then
@@ -818,8 +830,9 @@ if [ "$(uname -s)" = Linux ] && [ -r /proc/sys/kernel/core_pattern ]; then
 fi
 
 # One campaign at a time for each volume: two campaigns would change the seeds
-# of each other. The container has the name of the volume.
-if [ "$build_only" = no ] \
+# of each other. The container has the name of the volume. The triage uses no
+# volume.
+if [ "$build_only" = no ] && [ -z "$triage" ] \
    && [ -n "$(docker ps -q --filter "name=^${volume}\$")" ]; then
   die "a campaign with the volume $volume is running"
 fi
@@ -948,14 +961,24 @@ if [ -n "$triage" ]; then
   docker run --rm --init --network none ${cpuset:+--cpuset-cpus "$cpuset"} \
     -v "$triage:/campaign:ro" -v "$out:/results/$name" \
     -e GM_MUTATOR_COMMIT="$commit" -e GM_IMAGE_ID="$image_id" \
+    -e GM_TOOLS_COMMIT="$(git rev-parse HEAD)" -e GM_WORKING_TREE="$working_tree" \
     "$image" /opt/campaign/in-container.sh --result "/results/$name" --triage /campaign \
     || status=$?
-  # The container writes its files as root (see the campaign below)
+  # The container writes its files as root (see the campaign below). Give
+  # only the files of the triage to the user.
   if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ]; then
     case "$(docker info --format '{{.SecurityOptions}}' 2>/dev/null)" in
       *name=rootless*) ;;
       *)
-        docker run --rm -v "$out:/result" "$image" chown -R "$(id -u):$(id -g)" /result \
+        paths=
+        for path in "$out"/README.md "$out"/report.md "$out"/versions.txt "$out"/inputs "$out"/*.json; do
+          if [ -e "$path" ]; then
+            paths="$paths /result/${path##*/}"
+          fi
+        done
+        # The paths are fixed names and build names without spaces
+        # shellcheck disable=SC2086
+        [ -z "$paths" ] || docker run --rm -v "$out:/result" "$image" chown -R "$(id -u):$(id -g)" $paths \
           || echo "run-campaign.sh: warning: cannot give the files in $out to the user" >&2
         ;;
     esac

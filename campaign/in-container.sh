@@ -678,6 +678,8 @@ triage_main() {
     cat "$TRIAGE/versions.txt"
     echo "mutator_commit: ${GM_MUTATOR_COMMIT:-unknown}"
     echo "image_id: ${GM_IMAGE_ID:-unknown}"
+    echo "tools_commit: ${GM_TOOLS_COMMIT:-unknown}"
+    echo "working_tree: ${GM_WORKING_TREE:-unknown}"
   } > "$RESULT/versions.txt"
   # README.md comes last: it marks a finished triage
   {
