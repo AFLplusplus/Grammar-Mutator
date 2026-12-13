@@ -15,9 +15,11 @@ FROM ${BASE_IMAGE}
 ARG MAKE_JOBS
 ARG DEBIAN_FRONTEND=noninteractive
 
-# The sanitizer runtimes of clang 18 (compiler-rt)
+# The sanitizer runtimes of clang 18 (compiler-rt), at the version of the
+# clang of the campaign image: a runtime must match its compiler
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libclang-rt-18-dev \
+ && apt-get install -y --no-install-recommends \
+      "libclang-rt-18-dev=$(dpkg-query -W -f='${Version}' clang-18)" \
  && rm -rf /var/lib/apt/lists/*
 
 COPY san-clang /opt/triage/bin/san-clang
@@ -46,7 +48,8 @@ RUN mkdir -p /opt/triage/upstream \
       echo "mruby-campaign: 4.0.0"; \
       echo "mruby-upstream: 39021c3e99c273c845b0d7427a3b4fc129b7cd38"; \
       echo "quickjs-campaign: 2788d71e823b522b178db3b3660ce93689534e6d"; \
-      echo "quickjs-upstream: 1cbb32a0b5d235b04cfffb55889958b4ea147fed"; } > /opt/triage/versions.txt
+      echo "quickjs-upstream: 1cbb32a0b5d235b04cfffb55889958b4ea147fed"; \
+      echo "compiler: clang-18 $(dpkg-query -W -f='${Version}' clang-18)"; } > /opt/triage/versions.txt
 
 # Each build ends with three checks, because a build with no sanitizer finds
 # nothing. The engine library must call the ASan and UBSan checks. (The
