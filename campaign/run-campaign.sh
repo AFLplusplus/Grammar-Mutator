@@ -68,6 +68,10 @@ Options:
   --build-only     build the image (and the image of the other fuzzers,
                    if a run of --only or of the selection needs it) and
                    stop
+  --no-build       do not build the images: use the images of the mutator
+                   commit as they are (for example images from a
+                   registry), and stop if one is missing (not with
+                   --build-only)
   --jobs N         the number of parallel make jobs of the builds in the
                    images (default: the number of CPUs)
   --volume NAME    the Docker volume of the work data
@@ -246,6 +250,7 @@ ruby_seeds=mruby
 allow_network=no
 ruby_grammar=g4
 build_only=no
+no_build=no
 volume=grammar-mutator-campaign
 out=
 validity=no
@@ -307,6 +312,7 @@ while [ $# -gt 0 ]; do
     --validity) validity=yes ;;
     --replay) [ $# -ge 2 ] || die "--replay needs a value"; replay=$2; shift ;;
     --build-only) build_only=yes ;;
+    --no-build) no_build=yes ;;
     --jobs) [ $# -ge 2 ] || die "--jobs needs a value"; jobs=$2; jobs_set=yes; shift ;;
     --volume) [ $# -ge 2 ] || die "--volume needs a value"; volume=$2; shift ;;
     --out) [ $# -ge 2 ] || die "--out needs a value"; out=$2; shift ;;
@@ -398,6 +404,7 @@ if [ -n "$replay" ]; then
   [ -f "$1" ] || die "--replay: no run folder in $replay has queue.tar.gz"
   replay=$(cd "$replay" && pwd)
 fi
+[ "$no_build" = no ] || [ "$build_only" = no ] || die "--no-build cannot go with --build-only"
 if [ "$resume" = yes ]; then
   [ "$new_seed_sets" = no ] || die "--resume cannot go with --new-seed-sets"
   [ -n "$out" ] || die "--resume needs --out (the result folder of the stopped campaign)"
@@ -799,62 +806,77 @@ fi
 
 image="grammar-mutator-campaign:$short"
 
-# The context folder holds the mutator commit and the tools of the working
-# tree. python/ holds the Python package: the campaign modules, the
-# JavaScript seed recipe, and the harness check. harness/ holds the harness
-# sources and the status header. coverage-build/ holds the inputs of the
-# engine builds of the coverage builds. These are the compiler wrapper, the
-# mruby build configuration, and the option and macro lines of the proof
-# files. coverage/ holds the files of the late layer: the check of the
-# coverage builds, the trap script and header, and the full proof files.
-# standard-texts/ holds the files of standard literal texts (--token-dict).
-context=$(mktemp -d "${TMPDIR:-/tmp}/gm-campaign.XXXXXX")
-trap 'rm -rf "${context:?}"' EXIT
-git archive --format=tar -o "$context/mutator.tar" "$commit"
-mkdir "$context/tools" "$context/tools/python" "$context/tools/harness" \
-  "$context/tools/coverage" "$context/tools/coverage-build" \
-  "$context/tools/coverage-build/proofs"
-cp campaign/in-container.sh src/benchmark/platform.sh "$context/tools/"
-cp pyproject.toml uv.lock .python-version "$context/tools/python/"
-tar -cf - --exclude=__pycache__ tools | tar -xf - -C "$context/tools/python"
-cp campaign/harness/*.c campaign/harness/*.h include/grammar_mutator_status.h \
-  "$context/tools/harness/"
-cp campaign/coverage/cov-clang campaign/coverage/mruby.rb "$context/tools/coverage-build/"
-for proofs in campaign/coverage/proofs/*.txt; do
-  grep -E '^(option|macro) ' "$proofs" > "$context/tools/coverage-build/proofs/${proofs##*/}" || true
-done
-cp campaign/coverage/cov-check campaign/coverage/cov-traps campaign/coverage/cov-trap.h \
-  "$context/tools/coverage/"
-cp -R campaign/coverage/proofs "$context/tools/coverage/proofs"
-# The files of standard literal texts of the languages (--token-dict)
-cp -R grammars/standard-texts "$context/tools/standard-texts"
-if [ -d campaign/seeds ]; then
-  cp -R campaign/seeds "$context/tools/seeds"
-fi
-
-echo "[*] Build the image $image (mutator commit $commit)"
-if [ -n "$jobs" ]; then
-  set -- --build-arg "MAKE_JOBS=$jobs"
+if [ "$no_build" = yes ]; then
+  # Use the images as they are. Each image must exist.
+  need_image() {
+    docker image inspect "$1" > /dev/null 2>&1 \
+      || die "--no-build: there is no image $1; build it first (--build-only)"
+  }
+  need_image "$image"
+  if [ "$baselines" = yes ]; then
+    campaign_image=$image
+    image="grammar-mutator-baselines:$short"
+    need_image "$image"
+  fi
+  echo "[*] Use the image $image as it is (--no-build)"
 else
-  set --
-fi
-# Without --aflpp-commit, the build uses the default of the Dockerfile and
-# keeps the layer cache of the earlier builds
-if [ -n "$aflpp_commit" ]; then
-  docker build "$@" --build-arg "AFLPP_COMMIT=$aflpp_commit" \
-    -f campaign/Dockerfile -t "$image" "$context"
-else
-  docker build "$@" -f campaign/Dockerfile -t "$image" "$context"
-fi
+  # The context folder holds the mutator commit and the tools of the working
+  # tree. python/ holds the Python package: the campaign modules, the
+  # JavaScript seed recipe, and the harness check. harness/ holds the harness
+  # sources and the status header. coverage-build/ holds the inputs of the
+  # engine builds of the coverage builds. These are the compiler wrapper, the
+  # mruby build configuration, and the option and macro lines of the proof
+  # files. coverage/ holds the files of the late layer: the check of the
+  # coverage builds, the trap script and header, and the full proof files.
+  # standard-texts/ holds the files of standard literal texts (--token-dict).
+  context=$(mktemp -d "${TMPDIR:-/tmp}/gm-campaign.XXXXXX")
+  trap 'rm -rf "${context:?}"' EXIT
+  git archive --format=tar -o "$context/mutator.tar" "$commit"
+  mkdir "$context/tools" "$context/tools/python" "$context/tools/harness" \
+    "$context/tools/coverage" "$context/tools/coverage-build" \
+    "$context/tools/coverage-build/proofs"
+  cp campaign/in-container.sh src/benchmark/platform.sh "$context/tools/"
+  cp pyproject.toml uv.lock .python-version "$context/tools/python/"
+  tar -cf - --exclude=__pycache__ tools | tar -xf - -C "$context/tools/python"
+  cp campaign/harness/*.c campaign/harness/*.h include/grammar_mutator_status.h \
+    "$context/tools/harness/"
+  cp campaign/coverage/cov-clang campaign/coverage/mruby.rb "$context/tools/coverage-build/"
+  for proofs in campaign/coverage/proofs/*.txt; do
+    grep -E '^(option|macro) ' "$proofs" > "$context/tools/coverage-build/proofs/${proofs##*/}" || true
+  done
+  cp campaign/coverage/cov-check campaign/coverage/cov-traps campaign/coverage/cov-trap.h \
+    "$context/tools/coverage/"
+  cp -R campaign/coverage/proofs "$context/tools/coverage/proofs"
+  # The files of standard literal texts of the languages (--token-dict)
+  cp -R grammars/standard-texts "$context/tools/standard-texts"
+  if [ -d campaign/seeds ]; then
+    cp -R campaign/seeds "$context/tools/seeds"
+  fi
 
-# The image of the other fuzzers starts from the campaign image. Its context
-# is campaign/baselines/ of the working tree.
-if [ "$baselines" = yes ]; then
-  campaign_image=$image
-  image="grammar-mutator-baselines:$short"
-  echo "[*] Build the image $image of the other fuzzers"
-  docker build "$@" --build-arg "BASE_IMAGE=$campaign_image" \
-    -f campaign/baselines/Dockerfile -t "$image" campaign/baselines
+  echo "[*] Build the image $image (mutator commit $commit)"
+  if [ -n "$jobs" ]; then
+    set -- --build-arg "MAKE_JOBS=$jobs"
+  else
+    set --
+  fi
+  # Without --aflpp-commit, the build uses the default of the Dockerfile and
+  # keeps the layer cache of the earlier builds
+  if [ -n "$aflpp_commit" ]; then
+    docker build "$@" --build-arg "AFLPP_COMMIT=$aflpp_commit" \
+      -f campaign/Dockerfile -t "$image" "$context"
+  else
+    docker build "$@" -f campaign/Dockerfile -t "$image" "$context"
+  fi
+
+  # The image of the other fuzzers starts from the campaign image. Its context
+  # is campaign/baselines/ of the working tree.
+  if [ "$baselines" = yes ]; then
+    campaign_image=$image
+    image="grammar-mutator-baselines:$short"
+    echo "[*] Build the image $image of the other fuzzers"
+    docker build "$@" --build-arg "BASE_IMAGE=$campaign_image" \
+      -f campaign/baselines/Dockerfile -t "$image" campaign/baselines
+  fi
 fi
 
 if [ "$build_only" = yes ]; then

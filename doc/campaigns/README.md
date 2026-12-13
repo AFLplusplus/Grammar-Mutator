@@ -126,6 +126,7 @@ to its section.
 | [`--ruby-seeds SET`](#seeds) | `mruby` | The Ruby seed set: `mruby` or `generated`. |
 | [`--ruby-grammar G`](#the-ruby-grammar) | `g4` | The grammar of the Ruby mutator: `g4` or `json`. |
 | `--build-only` | off | Build the images that the runs need, and stop. |
+| `--no-build` | off | Do not build the images. Use the images of the mutator commit as they are, for example images from a registry. Stop if an image is missing. Not with `--build-only`. |
 | `--jobs N` | the CPU count | The make jobs of the builds in the images. |
 | `--volume NAME` | `grammar-mutator-campaign` | The Docker volume of the work data. |
 | `--out DIR` | `doc/campaigns/<UTC date>` | The result folder. A default name that exists gets `-2`, `-3`, and so on. |
