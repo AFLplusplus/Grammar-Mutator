@@ -2499,6 +2499,100 @@ class RunCampaignBuildTest(TempDirTest):
                 self.assertEqual(len(calls), builds, calls)
 
 
+# A fake docker that has each image except the images in FAKE_MISSING_IMAGES
+FAKE_DOCKER_IMAGES = """#!/bin/sh
+echo "$*" >> "$FAKE_DOCKER_LOG"
+case "$1" in
+  info) echo "$FAKE_DOCKER_INFO" ;;
+  image)
+    for name; do :; done
+    case " ${FAKE_MISSING_IMAGES:-} " in
+      *" $name "*) echo "Error: No such image: $name" >&2; exit 1 ;;
+    esac
+    echo sha256:fake ;;
+esac
+case "$*" in
+  *" git -C /opt/aflplusplus rev-parse HEAD") echo "@AFL_COMMIT@" ;;
+esac
+exit 0
+""".replace("@AFL_COMMIT@", AFL_COMMIT)
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "the fake docker runs on Linux")
+class RunCampaignNoBuildTest(TempDirTest):
+    """run-campaign.sh --no-build with a fake docker."""
+
+    def run_script(self, *args: str, missing: str = "") -> tuple:
+        """Run run-campaign.sh with ARGS; the images in MISSING do not
+        exist. Return the result and the docker calls."""
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER_IMAGES)
+        (bin_dir / "docker").chmod(0o755)
+        log = self.dir / "docker.log"
+        log.write_text("")
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+            FAKE_MISSING_IMAGES=missing,
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), *args],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        return result, log.read_text().splitlines()
+
+    def short(self) -> str:
+        return subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=CAMPAIGN_DIR.parent, capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    def test_no_build_uses_the_image_as_it_is(self) -> None:
+        out = self.dir / "result"
+        result, calls = self.run_script("--runs", "ruby-custom", "--seconds", "60", "--no-build", "--out", str(out))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([c for c in calls if c.startswith("build ")], [])
+        self.assertIn(f"image inspect grammar-mutator-campaign:{self.short()}", calls)
+        self.assertIn(f"Use the image grammar-mutator-campaign:{self.short()} as it is (--no-build)", result.stdout)
+        runs = [c for c in calls if "in-container.sh --result" in c]
+        self.assertEqual(len(runs), 1, calls)
+        self.assertIn(f" grammar-mutator-campaign:{self.short()} ", runs[0])
+        # versions.txt names the image that the runs used
+        self.assertIn("\nimage_id: sha256:fake\n", (out / "versions.txt").read_text())
+
+    def test_no_build_stops_without_the_image(self) -> None:
+        image = f"grammar-mutator-campaign:{self.short()}"
+        result, calls = self.run_script(
+            "--runs", "ruby-custom", "--no-build", "--out", str(self.dir / "result"), missing=image
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"--no-build: there is no image {image}; build it first (--build-only)", result.stderr)
+        self.assertEqual([c for c in calls if c.startswith(("build ", "run "))], [])
+
+    def test_no_build_needs_the_image_of_the_other_fuzzers(self) -> None:
+        image = f"grammar-mutator-baselines:{self.short()}"
+        result, calls = self.run_script(
+            "--runs", "ruby-nautilus", "--no-build", "--out", str(self.dir / "result"), missing=image
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"--no-build: there is no image {image}", result.stderr)
+        self.assertIn(f"image inspect grammar-mutator-campaign:{self.short()}", calls)
+        self.assertEqual([c for c in calls if c.startswith(("build ", "run "))], [])
+
+    def test_no_build_cannot_go_with_build_only(self) -> None:
+        result, calls = self.run_script("--build-only", "--no-build")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--no-build cannot go with --build-only", result.stderr)
+        self.assertEqual([c for c in calls if c.startswith("build ")], [])
+
+
 class CampaignFilesTest(unittest.TestCase):
     """Checks that tie the files of the campaign together."""
 
