@@ -150,6 +150,9 @@ Options:
                    --fuzzilli-seed-sample, --fuzzilli-max-instructions,
                    --new-seed-sets, --harness, --afl-timeout, --mixed-dict,
                    --mixed-no-det, --afl-dict-no-det, or --validity
+  --triage DIR     replay the AFL++ crash files of the campaign results below
+                   DIR on the sanitizer builds of the triage image
+                   (campaign/triage/Dockerfile, doc/triage.md)
   --resume         continue the campaign in the result folder of --out
                    after a stop: the finished runs stay, a stopped AFL++
                    run continues from its output folder (afl-fuzz -i -)
@@ -255,6 +258,7 @@ volume=grammar-mutator-campaign
 out=
 validity=no
 replay=
+triage=
 jobs=
 jobs_set=no
 repeat=1
@@ -311,6 +315,7 @@ while [ $# -gt 0 ]; do
     --ruby-grammar) [ $# -ge 2 ] || die "--ruby-grammar needs a value"; ruby_grammar=$2; shift ;;
     --validity) validity=yes ;;
     --replay) [ $# -ge 2 ] || die "--replay needs a value"; replay=$2; shift ;;
+    --triage) [ $# -ge 2 ] || die "--triage needs a value"; triage=$2; shift ;;
     --build-only) build_only=yes ;;
     --no-build) no_build=yes ;;
     --jobs) [ $# -ge 2 ] || die "--jobs needs a value"; jobs=$2; jobs_set=yes; shift ;;
@@ -405,6 +410,13 @@ if [ -n "$replay" ]; then
   replay=$(cd "$replay" && pwd)
 fi
 [ "$no_build" = no ] || [ "$build_only" = no ] || die "--no-build cannot go with --build-only"
+# The campaign results of --triage: the path becomes absolute, because the
+# script changes its folder below
+if [ -n "$triage" ]; then
+  [ -d "$triage" ] || die "--triage: $triage is not a folder"
+  [ "$build_only" = yes ] || die "--triage: only --build-only works yet"
+  triage=$(cd "$triage" && pwd)
+fi
 if [ "$resume" = yes ]; then
   [ "$new_seed_sets" = no ] || die "--resume cannot go with --new-seed-sets"
   [ -n "$out" ] || die "--resume needs --out (the result folder of the stopped campaign)"
@@ -818,6 +830,10 @@ if [ "$no_build" = yes ]; then
     image="grammar-mutator-baselines:$short"
     need_image "$image"
   fi
+  if [ -n "$triage" ]; then
+    image="grammar-mutator-triage:$short"
+    need_image "$image"
+  fi
   echo "[*] Use the image $image as it is (--no-build)"
 else
   # The context folder holds the mutator commit and the tools of the working
@@ -876,6 +892,16 @@ else
     echo "[*] Build the image $image of the other fuzzers"
     docker build "$@" --build-arg "BASE_IMAGE=$campaign_image" \
       -f campaign/baselines/Dockerfile -t "$image" campaign/baselines
+  fi
+
+  # The triage image (the sanitizer builds) starts from the campaign image.
+  # Its context is campaign/triage/ of the working tree.
+  if [ -n "$triage" ]; then
+    campaign_image=$image
+    image="grammar-mutator-triage:$short"
+    echo "[*] Build the image $image of the sanitizer builds"
+    docker build "$@" --build-arg "BASE_IMAGE=$campaign_image" \
+      -f campaign/triage/Dockerfile -t "$image" campaign/triage
   fi
 fi
 

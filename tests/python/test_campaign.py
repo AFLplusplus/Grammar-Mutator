@@ -65,6 +65,16 @@ def write_queue_archive(path: Path) -> None:
         archive.addfile(info, io.BytesIO(data))
 
 
+def write_crash_archive(path: Path, files: dict) -> None:
+    """Write a crash archive with the files crashes/<name> of FILES ({name: bytes})."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(path, "w:gz") as archive:
+        for name, data in files.items():
+            info = tarfile.TarInfo(f"crashes/{name}")
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+
+
 def run_cli(module, argv: list) -> tuple:
     """Run main() and return the status, stdout, and stderr."""
     out = io.StringIO()
@@ -2484,6 +2494,27 @@ class RunCampaignBuildTest(TempDirTest):
         # AFL++ with a dictionary needs only the campaign image
         calls, _ = self.builds("--runs", "js-afl-dict,ruby-afl-dict")
         self.assertEqual(len(calls), 1, calls)
+
+    def test_triage_builds_the_triage_image_after_the_campaign_image(self) -> None:
+        short = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=CAMPAIGN_DIR.parent,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        result = self.dir / "result"
+        write_crash_archive(result / "js-status-1" / "crashes.tar.gz", {"id:000000,sig:11": b"x"})
+        calls, files = self.builds("--triage", str(result), "--jobs", "4")
+        self.assertEqual(len(calls), 2, calls)
+        self.assertIn("-f campaign/Dockerfile", calls[0])
+        words = calls[1].split()
+        self.assertEqual(words[-1], "campaign/triage")
+        self.assertIn("--build-arg MAKE_JOBS=4", calls[1])
+        self.assertIn(f"--build-arg BASE_IMAGE=grammar-mutator-campaign:{short}", calls[1])
+        self.assertIn("-f campaign/triage/Dockerfile", calls[1])
+        self.assertIn(f"-t grammar-mutator-triage:{short}", calls[1])
+        self.assertEqual(files, {"Dockerfile", "san-clang"})
 
     def test_image_of_the_other_fuzzers_follows_only(self) -> None:
         # A start (or a resume) with --only builds the image of the other
