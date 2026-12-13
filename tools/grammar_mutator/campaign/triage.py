@@ -10,10 +10,18 @@
 #
 """Run inputs on a sanitizer build and group the reports.
 
-Usage: python -m grammar_mutator.campaign.triage run INPUTS OUT --build NAME
+Usage: python -m grammar_mutator.campaign.triage collect ROOT (DEST | --dry-run)
+       python -m grammar_mutator.campaign.triage run INPUTS OUT --build NAME
            [--timeout-ms N] [--jobs N] -- COMMAND...
        python -m grammar_mutator.campaign.triage report OUT [--sources FILE]
+           [--inputs DIR]
 
+collect Find the crash archives (crashes.tar.gz) below ROOT and keep one copy
+        of each AFL++ crash file content: DEST/<engine>/<engine>-<hash>.
+        The engine comes from the run folder name (js-, qjs-, ruby-). The
+        runs of Fuzzilli and Nautilus are skipped. DEST/sources.json gives
+        the run folders (paths below ROOT) of each input. --dry-run prints
+        the plan of each archive and writes nothing.
 run     Run each file of the folder INPUTS with COMMAND ("@@" stands for the
         path of the file). Write the result of each input to OUT/NAME.json.
         NAME is the build, <engine>-<version>, for example
@@ -22,7 +30,8 @@ report  Merge the build files OUT/*.json into OUT/report.json and
         OUT/report.md. A key is the kind of the report and the first 3
         frames of the program. Each key gives its inputs, its smallest input,
         and its builds. --sources names a JSON file {input: [run, ...]}, the
-        runs that found each input.
+        runs that found each input. --inputs copies the smallest input of
+        each key from DIR/<engine>/ to OUT/inputs/.
 
 A result is a report (a sanitizer report, an assertion failure, or a
 signal), a timeout, an exit code other than 0, or clean. Only a report is a
@@ -33,10 +42,13 @@ apart. See doc/triage.md.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import shutil
 import sys
+import tarfile
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -56,6 +68,16 @@ KEY_FRAMES = 3
 STACK_OVERFLOW = "stack-overflow"
 UPSTREAM_SUFFIX = "-upstream"
 REPORT_FILES = ("report.json",)
+# The engine of a run folder: the target at the start of the run name
+ENGINES = {"js": "jerryscript", "qjs": "quickjs", "ruby": "mruby"}
+# The runs of Fuzzilli and Nautilus keep their crash files in other layouts
+OTHER_FUZZER = re.compile(r".*-(fuzzilli|fuzzilli-seeded|nautilus)(-\d+)?")
+CRASH_ARCHIVE = "crashes.tar.gz"
+# The AFL++ crash files in a crash archive
+CRASH_MEMBER = re.compile(r"crashes/id:[^/]+")
+SOURCES_FILE = "sources.json"
+# The length of the hash part of an input name
+HASH_CHARS = 16
 
 ASAN_ERROR = re.compile(r"^==\d+==ERROR: AddressSanitizer: ([A-Za-z][\w-]*)", re.M)
 UBSAN_ERROR = re.compile(r"^\S+:\d+:\d+: runtime error: (.*)$", re.M)
@@ -153,6 +175,61 @@ def classify(returncode: int | None, timed_out: bool, text: str) -> Found:
     if returncode < 0:
         return Found("report", f"signal {-returncode}", "", frames)
     return Found("exit")
+
+
+def engine_of_run(run: str) -> str | None:
+    """Return the engine of the run folder name RUN, or None for a run that the triage skips."""
+    if OTHER_FUZZER.fullmatch(run):
+        return None
+    return ENGINES.get(run.split("-", 1)[0]) if "-" in run else None
+
+
+def collect(root: Path, dest: Path | None) -> dict:
+    """Keep one copy of each AFL++ crash file content below ROOT in DEST.
+
+    The input of a content is DEST/<engine>/<engine>-<first HASH_CHARS hex
+    digits of its SHA-256>. DEST/sources.json maps each input to its run
+    folders, as paths below ROOT. With DEST None, print the plan of each
+    archive and write nothing. Return the counts.
+    """
+    sources: dict = {}
+    counts = {"archives": 0, "skipped": 0, "crash_files": 0, "inputs": 0}
+    for archive in sorted(root.rglob(CRASH_ARCHIVE)):
+        folder = archive.parent
+        source = folder.relative_to(root).as_posix()
+        engine = engine_of_run(folder.name)
+        if engine is None:
+            counts["skipped"] += 1
+            if OTHER_FUZZER.fullmatch(folder.name):
+                print(f"[*] {source}: a Fuzzilli or Nautilus run (other crash files); skip it")
+            else:
+                print(f"[*] {source}: no target engine for the run name {folder.name}; skip it")
+            continue
+        counts["archives"] += 1
+        with tarfile.open(archive, "r:gz") as tar:
+            members = [m for m in tar.getmembers() if m.isfile() and CRASH_MEMBER.fullmatch(m.name)]
+            counts["crash_files"] += len(members)
+            if dest is None:
+                print(f"== {source}\nrun: {folder.name}\nengine: {engine}\ncrash_files: {len(members)}")
+                continue
+            for member in members:
+                stream = tar.extractfile(member)
+                if stream is None:
+                    continue
+                data = stream.read()
+                name = f"{engine}-{hashlib.sha256(data).hexdigest()[:HASH_CHARS]}"
+                path = dest / engine / name
+                if name not in sources:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+                    sources[name] = []
+                if source not in sources[name]:
+                    sources[name].append(source)
+    counts["inputs"] = len(sources)
+    if dest is not None:
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / SOURCES_FILE).write_text(json.dumps(sources, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    return counts
 
 
 def run_inputs(cmd: list, files: list, *, timeout_ms: int, jobs: int) -> list:
@@ -322,12 +399,17 @@ def format_report(report: dict) -> str:
     return "\n".join(lines)
 
 
-def write_report(out: Path, sources_path: Path | None) -> dict:
+def write_report(out: Path, sources_path: Path | None, inputs: Path | None = None) -> dict:
+    """Write OUT/report.json and OUT/report.md; with INPUTS, copy the smallest input of each key."""
     builds = read_builds(out)
     sources = json.loads(sources_path.read_text(encoding="utf-8")) if sources_path else {}
     report = merge(builds, sources)
     (out / "report.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     (out / "report.md").write_text(format_report(report), encoding="utf-8")
+    if inputs is not None:
+        (out / "inputs").mkdir(exist_ok=True)
+        for entry in report["keys"]:
+            shutil.copyfile(inputs / entry["engine"] / entry["smallest"], out / "inputs" / entry["smallest"])
     return report
 
 
@@ -337,6 +419,10 @@ def parser_for() -> argparse.ArgumentParser:
         description="Run inputs on a sanitizer build and group the reports.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    gather = commands.add_parser("collect", help="keep one copy of each crash file below a folder")
+    gather.add_argument("root", type=Path, metavar="ROOT", help="the folder of the campaign results")
+    gather.add_argument("dest", type=Path, nargs="?", metavar="DEST", help="the folder of the inputs")
+    gather.add_argument("--dry-run", action="store_true", help="print the plan of each archive only")
     run = commands.add_parser("run", help="run the inputs of a folder on one build")
     run.add_argument("inputs", type=Path, metavar="INPUTS", help="the folder of the inputs")
     run.add_argument("out", type=Path, metavar="OUT", help="the folder of the results")
@@ -346,6 +432,7 @@ def parser_for() -> argparse.ArgumentParser:
     report = commands.add_parser("report", help="merge the build files into the report")
     report.add_argument("out", type=Path, metavar="OUT", help="the folder of the build files")
     report.add_argument("--sources", type=Path, help="a JSON file {input: [run, ...]}")
+    report.add_argument("--inputs", type=Path, help="the folder of the inputs of collect")
     return parser
 
 
@@ -354,7 +441,17 @@ def main(argv: list) -> int:
     split = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:split])
     try:
-        if args.command == "run":
+        if args.command == "collect":
+            if (args.dest is None) == (not args.dry_run):
+                parser.error("collect needs DEST or --dry-run (not both)")
+            if not args.root.is_dir():
+                raise TriageError(f"{args.root} is not a folder")
+            counts = collect(args.root, None if args.dry_run else args.dest)
+            print(
+                f"[*] triage: {counts['crash_files']} crash files in {counts['archives']} archives, "
+                f"{counts['inputs']} inputs; {counts['skipped']} archives skipped"
+            )
+        elif args.command == "run":
             cmd = argv[split + 1 :]
             if not cmd:
                 parser.error("run needs a command after --")
@@ -373,7 +470,7 @@ def main(argv: list) -> int:
                 f"{counts['timeout']} timeouts, {counts['exit']} other exit codes"
             )
         else:
-            report = write_report(args.out, args.sources)
+            report = write_report(args.out, args.sources, args.inputs)
             print(f"triage: {len(report['keys'])} keys in {args.out / 'report.md'}")
     except (TriageError, OSError, json.JSONDecodeError) as error:
         print(f"triage: {error}", file=sys.stderr)

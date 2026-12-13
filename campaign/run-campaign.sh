@@ -152,7 +152,11 @@ Options:
                    --mixed-no-det, --afl-dict-no-det, or --validity
   --triage DIR     replay the AFL++ crash files of the campaign results below
                    DIR on the sanitizer builds of the triage image
-                   (campaign/triage/Dockerfile, doc/triage.md)
+                   (campaign/triage/Dockerfile, doc/triage.md), and write
+                   the report to DIR/triage (then -2, -3, ... if it exists;
+                   or to --out); not with the options that --replay
+                   refuses, --replay, --token-dict, --donor-snippets,
+                   --seed-count, or --seed-max-bytes
   --resume         continue the campaign in the result folder of --out
                    after a stop: the finished runs stay, a stopped AFL++
                    run continues from its output folder (afl-fuzz -i -)
@@ -411,10 +415,19 @@ if [ -n "$replay" ]; then
 fi
 [ "$no_build" = no ] || [ "$build_only" = no ] || die "--no-build cannot go with --build-only"
 # The campaign results of --triage: the path becomes absolute, because the
-# script changes its folder below
+# script changes its folder below. The triage uses no seeds and no mutator,
+# so the options of the runs and of the seeds have no effect.
 if [ -n "$triage" ]; then
+  for option in $run_options $replay_refused; do
+    die "--triage cannot go with $option"
+  done
+  [ -z "$replay" ] || die "--triage cannot go with --replay"
+  [ "$validity" = no ] || die "--triage cannot go with --validity"
+  [ "$token_dict_set" = no ] || die "--triage cannot go with --token-dict"
+  [ "$donor_snippets_set" = no ] || die "--triage cannot go with --donor-snippets"
+  [ "$seed_count_set" = no ] || die "--triage cannot go with --seed-count"
+  [ "$seed_max_bytes_set" = no ] || die "--triage cannot go with --seed-max-bytes"
   [ -d "$triage" ] || die "--triage: $triage is not a folder"
-  [ "$build_only" = yes ] || die "--triage: only --build-only works yet"
   triage=$(cd "$triage" && pwd)
 fi
 if [ "$resume" = yes ]; then
@@ -908,6 +921,49 @@ fi
 if [ "$build_only" = yes ]; then
   echo "[+] The image $image is ready"
   exit 0
+fi
+
+# --triage: one container with no network replays the crash files on the
+# sanitizer builds (doc/triage.md). It needs no seeds and no work volume.
+# The result folder is --out, or the next free DIR/triage[-N]. The triage
+# leaves a result only at its end, when it writes README.md: else the
+# script removes the folder that it made.
+if [ -n "$triage" ]; then
+  new_folder=no
+  if [ -z "$out" ]; then
+    out=$triage/triage
+    n=2
+    while [ -e "$out" ]; do
+      out=$triage/triage-$n
+      n=$((n + 1))
+    done
+    new_folder=yes
+  fi
+  mkdir -p "$out"
+  out=$(cd "$out" && pwd)
+  name=$(basename "$out")
+  image_id=$(docker image inspect -f '{{.Id}}' "$image")
+  echo "[*] Replay the crash files below $triage on the sanitizer builds; the result goes to $out"
+  status=0
+  docker run --rm --init --network none ${cpuset:+--cpuset-cpus "$cpuset"} \
+    -v "$triage:/campaign:ro" -v "$out:/results/$name" \
+    -e GM_MUTATOR_COMMIT="$commit" -e GM_IMAGE_ID="$image_id" \
+    "$image" /opt/campaign/in-container.sh --result "/results/$name" --triage /campaign \
+    || status=$?
+  # The container writes its files as root (see the campaign below)
+  if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ]; then
+    case "$(docker info --format '{{.SecurityOptions}}' 2>/dev/null)" in
+      *name=rootless*) ;;
+      *)
+        docker run --rm -v "$out:/result" "$image" chown -R "$(id -u):$(id -g)" /result \
+          || echo "run-campaign.sh: warning: cannot give the files in $out to the user" >&2
+        ;;
+    esac
+  fi
+  if [ "$new_folder" = yes ] && [ ! -e "$out/README.md" ]; then
+    rm -rf "$out"
+  fi
+  exit "$status"
 fi
 
 # A resume needs the AFL++ commit of the stopped campaign. The default of

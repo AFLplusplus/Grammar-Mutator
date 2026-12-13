@@ -17,10 +17,12 @@ a crash input.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import shutil
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -281,6 +283,98 @@ class RunAndReportTest(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(triage.main(["report", str(self.out)]), 1)
         self.assertIn("no build file", err.getvalue())
+
+
+def write_archive(path: Path, members: dict) -> None:
+    """Write a gzip tar archive with the files of MEMBERS ({name: bytes})."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(path, "w:gz") as archive:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+
+
+def input_name(engine: str, data: bytes) -> str:
+    return f"{engine}-{hashlib.sha256(data).hexdigest()[:16]}"
+
+
+class CollectTest(unittest.TestCase):
+    """The crash files of the campaign results below a folder (triage collect)."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="gm-triage-collect-"))
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.root = self.dir / "results"
+        # Two JerryScript runs at two depths find the same file; one also has
+        # a file of its own and the README of AFL++. A Ruby run finds the same
+        # content. A Fuzzilli run and a folder with no target are skipped.
+        write_archive(
+            self.root / "a" / "js-status-1" / "crashes.tar.gz",
+            {"crashes/id:000000,sig:11": b"same", "crashes/id:000001,sig:06": b"other", "crashes/README.txt": b"r"},
+        )
+        write_archive(self.root / "b" / "c" / "js-afl-dict-2" / "crashes.tar.gz", {"crashes/id:000000,sig:11": b"same"})
+        write_archive(self.root / "ruby-status-1" / "crashes.tar.gz", {"crashes/id:000000,sig:11": b"same"})
+        write_archive(self.root / "js-fuzzilli-1" / "crashes.tar.gz", {"crashes/id:000000": b"f"})
+        write_archive(self.root / "notes" / "crashes.tar.gz", {"crashes/id:000000": b"n"})
+
+    def collect(self, *args: str) -> tuple:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = triage.main(["collect", str(self.root), *args])
+        return status, out.getvalue()
+
+    def test_collect_keeps_one_copy_of_each_content_with_its_runs(self) -> None:
+        dest = self.dir / "inputs"
+        status, out = self.collect(str(dest))
+        self.assertEqual(status, 0)
+        same_js, other_js = input_name("jerryscript", b"same"), input_name("jerryscript", b"other")
+        same_rb = input_name("mruby", b"same")
+        self.assertEqual(sorted(p.name for p in (dest / "jerryscript").iterdir()), sorted([same_js, other_js]))
+        self.assertEqual([p.name for p in (dest / "mruby").iterdir()], [same_rb])
+        self.assertEqual((dest / "jerryscript" / same_js).read_bytes(), b"same")
+        sources = json.loads((dest / "sources.json").read_text())
+        self.assertEqual(
+            sources,
+            {same_js: ["a/js-status-1", "b/c/js-afl-dict-2"], other_js: ["a/js-status-1"], same_rb: ["ruby-status-1"]},
+        )
+        self.assertIn("js-fuzzilli-1: a Fuzzilli or Nautilus run", out)
+        self.assertIn("notes: no target engine for the run name notes; skip it", out)
+        self.assertIn("4 crash files in 3 archives, 3 inputs; 2 archives skipped", out)
+
+    def test_collect_plan_lists_each_archive_and_writes_nothing(self) -> None:
+        status, out = self.collect("--dry-run")
+        self.assertEqual(status, 0)
+        self.assertIn("== a/js-status-1\nrun: js-status-1\nengine: jerryscript\ncrash_files: 2\n", out)
+        self.assertIn("== ruby-status-1\nrun: ruby-status-1\nengine: mruby\ncrash_files: 1\n", out)
+        self.assertNotIn("== js-fuzzilli-1", out)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["results"])
+
+    def test_collect_needs_a_destination_or_the_plan(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            triage.main(["collect", str(self.root)])
+        self.assertIn("DEST", err.getvalue())
+
+    def test_report_copies_the_smallest_input_of_each_key(self) -> None:
+        inputs = self.dir / "inputs"
+        (inputs / "mruby").mkdir(parents=True)
+        (inputs / "mruby" / "mruby-aaa").write_text("assert" + " " * 50)
+        (inputs / "mruby" / "mruby-bbb").write_text("assert")
+        reports = self.dir / "reports"
+        reports.mkdir()
+        (reports / "assert").write_text(LIBC_ASSERT)
+        target = self.dir / "target.py"
+        target.write_text(FAKE_TARGET)
+        out = self.dir / "out"
+        cmd = ["--", sys.executable, str(target), "@@", str(reports)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(
+                triage.main(["run", str(inputs / "mruby"), str(out), "--build", "mruby-campaign", *cmd]), 0
+            )
+            self.assertEqual(triage.main(["report", str(out), "--inputs", str(inputs)]), 0)
+        self.assertEqual([p.name for p in (out / "inputs").iterdir()], ["mruby-bbb"])
+        self.assertEqual((out / "inputs" / "mruby-bbb").read_text(), "assert")
 
 
 if __name__ == "__main__":
