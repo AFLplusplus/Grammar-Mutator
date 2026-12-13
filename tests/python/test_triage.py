@@ -397,6 +397,7 @@ class CollectTest(unittest.TestCase):
             {"crashes/id:000000,sig:11": b"same", "crashes/id:000001,sig:06": b"other", "crashes/README.txt": b"r"},
         )
         write_archive(self.root / "b" / "c" / "js-afl-dict-2" / "crashes.tar.gz", {"crashes/id:000000,sig:11": b"same"})
+        (self.root / "b" / "c" / "versions.txt").write_text("harness: status\n")
         write_archive(self.root / "ruby-status-1" / "crashes.tar.gz", {"crashes/id:000000,sig:11": b"same"})
         write_archive(self.root / "js-fuzzilli-1" / "crashes.tar.gz", {"crashes/id:000000": b"f"})
         write_archive(self.root / "notes" / "crashes.tar.gz", {"crashes/id:000000": b"n"})
@@ -448,10 +449,31 @@ class CollectTest(unittest.TestCase):
     def test_collect_plan_lists_each_archive_and_writes_nothing(self) -> None:
         status, out = self.collect("--dry-run")
         self.assertEqual(status, 0)
-        self.assertIn("== a/js-status-1\nrun: js-status-1\nengine: jerryscript\ncrash_files: 2\n", out)
-        self.assertIn("== ruby-status-1\nrun: ruby-status-1\nengine: mruby\ncrash_files: 1\n", out)
+        self.assertIn("== a/js-status-1\nrun: js-status-1\nengine: jerryscript\ntarget: harness\ncrash_files: 2\n", out)
+        self.assertIn("== ruby-status-1\nrun: ruby-status-1\nengine: mruby\ntarget: harness\ncrash_files: 1\n", out)
         self.assertNotIn("== js-fuzzilli-1", out)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["results"])
+
+    def test_collect_puts_the_crash_files_of_a_shell_run_apart(self) -> None:
+        # A custom run used the shell of the engine. A mixed or afl-dict run
+        # used the shell unless its campaign used the status harness
+        # (versions.txt: harness: status). Their inputs run on the shell builds.
+        write_archive(self.root / "old" / "js-custom-1" / "crashes.tar.gz", {"crashes/id:000000,sig:11": b"c"})
+        write_archive(self.root / "old" / "qjs-mixed-1" / "crashes.tar.gz", {"crashes/id:000000,sig:11": b"m"})
+        write_archive(self.root / "old" / "ruby-afl-dict-1" / "crashes.tar.gz", {"crashes/id:000000,sig:11": b"d"})
+        write_archive(self.root / "new" / "qjs-mixed-1" / "crashes.tar.gz", {"crashes/id:000000,sig:11": b"h"})
+        (self.root / "new" / "versions.txt").write_text("mutator_commit: x\nharness: status\n")
+        dest = self.dir / "inputs"
+        status, _ = self.collect(str(dest))
+        self.assertEqual(status, 0)
+        groups = {p.name: sorted(q.name for q in p.iterdir()) for p in dest.iterdir() if p.is_dir()}
+        self.assertEqual(groups["jerryscript-shell"], [input_name("jerryscript-shell", b"c")])
+        self.assertEqual(groups["quickjs-shell"], [input_name("quickjs-shell", b"m")])
+        self.assertEqual(groups["mruby-shell"], [input_name("mruby-shell", b"d")])
+        self.assertEqual(groups["quickjs"], [input_name("quickjs", b"h")])
+        _, plan = self.collect("--dry-run")
+        self.assertIn("== old/js-custom-1\nrun: js-custom-1\nengine: jerryscript\ntarget: shell\n", plan)
+        self.assertIn("== new/qjs-mixed-1\nrun: qjs-mixed-1\nengine: quickjs\ntarget: harness\n", plan)
 
     def test_collect_skips_a_corrupt_archive(self) -> None:
         (self.root / "ruby-status-2").mkdir()

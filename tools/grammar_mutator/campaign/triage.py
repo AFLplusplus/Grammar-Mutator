@@ -17,11 +17,13 @@ Usage: python -m grammar_mutator.campaign.triage collect ROOT (DEST | --dry-run)
            [--inputs DIR]
 
 collect Find the crash archives (crashes.tar.gz) below ROOT and keep one copy
-        of each AFL++ crash file content: DEST/<engine>/<engine>-<hash>.
-        The engine comes from the run folder name (js-, qjs-, ruby-). The
-        runs of Fuzzilli and Nautilus are skipped. DEST/sources.json gives
-        the run folders (paths below ROOT) of each input. --dry-run prints
-        the plan of each archive and writes nothing.
+        of each AFL++ crash file content: DEST/<group>/<group>-<hash>. The
+        engine comes from the run folder name (js-, qjs-, ruby-). The group
+        is the engine for the runs of the status harness, and <engine>-shell
+        for the runs of the shell. The runs of Fuzzilli and Nautilus and a
+        corrupt archive are skipped. DEST/sources.json gives the run folders
+        (paths below ROOT) of each input. --dry-run prints the plan of each
+        archive and writes nothing.
 run     Run each file of the folder INPUTS with COMMAND ("@@" stands for the
         path of the file). Write the result of each input to OUT/NAME.json.
         NAME is the build, <engine>-<version>, for example
@@ -33,10 +35,11 @@ report  Merge the build files OUT/*.json into OUT/report.json and
         runs that found each input. --inputs copies the smallest input of
         each key from DIR/<engine>/ to OUT/inputs/.
 
-A result is a report (a sanitizer report, an assertion failure, or a
-signal), a timeout, an exit code other than 0, or clean. Only a report is a
-bug. A stack overflow is a report of its own kind, and the summary counts it
-apart. See doc/triage.md.
+A result is a report (a sanitizer report, an engine failure, or a signal
+with no report), a timeout, killed (SIGKILL: out of memory), an exit code
+other than 0, or clean. Only a report is a bug, and each report ends with a
+signal. A stack overflow is a report of its own kind, and the summary counts
+it apart. See doc/triage.md.
 """
 
 from __future__ import annotations
@@ -219,6 +222,31 @@ def engine_of_run(run: str) -> str | None:
     return ENGINES.get(run.split("-", 1)[0]) if "-" in run else None
 
 
+def campaign_harness(result: Path) -> str:
+    """Return the harness option of the campaign result RESULT (shell, the default, or status)."""
+    try:
+        text = (result / "versions.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "shell"
+    found = re.search(r"^harness: (\S+)$", text, re.M)
+    return found.group(1) if found else "shell"
+
+
+def target_of_run(folder: Path) -> str:
+    """Return the target of the AFL++ run of FOLDER: harness or shell.
+
+    The rule is the rule of the campaign runs: a status run used the status
+    harness, a custom run used the shell, and a mixed or afl-dict run used
+    the harness only if its campaign had --harness status.
+    """
+    kind = re.sub(r"-\d+$", "", folder.name).split("-", 1)[-1]
+    if kind == "status":
+        return "harness"
+    if kind in ("mixed", "afl-dict") and campaign_harness(folder.parent) == "status":
+        return "harness"
+    return "shell"
+
+
 def read_crash_archive(archive: Path, *, read: bool) -> tuple:
     """Return the AFL++ crash files of a crash archive and the number of its other files.
 
@@ -242,10 +270,12 @@ def read_crash_archive(archive: Path, *, read: bool) -> tuple:
 def collect(root: Path, dest: Path | None) -> dict:
     """Keep one copy of each AFL++ crash file content below ROOT in DEST.
 
-    The input of a content is DEST/<engine>/<engine>-<first HASH_CHARS hex
-    digits of its SHA-256>. DEST/sources.json maps each input to its run
-    folders, as paths below ROOT. With DEST None, print the plan of each
-    archive and write nothing. Return the counts.
+    The input of a content is DEST/<group>/<group>-<first HASH_CHARS hex
+    digits of its SHA-256>. The group is the engine for the inputs of the
+    status harness, and <engine>-shell for the inputs of the shell (see
+    target_of_run). DEST/sources.json maps each input to its run folders, as
+    paths below ROOT. With DEST None, print the plan of each archive and
+    write nothing. Return the counts.
     """
     sources: dict = {}
     counts = {"archives": 0, "skipped": 0, "crash_files": 0, "inputs": 0}
@@ -272,12 +302,16 @@ def collect(root: Path, dest: Path | None) -> dict:
             print(f"[*] {source}: 1 other file in the archive (not an AFL++ crash file); skip it")
         elif others:
             print(f"[*] {source}: {others} other files in the archive (not AFL++ crash files); skip them")
+        target = target_of_run(folder)
         if dest is None:
-            print(f"== {source}\nrun: {folder.name}\nengine: {engine}\ncrash_files: {len(crash_files)}")
+            print(
+                f"== {source}\nrun: {folder.name}\nengine: {engine}\ntarget: {target}\ncrash_files: {len(crash_files)}"
+            )
             continue
+        group = engine if target == "harness" else f"{engine}-shell"
         for data in crash_files:
-            name = f"{engine}-{hashlib.sha256(data).hexdigest()[:HASH_CHARS]}"
-            path = dest / engine / name
+            name = f"{group}-{hashlib.sha256(data).hexdigest()[:HASH_CHARS]}"
+            path = dest / group / name
             if name not in sources:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)

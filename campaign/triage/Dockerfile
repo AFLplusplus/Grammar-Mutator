@@ -73,7 +73,8 @@ RUN { echo '#!/bin/sh'; \
 # assertions (no JERRY_NDEBUG). --logging=on prints the text of a failed
 # assertion (ICE: Assertion ...). The stack frames of a sanitizer build are
 # larger, so the stack limit is 32 KB in place of 15 KB: both builds stop a
-# simple recursive function after 40 calls.
+# simple recursive function after 40 calls. The shell (jerry) has the options
+# of the shell build of the campaign (build/bin/jerry), with the same changes.
 RUN for version in campaign upstream; do \
       src=/opt/jerryscript-3.0.0; [ "$version" = campaign ] || src=/opt/triage/upstream/jerryscript; \
       out=/opt/triage/jerryscript-$version; \
@@ -90,12 +91,19 @@ RUN for version in campaign upstream; do \
         "$out/build/lib/libjerry-port.a" -lm \
       && /opt/triage/bin/triage-check "$out/build/lib/libjerry-core.a" "$out/jerry-status" "$TRIAGE_SHIMS" \
       || exit 1; \
+      CC=/opt/triage/bin/san-clang python3 tools/build.py --toolchain= --profile=es.next \
+           --lto=off --stack-limit=32 --error-messages=on --build-type=Debug --logging=on \
+           --builddir="$out/build-shell" -j "${MAKE_JOBS:-$(nproc)}" > "$out/build-shell.log" 2>&1 \
+      || { tail -40 "$out/build-shell.log"; exit 1; }; \
+      cp "$out/build-shell/bin/jerry" "$out/jerry" \
+      && /opt/triage/bin/triage-check "$out/build-shell/lib/libjerry-core.a" "$out/jerry" "$TRIAGE_SHIMS" \
+      || exit 1; \
     done
 
 # mruby: the default build configuration, as the campaign build, with
 # MRB_DEBUG for the assertions (mrb_assert). The harness uses the flags of the
 # build (mruby-config). INSTALL_DIR keeps the build from the bin folder of
-# the source.
+# the source. The shell (mruby) comes from the same build.
 RUN for version in campaign upstream; do \
       src=/opt/mruby-4.0.0; [ "$version" = campaign ] || src=/opt/triage/upstream/mruby; \
       out=/opt/triage/mruby-$version; \
@@ -110,12 +118,14 @@ RUN for version in campaign upstream; do \
       SAN_DEFINES=-DMRB_DEBUG /opt/triage/bin/san-clang $("$config" --cflags) -I /opt/campaign/harness \
         -o "$out/mruby-status" /opt/campaign/harness/mruby-status.c \
         $("$config" --ldflags) $("$config" --libs) \
-      && /opt/triage/bin/triage-check "$out/src/build/host/lib/libmruby.a" "$out/mruby-status" || exit 1; \
+      && /opt/triage/bin/triage-check "$out/src/build/host/lib/libmruby.a" "$out/mruby-status" \
+      && cp "$out/src/build/host/bin/mruby" "$out/mruby" \
+      && /opt/triage/bin/triage-check "$out/src/build/host/lib/libmruby.a" "$out/mruby" || exit 1; \
     done
 
-# QuickJS: the options of the campaign build (CONFIG_CLANG=y CONFIG_LTO=),
-# and only libquickjs.a, the library of the harness. The default build keeps
-# the assertions (no NDEBUG). In the upstream code, the module loader takes
+# QuickJS: the options of the campaign build (CONFIG_CLANG=y CONFIG_LTO=):
+# libquickjs.a, the library of the harness, and the shell (qjs). The default
+# build keeps the assertions (no NDEBUG). In the upstream code, the module loader takes
 # the import attributes (QJS_STATUS_IMPORT_ATTRIBUTES in the harness).
 RUN for version in campaign upstream; do \
       src=/opt/quickjs-2788d71e; [ "$version" = campaign ] || src=/opt/triage/upstream/quickjs; \
@@ -124,10 +134,12 @@ RUN for version in campaign upstream; do \
       && cd "$out/src" \
       && make clean > /dev/null \
       && make -j"${MAKE_JOBS:-$(nproc)}" CC=/opt/triage/bin/san-clang CONFIG_CLANG=y CONFIG_LTO= \
-           libquickjs.a > "$out/build.log" 2>&1 \
+           libquickjs.a qjs > "$out/build.log" 2>&1 \
       || { tail -40 "$out/build.log"; exit 1; }; \
       attrs=; [ "$version" = campaign ] || attrs=-DQJS_STATUS_IMPORT_ATTRIBUTES; \
       /opt/triage/bin/san-clang $attrs -I "$out/src" -I /opt/campaign/harness -o "$out/qjs-status" \
         /opt/campaign/harness/qjs-status.c "$out/src/libquickjs.a" -lm -ldl -lpthread \
-      && /opt/triage/bin/triage-check "$out/src/libquickjs.a" "$out/qjs-status" "$TRIAGE_SHIMS" || exit 1; \
+      && /opt/triage/bin/triage-check "$out/src/libquickjs.a" "$out/qjs-status" "$TRIAGE_SHIMS" \
+      && cp "$out/src/qjs" "$out/qjs" \
+      && /opt/triage/bin/triage-check "$out/src/libquickjs.a" "$out/qjs" --script -I "$TRIAGE_SHIMS" || exit 1; \
     done

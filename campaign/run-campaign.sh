@@ -152,11 +152,13 @@ Options:
                    --mixed-no-det, --afl-dict-no-det, or --validity
   --triage DIR     replay the AFL++ crash files of the campaign results below
                    DIR on the sanitizer builds of the triage image
-                   (campaign/triage/Dockerfile, doc/triage.md), and write
-                   the report to DIR/triage (then -2, -3, ... if it exists;
-                   or to --out); not with the options that --replay
+                   (campaign/triage/Dockerfile, doc/triage.md): the status
+                   harness or the shell, as each run used it. Write the
+                   report to DIR/triage (then -2, -3, ... if it exists; or
+                   to an empty --out). Not with the options that --replay
                    refuses, --replay, --token-dict, --donor-snippets,
-                   --seed-count, or --seed-max-bytes
+                   --seed-count, --seed-max-bytes, --allow-network,
+                   --ruby-seeds, --ruby-grammar, or --volume
   --resume         continue the campaign in the result folder of --out
                    after a stop: the finished runs stay, a stopped AFL++
                    run continues from its output folder (afl-fuzz -i -)

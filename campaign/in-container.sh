@@ -660,8 +660,8 @@ triage_stop() {
 # the input, as the runs do. Each module command is a step, so that a stop
 # does not wait for its end.
 triage_main() {
-  local work folder engine harness version build
-  local -a shims
+  local work folder group engine shims version build
+  local -a target
   trap triage_stop INT TERM HUP
   work=$(mktemp -d "${TMPDIR:-/tmp}/gm-triage.XXXXXX")
   mkdir -p "$RESULT"
@@ -670,19 +670,25 @@ triage_main() {
     || die "the collection of the crash files failed"
   set -- "$work/inputs"/*/
   [ -d "$1" ] || { rm -rf "$work"; die "no AFL++ crash file below $triage"; }
+  # A group is an engine (the inputs of the status harness) or <engine>-shell
+  # (the inputs of the shell). The shells get the arguments of the runs.
+  shims=$TOOLS/python/tools/grammar_mutator/seeds/shims.js
   for folder in "$@"; do
-    engine=$(basename "$folder")
-    case "$engine" in
-      jerryscript) harness=jerry-status; shims=("$TOOLS/python/tools/grammar_mutator/seeds/shims.js") ;;
-      quickjs) harness=qjs-status; shims=("$TOOLS/python/tools/grammar_mutator/seeds/shims.js") ;;
-      mruby) harness=mruby-status; shims=() ;;
-      *) die "no sanitizer build for the engine $engine" ;;
+    group=$(basename "$folder")
+    case "$group" in
+      jerryscript) engine=jerryscript; target=(jerry-status "$shims") ;;
+      jerryscript-shell) engine=jerryscript; target=(jerry "$shims") ;;
+      quickjs) engine=quickjs; target=(qjs-status "$shims") ;;
+      quickjs-shell) engine=quickjs; target=(qjs --script -I "$shims") ;;
+      mruby) engine=mruby; target=(mruby-status) ;;
+      mruby-shell) engine=mruby; target=(mruby) ;;
+      *) die "no sanitizer build for the group $group" ;;
     esac
     for version in campaign upstream; do
-      build=$engine-$version
-      log "run the inputs of $engine on $build"
+      build=$group-$version
+      log "run the inputs of $group on $build"
       step "${PY[@]}" -m grammar_mutator.campaign.triage run "$folder" "$RESULT" --build "$build" \
-        -- "$TRIAGE/$build/$harness" "${shims[@]}" @@ \
+        -- "$TRIAGE/$engine-$version/${target[0]}" "${target[@]:1}" @@ \
         || die "the run of the inputs on $build failed"
     done
   done

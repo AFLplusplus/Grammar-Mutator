@@ -2554,7 +2554,12 @@ class RunCampaignBuildTest(TempDirTest):
         # another compiler has no references to the sanitizers.
         text = (CAMPAIGN_DIR / "triage" / "Dockerfile").read_text(encoding="utf-8")
         calls = re.findall(r"/opt/triage/bin/triage-check (\S+) (\S+)", text)
-        self.assertEqual(len(calls), 3, calls)
+        # Three harnesses and three shells
+        self.assertEqual(len(calls), 6, calls)
+        self.assertEqual(
+            sorted(harness.strip('"').rsplit("/", 1)[-1] for _, harness in calls),
+            ["jerry", "jerry-status", "mruby", "mruby-status", "qjs", "qjs-status"],
+        )
         for library, harness in calls:
             with self.subTest(harness=harness):
                 self.assertTrue(library.strip('"').endswith('.a"') or library.strip('"').endswith(".a"), library)
@@ -3975,9 +3980,13 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         runs = self.runs(result.stdout)
         self.assertEqual(
-            runs["round-1/host-01/js-status-1"], {"run": "js-status-1", "engine": "jerryscript", "crash_files": "2"}
+            runs["round-1/host-01/js-status-1"],
+            {"run": "js-status-1", "engine": "jerryscript", "target": "harness", "crash_files": "2"},
         )
-        self.assertEqual(runs["ruby-afl-dict-2"], {"run": "ruby-afl-dict-2", "engine": "mruby", "crash_files": "1"})
+        self.assertEqual(
+            runs["ruby-afl-dict-2"],
+            {"run": "ruby-afl-dict-2", "engine": "mruby", "target": "shell", "crash_files": "1"},
+        )
         self.assertNotIn("qjs-nautilus-1", runs)
         self.assertIn("qjs-nautilus-1: a Fuzzilli or Nautilus run", result.stdout)
         # The plan changes no file
@@ -5250,6 +5259,8 @@ class InContainerTriageTest(TempDirTest):
         for build, harness in (
             ("jerryscript-campaign", "jerry-status"),
             ("jerryscript-upstream", "jerry-status"),
+            ("jerryscript-campaign", "jerry"),
+            ("jerryscript-upstream", "jerry"),
             ("mruby-campaign", "mruby-status"),
             ("mruby-upstream", "mruby-status"),
         ):
@@ -5263,7 +5274,10 @@ class InContainerTriageTest(TempDirTest):
             {"id:000000,sig:11": b"bad long input", "id:000001,sig:11": b"ok"},
         )
         write_crash_archive(results / "host-02" / "js-afl-dict-1" / "crashes.tar.gz", {"id:000000,sig:11": b"bad"})
+        write(results / "host-02" / "versions.txt", "harness: status\n")
         write_crash_archive(results / "ruby-status-1" / "crashes.tar.gz", {"id:000000,sig:06": b"fine"})
+        # A custom run used the shell of the engine
+        write_crash_archive(results / "host-03" / "js-custom-1" / "crashes.tar.gz", {"id:000000,sig:11": b"bad shell"})
         out = self.dir / "out"
         harness_log = self.dir / "harness.log"
         env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
@@ -5288,12 +5302,22 @@ class InContainerTriageTest(TempDirTest):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for build in ("jerryscript-campaign", "jerryscript-upstream", "mruby-campaign", "mruby-upstream"):
+        for build in (
+            "jerryscript-campaign",
+            "jerryscript-upstream",
+            "jerryscript-shell-campaign",
+            "jerryscript-shell-upstream",
+            "mruby-campaign",
+            "mruby-upstream",
+        ):
             with self.subTest(build=build):
                 self.assertTrue((out / f"{build}.json").is_file())
         report = json.loads((out / "report.json").read_text())
-        self.assertEqual(len(report["keys"]), 1, report["keys"])
-        key = report["keys"][0]
+        self.assertEqual(sorted(k["engine"] for k in report["keys"]), ["jerryscript", "jerryscript-shell"])
+        shell = next(k for k in report["keys"] if k["engine"] == "jerryscript-shell")
+        self.assertEqual(shell["builds"], {"jerryscript-shell-campaign": 1})
+        self.assertEqual(shell["runs"], ["host-03/js-custom-1"])
+        key = next(k for k in report["keys"] if k["engine"] == "jerryscript")
         self.assertEqual(key["engine"], "jerryscript")
         self.assertEqual(key["kind"], "heap-buffer-overflow")
         self.assertEqual(key["builds"], {"jerryscript-campaign": 2})
@@ -5313,6 +5337,9 @@ class InContainerTriageTest(TempDirTest):
         calls = harness_log.read_text().splitlines()
         shims = str(tools / "python" / "tools" / "grammar_mutator" / "seeds" / "shims.js")
         js_calls = [c for c in calls if "/jerry-status " in c]
+        shell_calls = [c for c in calls if "/jerry " in c]
+        self.assertEqual(len(shell_calls), 2, calls)
+        self.assertTrue(all(c.split()[1] == shims for c in shell_calls), shell_calls)
         rb_calls = [c for c in calls if "/mruby-status " in c]
         self.assertEqual(len(js_calls), 6, calls)
         self.assertTrue(all(c.split()[1] == shims for c in js_calls), js_calls)
