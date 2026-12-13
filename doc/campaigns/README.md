@@ -143,6 +143,7 @@ to its section.
 | [`--validity`](../validity/README.md) | off | Run the validity check in place of the runs. |
 | `--validity-targets LIST` | all targets | The targets of the validity check, for example `js,ruby`. |
 | [`--replay DIR`](#replay-the-queues) | off | Replay the queues of the result `DIR` on the coverage builds. |
+| [`--triage DIR`](../triage.md) | off | Replay the AFL++ crash files of the results below `DIR` on the sanitizer builds, and group the reports. |
 | [`--resume`](#resume-a-stopped-campaign) | off | Continue the stopped campaign in the folder of `--out`. |
 | [`--fuzzilli-seed-sample N`](../baselines.md#seeded-runs) | all seeds | Import only a fixed sample of `N` seeds into the seeded Fuzzilli runs. |
 | [`--fuzzilli-max-instructions N`](../baselines.md#seeded-runs) | 10000 | Leave out the seed programs of more than `N` FuzzIL instructions (`0`: no limit). |

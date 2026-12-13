@@ -1,0 +1,148 @@
+# The triage image (doc/triage.md): builds of the three targets with
+# AddressSanitizer, UndefinedBehaviorSanitizer, and assertions. Each engine
+# has two builds: the version of the campaigns and a fixed upstream commit.
+# Each build links the status harness of the campaign runs. The image starts
+# from the campaign image, which holds the engine sources of the campaigns and
+# the harness sources (/opt/campaign/harness). run-campaign.sh --triage gives
+# BASE_IMAGE.
+#
+# The builds go to /opt/triage/<engine>-<version>/: the source copy in src/,
+# the build log, and the harness. /opt/triage/versions.txt names the source of
+# each build.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+ARG MAKE_JOBS
+ARG DEBIAN_FRONTEND=noninteractive
+
+# The sanitizer runtimes of clang 18 (compiler-rt), at the version of the
+# clang of the campaign image: a runtime must match its compiler
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      "libclang-rt-18-dev=$(dpkg-query -W -f='${Version}' clang-18)" \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY san-clang /opt/triage/bin/san-clang
+RUN chmod 755 /opt/triage/bin/san-clang \
+ && ln -s san-clang /opt/triage/bin/san-clang++
+
+# The upstream code at fixed commits. A change of a commit needs a new SHA-256.
+# JerryScript: master of 2025-10-08. mruby: master of 2026-12-13. QuickJS
+# (bellard): master of 2026-12-12.
+RUN mkdir -p /opt/triage/upstream \
+ && cd /opt/triage/upstream \
+ && curl -fsSL -o jerryscript.tar.gz \
+      https://github.com/jerryscript-project/jerryscript/archive/b7069350c2e52e7dc721dfb75f067147bd79b39b.tar.gz \
+ && echo "f3d7e86c28db90554e2b7c2cfe5e43c499fa83f756e0c72b5dbfe0c941525c82  jerryscript.tar.gz" | sha256sum -c - \
+ && curl -fsSL -o mruby.tar.gz \
+      https://github.com/mruby/mruby/archive/39021c3e99c273c845b0d7427a3b4fc129b7cd38.tar.gz \
+ && echo "c13472577bfaf133b0b9db6fd92d2d3865098b7fd8166eef2adbf6056e9b549d  mruby.tar.gz" | sha256sum -c - \
+ && curl -fsSL -o quickjs.tar.gz \
+      https://github.com/bellard/quickjs/archive/1cbb32a0b5d235b04cfffb55889958b4ea147fed.tar.gz \
+ && echo "82313221b9aa8bac101c0f0a656a5bd77d904091c4a493d04ba7fbeb90db1baa  quickjs.tar.gz" | sha256sum -c - \
+ && for name in jerryscript mruby quickjs; do \
+      mkdir "$name" && tar -xzf "$name.tar.gz" -C "$name" --strip-components=1 && rm "$name.tar.gz" || exit 1; \
+    done \
+ && { echo "jerryscript-campaign: v3.0.0"; \
+      echo "jerryscript-upstream: b7069350c2e52e7dc721dfb75f067147bd79b39b"; \
+      echo "mruby-campaign: 4.0.0"; \
+      echo "mruby-upstream: 39021c3e99c273c845b0d7427a3b4fc129b7cd38"; \
+      echo "quickjs-campaign: 2788d71e823b522b178db3b3660ce93689534e6d"; \
+      echo "quickjs-upstream: 1cbb32a0b5d235b04cfffb55889958b4ea147fed"; \
+      echo "compiler: clang-18 $(dpkg-query -W -f='${Version}' clang-18)"; } > /opt/triage/versions.txt
+
+# Each build ends with three checks, because a build with no sanitizer finds
+# nothing. The engine library must call the ASan and UBSan checks. (The
+# harness always holds the sanitizer runtime, so only the library tells if the
+# engine build used san-clang.) The harness must hold the ASan runtime. The
+# harness must run an empty input with exit code 0, also with shims.js for the
+# JavaScript targets, as in the runs.
+ENV TRIAGE_SHIMS=/opt/campaign/python/tools/grammar_mutator/seeds/shims.js
+RUN { echo '#!/bin/sh'; \
+      echo '# triage-check: check one triage build. Usage: triage-check LIBRARY HARNESS [FILE...]'; \
+      echo 'set -eu'; \
+      echo 'for call in "U __asan_report_load" "U __ubsan_handle_"; do'; \
+      echo '  nm "$1" 2>/dev/null | grep -q "$call" || { echo "$1 has no $call" >&2; exit 1; }'; \
+      echo 'done'; \
+      echo 'shift'; \
+      echo 'nm "$1" | grep -q __asan_report || { echo "$1 has no ASan runtime" >&2; exit 1; }'; \
+      echo ': > /tmp/triage-empty'; \
+      echo 'ASAN_OPTIONS=detect_leaks=0 "$@" /tmp/triage-empty'; \
+      echo 'rm -f /tmp/triage-empty'; } > /opt/triage/bin/triage-check \
+ && chmod 755 /opt/triage/bin/triage-check
+
+# JerryScript: the options of the build of the status harness (build-status
+# in campaign/Dockerfile), and the Debug build type, which keeps the
+# assertions (no JERRY_NDEBUG). --logging=on prints the text of a failed
+# assertion (ICE: Assertion ...). The stack frames of a sanitizer build are
+# larger, so the stack limit is 32 KB in place of 15 KB: both builds stop a
+# simple recursive function after 40 calls. The shell (jerry) has the options
+# of the shell build of the campaign (build/bin/jerry), with the same changes.
+RUN for version in campaign upstream; do \
+      src=/opt/jerryscript-3.0.0; [ "$version" = campaign ] || src=/opt/triage/upstream/jerryscript; \
+      out=/opt/triage/jerryscript-$version; \
+      mkdir -p "$out" && cp -a "$src" "$out/src" && rm -rf "$out/src/build" "$out/src/build-status" \
+      && cd "$out/src" \
+      && CC=/opt/triage/bin/san-clang python3 tools/build.py --toolchain= --profile=es.next \
+           --lto=off --stack-limit=32 --error-messages=on --line-info=on --vm-throw=on \
+           --jerry-cmdline=off --build-type=Debug --logging=on --builddir="$out/build" \
+           -j "${MAKE_JOBS:-$(nproc)}" > "$out/build.log" 2>&1 \
+      || { tail -40 "$out/build.log"; exit 1; }; \
+      /opt/triage/bin/san-clang -I "$out/src/jerry-core/include" -I "$out/src/jerry-ext/include" \
+        -I /opt/campaign/harness -o "$out/jerry-status" /opt/campaign/harness/jerry-status.c \
+        "$out/build/lib/libjerry-ext.a" "$out/build/lib/libjerry-core.a" \
+        "$out/build/lib/libjerry-port.a" -lm \
+      && /opt/triage/bin/triage-check "$out/build/lib/libjerry-core.a" "$out/jerry-status" "$TRIAGE_SHIMS" \
+      || exit 1; \
+      CC=/opt/triage/bin/san-clang python3 tools/build.py --toolchain= --profile=es.next \
+           --lto=off --stack-limit=32 --error-messages=on --build-type=Debug --logging=on \
+           --builddir="$out/build-shell" -j "${MAKE_JOBS:-$(nproc)}" > "$out/build-shell.log" 2>&1 \
+      || { tail -40 "$out/build-shell.log"; exit 1; }; \
+      cp "$out/build-shell/bin/jerry" "$out/jerry" \
+      && /opt/triage/bin/triage-check "$out/build-shell/lib/libjerry-core.a" "$out/jerry" "$TRIAGE_SHIMS" \
+      || exit 1; \
+    done
+
+# mruby: the default build configuration, as the campaign build, with
+# MRB_DEBUG for the assertions (mrb_assert). The harness uses the flags of the
+# build (mruby-config). INSTALL_DIR keeps the build from the bin folder of
+# the source. The shell (mruby) comes from the same build.
+RUN for version in campaign upstream; do \
+      src=/opt/mruby-4.0.0; [ "$version" = campaign ] || src=/opt/triage/upstream/mruby; \
+      out=/opt/triage/mruby-$version; \
+      mkdir -p "$out" && cp -a "$src" "$out/src" && rm -rf "$out/src/build" "$out/src/bin" \
+      && cd "$out/src" \
+      && SAN_DEFINES=-DMRB_DEBUG CC=/opt/triage/bin/san-clang CXX=/opt/triage/bin/san-clang++ \
+           LD=/opt/triage/bin/san-clang MRUBY_BUILD_DIR="$out/src/build" \
+           INSTALL_DIR=/tmp/mruby-triage rake -m -j"${MAKE_JOBS:-$(nproc)}" > "$out/build.log" 2>&1 \
+      || { tail -40 "$out/build.log"; exit 1; }; \
+      rm -rf /tmp/mruby-triage; \
+      config=$out/src/build/host/bin/mruby-config; \
+      SAN_DEFINES=-DMRB_DEBUG /opt/triage/bin/san-clang $("$config" --cflags) -I /opt/campaign/harness \
+        -o "$out/mruby-status" /opt/campaign/harness/mruby-status.c \
+        $("$config" --ldflags) $("$config" --libs) \
+      && /opt/triage/bin/triage-check "$out/src/build/host/lib/libmruby.a" "$out/mruby-status" \
+      && cp "$out/src/build/host/bin/mruby" "$out/mruby" \
+      && /opt/triage/bin/triage-check "$out/src/build/host/lib/libmruby.a" "$out/mruby" || exit 1; \
+    done
+
+# QuickJS: the options of the campaign build (CONFIG_CLANG=y CONFIG_LTO=):
+# libquickjs.a, the library of the harness, and the shell (qjs). The default
+# build keeps the assertions (no NDEBUG). In the upstream code, the module loader takes
+# the import attributes (QJS_STATUS_IMPORT_ATTRIBUTES in the harness).
+RUN for version in campaign upstream; do \
+      src=/opt/quickjs-2788d71e; [ "$version" = campaign ] || src=/opt/triage/upstream/quickjs; \
+      out=/opt/triage/quickjs-$version; \
+      mkdir -p "$out" && cp -a "$src" "$out/src" \
+      && cd "$out/src" \
+      && make clean > /dev/null \
+      && make -j"${MAKE_JOBS:-$(nproc)}" CC=/opt/triage/bin/san-clang CONFIG_CLANG=y CONFIG_LTO= \
+           libquickjs.a qjs > "$out/build.log" 2>&1 \
+      || { tail -40 "$out/build.log"; exit 1; }; \
+      attrs=; [ "$version" = campaign ] || attrs=-DQJS_STATUS_IMPORT_ATTRIBUTES; \
+      /opt/triage/bin/san-clang $attrs -I "$out/src" -I /opt/campaign/harness -o "$out/qjs-status" \
+        /opt/campaign/harness/qjs-status.c "$out/src/libquickjs.a" -lm -ldl -lpthread \
+      && /opt/triage/bin/triage-check "$out/src/libquickjs.a" "$out/qjs-status" "$TRIAGE_SHIMS" \
+      && cp "$out/src/qjs" "$out/qjs" \
+      && /opt/triage/bin/triage-check "$out/src/libquickjs.a" "$out/qjs" --script -I "$TRIAGE_SHIMS" || exit 1; \
+    done

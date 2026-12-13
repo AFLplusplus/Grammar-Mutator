@@ -22,10 +22,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -63,6 +65,16 @@ def write_queue_archive(path: Path) -> None:
         info = tarfile.TarInfo("queue/id:000000")
         info.size = len(data)
         archive.addfile(info, io.BytesIO(data))
+
+
+def write_crash_archive(path: Path, files: dict) -> None:
+    """Write a crash archive with the files crashes/<name> of FILES ({name: bytes})."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(path, "w:gz") as archive:
+        for name, data in files.items():
+            info = tarfile.TarInfo(f"crashes/{name}")
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
 
 
 def run_cli(module, argv: list) -> tuple:
@@ -2126,6 +2138,36 @@ class RunCampaignOptionsTest(TempDirTest):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("no run folder", result.stderr)
 
+    def test_triage_option_errors(self) -> None:
+        folder = str(self.campaign_result())
+        cases = [
+            (["--triage"], "--triage needs a value"),
+            (["--triage", str(self.dir / "missing")], "--triage: " + str(self.dir / "missing") + " is not a folder"),
+            (["--triage", folder, "--runs", "js-custom"], "--triage cannot go with --runs"),
+            (["--triage", folder, "--seconds", "60"], "--triage cannot go with --seconds"),
+            (["--triage", folder, "--repeat", "2"], "--triage cannot go with --repeat"),
+            (["--triage", folder, "--resume"], "--triage cannot go with --resume"),
+            (["--triage", folder, "--env", "TRIMMING_STEPS=1"], "--triage cannot go with --env"),
+            (["--triage", folder, "--afl-timeout", "200"], "--triage cannot go with --afl-timeout"),
+            (["--triage", folder, "--replay", folder], "--triage cannot go with --replay"),
+            (["--triage", folder, "--validity"], "--triage cannot go with --validity"),
+            # The triage uses no seeds and no mutator
+            (["--triage", folder, "--token-dict"], "--triage cannot go with --token-dict"),
+            (["--triage", folder, "--donor-snippets"], "--triage cannot go with --donor-snippets"),
+            (["--triage", folder, "--seed-count", "100"], "--triage cannot go with --seed-count"),
+            (["--triage", folder, "--seed-max-bytes", "100"], "--triage cannot go with --seed-max-bytes"),
+            # The triage container has no network, no Ruby seeds or grammar, and no volume
+            (["--triage", folder, "--allow-network"], "--triage cannot go with --allow-network"),
+            (["--triage", folder, "--ruby-seeds", "generated"], "--triage cannot go with --ruby-seeds"),
+            (["--triage", folder, "--ruby-grammar", "json"], "--triage cannot go with --ruby-grammar"),
+            (["--triage", folder, "--volume", "other"], "--triage cannot go with --volume"),
+        ]
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+
 
 class InContainerOptionsTest(TempDirTest):
     """The option checks of in-container.sh, which run before any other step."""
@@ -2484,6 +2526,46 @@ class RunCampaignBuildTest(TempDirTest):
         # AFL++ with a dictionary needs only the campaign image
         calls, _ = self.builds("--runs", "js-afl-dict,ruby-afl-dict")
         self.assertEqual(len(calls), 1, calls)
+
+    def test_triage_builds_the_triage_image_after_the_campaign_image(self) -> None:
+        short = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=CAMPAIGN_DIR.parent,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        result = self.dir / "result"
+        write_crash_archive(result / "js-status-1" / "crashes.tar.gz", {"id:000000,sig:11": b"x"})
+        calls, files = self.builds("--triage", str(result), "--jobs", "4")
+        self.assertEqual(len(calls), 2, calls)
+        self.assertIn("-f campaign/Dockerfile", calls[0])
+        words = calls[1].split()
+        self.assertEqual(words[-1], "campaign/triage")
+        self.assertIn("--build-arg MAKE_JOBS=4", calls[1])
+        self.assertIn(f"--build-arg BASE_IMAGE=grammar-mutator-campaign:{short}", calls[1])
+        self.assertIn("-f campaign/triage/Dockerfile", calls[1])
+        self.assertIn(f"-t grammar-mutator-triage:{short}", calls[1])
+        self.assertEqual(files, {"Dockerfile", "san-clang"})
+
+    def test_each_triage_build_checks_its_engine_library(self) -> None:
+        # The harness always holds the sanitizer runtime, so the check of a
+        # build must also look at the engine library: an engine built with
+        # another compiler has no references to the sanitizers.
+        text = (CAMPAIGN_DIR / "triage" / "Dockerfile").read_text(encoding="utf-8")
+        calls = re.findall(r"/opt/triage/bin/triage-check (\S+) (\S+)", text)
+        # Three harnesses and three shells
+        self.assertEqual(len(calls), 6, calls)
+        self.assertEqual(
+            sorted(harness.strip('"').rsplit("/", 1)[-1] for _, harness in calls),
+            ["jerry", "jerry-status", "mruby", "mruby-status", "qjs", "qjs-status"],
+        )
+        for library, harness in calls:
+            with self.subTest(harness=harness):
+                self.assertTrue(library.strip('"').endswith('.a"') or library.strip('"').endswith(".a"), library)
+        script = text[text.index("triage-check: check one triage build") :]
+        self.assertIn("U __asan_report_load", script)
+        self.assertIn("U __ubsan_handle_", script)
 
     def test_image_of_the_other_fuzzers_follows_only(self) -> None:
         # A start (or a resume) with --only builds the image of the other
@@ -3886,6 +3968,30 @@ class InContainerPlanTest(TempDirTest):
         self.assertTrue(runs["ruby-nautilus-2"]["corpus_path"].endswith("/ruby-nautilus-2/workdir/outputs/queue"))
         self.assertTrue(runs["js-fuzzilli-2"]["corpus_path"].endswith("/js-fuzzilli-2/corpus"))
 
+    def test_triage_plan_lists_the_crash_archives(self) -> None:
+        results = self.dir / "results"
+        write_crash_archive(
+            results / "round-1" / "host-01" / "js-status-1" / "crashes.tar.gz",
+            {"id:000000,sig:11": b"a", "id:000001,sig:06": b"b"},
+        )
+        write_crash_archive(results / "ruby-afl-dict-2" / "crashes.tar.gz", {"id:000000,sig:11": b"c"})
+        write_crash_archive(results / "qjs-nautilus-1" / "crashes.tar.gz", {"id:000000": b"d"})
+        result = self.plan("--triage", str(results), env={"GM_PYTHON": sys.executable})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertEqual(
+            runs["round-1/host-01/js-status-1"],
+            {"run": "js-status-1", "engine": "jerryscript", "target": "harness", "crash_files": "2"},
+        )
+        self.assertEqual(
+            runs["ruby-afl-dict-2"],
+            {"run": "ruby-afl-dict-2", "engine": "mruby", "target": "shell", "crash_files": "1"},
+        )
+        self.assertNotIn("qjs-nautilus-1", runs)
+        self.assertIn("qjs-nautilus-1: a Fuzzilli or Nautilus run", result.stdout)
+        # The plan changes no file
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["results"])
+
     def test_replay_plan_skips_a_queue_archive_with_no_queue(self) -> None:
         # An empty Fuzzilli corpus of an older campaign gives an archive with
         # no member. The replay skips that run and goes on with the others.
@@ -5028,6 +5134,291 @@ class InContainerSeedsTest(TempDirTest):
     sys.platform.startswith("linux") and os.getuid() != 0,
     "run-campaign.sh gives the files back only to a user other than root on Linux",
 )
+class RunCampaignTriageTest(TempDirTest):
+    """run-campaign.sh --triage with a fake docker."""
+
+    def triage(self, *args: str, result_file: str = "README.md", env: dict | None = None) -> tuple:
+        """Run --triage on a results folder; return the result, the docker calls, and the folder."""
+        bin_dir = self.dir / "bin"
+        write(bin_dir / "docker", FAKE_DOCKER_RESULT)
+        (bin_dir / "docker").chmod(0o755)
+        results = self.dir / "my results"
+        write_crash_archive(results / "js-status-1" / "crashes.tar.gz", {"id:000000,sig:11": b"x"})
+        log = self.dir / "docker.log"
+        log.write_text("")
+        env = dict(
+            os.environ,
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            TMPDIR=str(self.dir),
+            FAKE_DOCKER_LOG=str(log),
+            FAKE_DOCKER_INFO="[name=seccomp,profile=builtin]",
+            FAKE_RESULT_FILE=result_file,
+            **(env or {}),
+        )
+        result = subprocess.run(
+            ["sh", str(CAMPAIGN_DIR / "run-campaign.sh"), "--triage", str(results), *args],
+            cwd=CAMPAIGN_DIR.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        return result, log.read_text().splitlines(), results
+
+    def test_triage_mounts_the_results_and_writes_to_their_triage_folder(self) -> None:
+        short = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=CAMPAIGN_DIR, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        result, calls, results = self.triage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in calls if "in-container.sh" in c and c.startswith("run ")]
+        self.assertEqual(len(runs), 1, calls)
+        self.assertIn(f" -v {results}:/campaign:ro ", runs[0])
+        self.assertIn(f" -v {results}/triage:/results/triage ", runs[0])
+        self.assertIn(" --network none ", runs[0])
+        self.assertIn(
+            f" grammar-mutator-triage:{short} /opt/campaign/in-container.sh"
+            " --result /results/triage --triage /campaign",
+            runs[0],
+        )
+        # No download of the test suites, and no work volume
+        self.assertEqual([c for c in calls if "--fetch-only" in c], [])
+        self.assertNotIn(":/work", runs[0])
+        # A second triage gets its own folder
+        result, _, results = self.triage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((results / "triage-2" / "README.md").is_file())
+
+    def test_triage_needs_an_empty_out_folder(self) -> None:
+        # A build file or a README.md of an earlier triage would go into the new report
+        out = self.dir / "old"
+        write(out / "jerryscript-campaign.json", "{}")
+        result, calls, _ = self.triage("--out", str(out))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(f"--triage: --out {out} is not empty", result.stderr)
+        self.assertEqual([c for c in calls if c.startswith("run ")], [])
+
+    def test_triage_gives_only_its_files_to_the_user(self) -> None:
+        result, calls, _ = self.triage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        chown = [c for c in calls if " chown " in c]
+        self.assertEqual(len(chown), 1, calls)
+        self.assertIn(" /result/README.md", chown[0])
+        self.assertFalse(chown[0].endswith(" /result"), chown[0])
+
+    def test_triage_runs_while_a_campaign_uses_the_volume(self) -> None:
+        # The triage uses no volume, so a running campaign does not stop it
+        result, calls, _ = self.triage(env={"FAKE_PS_ID": "abc123"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len([c for c in calls if "in-container.sh" in c and c.startswith("run ")]), 1)
+
+    def test_triage_gives_the_tools_commit_to_the_container(self) -> None:
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=CAMPAIGN_DIR, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        result, calls, _ = self.triage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = next(c for c in calls if "in-container.sh" in c and c.startswith("run "))
+        self.assertIn(f" -e GM_TOOLS_COMMIT={head} ", run)
+        self.assertRegex(run, r" -e GM_WORKING_TREE=(clean|changed) ")
+
+    def test_triage_with_no_result_removes_its_folder(self) -> None:
+        result, _, results = self.triage(result_file="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((results / "triage").exists())
+
+
+# A fake sanitizer build: it logs its arguments. The campaign build reports
+# a heap overflow for an input that starts with "bad", and stops with SIGABRT
+# as a sanitizer build does. The upstream build reports nothing.
+FAKE_SANITIZER_BUILD = """#!/bin/sh
+echo "$0 $*" >> "$FAKE_HARNESS_LOG"
+for last; do :; done
+case "$0" in
+  *-campaign/*)
+    case "$(cat "$last")" in
+      bad*)
+        echo "==7==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x1" >&2
+        echo "    #0 0x1 in fake_copy /src/fake.c:1:1" >&2
+        echo "    #1 0x2 in fake_run /src/fake.c:2:1" >&2
+        kill -ABRT $$ ;;
+    esac ;;
+esac
+exit 0
+"""
+
+
+@unittest.skipUnless(bash_has_maps(), "in-container.sh needs bash 4 or later")
+class InContainerTriageTest(TempDirTest):
+    """in-container.sh --triage with fake sanitizer builds."""
+
+    def test_triage_replays_each_engine_on_both_builds(self) -> None:
+        builds = self.dir / "triage"
+        write(builds / "versions.txt", "jerryscript-campaign: v3.0.0\nmruby-campaign: 4.0.0\n")
+        for build, harness in (
+            ("jerryscript-campaign", "jerry-status"),
+            ("jerryscript-upstream", "jerry-status"),
+            ("jerryscript-campaign", "jerry"),
+            ("jerryscript-upstream", "jerry"),
+            ("mruby-campaign", "mruby-status"),
+            ("mruby-upstream", "mruby-status"),
+        ):
+            write(builds / build / harness, FAKE_SANITIZER_BUILD)
+            (builds / build / harness).chmod(0o755)
+        tools = self.dir / "tools"
+        write(tools / "python" / "tools" / "grammar_mutator" / "seeds" / "shims.js", "// shims\n")
+        results = self.dir / "results"
+        write_crash_archive(
+            results / "host-01" / "js-status-1" / "crashes.tar.gz",
+            {"id:000000,sig:11": b"bad long input", "id:000001,sig:11": b"ok"},
+        )
+        write_crash_archive(results / "host-02" / "js-afl-dict-1" / "crashes.tar.gz", {"id:000000,sig:11": b"bad"})
+        write(results / "host-02" / "versions.txt", "harness: status\n")
+        write_crash_archive(results / "ruby-status-1" / "crashes.tar.gz", {"id:000000,sig:06": b"fine"})
+        # A custom run used the shell of the engine
+        write_crash_archive(results / "host-03" / "js-custom-1" / "crashes.tar.gz", {"id:000000,sig:11": b"bad shell"})
+        out = self.dir / "out"
+        harness_log = self.dir / "harness.log"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
+        env.update(
+            GM_PYTHON=sys.executable,
+            GM_TRIAGE=str(builds),
+            GM_TOOLS=str(tools),
+            GM_MUTATOR_COMMIT="abc123",
+            GM_IMAGE_ID="sha256:fake",
+            GM_TOOLS_COMMIT="def456",
+            GM_WORKING_TREE="clean",
+            FAKE_HARNESS_LOG=str(harness_log),
+            TMPDIR=str(self.dir),
+        )
+        result = subprocess.run(
+            ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--result", str(out), "--triage", str(results)],
+            cwd=self.dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for build in (
+            "jerryscript-campaign",
+            "jerryscript-upstream",
+            "jerryscript-shell-campaign",
+            "jerryscript-shell-upstream",
+            "mruby-campaign",
+            "mruby-upstream",
+        ):
+            with self.subTest(build=build):
+                self.assertTrue((out / f"{build}.json").is_file())
+        report = json.loads((out / "report.json").read_text())
+        self.assertEqual(sorted(k["engine"] for k in report["keys"]), ["jerryscript", "jerryscript-shell"])
+        shell = next(k for k in report["keys"] if k["engine"] == "jerryscript-shell")
+        self.assertEqual(shell["builds"], {"jerryscript-shell-campaign": 1})
+        self.assertEqual(shell["runs"], ["host-03/js-custom-1"])
+        key = next(k for k in report["keys"] if k["engine"] == "jerryscript")
+        self.assertEqual(key["engine"], "jerryscript")
+        self.assertEqual(key["kind"], "heap-buffer-overflow")
+        self.assertEqual(key["builds"], {"jerryscript-campaign": 2})
+        self.assertFalse(key["upstream"])
+        self.assertEqual(key["runs"], ["host-01/js-status-1", "host-02/js-afl-dict-1"])
+        # The smallest input of the key is in inputs/
+        self.assertEqual((out / "inputs" / key["smallest"]).read_bytes(), b"bad")
+        self.assertTrue((out / "report.md").is_file())
+        versions = (out / "versions.txt").read_text()
+        self.assertIn("jerryscript-campaign: v3.0.0\n", versions)
+        self.assertIn("mutator_commit: abc123\n", versions)
+        self.assertIn("image_id: sha256:fake\n", versions)
+        self.assertIn("tools_commit: def456\n", versions)
+        self.assertIn("working_tree: clean\n", versions)
+        self.assertTrue((out / "README.md").is_file())
+        # The JavaScript builds get shims.js before the input, as in the runs
+        calls = harness_log.read_text().splitlines()
+        shims = str(tools / "python" / "tools" / "grammar_mutator" / "seeds" / "shims.js")
+        js_calls = [c for c in calls if "/jerry-status " in c]
+        shell_calls = [c for c in calls if "/jerry " in c]
+        self.assertEqual(len(shell_calls), 2, calls)
+        self.assertTrue(all(c.split()[1] == shims for c in shell_calls), shell_calls)
+        rb_calls = [c for c in calls if "/mruby-status " in c]
+        self.assertEqual(len(js_calls), 6, calls)
+        self.assertTrue(all(c.split()[1] == shims for c in js_calls), js_calls)
+        self.assertEqual(len(rb_calls), 2, calls)
+        self.assertTrue(all(len(c.split()) == 2 for c in rb_calls), rb_calls)
+
+    def test_triage_stops_at_once_and_leaves_no_result(self) -> None:
+        # A stop ends the current step: it does not wait for the runs, and it
+        # writes no README.md (the mark of a finished triage)
+        builds = self.dir / "triage"
+        write(builds / "versions.txt", "jerryscript-campaign: v3.0.0\n")
+        slow = '#!/bin/sh\necho "$0" >> "$FAKE_HARNESS_LOG"\nsleep 8\n'
+        for build in ("jerryscript-campaign", "jerryscript-upstream"):
+            write(builds / build / "jerry-status", slow)
+            (builds / build / "jerry-status").chmod(0o755)
+        tools = self.dir / "tools"
+        write(tools / "python" / "tools" / "grammar_mutator" / "seeds" / "shims.js", "// shims\n")
+        results = self.dir / "results"
+        write_crash_archive(results / "js-status-1" / "crashes.tar.gz", {"id:000000,sig:11": b"x"})
+        harness_log = self.dir / "harness.log"
+        harness_log.write_text("")
+        out = self.dir / "out"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
+        env.update(
+            GM_PYTHON=sys.executable,
+            GM_TRIAGE=str(builds),
+            GM_TOOLS=str(tools),
+            FAKE_HARNESS_LOG=str(harness_log),
+            TMPDIR=str(self.dir),
+        )
+        proc = subprocess.Popen(
+            ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--result", str(out), "--triage", str(results)],
+            cwd=self.dir,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline = time.monotonic() + 30
+        while not harness_log.read_text() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(harness_log.read_text(), "the harness did not start")
+        proc.send_signal(signal.SIGTERM)
+        try:
+            _, err = proc.communicate(timeout=4)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            self.fail("in-container.sh did not stop within 4 s")
+        self.assertEqual(proc.returncode, 130, err)
+        self.assertIn("in-container.sh: stopped", err)
+        self.assertFalse((out / "README.md").exists())
+
+    def test_triage_without_crash_files_stops(self) -> None:
+        results = self.dir / "results"
+        write_crash_archive(results / "js-fuzzilli-1" / "crashes.tar.gz", {"id:000000": b"x"})
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
+        env.update(GM_PYTHON=sys.executable, GM_TRIAGE=str(self.dir / "none"), TMPDIR=str(self.dir))
+        result = subprocess.run(
+            [
+                "bash",
+                str(CAMPAIGN_DIR / "in-container.sh"),
+                "--result",
+                str(self.dir / "out"),
+                "--triage",
+                str(results),
+            ],
+            cwd=self.dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("no AFL++ crash file below", result.stderr)
+        self.assertFalse((self.dir / "out" / "README.md").exists())
+
+
 class RunCampaignReplayTest(TempDirTest):
     """run-campaign.sh --replay with a fake docker."""
 
@@ -5303,6 +5694,7 @@ FAKE_DOCKER_RESULT = """#!/bin/sh
 echo "$*" >> "$FAKE_DOCKER_LOG"
 case "$1" in
   info) echo "$FAKE_DOCKER_INFO" ;;
+  ps) echo "${FAKE_PS_ID:-}" ;;
   image) echo sha256:fake ;;
   run)
     prev=

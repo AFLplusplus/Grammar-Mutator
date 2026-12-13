@@ -294,6 +294,28 @@ class ClassifyDirTest(TempDirTest):
         self.assertEqual(len(text.encode("utf-8")), v.OUTPUT_LIMIT)
         self.assertTrue(text.startswith("a long line of output\n"))
 
+    def test_output_can_hold_only_stderr(self) -> None:
+        # A sanitizer report goes to stderr after the program output. With
+        # keep_stdout=False, a long program output does not push it out.
+        target = self.dir / "noisy"
+        write(target, "#!/bin/sh\nyes 'program output' | head -c 200000\necho 'the report' >&2\nexit 3\n")
+        target.chmod(0o755)
+        returncode, timed_out, text = v.run_output([str(target)], 5000, keep_stdout=False)
+        self.assertFalse(timed_out)
+        self.assertEqual(returncode, 3)
+        self.assertEqual(text, "the report\n")
+
+    def test_output_can_keep_the_end(self) -> None:
+        # A sanitizer report comes last. With keep_tail, a long stderr output
+        # before it does not push it out of the kept part.
+        target = self.dir / "warns"
+        write(target, "#!/bin/sh\nyes 'a warning' | head -c 200000 >&2\necho 'the report' >&2\nexit 3\n")
+        target.chmod(0o755)
+        returncode, timed_out, text = v.run_output([str(target)], 5000, keep_stdout=False, keep_tail=True)
+        self.assertEqual((returncode, timed_out), (3, False))
+        self.assertTrue(text.endswith("a warning\nthe report\n"), text[-40:])
+        self.assertEqual(len(text.encode("utf-8")), v.OUTPUT_LIMIT)
+
     def test_classify_cli(self) -> None:
         fake = self.dir / "jerry"
         write(fake, FAKE_JERRY)

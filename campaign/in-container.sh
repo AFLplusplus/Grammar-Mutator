@@ -22,6 +22,7 @@
 #        in-container.sh --replay CAMPAIGN [--result DIR] [--ruby-seeds SET]
 #                        [--seed-count N] [--seed-max-bytes N]
 #        in-container.sh --fetch-only
+#        in-container.sh --triage RESULTS [--result DIR] [--dry-run]
 #
 # With --fetch-only, the script only downloads the JavaScript test suites
 # into the volume, and stops. run-campaign.sh runs this step with the
@@ -66,12 +67,21 @@
 #   /afl-tmp).
 # - GM_FUNCTIONS_ONLY: with the value 1, a source of this file only defines
 #   the functions and stops (default: not set).
+# - GM_TRIAGE: the folder of the sanitizer builds of --triage (default
+#   /opt/triage).
 # run-campaign.sh sets the other GM_ variables: the facts of the host and of
 # Docker, the mutator commit, and the image ID.
 #
 # With --replay, the script makes and checks the seeds as for a campaign.
 # Then it replays the seed sets and the queues of the campaign result folder
 # CAMPAIGN on the source coverage builds, and writes the coverage reports.
+#
+# With --triage, the script replays the AFL++ crash files of the campaign
+# results below RESULTS (at any depth) on the sanitizer builds of the triage
+# image (doc/triage.md): each engine on its campaign version and on its
+# upstream build. It writes the report, the result of each build, and the
+# smallest input of each report to the result folder. It needs no seeds and
+# no work volume. With --dry-run, it prints the crash archives that it takes.
 #
 # Without --parallel, the runs go one after another, and AFL++ picks the CPU
 # of each run. With --parallel, the runs go at the same time. MAP holds
@@ -323,6 +333,7 @@ dry_run=no
 ruby_seeds=mruby
 fetch_only=no
 replay=
+triage=
 ruby_grammar=g4
 # The settings of the seed import of the seeded Fuzzilli runs:
 # - the corpus import mode of Fuzzilli;
@@ -374,6 +385,7 @@ while [ $# -gt 0 ]; do
     --ruby-seeds) ruby_seeds=$2; shift ;;
     --fetch-only) fetch_only=yes ;;
     --replay) replay=$2; shift ;;
+    --triage) triage=$2; shift ;;
     --ruby-grammar) ruby_grammar=$2; shift ;;
     --fuzzilli-import-mode) fuzzilli_import_mode=$2; shift ;;
     --fuzzilli-seed-sample) fuzzilli_seed_sample=$2; shift ;;
@@ -624,6 +636,92 @@ read_or_unknown() {
   value=$(head -n 1 "$1" 2>/dev/null) || value=
   echo "${value:-unknown}"
 }
+
+# The sanitizer builds of --triage: <engine>-<version>/<harness>, and
+# versions.txt (campaign/triage/Dockerfile)
+TRIAGE=${GM_TRIAGE:-/opt/triage}
+
+# A stop of the triage ends the current step at once. It writes no
+# README.md, so the result does not look finished. (on_stop is for the runs
+# of a campaign.)
+triage_stop() {
+  trap '' INT TERM HUP
+  echo "in-container.sh: stopped" >&2
+  if [ -n "$step_pid" ]; then
+    kill -TERM "$step_pid" 2>/dev/null || true
+    wait "$step_pid" || true
+  fi
+  exit 130
+}
+
+# --triage: collect the AFL++ crash files below $triage (one copy of each
+# content), run them on the campaign and upstream builds of their engine,
+# and write the report to $RESULT. The JavaScript builds run shims.js before
+# the input, as the runs do. Each module command is a step, so that a stop
+# does not wait for its end.
+triage_main() {
+  local work folder group engine shims version build
+  local -a target
+  trap triage_stop INT TERM HUP
+  work=$(mktemp -d "${TMPDIR:-/tmp}/gm-triage.XXXXXX")
+  mkdir -p "$RESULT"
+  log "collect the AFL++ crash files below $triage"
+  step "${PY[@]}" -m grammar_mutator.campaign.triage collect "$triage" "$work/inputs" \
+    || die "the collection of the crash files failed"
+  set -- "$work/inputs"/*/
+  [ -d "$1" ] || { rm -rf "$work"; die "no AFL++ crash file below $triage"; }
+  # A group is an engine (the inputs of the status harness) or <engine>-shell
+  # (the inputs of the shell). The shells get the arguments of the runs.
+  shims=$TOOLS/python/tools/grammar_mutator/seeds/shims.js
+  for folder in "$@"; do
+    group=$(basename "$folder")
+    case "$group" in
+      jerryscript) engine=jerryscript; target=(jerry-status "$shims") ;;
+      jerryscript-shell) engine=jerryscript; target=(jerry "$shims") ;;
+      quickjs) engine=quickjs; target=(qjs-status "$shims") ;;
+      quickjs-shell) engine=quickjs; target=(qjs --script -I "$shims") ;;
+      mruby) engine=mruby; target=(mruby-status) ;;
+      mruby-shell) engine=mruby; target=(mruby) ;;
+      *) die "no sanitizer build for the group $group" ;;
+    esac
+    for version in campaign upstream; do
+      build=$group-$version
+      log "run the inputs of $group on $build"
+      step "${PY[@]}" -m grammar_mutator.campaign.triage run "$folder" "$RESULT" --build "$build" \
+        -- "$TRIAGE/$engine-$version/${target[0]}" "${target[@]:1}" @@ \
+        || die "the run of the inputs on $build failed"
+    done
+  done
+  step "${PY[@]}" -m grammar_mutator.campaign.triage report "$RESULT" \
+    --sources "$work/inputs/sources.json" --inputs "$work/inputs" \
+    || die "the triage report failed"
+  {
+    cat "$TRIAGE/versions.txt"
+    echo "mutator_commit: ${GM_MUTATOR_COMMIT:-unknown}"
+    echo "image_id: ${GM_IMAGE_ID:-unknown}"
+    echo "tools_commit: ${GM_TOOLS_COMMIT:-unknown}"
+    echo "working_tree: ${GM_WORKING_TREE:-unknown}"
+  } > "$RESULT/versions.txt"
+  # README.md comes last: it marks a finished triage
+  {
+    echo "# Triage of the crash files"
+    echo
+    echo "The AFL++ crash files of the campaign results, on the sanitizer builds of"
+    echo "the triage image (doc/triage.md). report.md gives the reports, and"
+    echo "versions.txt the builds. inputs/ holds the smallest input of each report."
+  } > "$RESULT/README.md"
+  rm -rf "$work"
+  log "the triage report is in $RESULT/report.md"
+}
+
+if [ -n "$triage" ]; then
+  if [ "$dry_run" = yes ]; then
+    "${PY[@]}" -m grammar_mutator.campaign.triage collect "$triage" --dry-run
+  else
+    triage_main
+  fi
+  exit 0
+fi
 
 # The JavaScript seed recipe downloads the test suites only once for each
 # volume. Later fetch steps find the download and need no network.

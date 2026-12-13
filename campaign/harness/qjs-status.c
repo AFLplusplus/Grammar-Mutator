@@ -189,7 +189,14 @@ int main(int argc, char **argv) {
 
   }
 
+#ifdef QJS_STATUS_IMPORT_ATTRIBUTES
+  // Newer QuickJS: the module loader takes the import attributes, as in
+  // qjs.c (the upstream build of campaign/triage/Dockerfile)
+  JS_SetModuleLoaderFunc2(rt, NULL, js_module_loader, js_module_check_attributes,
+                          NULL);
+#else
   JS_SetModuleLoaderFunc(rt, NULL, js_module_loader, NULL);
+#endif
   get_error_protos(ctx);
   // scriptArgs holds the main file of qjs, which is the last file
   js_std_add_helpers(ctx, 1, argv + argc - 1);

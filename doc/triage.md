@@ -1,0 +1,137 @@
+# Triage of the Crash Files
+
+The campaign targets have no sanitizer. A run counts only the bugs that crash
+the target by themselves. A read past a buffer, a use after free, or
+undefined behavior that does not crash is lost. The triage replays the saved
+crash files of the campaigns on builds with AddressSanitizer (ASan),
+UndefinedBehaviorSanitizer (UBSan), and assertions. It groups the reports and
+tells which reports are still in the current upstream code.
+
+## How to Run It
+
+```bash
+campaign/run-campaign.sh --triage /path/to/results
+```
+
+`--triage DIR` finds each `crashes.tar.gz` below `DIR`, at any depth. So
+`DIR` can be one campaign result or a folder of many results. The script
+builds the triage image ([campaign/triage/Dockerfile](../campaign/triage/Dockerfile))
+from the campaign image of `--ref` (default: `HEAD`). One container with no
+network then does the steps below. The report goes to `DIR/triage` (then
+`-2`, `-3`, ...), or to `--out`, which must be empty or new.
+
+1. Take the AFL++ crash files of each archive: `crashes/id:*`, and
+   `crashes/crashes.<time>/id:*` of a resumed run. A Fuzzilli or Nautilus
+   run, a corrupt archive, and another file in an archive get a skip line.
+2. Find the engine and the target of each run. The engine comes from the run
+   name: `js-` is JerryScript, `qjs-` is QuickJS, and `ruby-` is mruby. The
+   target is the target of the run (see the next list).
+3. Keep one copy of each file content. Each input keeps the list of its runs.
+4. Run each input on the campaign build and on the upstream build of its
+   engine and target, with a time limit of 5 s.
+5. Group the reports, and write the report.
+
+The target of a run follows the rule of the campaign:
+
+- A `status` run used the status harness.
+- A `custom` run used the shell of the engine.
+- A `mixed` or `afl-dict` run used the status harness if its campaign had
+  `--harness status` (`harness: status` in `versions.txt`). Else it used the
+  shell.
+
+`--dry-run` of `in-container.sh` prints the archives that the triage takes,
+with the engine and the target of each. The module
+`grammar_mutator.campaign.triage` has the steps as commands: `collect`,
+`run`, and `report`. A stop (Ctrl-C or `docker stop`) ends the current step
+at once and leaves no `README.md`.
+
+## The Builds
+
+| Engine | Campaign build | Upstream build |
+|---|---|---|
+| JerryScript | v3.0.0 | `b7069350` (2025-10-08) |
+| mruby | 4.0.0 | `39021c3e` (2026-12-13) |
+| QuickJS | `2788d71e` | `1cbb32a0` (2026-12-12) |
+
+Each version of an engine has two programs: the status harness of the runs,
+and the shell (`jerry`, `qjs`, `mruby`). The harness uses the engine options
+of the status harness build. The shell uses the options of the shell build
+of the campaign. The JavaScript programs run `shims.js` before the input, as
+the runs do. The compiler wrapper [san-clang](../campaign/triage/san-clang)
+adds the sanitizer flags:
+
+- `-fsanitize=address,undefined -fno-sanitize-recover=undefined -g -O1`;
+- the assertions: the JerryScript Debug build type with `--logging=on`,
+  `MRB_DEBUG` for mruby, and the default `assert` of QuickJS.
+
+Some settings differ from a plain sanitizer build. Without them, an
+unchanged engine gives a false report on an empty input or a small program:
+
+- Five UBSan checks are off in all builds: `function`, `pointer-overflow`,
+  `float-cast-overflow`, `shift-base`, and `nonnull-attribute`. All builds
+  have the same checks, so a campaign build and an upstream build compare.
+- Stack-use-after-return detection is off. It moves the local variables to
+  the heap, and the stack limit check of JerryScript then fails at each call.
+- The JerryScript stack limit is 32 KB in place of 15 KB. A sanitizer build
+  has larger stack frames. With 32 KB, both builds stop a simple recursive
+  function after 40 calls.
+- The QuickJS harness uses the module loader with import attributes on
+  upstream (`QJS_STATUS_IMPORT_ATTRIBUTES`).
+
+Each program ends its build with three checks. The engine library calls the
+ASan and UBSan checks. The program holds the ASan runtime. An empty input
+exits with code 0. `/opt/triage/versions.txt` names the source of each build
+and the compiler.
+
+## The Report
+
+The result folder holds:
+
+| File | Content |
+|---|---|
+| `report.md`, `report.json` | the builds and the keys |
+| `<group>-<version>.json` | the result of each input on one build |
+| `inputs/` | the smallest input of each key |
+| `versions.txt` | the builds, the compiler, the mutator and tools commits, and the image |
+
+A group is the engine for the inputs of the harness (for example
+`jerryscript`), and `<engine>-shell` for the inputs of the shell. Each group
+has its own keys.
+
+The result of an input is one of five outcomes. Only a report is a bug:
+
+- report: a sanitizer report, an engine failure, or a signal. Each report
+  ends with a signal, because the sanitizers stop with SIGABRT.
+- timeout: the run went past the time limit.
+- killed: SIGKILL, which only the kernel sends when the memory is full.
+- exit: an exit code other than 0 (for example a `SyntaxError`). Text that
+  looks like a report does not change it.
+- clean: exit code 0.
+
+A run can allocate at most about 4 GB (`soft_rss_limit_mb`): above that, an
+allocation fails. A key is the kind of the report and the first three
+function names of the program in the stack. The frames of the sanitizer
+runtime, of the C library, and of the engine failure functions do not count.
+The kinds are:
+
+- the ASan kind of the `SUMMARY` line, for example `heap-buffer-overflow`;
+- `runtime error: ...`, the UBSan check, without its values;
+- `assertion`, with the assertion text;
+- `unreachable` and `fatal`, the other JerryScript failures (for example
+  `JERRY_FATAL_REF_COUNT_LIMIT`);
+- `stack-overflow`, in a separate table: the larger frames of a sanitizer
+  build can cause it;
+- `signal N`, a signal with no report.
+
+How to read a row: "Builds" gives the inputs of the key on each build. "On
+upstream" is yes if the upstream build shows the key, so the bug is still
+there. "Runs" gives the run folders that found the inputs.
+
+A "no" does not always mean that upstream fixed the bug. The parentheses
+give the outcome of the inputs of the key on each build that does not show
+the key. "Other report" means a report with other frames: a function can have
+another name in the other version. Read the row of that report too, and
+compare the two before you decide that a bug is fixed.
+
+The crash inputs stay in the result folder. Do not put a crash input of a
+bug that is not public into the repository, a test, or a pull request.
