@@ -19,9 +19,10 @@ builds the triage image ([campaign/triage/Dockerfile](../campaign/triage/Dockerf
 from the campaign image. One container with no network then does the steps
 below. The report goes to `DIR/triage` (then `-2`, `-3`, ...), or to `--out`.
 
-1. Take the AFL++ crash files (`crashes/id:*`) of each archive. The engine
-   comes from the run name: `js-` is JerryScript, `qjs-` is QuickJS, and
-   `ruby-` is mruby. A Fuzzilli or Nautilus run gets a skip line.
+1. Take the AFL++ crash files (`crashes/id:*`, and `crashes/crashes.<time>/id:*`
+   of a resumed run) of each archive. The engine comes from the run name:
+   `js-` is JerryScript, `qjs-` is QuickJS, and `ruby-` is mruby. A Fuzzilli
+   or Nautilus run, and another file in an archive, get a skip line.
 2. Keep one copy of each file content. Each input keeps the list of its runs.
 3. Run each input on the campaign build and on the upstream build of its
    engine, with a time limit of 5 s.

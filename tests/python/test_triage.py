@@ -342,6 +342,26 @@ class CollectTest(unittest.TestCase):
         self.assertIn("notes: no target engine for the run name notes; skip it", out)
         self.assertIn("4 crash files in 3 archives, 3 inputs; 2 archives skipped", out)
 
+    def test_collect_takes_the_crash_files_of_a_resumed_run(self) -> None:
+        # After a resume, the result keeps the crash files of the first start
+        # in crashes/crashes.<time>/. A file of another kind gets a line.
+        write_archive(
+            self.root / "qjs-status-1" / "crashes.tar.gz",
+            {
+                "crashes/crashes.2026-12-13-09:48:29/id:000000,sig:06": b"first start",
+                "crashes/id:000000,sig:06": b"second start",
+                "crashes/README.txt": b"r",
+                "crashes/notes.bin": b"n",
+            },
+        )
+        dest = self.dir / "inputs"
+        status, out = self.collect(str(dest))
+        self.assertEqual(status, 0)
+        names = sorted(p.name for p in (dest / "quickjs").iterdir())
+        self.assertEqual(names, sorted([input_name("quickjs", b"first start"), input_name("quickjs", b"second start")]))
+        self.assertIn("qjs-status-1: 1 other file in the archive (not an AFL++ crash file); skip it", out)
+        self.assertNotIn("a/js-status-1: 1 other file", out)
+
     def test_collect_plan_lists_each_archive_and_writes_nothing(self) -> None:
         status, out = self.collect("--dry-run")
         self.assertEqual(status, 0)

@@ -73,8 +73,12 @@ ENGINES = {"js": "jerryscript", "qjs": "quickjs", "ruby": "mruby"}
 # The runs of Fuzzilli and Nautilus keep their crash files in other layouts
 OTHER_FUZZER = re.compile(r".*-(fuzzilli|fuzzilli-seeded|nautilus)(-\d+)?")
 CRASH_ARCHIVE = "crashes.tar.gz"
-# The AFL++ crash files in a crash archive
-CRASH_MEMBER = re.compile(r"crashes/id:[^/]+")
+# The AFL++ crash files in a crash archive. After a resume, the files of the
+# first start are in crashes/crashes.<time>/. The README of AFL++ is no input.
+CRASH_MEMBER = re.compile(r"crashes/(?:crashes\.[^/]+/)?id:[^/]+")
+AFL_README = re.compile(r"crashes/(?:crashes\.[^/]+/)?README\.txt")
+# The outcomes of the inputs of a key on a build that does not show the key
+OTHER_OUTCOMES = ("other report", "timeout", "exit", "clean")
 SOURCES_FILE = "sources.json"
 # The length of the hash part of an input name
 HASH_CHARS = 16
@@ -207,7 +211,13 @@ def collect(root: Path, dest: Path | None) -> dict:
             continue
         counts["archives"] += 1
         with tarfile.open(archive, "r:gz") as tar:
-            members = [m for m in tar.getmembers() if m.isfile() and CRASH_MEMBER.fullmatch(m.name)]
+            files = [m for m in tar.getmembers() if m.isfile()]
+            members = [m for m in files if CRASH_MEMBER.fullmatch(m.name)]
+            others = [m for m in files if not CRASH_MEMBER.fullmatch(m.name) and not AFL_README.fullmatch(m.name)]
+            if len(others) == 1:
+                print(f"[*] {source}: 1 other file in the archive (not an AFL++ crash file); skip it")
+            elif others:
+                print(f"[*] {source}: {len(others)} other files in the archive (not AFL++ crash files); skip them")
             counts["crash_files"] += len(members)
             if dest is None:
                 print(f"== {source}\nrun: {folder.name}\nengine: {engine}\ncrash_files: {len(members)}")
