@@ -47,6 +47,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sys
 import tarfile
 import tempfile
@@ -59,10 +60,16 @@ from grammar_mutator.coverage.profile import command_for, corpus_files, default_
 
 # The options of the sanitizers for each run. abort_on_error stops the run
 # with SIGABRT after a report. handle_abort prints the stack of an abort, so
-# an assertion failure has frames.
-ASAN_OPTIONS = "detect_leaks=0:abort_on_error=1:symbolize=1:allocator_may_return_null=1:handle_abort=1"
-UBSAN_OPTIONS = "print_stacktrace=1:halt_on_error=1"
-OUTCOMES = ("report", "timeout", "exit", "clean")
+# an assertion failure has frames. soft_rss_limit_mb makes an allocation fail
+# (allocator_may_return_null) above 4 GB, so that the runs at the same time do
+# not use all the memory of the machine.
+ASAN_OPTIONS = (
+    "detect_leaks=0:abort_on_error=1:symbolize=1:allocator_may_return_null=1:handle_abort=1:soft_rss_limit_mb=4096"
+)
+UBSAN_OPTIONS = "print_stacktrace=1:halt_on_error=1:abort_on_error=1"
+# The outcomes of a run. "killed" is SIGKILL, which only the kernel sends (out
+# of memory): the time limit has its own outcome.
+OUTCOMES = ("report", "timeout", "killed", "exit", "clean")
 # The number of frames in a key
 KEY_FRAMES = 3
 STACK_OVERFLOW = "stack-overflow"
@@ -78,15 +85,21 @@ CRASH_ARCHIVE = "crashes.tar.gz"
 CRASH_MEMBER = re.compile(r"crashes/(?:crashes\.[^/]+/)?id:[^/]+")
 AFL_README = re.compile(r"crashes/(?:crashes\.[^/]+/)?README\.txt")
 # The outcomes of the inputs of a key on a build that does not show the key
-OTHER_OUTCOMES = ("other report", "timeout", "exit", "clean")
+OTHER_OUTCOMES = ("other report", "timeout", "killed", "exit", "clean")
 SOURCES_FILE = "sources.json"
 # The length of the hash part of an input name
 HASH_CHARS = 16
 
 ASAN_ERROR = re.compile(r"^==\d+==ERROR: AddressSanitizer: ([A-Za-z][\w-]*)", re.M)
+# The summary line has the kind as one word (double-free, not "attempting")
+ASAN_SUMMARY = re.compile(r"^SUMMARY: AddressSanitizer: ([A-Za-z][\w-]*)", re.M)
 UBSAN_ERROR = re.compile(r"^\S+:\d+:\d+: runtime error: (.*)$", re.M)
 # JerryScript: ICE: Assertion 'EXPR' failed at FILE(FUNCTION):LINE.
 JERRY_ASSERT = re.compile(r"^ICE: Assertion '(.*)' failed at .*?\((\w+)\):\d+", re.M)
+# JerryScript: ICE: Unreachable control path at FILE(FUNCTION):LINE was executed.
+JERRY_UNREACHABLE = re.compile(r"^ICE: Unreachable control path at .*?\((\w+)\):\d+", re.M)
+# JerryScript: Error: JERRY_FATAL_<CODE>, for example the reference count limit
+JERRY_FATAL = re.compile(r"^Error: (JERRY_FATAL_\w+)$", re.M)
 # The C library: PROGRAM: FILE:LINE: FUNCTION: Assertion `EXPR' failed.
 LIBC_ASSERT = re.compile(r"^(?:[^\s:]+: )?[^\s:]+:\d+: (.+?): Assertion `(.*)' failed\.", re.M)
 # A stack frame of a sanitizer report: #N 0xADDR in FUNCTION LOCATION
@@ -107,6 +120,7 @@ REPORT_FUNCTIONS = frozenset(
         "jerry_port_fatal",
         "jerry_fatal",
         "jerry_assert_fail",
+        "jerry_unreachable",
     }
 )
 
@@ -151,34 +165,50 @@ def ubsan_kind(message: str) -> str:
     return "runtime error: " + re.sub(r"\b\d+\b", "N", check)
 
 
+def function_name(text: str) -> str:
+    """Return the function name of a function or of a prototype (clang: int f(int))."""
+    found = re.search(r"([A-Za-z_]\w*)\s*\(", text)
+    return found.group(1) if found else text
+
+
 def classify(returncode: int | None, timed_out: bool, text: str) -> Found:
     """Return the result of one run from its exit code and its stderr TEXT.
 
-    A timeout is never a report. An exit code of 0 is clean, also with a
-    report text: a program can print any text. An assertion text comes
-    before a sanitizer report, because the sanitizer reports the abort of
-    the assertion.
+    A timeout is never a report, and SIGKILL (out of memory) is "killed". A
+    report needs a signal: each sanitizer report and each assertion ends
+    with SIGABRT, and a program can print any text before an exit code. An
+    engine text comes before a sanitizer report, because the sanitizer
+    reports the abort of the engine.
     """
     if timed_out or returncode is None:
         return Found("timeout")
+    if returncode == -signal.SIGKILL:
+        return Found("killed")
     if returncode == 0:
         return Found("clean")
+    if returncode > 0:
+        return Found("exit")
     frames = program_frames(text)
     found = JERRY_ASSERT.search(text)
     if found:
         return Found("report", "assertion", f"{found.group(1)} in {found.group(2)}", frames)
+    found = JERRY_UNREACHABLE.search(text)
+    if found:
+        return Found("report", "unreachable", f"in {found.group(1)}", frames)
     found = LIBC_ASSERT.search(text)
     if found:
-        return Found("report", "assertion", f"{found.group(2)} in {found.group(1)}", frames)
+        return Found("report", "assertion", f"{found.group(2)} in {function_name(found.group(1))}", frames)
+    found = JERRY_FATAL.search(text)
+    if found:
+        return Found("report", "fatal", found.group(1), frames)
     asan = ASAN_ERROR.search(text)
     ubsan = UBSAN_ERROR.search(text)
     if asan and (not ubsan or asan.start() < ubsan.start()):
-        return Found("report", asan.group(1), "", frames)
+        summary = ASAN_SUMMARY.search(text)
+        return Found("report", summary.group(1) if summary else asan.group(1), "", frames)
     if ubsan:
         return Found("report", ubsan_kind(ubsan.group(1)), "", frames)
-    if returncode < 0:
-        return Found("report", f"signal {-returncode}", "", frames)
-    return Found("exit")
+    return Found("report", f"signal {-returncode}", "", frames)
 
 
 def engine_of_run(run: str) -> str | None:
@@ -354,6 +384,7 @@ def merge(builds: list, sources: dict) -> dict:
             "inputs": data["inputs"],
             "reports": data["counts"]["report"],
             "timeouts": data["counts"]["timeout"],
+            "killed": data["counts"].get("killed", 0),
             "exits": data["counts"]["exit"],
             "keys": len(keys - overflows),
             "stack_overflow_keys": len(overflows),
@@ -415,12 +446,12 @@ def format_report(report: dict) -> str:
         "",
         "## Builds",
         "",
-        "| Build | Inputs | Reports | Timeouts | Other exit codes | Keys | Stack overflow keys |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| Build | Inputs | Reports | Timeouts | Killed | Other exit codes | Keys | Stack overflow keys |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for build, row in report["summary"].items():
         lines.append(
-            f"| {build} | {row['inputs']} | {row['reports']} | {row['timeouts']} | {row['exits']} "
+            f"| {build} | {row['inputs']} | {row['reports']} | {row['timeouts']} | {row['killed']} | {row['exits']} "
             f"| {row['keys']} | {row['stack_overflow_keys']} |"
         )
     bugs = [entry for entry in report["keys"] if entry["kind"] != STACK_OVERFLOW]

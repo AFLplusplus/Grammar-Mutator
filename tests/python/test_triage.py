@@ -77,7 +77,7 @@ AddressSanitizer:DEADLYSIGNAL
 """
 
 LIBC_ASSERT = """\
-mruby-status: /t/rb/src/vm.c:1543: mrb_vm_exec: Assertion `irep->nregs >= 1' failed.
+mruby-status: /t/rb/vm.c:1543: int mrb_vm_exec(mrb_state *, int): Assertion `irep->nregs >= 1' failed.
 AddressSanitizer:DEADLYSIGNAL
 ==9==ERROR: AddressSanitizer: ABRT on unknown address 0x000000000009 (pc 0x7f0 bp 0x1 sp 0x2 T0)
     #0 0x7f00 in pthread_kill (/lib/x86_64-linux-gnu/libc.so.6+0x969fc)
@@ -100,6 +100,33 @@ SUMMARY: AddressSanitizer: stack-overflow /src/js-parser-expr.c:1900:1 in parser
 """
 
 
+DOUBLE_FREE = """\
+==5==ERROR: AddressSanitizer: attempting double-free on 0x602000000010 in thread T0:
+    #0 0x5555 in free /build/llvm-toolchain-18/compiler-rt/lib/asan/asan_malloc_linux.cpp:52:3
+    #1 0x5556 in str_free /t/rb/src/string.c:100:3
+    #2 0x5557 in mrb_gc_free /t/rb/src/gc.c:200:5
+
+SUMMARY: AddressSanitizer: double-free /build/llvm-toolchain-18/compiler-rt/lib/asan/asan_malloc_linux.cpp:52:3 in free
+"""
+
+JERRY_UNREACHABLE = """\
+ICE: Unreachable control path at /t/js/js-parser.c(parser_post_processing):1200 was executed.
+Error: JERRY_FATAL_FAILED_ASSERTION
+==8==ERROR: AddressSanitizer: ABRT on unknown address 0x000000000008 (pc 0x7f0 bp 0x1 sp 0x2 T0)
+    #3 0x5001 in jerry_fatal /t/js/jrt-fatals.c:63:3
+    #4 0x5002 in jerry_unreachable /t/js/jrt-fatals.c:96:3
+    #5 0x5003 in parser_post_processing /t/js/js-parser.c:1200:7
+"""
+
+JERRY_FATAL = """\
+Error: JERRY_FATAL_REF_COUNT_LIMIT
+==8==ERROR: AddressSanitizer: ABRT on unknown address 0x000000000008 (pc 0x7f0 bp 0x1 sp 0x2 T0)
+    #3 0x5001 in jerry_fatal /t/js/jrt-fatals.c:63:3
+    #4 0x5002 in ecma_ref_object_inline /t/js/ecma-gc.c:96:3
+    #5 0x5003 in ecma_copy_value /t/js/ecma-helpers-value.c:900:7
+"""
+
+
 class ClassifyTest(unittest.TestCase):
     def test_asan_report_gives_its_kind_and_the_first_frames_of_the_program(self) -> None:
         found = triage.classify(-6, False, ASAN)
@@ -109,11 +136,11 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(found.frames, ("ecma_string_copy", "ecma_op_concat", "vm_loop"))
 
     def test_ubsan_report_gives_the_check_without_numbers(self) -> None:
-        found = triage.classify(1, False, UBSAN)
+        found = triage.classify(-6, False, UBSAN)
         self.assertEqual(found.outcome, "report")
         self.assertEqual(found.kind, "runtime error: signed integer overflow")
         self.assertEqual(found.frames, ("js_add_slow", "JS_CallInternal", "JS_EvalFunctionInternal"))
-        found = triage.classify(1, False, UBSAN_MISALIGNED)
+        found = triage.classify(-6, False, UBSAN_MISALIGNED)
         self.assertEqual(
             found.kind,
             "runtime error: load of misaligned address ADDR for type 'int', which requires N byte alignment",
@@ -140,6 +167,33 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(found.outcome, "report")
         self.assertEqual(found.kind, "stack-overflow")
 
+    def test_asan_kind_comes_from_the_summary_line(self) -> None:
+        # The error line says "attempting double-free"; the summary line has the kind
+        found = triage.classify(-6, False, DOUBLE_FREE)
+        self.assertEqual(found.kind, "double-free")
+        self.assertEqual(found.frames, ("str_free", "mrb_gc_free"))
+
+    def test_jerryscript_unreachable_and_fatal_texts(self) -> None:
+        found = triage.classify(-6, False, JERRY_UNREACHABLE)
+        self.assertEqual(
+            (found.outcome, found.kind, found.detail), ("report", "unreachable", "in parser_post_processing")
+        )
+        self.assertEqual(found.frames, ("parser_post_processing",))
+        found = triage.classify(-6, False, JERRY_FATAL)
+        self.assertEqual((found.kind, found.detail), ("fatal", "JERRY_FATAL_REF_COUNT_LIMIT"))
+        self.assertEqual(found.frames, ("ecma_ref_object_inline", "ecma_copy_value"))
+
+    def test_report_text_without_a_signal_is_an_exit(self) -> None:
+        # Each sanitizer report and each assertion ends with SIGABRT. A thrown
+        # error can print any text, so an exit code with a report text is an exit.
+        for text in (ASAN, UBSAN, JERRY_ASSERT, LIBC_ASSERT):
+            with self.subTest(text=text[:30]):
+                self.assertEqual(triage.classify(1, False, text).outcome, "exit")
+
+    def test_sigkill_is_not_a_report(self) -> None:
+        # Only the kernel (out of memory) sends SIGKILL; a timeout has its own outcome
+        self.assertEqual(triage.classify(-9, False, "").outcome, "killed")
+
     def test_signal_without_a_report_is_a_report(self) -> None:
         found = triage.classify(-11, False, "Segmentation fault\n")
         self.assertEqual(found.outcome, "report")
@@ -161,11 +215,12 @@ class ClassifyTest(unittest.TestCase):
         )
 
 
-# A fake target: it prints the report of the file named in the input, as a
-# sanitizer build prints it to stderr, and stops with the given exit code.
-# An input "sleep" runs past the time limit.
+# A fake target: it prints the report of the file named in the input to
+# stderr, and stops with SIGABRT, as a sanitizer build does
+# (abort_on_error). An input "sleep" runs past the time limit, and an input
+# "exit" stops with exit code 1 and no report.
 FAKE_TARGET = """\
-import sys, time
+import os, signal, sys, time
 from pathlib import Path
 name = Path(sys.argv[1]).read_text().strip()
 if name == "sleep":
@@ -176,7 +231,8 @@ if name == "exit":
     sys.exit(1)
 print("program output " * 10)
 sys.stderr.write(Path(sys.argv[2], name).read_text())
-sys.exit(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
+sys.stderr.flush()
+os.kill(os.getpid(), signal.SIGABRT)
 """
 
 
@@ -209,7 +265,7 @@ class RunAndReportTest(unittest.TestCase):
         self.assertEqual(self.run_build("jerryscript-campaign"), 0)
         data = json.loads((self.out / "jerryscript-campaign.json").read_text())
         self.assertEqual(data["build"], "jerryscript-campaign")
-        self.assertEqual(data["counts"], {"report": 1, "timeout": 0, "exit": 0, "clean": 1})
+        self.assertEqual(data["counts"], {"report": 1, "timeout": 0, "killed": 0, "exit": 0, "clean": 1})
         by_input = {result["input"]: result for result in data["results"]}
         self.assertEqual(by_input["a"]["kind"], "heap-buffer-overflow")
         self.assertEqual(by_input["a"]["frames"], ["ecma_string_copy", "ecma_op_concat", "vm_loop"])
@@ -284,7 +340,8 @@ class RunAndReportTest(unittest.TestCase):
         entry = keys["heap-buffer-overflow | ecma_string_copy < ecma_op_concat < vm_loop"]
         self.assertFalse(entry["upstream"])
         self.assertEqual(
-            entry["other_builds"], {"jerryscript-upstream": {"other report": 1, "timeout": 1, "exit": 1, "clean": 0}}
+            entry["other_builds"],
+            {"jerryscript-upstream": {"other report": 1, "timeout": 1, "killed": 0, "exit": 1, "clean": 0}},
         )
         row = next(line for line in (self.out / "report.md").read_text().splitlines() if "ecma_string_copy <" in line)
         self.assertIn("| no (jerryscript-upstream: other report 1, timeout 1, exit 1) |", row)

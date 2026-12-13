@@ -5180,8 +5180,8 @@ class RunCampaignTriageTest(TempDirTest):
 
 
 # A fake sanitizer build: it logs its arguments. The campaign build reports
-# a heap overflow for an input that starts with "bad". The upstream build
-# reports nothing.
+# a heap overflow for an input that starts with "bad", and stops with SIGABRT
+# as a sanitizer build does. The upstream build reports nothing.
 FAKE_SANITIZER_BUILD = """#!/bin/sh
 echo "$0 $*" >> "$FAKE_HARNESS_LOG"
 for last; do :; done
@@ -5192,7 +5192,7 @@ case "$0" in
         echo "==7==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x1" >&2
         echo "    #0 0x1 in fake_copy /src/fake.c:1:1" >&2
         echo "    #1 0x2 in fake_run /src/fake.c:2:1" >&2
-        exit 1 ;;
+        kill -ABRT $$ ;;
     esac ;;
 esac
 exit 0
