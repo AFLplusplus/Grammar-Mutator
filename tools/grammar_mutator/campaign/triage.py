@@ -280,7 +280,7 @@ def run_inputs(cmd: list, files: list, *, timeout_ms: int, jobs: int) -> list:
         # Each run gets an empty folder, because a program can write files
         with tempfile.TemporaryDirectory(prefix="gm-triage-") as work:
             returncode, timed_out, text = run_output(
-                command_for(cmd, path), timeout_ms, cwd=Path(work), env=env, keep_stdout=False
+                command_for(cmd, path), timeout_ms, cwd=Path(work), env=env, keep_stdout=False, keep_tail=True
             )
         found = classify(returncode, timed_out, text)
         result = {"input": path.name, "size": path.stat().st_size, "outcome": found.outcome, "exit": returncode}

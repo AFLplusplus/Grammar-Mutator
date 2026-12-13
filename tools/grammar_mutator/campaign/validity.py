@@ -248,7 +248,13 @@ def normalize(target: str, message: str) -> str:
 
 
 def run_output(
-    cmd: list, timeout_ms: int, cwd: Path | None = None, env: dict | None = None, *, keep_stdout: bool = True
+    cmd: list,
+    timeout_ms: int,
+    cwd: Path | None = None,
+    env: dict | None = None,
+    *,
+    keep_stdout: bool = True,
+    keep_tail: bool = False,
 ) -> tuple:
     """Run one command in its own process group, in the folder CWD.
 
@@ -256,7 +262,8 @@ def run_output(
     this process). Return the exit code (negative for a signal, None after
     the time limit), whether the time limit stopped it, and the start of its
     output. The output is stdout and stderr, or only stderr if KEEP_STDOUT
-    is false (stdout then goes to /dev/null).
+    is false (stdout then goes to /dev/null). With KEEP_TAIL, the end of the
+    output stays in place of its start (a sanitizer report comes last).
     """
     proc = subprocess.Popen(
         cmd,
@@ -279,6 +286,10 @@ def run_output(
             chunk = os.read(fd, 65536)
             if not chunk:
                 return
+            if keep_tail:
+                kept.extend(chunk)
+                del kept[: max(0, len(kept) - OUTPUT_LIMIT)]
+                continue
             room = OUTPUT_LIMIT - len(kept)
             if room > 0:
                 kept.extend(chunk[:room])
