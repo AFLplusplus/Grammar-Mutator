@@ -3959,7 +3959,7 @@ class InContainerPlanTest(TempDirTest):
     def test_triage_plan_lists_the_crash_archives(self) -> None:
         results = self.dir / "results"
         write_crash_archive(
-            results / "gcp" / "vm-01" / "js-status-1" / "crashes.tar.gz",
+            results / "round-1" / "host-01" / "js-status-1" / "crashes.tar.gz",
             {"id:000000,sig:11": b"a", "id:000001,sig:06": b"b"},
         )
         write_crash_archive(results / "ruby-afl-dict-2" / "crashes.tar.gz", {"id:000000,sig:11": b"c"})
@@ -3968,7 +3968,7 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         runs = self.runs(result.stdout)
         self.assertEqual(
-            runs["gcp/vm-01/js-status-1"], {"run": "js-status-1", "engine": "jerryscript", "crash_files": "2"}
+            runs["round-1/host-01/js-status-1"], {"run": "js-status-1", "engine": "jerryscript", "crash_files": "2"}
         )
         self.assertEqual(runs["ruby-afl-dict-2"], {"run": "ruby-afl-dict-2", "engine": "mruby", "crash_files": "1"})
         self.assertNotIn("qjs-nautilus-1", runs)
@@ -5218,10 +5218,10 @@ class InContainerTriageTest(TempDirTest):
         write(tools / "python" / "tools" / "grammar_mutator" / "seeds" / "shims.js", "// shims\n")
         results = self.dir / "results"
         write_crash_archive(
-            results / "vm-01" / "js-status-1" / "crashes.tar.gz",
+            results / "host-01" / "js-status-1" / "crashes.tar.gz",
             {"id:000000,sig:11": b"bad long input", "id:000001,sig:11": b"ok"},
         )
-        write_crash_archive(results / "vm-02" / "js-afl-dict-1" / "crashes.tar.gz", {"id:000000,sig:11": b"bad"})
+        write_crash_archive(results / "host-02" / "js-afl-dict-1" / "crashes.tar.gz", {"id:000000,sig:11": b"bad"})
         write_crash_archive(results / "ruby-status-1" / "crashes.tar.gz", {"id:000000,sig:06": b"fine"})
         out = self.dir / "out"
         harness_log = self.dir / "harness.log"
@@ -5255,7 +5255,7 @@ class InContainerTriageTest(TempDirTest):
         self.assertEqual(key["kind"], "heap-buffer-overflow")
         self.assertEqual(key["builds"], {"jerryscript-campaign": 2})
         self.assertFalse(key["upstream"])
-        self.assertEqual(key["runs"], ["vm-01/js-status-1", "vm-02/js-afl-dict-1"])
+        self.assertEqual(key["runs"], ["host-01/js-status-1", "host-02/js-afl-dict-1"])
         # The smallest input of the key is in inputs/
         self.assertEqual((out / "inputs" / key["smallest"]).read_bytes(), b"bad")
         self.assertTrue((out / "report.md").is_file())
