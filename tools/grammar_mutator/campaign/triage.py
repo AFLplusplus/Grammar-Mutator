@@ -51,6 +51,7 @@ import signal
 import sys
 import tarfile
 import tempfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -218,6 +219,26 @@ def engine_of_run(run: str) -> str | None:
     return ENGINES.get(run.split("-", 1)[0]) if "-" in run else None
 
 
+def read_crash_archive(archive: Path, *, read: bool) -> tuple:
+    """Return the AFL++ crash files of a crash archive and the number of its other files.
+
+    Each crash file is its content, or b"" if READ is false. No member name
+    becomes a path.
+    """
+    crash_files = []
+    others = 0
+    with tarfile.open(archive, "r:gz") as tar:
+        for member in tar.getmembers():
+            if not member.isfile():
+                continue
+            if CRASH_MEMBER.fullmatch(member.name):
+                stream = tar.extractfile(member) if read else None
+                crash_files.append(stream.read() if stream is not None else b"")
+            elif not AFL_README.fullmatch(member.name):
+                others += 1
+    return crash_files, others
+
+
 def collect(root: Path, dest: Path | None) -> dict:
     """Keep one copy of each AFL++ crash file content below ROOT in DEST.
 
@@ -239,32 +260,30 @@ def collect(root: Path, dest: Path | None) -> dict:
             else:
                 print(f"[*] {source}: no target engine for the run name {folder.name}; skip it")
             continue
+        try:
+            crash_files, others = read_crash_archive(archive, read=dest is not None)
+        except (tarfile.TarError, OSError, EOFError, zlib.error) as error:
+            counts["skipped"] += 1
+            print(f"[*] {source}: the archive cannot be read ({error}); skip it")
+            continue
         counts["archives"] += 1
-        with tarfile.open(archive, "r:gz") as tar:
-            files = [m for m in tar.getmembers() if m.isfile()]
-            members = [m for m in files if CRASH_MEMBER.fullmatch(m.name)]
-            others = [m for m in files if not CRASH_MEMBER.fullmatch(m.name) and not AFL_README.fullmatch(m.name)]
-            if len(others) == 1:
-                print(f"[*] {source}: 1 other file in the archive (not an AFL++ crash file); skip it")
-            elif others:
-                print(f"[*] {source}: {len(others)} other files in the archive (not AFL++ crash files); skip them")
-            counts["crash_files"] += len(members)
-            if dest is None:
-                print(f"== {source}\nrun: {folder.name}\nengine: {engine}\ncrash_files: {len(members)}")
-                continue
-            for member in members:
-                stream = tar.extractfile(member)
-                if stream is None:
-                    continue
-                data = stream.read()
-                name = f"{engine}-{hashlib.sha256(data).hexdigest()[:HASH_CHARS]}"
-                path = dest / engine / name
-                if name not in sources:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(data)
-                    sources[name] = []
-                if source not in sources[name]:
-                    sources[name].append(source)
+        counts["crash_files"] += len(crash_files)
+        if others == 1:
+            print(f"[*] {source}: 1 other file in the archive (not an AFL++ crash file); skip it")
+        elif others:
+            print(f"[*] {source}: {others} other files in the archive (not AFL++ crash files); skip them")
+        if dest is None:
+            print(f"== {source}\nrun: {folder.name}\nengine: {engine}\ncrash_files: {len(crash_files)}")
+            continue
+        for data in crash_files:
+            name = f"{engine}-{hashlib.sha256(data).hexdigest()[:HASH_CHARS]}"
+            path = dest / engine / name
+            if name not in sources:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                sources[name] = []
+            if source not in sources[name]:
+                sources[name].append(source)
     counts["inputs"] = len(sources)
     if dest is not None:
         dest.mkdir(parents=True, exist_ok=True)
@@ -520,9 +539,10 @@ def main(argv: list) -> int:
             if not args.root.is_dir():
                 raise TriageError(f"{args.root} is not a folder")
             counts = collect(args.root, None if args.dry_run else args.dest)
+            inputs = "" if args.dry_run else f", {counts['inputs']} inputs"
             print(
-                f"[*] triage: {counts['crash_files']} crash files in {counts['archives']} archives, "
-                f"{counts['inputs']} inputs; {counts['skipped']} archives skipped"
+                f"[*] triage: {counts['crash_files']} crash files in {counts['archives']} archives{inputs}; "
+                f"{counts['skipped']} archives skipped"
             )
         elif args.command == "run":
             cmd = argv[split + 1 :]

@@ -453,6 +453,21 @@ class CollectTest(unittest.TestCase):
         self.assertNotIn("== js-fuzzilli-1", out)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["results"])
 
+    def test_collect_skips_a_corrupt_archive(self) -> None:
+        (self.root / "ruby-status-2").mkdir()
+        (self.root / "ruby-status-2" / "crashes.tar.gz").write_bytes(b"not a gzip file")
+        dest = self.dir / "inputs"
+        status, out = self.collect(str(dest))
+        self.assertEqual(status, 0)
+        self.assertIn("ruby-status-2: the archive cannot be read", out)
+        self.assertIn("4 crash files in 3 archives, 3 inputs; 3 archives skipped", out)
+
+    def test_collect_plan_counts_no_inputs(self) -> None:
+        # A plan reads no file content, so it gives no count of the inputs
+        status, out = self.collect("--dry-run")
+        self.assertEqual(status, 0)
+        self.assertIn("[*] triage: 4 crash files in 3 archives; 2 archives skipped", out)
+
     def test_collect_needs_a_destination_or_the_plan(self) -> None:
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
