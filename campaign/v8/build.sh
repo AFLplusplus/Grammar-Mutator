@@ -177,6 +177,7 @@ grep -q gm-fuzzilli-ok < <("$work/out/d8-fuzzilli/d8" -e 'fuzzilli("FUZZILLI_PRI
 rm -rf "$check"
 {
   echo "v8-upstream: $(git rev-parse HEAD)"
-  echo "v8-version: $(sed -n 's/^#define V8_\(MAJOR\|MINOR\|BUILD\|PATCH\)_VERSION \([0-9]*\)$/\2/p' include/v8-version.h | paste -sd.)"
+  # The four parts of the version (include/v8-version.h), for example 16.1.7.0
+  echo "v8-version: $(sed -n 's/^#define V8_\(MAJOR_VERSION\|MINOR_VERSION\|BUILD_NUMBER\|PATCH_LEVEL\) \([0-9]*\)$/\2/p' include/v8-version.h | paste -sd.)"
 } > "$work/out/REVISION"
 cat "$work/out/REVISION"
