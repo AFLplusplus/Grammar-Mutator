@@ -20,7 +20,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -54,6 +57,8 @@ class CommandTest(unittest.TestCase):
             # code of a case with more files
             ("mruby with one file", "mruby", ["a.rb"], ["mruby", "a.rb"]),
             ("mruby with two files", "mruby", ["a.rb", "b.rb"], None),
+            # V8 has no shell in the image, so the check compares no exit code
+            ("v8 has no engine command", "v8", ["a.js", "b.js"], None),
         ]
         for name, engine, files, expected in cases:
             with self.subTest(case=name):
@@ -91,6 +96,70 @@ class DeferredStartTest(unittest.TestCase):
         self.assertNotRegex(text, r"harness_start|__AFL_")
 
 
+# The driver of V8NativesTest: the rewrite of v8-natives.h from stdin to stdout
+NATIVES_DRIVER = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include "v8-natives.h"
+int main(void) {
+  static char buf[1 << 16];
+  size_t len = fread(buf, 1, sizeof(buf), stdin);
+  len = gm_rewrite_natives(buf, len);
+  fwrite(buf, 1, len, stdout);
+  return 0;
+}
+"""
+
+
+@unittest.skipUnless(shutil.which("cc"), "needs a C compiler")
+class V8NativesTest(unittest.TestCase):
+    """The V8 harness gives each exact `__v8native("Name")(` of the seed tool
+    its intrinsic form `%Name(` back."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        driver = Path(cls.tmp.name) / "driver.c"
+        driver.write_text(NATIVES_DRIVER)
+        cls.program = Path(cls.tmp.name) / "rewrite"
+        subprocess.run(["cc", "-I", str(HARNESS_DIR), "-o", str(cls.program), str(driver)], check=True)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
+
+    def rewrite(self, text: bytes) -> bytes:
+        return subprocess.run([str(self.program)], input=text, capture_output=True, check=True).stdout
+
+    def test_exact_calls_get_their_intrinsic_form(self) -> None:
+        cases = [
+            (b'__v8native("OptimizeFunctionOnNextCall")(f);\n', b"%OptimizeFunctionOnNextCall(f);\n"),
+            (
+                b'__v8native("PrepareFunctionForOptimization")(f); __v8native("_A$1")();',
+                b"%PrepareFunctionForOptimization(f); %_A$1();",
+            ),
+            (b'x = (__v8native("GetUndetectable")());', b"x = (%GetUndetectable());"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(self.rewrite(text), expected)
+
+    def test_other_uses_stay_as_they_are(self) -> None:
+        for text in (
+            b'o.__v8native("A")(1);',  # a property, not the shim
+            b'my__v8native("A")(1);',  # another name
+            b"__v8native(name)(f);",  # no string literal
+            b'__v8native("A");',  # no call of the result
+            b'__v8native("A") (f);',  # a space before the call
+            b'__v8native("1A")(f);',  # not a name
+            b'__v8native("A-B")(f);',  # not a name
+            b'__v8native("")(f);',  # no name
+            b'__v8native("A',  # the end of the text
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.rewrite(text), text)
+
+
 class CliTest(unittest.TestCase):
     def test_usage(self) -> None:
         for argv in (["x"], ["x", "jerry-status", "jerry"], ["x", "lua", "lua-status", "lua"]):
@@ -100,7 +169,7 @@ class CliTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("linux"), "the check makes a System V segment")
     def test_a_harness_without_reports_fails(self) -> None:
         # /bin/true writes no record, so every record check fails
-        for target in ("jerry", "mruby", "qjs"):
+        for target in ("jerry", "mruby", "qjs", "v8"):
             with self.subTest(target=target):
                 status, out = run_cli(["x", target, "/bin/true", "/bin/true"])
                 self.assertEqual(status, 1)

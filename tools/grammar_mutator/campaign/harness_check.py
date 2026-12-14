@@ -13,8 +13,9 @@
 Usage: python -m grammar_mutator.campaign.harness_check TARGET HARNESS ENGINE
 
 TARGET is jerry (HARNESS: jerry-status, ENGINE: the jerry shell), mruby
-(HARNESS: mruby-status, ENGINE: mruby), or qjs (HARNESS: qjs-status, ENGINE:
-qjs). The module makes a status segment as the mutator does, runs the harness
+(HARNESS: mruby-status, ENGINE: mruby), qjs (HARNESS: qjs-status, ENGINE:
+qjs), or v8 (HARNESS: v8-status; ENGINE is not used, because the image has
+no V8 shell: give -). The module makes a status segment as the mutator does, runs the harness
 on small files, and checks the record and the exit code. It also checks that
 the harness and the engine give the same exit code. The campaign image runs
 it after the build of each harness. The exit code is 0 if all checks pass.
@@ -290,6 +291,45 @@ def qjs_cases(case: Case, other: Other) -> None:
     other("invalid UTF-8", b"var a = '\xff\xfe';\n")
 
 
+def v8_cases(case: Case, other: Other) -> None:
+    # V8 gives no column either, so the stop of an error is STOP_NONE. The
+    # error classes have the numbers of qjs-status.
+    text = b"print(1)\n"
+    case("ok", [text], OK, ERROR_NONE, len(text), 0)
+    case("parse error", [b"var a = 1;\nvar b = (;\n"], SYNTAX, ERROR_SYNTAX, STOP_NONE, 1)
+    case("error in a function", [b"function f() {\n  null.p;\n}\nf();\n"], ERROR, ERROR_TYPE, STOP_NONE, 1)
+    case("thrown value that is not an error", [b"throw 5;\n"], ERROR, ERROR_NONE, STOP_NONE, 1)
+    case(
+        "report on the last file",
+        [b"var shim = 1;\n", b"function g() { zz; }\ng();\n"],
+        ERROR,
+        ERROR_REFERENCE,
+        STOP_NONE,
+        1,
+    )
+    case("error in an earlier file", [b"zz;\n", b"print(1)\n"], OTHER, ERROR_REFERENCE, STOP_NONE, 1)
+
+    # The intrinsics of the seed tool run (v8-natives.h). The shim makes
+    # __v8native a no-op, as shims.js does: only the rewrite of the harness
+    # gives the object of %GetUndetectable(), which is not undefined.
+    shim = b"var __v8native = function () { return function () {}; };\n"
+    text = b'var u = __v8native("GetUndetectable")();\nif (u === undefined) throw new Error("no intrinsic");\n'
+    case("intrinsic of the seed tool", [shim, text], OK, ERROR_NONE, len(text), 0)
+    text = (
+        b"function f(a) { return a + 1; }\n"
+        b'__v8native("PrepareFunctionForOptimization")(f);\nf(1);\n'
+        b'__v8native("OptimizeFunctionOnNextCall")(f);\nif (f(2) !== 3) throw new Error("x");\n'
+    )
+    case("optimization intrinsics", [shim, text], OK, ERROR_NONE, len(text), 0)
+
+    # Bytes that are not valid JavaScript text: a result, no crash
+    other("NUL byte", b"var a = 1;\x00\n")
+
+
+def v8_command(_engine: str, _paths: list) -> None:
+    """The image has no V8 shell, so no case compares an exit code."""
+
+
 def jerry_command(engine: str, paths: list) -> list:
     """The jerry shell runs its files in order."""
     return [engine, *paths]
@@ -326,6 +366,7 @@ TARGETS = {
     "jerry": Target(command=jerry_command, cases=jerry_cases, stop_none=False, suffix=".js"),
     "mruby": Target(command=mruby_command, cases=mruby_cases, stop_none=False, suffix=".rb"),
     "qjs": Target(command=qjs_command, cases=qjs_cases, stop_none=True, suffix=".js"),
+    "v8": Target(command=v8_command, cases=v8_cases, stop_none=True, suffix=".js"),
 }
 
 
