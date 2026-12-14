@@ -2598,7 +2598,7 @@ class RunCampaignBuildTest(TempDirTest):
         self.assertIn(f"--build-arg BASE_IMAGE=grammar-mutator-campaign:{short}", calls[1])
         self.assertIn("-f campaign/triage/Dockerfile", calls[1])
         self.assertIn(f"-t grammar-mutator-triage:{short}", calls[1])
-        self.assertEqual(files, {"Dockerfile", "san-clang", "no-v8", "no-v8/README.md"})
+        self.assertEqual(files, {"Dockerfile", "san-clang", "quickjs-asan-probe.c", "no-v8", "no-v8/README.md"})
 
     def test_engine_build_builds_the_triage_image(self) -> None:
         short = subprocess.run(
