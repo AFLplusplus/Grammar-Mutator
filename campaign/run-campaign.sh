@@ -96,6 +96,11 @@ Options:
   --v8-image REF   an image with the V8 builds of the bug lane in /opt/v8/
                    (campaign/v8/build.sh); the triage image copies them. The
                    v8-status runs need it.
+  --upstream-seed-sets
+                   the bug lane only: the qjs runs and the v8 runs take the
+                   seed sets that their upstream builds run
+                   (campaign/seeds/quickjs-upstream.txt and v8-upstream.txt,
+                   doc/triage.md); the other runs keep the committed sets
   --afl-timeout MS the time limit of one run of the target in ms, from 5 to
                    10000: the afl-fuzz -t of each AFL++ run, and the time
                    limit of the validity check (default: 1000)
@@ -298,6 +303,8 @@ aflpp_commit_set=no
 harness=shell
 engine_build=campaign
 v8_image=
+# yes: the qjs and v8 runs take the seed sets of the upstream builds
+upstream_seed_sets=no
 afl_timeout=1000
 mixed_dict=no
 mixed_no_det=no
@@ -346,6 +353,7 @@ while [ $# -gt 0 ]; do
     --aflpp-commit) [ $# -ge 2 ] || die "--aflpp-commit needs a value"; aflpp_commit=$2; aflpp_commit_set=yes; shift ;;
     --harness) [ $# -ge 2 ] || die "--harness needs a value"; harness=$2; run_options="$run_options --harness"; shift ;;
     --engine-build) [ $# -ge 2 ] || die "--engine-build needs a value"; engine_build=$2; run_options="$run_options --engine-build"; shift ;;
+    --upstream-seed-sets) upstream_seed_sets=yes; run_options="$run_options --upstream-seed-sets" ;;
     --v8-image) [ $# -ge 2 ] && [ -n "$2" ] || die "--v8-image needs a value"; v8_image=$2; run_options="$run_options --v8-image"; shift ;;
     --afl-timeout)
       [ $# -ge 2 ] || die "--afl-timeout needs a value"
@@ -496,6 +504,10 @@ case "$engine_build" in
 esac
 if [ "$engine_build" != campaign ] && [ "$harness" != status ]; then
   die "--engine-build $engine_build needs --harness status: the bug lane runs the status harness"
+fi
+if [ "$upstream_seed_sets" = yes ]; then
+  [ "$engine_build" != campaign ] || die "--upstream-seed-sets needs --engine-build upstream or upstream-san"
+  [ "$new_seed_sets" = no ] || die "--upstream-seed-sets cannot go with --new-seed-sets"
 fi
 # Only digits, no leading 0, and at most five digits, so that the number
 # test cannot overflow
@@ -839,6 +851,7 @@ if [ "$resume" = yes ]; then
   same_flag --mixed-dict "$mixed_dict"
   same_flag --mixed-no-det "$mixed_no_det"
   same_flag --afl-dict-no-det "$afl_dict_no_det"
+  same_flag --upstream-seed-sets "$upstream_seed_sets"
   old_envs=$(sed -n 's/^env_\([^:]*\): /\1=/p' "$out/versions.txt" | LC_ALL=C sort | tr '\n' ' ')
   # The pairs have no space and no pattern character (see add_env)
   # shellcheck disable=SC2086
@@ -1119,6 +1132,9 @@ fi
 if [ "$engine_build" != campaign ]; then
   command_line="$command_line --engine-build $engine_build"
 fi
+if [ "$upstream_seed_sets" = yes ]; then
+  command_line="$command_line --upstream-seed-sets"
+fi
 if [ "$afl_timeout" != 1000 ]; then
   command_line="$command_line --afl-timeout $afl_timeout"
 fi
@@ -1263,6 +1279,9 @@ fi
 set -- "$@" --ruby-seeds "$ruby_seeds" --ruby-grammar "$ruby_grammar"
 if [ "$engine_build" != campaign ]; then
   set -- "$@" --engine-build "$engine_build"
+fi
+if [ "$upstream_seed_sets" = yes ]; then
+  set -- "$@" --upstream-seed-sets
 fi
 
 # The container cannot see the CPU model of the host on all machines

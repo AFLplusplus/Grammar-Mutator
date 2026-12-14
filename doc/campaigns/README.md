@@ -133,6 +133,7 @@ to its section.
 | `--aflpp-commit SHA` | the `AFLPP_COMMIT` of `campaign/Dockerfile` | The AFL++ commit of the image, as 40 hex characters. |
 | `--harness H` | `shell` | The target of the mixed runs and the AFL++ runs with a dictionary: `shell` or `status`. |
 | `--engine-build B` | `campaign` | The engines of the status runs: `campaign` (the versions of the comparison), `upstream`, or `upstream-san` (the bug lane: today's upstream engines, plain or with the sanitizers; see [Bug Lane](../triage.md#bug-lane)). |
+| `--upstream-seed-sets` | off | The bug lane only: the qjs and v8 runs take the seed sets of their upstream builds (see [Seed Sets of the Upstream Builds](../triage.md#seed-sets-of-the-upstream-builds)). |
 | `--afl-timeout MS` | 1000 | The `afl-fuzz -t` of each AFL++ run, and the time limit of the validity check. |
 | `--mixed-dict` | off | Give each mixed run the grammar dictionary (`afl-fuzz -x`). |
 | `--mixed-no-det` | off | Give each mixed run `afl-fuzz -z` (no deterministic stage). |

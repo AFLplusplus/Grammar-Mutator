@@ -161,6 +161,46 @@ campaign/run-campaign.sh --runs qjs-status --harness status \
 
 The crash files of the bug lane go through the triage as usual.
 
+### Seed Sets of the Upstream Builds
+
+The committed seed sets come from JerryScript 3.0.0: the JavaScript set is
+the suite seeds that JerryScript runs, minimized on its coverage, and the
+QuickJS set is a part of it. So the QuickJS and V8 runs get no seed for a
+feature that JerryScript does not have. With `--upstream-seed-sets`, the bug
+lane gives these runs the sets of their own upstream builds:
+
+- The qjs runs take `campaign/seeds/quickjs-upstream.txt`.
+- The v8 runs take `campaign/seeds/v8-upstream.txt`.
+- The other runs keep the committed sets.
+
+`campaign/seeds/hashes-upstream.txt` holds the hash of each set, and
+`versions.txt` records `upstream_seed_sets` and the hashes. Make the sets
+again for new upstream commits (in the triage image, with the downloaded
+suites in `FETCH`):
+
+1. Keep the suite seeds that the build runs without an error:
+
+   ```bash
+   python3 -m grammar_mutator.seeds.javascript filter -j "$(nproc)" --timeout 5 \
+     --cmd "/opt/triage/quickjs-upstream/qjs --script -I {shims} {seed}" \
+     --shims FETCH/shims.js FETCH/seeds KEPT
+   ```
+
+   For V8, use the command `/opt/triage/bug/v8-upstream/v8-status {shims} {seed}`.
+
+2. Put the kept seeds of 51,200 bytes or less in one folder, and minimize
+   them on the AFL++ build of the bug lane:
+
+   ```bash
+   afl-cmin -i FLAT -o CMIN -T all -t 1000 \
+     -- /opt/triage/bug/quickjs-upstream/qjs-status FETCH/shims.js @@
+   ```
+
+   For V8, use `-t 2000` and `/opt/triage/bug/v8-upstream/v8-status`.
+
+3. Write the sorted names of `CMIN` to the list, and the `collect seed-sha`
+   of each selected set to `hashes-upstream.txt`.
+
 ## Minimize an Input
 
 `minimize` makes one input smaller and keeps its report key. It is for the

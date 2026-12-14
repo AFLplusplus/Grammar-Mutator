@@ -2158,6 +2158,12 @@ class RunCampaignOptionsTest(TempDirTest):
                 "the run v8-status needs --engine-build upstream or upstream-san",
             ),
             (["--v8-image"], "--v8-image needs a value"),
+            # The seed sets of the upstream builds are for the bug lane
+            (["--upstream-seed-sets"], "--upstream-seed-sets needs --engine-build upstream or upstream-san"),
+            (
+                ["--upstream-seed-sets", "--engine-build", "upstream", "--harness", "status", "--new-seed-sets"],
+                "--upstream-seed-sets cannot go with --new-seed-sets",
+            ),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -2189,6 +2195,7 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--triage", folder, "--ruby-grammar", "json"], "--triage cannot go with --ruby-grammar"),
             (["--triage", folder, "--volume", "other"], "--triage cannot go with --volume"),
             (["--triage", folder, "--engine-build", "upstream"], "--triage cannot go with --engine-build"),
+            (["--triage", folder, "--upstream-seed-sets"], "--triage cannot go with --upstream-seed-sets"),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -3073,6 +3080,16 @@ class RunCampaignEnvTest(TempDirTest):
         self.assertIn("grammar-mutator-campaign:", call)
         self.assertNotIn("--engine-build", versions)
 
+    def test_upstream_seed_sets_option_reaches_the_container(self) -> None:
+        call, versions = self.run_campaign(
+            "--harness", "status", "--engine-build", "upstream", "--upstream-seed-sets", runs="qjs-status"
+        )
+        self.assertIn(" --upstream-seed-sets", call)
+        self.assertIn("--harness status --engine-build upstream --upstream-seed-sets\n", versions)
+        call, versions = self.run_campaign("--harness", "status", "--engine-build", "upstream", runs="qjs-status")
+        self.assertNotIn("--upstream-seed-sets", call)
+        self.assertNotIn("--upstream-seed-sets", versions)
+
     def test_donor_snippets_option_reaches_the_container(self) -> None:
         call, versions = self.run_campaign("--donor-snippets")
         self.assertIn(" --donor-snippets ", call)
@@ -3555,6 +3572,16 @@ class RunCampaignRepeatTest(TempDirTest):
             (f"{command} --mixed-no-det", same, "--resume: the stopped campaign has --mixed-no-det"),
             (command, [*same, "--afl-dict-no-det"], "--resume: --afl-dict-no-det is not an option of the stopped"),
             (f"{command} --afl-dict-no-det", same, "--resume: the stopped campaign has --afl-dict-no-det"),
+            (
+                f"{command} --harness status --engine-build upstream",
+                [*same, "--harness", "status", "--engine-build", "upstream", "--upstream-seed-sets"],
+                "--resume: --upstream-seed-sets is not an option of the stopped campaign",
+            ),
+            (
+                f"{command} --harness status --engine-build upstream --upstream-seed-sets",
+                [*same, "--harness", "status", "--engine-build", "upstream"],
+                "--resume: the stopped campaign has --upstream-seed-sets",
+            ),
         ]
         for old, args, message in cases:
             with self.subTest(old=old, args=args):
@@ -4140,6 +4167,23 @@ class InContainerPlanTest(TempDirTest):
         result = self.plan("--runs", "v8-status", "--harness", "status", env=env)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("the run v8-status needs --engine-build upstream or upstream-san", result.stderr)
+
+    def test_upstream_seed_sets_give_the_v8_runs_their_own_set(self) -> None:
+        env = {"GM_TRIAGE": str(self.dir / "triage")}
+        base = ["--runs", "v8-status,qjs-status", "--harness", "status", "--engine-build", "upstream"]
+        result = self.plan(*base, "--upstream-seed-sets", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertIn(" -i /work/seeds/v8 ", runs["v8-status"]["afl_command"])
+        self.assertIn(" -i /work/seeds/qjs ", runs["qjs-status"]["afl_command"])
+        # Without the option, V8 takes the JavaScript seeds
+        result = self.plan(*base, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(" -i /work/seeds/js ", self.runs(result.stdout)["v8-status"]["afl_command"])
+        # The sets come from the upstream builds: the bug lane only
+        result = self.plan("--runs", "qjs-status", "--harness", "status", "--upstream-seed-sets", env=env)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("--upstream-seed-sets needs --engine-build upstream or upstream-san", result.stderr)
 
     def test_engine_build_uses_the_bug_lane_harnesses(self) -> None:
         triage = self.dir / "triage"
@@ -5145,6 +5189,68 @@ class InContainerSeedsTest(TempDirTest):
         write_queue_archive(campaign / "js-custom" / "queue.tar.gz")
         self.container("--replay", str(campaign), "--ruby-grammar", "json", "--seed-max-bytes", "1")
         self.assertEqual((self.result / "seeds-js" / "corpus.txt").read_text().split(), ["a.js", "b.js", "c.js"])
+
+    def upstream_sets(self, qjs: tuple, v8: tuple, wrong_hash: bool = False) -> None:
+        """Write the seed sets of the upstream builds (the lists QJS and V8)
+        and their hashes, as the campaign makes them. WRONG_HASH gives a
+        wrong hash of the V8 set."""
+        tools = self.dir / "tools" / "seeds"
+        write(tools / "quickjs-upstream.txt", "".join(f"{name}\n" for name in qjs))
+        write(tools / "v8-upstream.txt", "".join(f"{name}\n" for name in v8))
+        sets = self.dir / "upstream-sets"
+        collect.select_seeds(tools / "quickjs-upstream.txt", self.dir / "fixtures" / "js-fetch", sets / "qjs")
+        collect.select_seeds(tools / "v8-upstream.txt", self.dir / "fixtures" / "js-fetch", sets / "v8")
+        v8_sha = "0" * 64 if wrong_hash else collect.seed_sha(sets / "v8")
+        write(
+            tools / "hashes-upstream.txt",
+            f"seeds_quickjs_upstream_sha256: {collect.seed_sha(sets / 'qjs')}\nseeds_v8_upstream_sha256: {v8_sha}\n",
+        )
+
+    def bug_lane(self, *args: str) -> subprocess.CompletedProcess:
+        """Run a qjs-status run and a v8-status run of the bug lane with ARGS."""
+        triage = self.dir / "triage"
+        for harness in ("quickjs-upstream/qjs-status", "v8-upstream/v8-status"):
+            write(triage / "bug" / harness, "#!/bin/sh\nexit 0\n")
+            (triage / "bug" / harness).chmod(0o755)
+        return self.run_container(
+            "--runs", "qjs-status,v8-status", "--seconds", "1", "--ruby-grammar", "json", "--harness", "status",
+            "--engine-build", "upstream", *args, env={"GM_TRIAGE": str(triage)},
+        )  # fmt: skip
+
+    def test_upstream_seed_sets_replace_the_quickjs_set_and_give_v8_its_set(self) -> None:
+        self.upstream_sets(qjs=("c.js", "d.js"), v8=("a.js", "d.js"))
+        result = self.bug_lane("--upstream-seed-sets")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        seeds = self.work / "seeds"
+        self.assertEqual(self.names(seeds / "qjs"), ["c.js", "d.js"])
+        self.assertEqual(self.names(seeds / "v8"), ["a.js", "d.js"])
+        # The JavaScript set stays the committed set
+        self.assertEqual(self.names(seeds / "js"), sorted(SUBSET_JS))
+        # The tree parse reads all three sets, and each run gets the trees of its set
+        self.assertEqual(self.names(seeds / "js-qjs"), sorted(SUBSET_JS))
+        (runs,) = (self.work / "runs").iterdir()
+        self.assertEqual(self.names(runs / "qjs-status" / "default" / "trees"), ["c.js", "d.js"])
+        self.assertEqual(self.names(runs / "v8-status" / "default" / "trees"), ["a.js", "d.js"])
+        versions = (self.result / "versions.txt").read_text()
+        self.assertIn("upstream_seed_sets: yes\n", versions)
+        self.assertIn(f"seeds_v8_upstream_sha256: {collect.seed_sha(seeds / 'v8')}\n", versions)
+        # The committed JavaScript and Ruby sets keep their check
+        self.assertIn(f"seeds_javascript_sha256: {self.hashes['seeds_javascript_sha256']}\n", versions)
+
+    def test_upstream_seed_sets_with_other_content_stop_the_campaign(self) -> None:
+        self.upstream_sets(qjs=("c.js",), v8=("a.js",), wrong_hash=True)
+        result = self.bug_lane("--upstream-seed-sets")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("the seeds are not the upstream seed sets (seeds_v8_upstream_sha256)", result.stderr)
+        self.assertFalse((self.work / "runs").exists() and any((self.work / "runs").iterdir()))
+
+    def test_without_upstream_seed_sets_the_bug_lane_has_the_committed_sets(self) -> None:
+        self.upstream_sets(qjs=("c.js",), v8=("a.js",))
+        result = self.bug_lane()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.names(self.work / "seeds" / "qjs"), sorted(SUBSET_QJS))
+        self.assertFalse((self.work / "seeds" / "v8").exists())
+        self.assertIn("upstream_seed_sets: no\n", (self.result / "versions.txt").read_text())
 
     def test_without_seed_count_the_seed_folders_stay_whole(self) -> None:
         calls = self.container("--validity", "--ruby-grammar", "json")
