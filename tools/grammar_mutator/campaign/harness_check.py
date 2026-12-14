@@ -315,12 +315,18 @@ def v8_cases(case: Case, other: Other) -> None:
     shim = b"var __v8native = function () { return function () {}; };\n"
     text = b'var u = __v8native("GetUndetectable")();\nif (u === undefined) throw new Error("no intrinsic");\n'
     case("intrinsic of the seed tool", [shim, text], OK, ERROR_NONE, len(text), 0)
+    # The intrinsics of the test suites that force an optimization run with
+    # no error (the case above shows that the harness gives the intrinsics)
     text = (
         b"function f(a) { return a + 1; }\n"
         b'__v8native("PrepareFunctionForOptimization")(f);\nf(1);\n'
         b'__v8native("OptimizeFunctionOnNextCall")(f);\nif (f(2) !== 3) throw new Error("x");\n'
     )
-    case("optimization intrinsics", [shim, text], OK, ERROR_NONE, len(text), 0)
+    case("optimization intrinsics run", [shim, text], OK, ERROR_NONE, len(text), 0)
+    # With --fuzzing, an intrinsic that is not on the fuzzing list gives
+    # undefined, not a syntax error
+    text = b'if (__v8native("NoSuchIntrinsic")(1) !== undefined) throw new Error("x");\n'
+    case("unknown intrinsic gives undefined", [shim, text], OK, ERROR_NONE, len(text), 0)
 
     # Bytes that are not valid JavaScript text: a result, no crash
     other("NUL byte", b"var a = 1;\x00\n")

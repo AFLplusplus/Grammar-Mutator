@@ -49,7 +49,7 @@
    writes each intrinsic call of the test suites as `__v8native("Name")(`,
    and the harness gives it back its form `%Name(` before the compile of
    each file (v8-natives.h). With --fuzzing, V8 runs only the intrinsics of
-   its fuzzing list, and an other intrinsic gives undefined.
+   its fuzzing list, and another intrinsic gives undefined.
 
    The exit code is that of d8: 1 for an unhandled exception or for a file
    that cannot be read, else 0.
@@ -341,7 +341,8 @@ int main(int argc, char **argv) {
 
         RunTasks(platform.get(), isolate);
         if (last)
-          stop = read_len > UINT32_MAX - 1 ? UINT32_MAX - 1 : (uint32_t)read_len;
+          stop = read_len > UINT32_MAX - 1 ? UINT32_MAX - 1
+                                           : (uint32_t)read_len;
 
       }
 

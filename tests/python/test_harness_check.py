@@ -155,6 +155,8 @@ class V8NativesTest(unittest.TestCase):
             b'__v8native("A-B")(f);',  # not a name
             b'__v8native("")(f);',  # no name
             b'__v8native("A',  # the end of the text
+            b'#__v8native("A")(f);',  # a private name
+            '\u00e9__v8native("A")(f);'.encode(),  # a name with a letter that is not ASCII
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.rewrite(text), text)

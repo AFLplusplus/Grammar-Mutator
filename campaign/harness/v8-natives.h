@@ -10,9 +10,16 @@
 
    Only the exact form changes: a name of letters, digits, `_`, and `$` that
    does not start with a digit, right after `__v8native("`, and `")(` right
-   after the name. `__v8native` must not come after a name character or a
-   `.`. Other uses (a mutated argument, no call) stay the no-op of shims.js.
-   The scan does not skip string literals or comments.
+   after the name. `__v8native` must not come after a name character, a
+   `.`, a `#` (a private name), or a byte that is not ASCII (a part of a
+   name). Other uses (a mutated argument, no call) stay the no-op of
+   shims.js.
+
+   The scan does not skip string literals or comments. A call at the start
+   of a line after an expression with no `;` changes its meaning: the
+   automatic semicolon does not come before `%`, so `a\n%Name(f)` is the
+   modulo `a % Name(f)`. The test suites put a `;` there, and a mutated input
+   can give a syntax error or another value, as any mutation can.
 
  */
 
@@ -42,8 +49,9 @@ static size_t gm_rewrite_natives(char *src, size_t len) {
   while (in < len) {
 
     if (len - in > prefix_len && memcmp(src + in, prefix, prefix_len) == 0 &&
-        (in == 0 ||
-         (!gm_native_name_char(src[in - 1], 0) && src[in - 1] != '.'))) {
+        (in == 0 || (!gm_native_name_char(src[in - 1], 0) &&
+                     src[in - 1] != '.' && src[in - 1] != '#' &&
+                     (unsigned char)src[in - 1] < 0x80))) {
 
       size_t name = in + prefix_len, end = name;
       while (end < len && gm_native_name_char(src[end], end == name))
