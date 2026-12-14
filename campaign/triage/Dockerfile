@@ -23,10 +23,12 @@ ARG MAKE_JOBS
 ARG DEBIAN_FRONTEND=noninteractive
 
 # The sanitizer runtimes of clang 18 (compiler-rt), at the version of the
-# clang of the campaign image: a runtime must match its compiler
+# clang of the campaign image: a runtime must match its compiler. The 32-bit
+# C library files and gcc-multilib (it gives /usr/include/asm for -m32) are
+# for the 32-bit JerryScript build (jerryscript-upstream32).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      "libclang-rt-18-dev=$(dpkg-query -W -f='${Version}' clang-18)" \
+      "libclang-rt-18-dev=$(dpkg-query -W -f='${Version}' clang-18)" libc6-dev-i386 gcc-multilib \
  && rm -rf /var/lib/apt/lists/*
 
 COPY san-clang /opt/triage/bin/san-clang
@@ -126,6 +128,42 @@ RUN for version in campaign upstream; do \
       && /opt/triage/bin/triage-check "$out/build-shell/lib/libjerry-core.a" "$out/jerry" "$TRIAGE_SHIMS" \
       || exit 1; \
     done
+
+# JerryScript upstream in a 32-bit build with the system allocator: each
+# engine object is a malloc() block, so ASan sees a use-after-free or an
+# overflow of one object (with the static engine heap, ASan sees only an
+# access past the whole heap). The engine stores each object pointer in its
+# 32-bit compressed pointer (--cpointer-32bit=on), so the build is 32-bit
+# (-m32). It has the options of the upstream build above and only the status
+# harness: the triage runs the jerryscript group on it too. The probe frees an
+# engine object and reads it: the build stops unless ASan reports it.
+COPY jerryscript-asan-probe.c /opt/triage/bin/jerryscript-asan-probe.c
+RUN out=/opt/triage/jerryscript-upstream32 \
+ && mkdir -p "$out" && cp -a /opt/triage/upstream/jerryscript "$out/src" \
+ && rm -rf "$out/src/build" "$out/src/build-status" \
+ && cd "$out/src" \
+ && { CC=/opt/triage/bin/san-clang python3 tools/build.py --toolchain= --profile=es.next \
+        --lto=off --stack-limit=32 --error-messages=on --line-info=on --vm-throw=on \
+        --jerry-cmdline=off --build-type=Debug --logging=on --compile-flag=-m32 --linker-flag=-m32 \
+        --system-allocator=on --cpointer-32bit=on --builddir="$out/build" \
+        -j "${MAKE_JOBS:-$(nproc)}" > "$out/build.log" 2>&1 \
+      || { tail -40 "$out/build.log"; exit 1; }; } \
+ && /opt/triage/bin/san-clang -m32 -I "$out/src/jerry-core/include" -I "$out/src/jerry-ext/include" \
+      -I /opt/campaign/harness -o "$out/jerry-status" /opt/campaign/harness/jerry-status.c \
+      "$out/build/lib/libjerry-ext.a" "$out/build/lib/libjerry-core.a" \
+      "$out/build/lib/libjerry-port.a" -lm \
+ && /opt/triage/bin/triage-check "$out/build/lib/libjerry-core.a" "$out/jerry-status" "$TRIAGE_SHIMS" \
+ && /opt/triage/bin/san-clang -m32 -I "$out/src/jerry-core/include" -o /tmp/jerry-probe \
+      /opt/triage/bin/jerryscript-asan-probe.c "$out/build/lib/libjerry-core.a" \
+      "$out/build/lib/libjerry-port.a" -lm \
+ && if ASAN_OPTIONS=detect_leaks=0 /tmp/jerry-probe > /tmp/jerry-probe.log 2>&1; then \
+      echo "jerryscript-upstream32: ASan cannot see a freed engine object" >&2; exit 1; \
+    fi \
+ && { grep -q heap-use-after-free /tmp/jerry-probe.log \
+      || { cat /tmp/jerry-probe.log >&2; echo "jerryscript-upstream32: the probe gave no use-after-free report" >&2; exit 1; }; } \
+ && rm -f /tmp/jerry-probe /tmp/jerry-probe.log \
+ && echo "jerryscript-upstream32: $(sed -n 's/^jerryscript-upstream: //p' /opt/triage/versions.txt) (32-bit, system allocator)" \
+      >> /opt/triage/versions.txt
 
 # mruby: the default build configuration, as the campaign build, with
 # MRB_DEBUG for the assertions (mrb_assert). The harness uses the flags of the

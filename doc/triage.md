@@ -49,7 +49,7 @@ at once and leaves no `README.md`.
 
 | Engine | Campaign build | Upstream build |
 |---|---|---|
-| JerryScript | v3.0.0 | `b7069350` (2025-10-08) |
+| JerryScript | v3.0.0 | `b7069350` (2025-10-08); also `jerryscript-upstream32` |
 | mruby | 4.0.0 | `39021c3e` (2026-12-13) |
 | QuickJS | `2788d71e` | `1cbb32a0` (2026-12-12) |
 
@@ -85,6 +85,20 @@ unchanged engine gives a false report on an empty input or a small program:
   build ends with a probe ([quickjs-asan-probe.c](../campaign/triage/quickjs-asan-probe.c)),
   which frees a small object and then reads it. The build stops if ASan gives
   no heap-use-after-free report (`check-asan-objects`).
+
+JerryScript keeps its objects in a static engine heap, so ASan sees only an
+access past the whole heap, not a use-after-free or an overflow of one
+object. The build `jerryscript-upstream32` uses the system allocator, where
+each engine object is a `malloc()` block. The engine stores each object
+pointer in a 32-bit compressed pointer, so a pointer must fit in 32 bits: the
+build is 32-bit (`-m32 --system-allocator=on --cpointer-32bit=on`), as the
+JerryScript fuzzing build of OSS-Fuzz is. It has the status harness only, and
+the triage runs the `jerryscript` group on it too. A key of this build counts
+as a key of the upstream code. Its build ends with a probe
+([jerryscript-asan-probe.c](../campaign/triage/jerryscript-asan-probe.c)) that
+frees an engine object and reads it: the build stops if ASan gives no
+heap-use-after-free report. The 32-bit build has smaller stack frames, so a
+deep recursion goes further before the stack limit.
 
 Each program ends its build with three checks. The engine library calls the
 ASan and UBSan checks. The program holds the ASan runtime. An empty input
