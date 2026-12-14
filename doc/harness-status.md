@@ -95,6 +95,7 @@ It compares the record with the expected record, and the exit code with that of 
 The error class is the `jerry_error_t` value of an unhandled exception (see the table of [QuickJS](#quickjs)).
 For a parse error, the stop offset is the location in the error message.
 For a run error, it is the location of the last throw in the input, exact only to the line.
+As in the shell, a file that is not valid UTF-8 is a syntax error (`SyntaxError`, stop offset `GM_STOP_NONE`): the engine takes only valid UTF-8.
 
 ### mruby
 
@@ -111,6 +112,7 @@ For the last file, the results are:
 | `GM_RESULT_OK` | 0 | As for an exception | The run called `exit` (only with the mruby-exit gem) |
 
 The error class is the place of the exception class in the list at the top of the file (4 is `NoMethodError`).
+The harness gets these classes before the first file runs, and keeps its own reference to each, so that a program that removes a constant (`NoMethodError = 2`) cannot change them or free them.
 For a parse error, the stop offset is the bad token if the token has one byte.
 The campaign image has the default build of mruby 4.0.0 with no mruby-exit gem, so there `exit` gives `GM_RESULT_ERROR` with `NoMethodError`.
 The harness compiles with the flags of `mruby-config`, because these flags change the data structures of mruby.

@@ -276,6 +276,27 @@ int main(int argc, char **argv) {
     cur_name = argv[i];
     throw_line = throw_column = 0;
 
+    // The engine takes only valid UTF-8. The shell checks each file first
+    // (jerry-ext/util/sources.c), and so does the fuzz harness of
+    // JerryScript (jerry-main/main-libfuzzer.c). Text that is not valid
+    // UTF-8 is a syntax error with no location, as in the shell.
+    if (!jerry_validate_string(src, (jerry_size_t)len, JERRY_ENCODING_UTF8)) {
+
+      if (last) {
+
+        result = GM_RESULT_SYNTAX;
+        error = (uint32_t)JERRY_ERROR_SYNTAX;
+        stop = GM_STOP_NONE;
+
+      }
+
+      fprintf(stderr,
+              "Unhandled exception: SyntaxError: Input is not a valid UTF-8 "
+              "encoded string.\n");
+      goto exit;
+
+    }
+
     jerry_parse_options_t options = {.options = JERRY_PARSE_HAS_SOURCE_NAME};
     options.source_name = jerry_string_sz(argv[i]);
     jerry_value_t parsed = jerry_parse(src, len, &options);

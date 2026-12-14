@@ -151,9 +151,13 @@ def jerry_cases(case: Case, other: Other) -> None:
 
     case("rejected promise", [b"Promise.reject(1);\n"], OK, ERROR_NONE, len(b"Promise.reject(1);\n"), 0)
 
+    # The engine takes only valid UTF-8 (the shell checks each file first:
+    # jerry-ext/util/sources.c), so text that is not valid UTF-8 is a
+    # syntax error with no location, as in the shell
+    case("invalid UTF-8", [b"var a = '\xff\xfe';\n"], SYNTAX, ERROR_SYNTAX, STOP_NONE, 1)
+
     # Bytes that are not valid JavaScript text: a result, no crash
     other("NUL byte", b"var a = 1;\x00\n")
-    other("invalid UTF-8", b"var a = '\xff\xfe';\n")
 
 
 def mruby_cases(case: Case, other: Other) -> None:
@@ -215,6 +219,11 @@ def mruby_cases(case: Case, other: Other) -> None:
     # The common work gives no report (the fork server has not started)
     case("error in an earlier file", [b"zz\n", b"puts 1\n"], NONE, MRB_NONE, STOP_NONE, 1)
     case("parse error in an earlier file", [b"b = )\n", b"puts 1\n"], NONE, MRB_NONE, STOP_NONE, 1)
+
+    # The program removes the constant of an error class, and the garbage
+    # collection then runs: the harness keeps its own reference to each error
+    # class, so it does not read a freed class
+    other("removed constant of an error class", b"NoMethodError = 2\nGC.start\nnil.zz\n")
 
     # Bytes that are not valid Ruby text: a result, no crash
     other("NUL byte", b"a = 1\x00\n")
