@@ -27,7 +27,7 @@ The `v8-fuzzilli` run needs the V8 image of the bug lane (see
 
 ```bash
 campaign/run-campaign.sh --seconds 86400 --runs v8-fuzzilli --repeat 8 \
-  --v8-image grammar-mutator-v8:REVISION
+  --parallel 0,1,2,3,4,5,6,7 --v8-image grammar-mutator-v8:REVISION
 ```
 
 ## The runs
@@ -54,7 +54,8 @@ Fuzzilli has no Ruby support, so there is no `ruby-fuzzilli` run.
 
 - All tools fuzz the same engine revision: JerryScript v3.0.0, mruby 4.0.0,
   and QuickJS `2788d71e`. Each target build starts from the source tarball
-  of the campaign image, with the same SHA-256.
+  of the campaign image, with the same SHA-256. For V8, all builds of one
+  `--v8-image` come from one V8 checkout at one commit.
 - Each tool runs in its documented setup. The sections below give each
   option that is not the default of the tool, and its reason.
 - Each run has the same time, and the steps that prepare the seeds do not
@@ -205,9 +206,11 @@ crashes to `outputs/signaled`, and the timeouts to `outputs/timeout`.
 FuzzilliCli --profile=PROFILE --storagePath=STORAGE [--resume] TARGET
 ```
 
-`PROFILE` is `jerryscript` or `qjs`. All other settings are the defaults of
-Fuzzilli and of its profile, for example 1 job and the mutation engine. The
-time limit of the profile is 250 ms. The options that are not defaults:
+`PROFILE` is `jerryscript`, `qjs`, or `v8`. All other settings are the
+defaults of Fuzzilli and of its profile, for example 1 job and the mutation
+engine. The time limit of the `jerryscript` and `qjs` profiles is 250 ms.
+The `v8` profile measures its time limit at the start, in the range 300 to
+900 ms (the AFL++ runs have 1000 ms). The options that are not defaults:
 
 - `--storagePath`: Fuzzilli writes its corpus, its crashes, and its settings
   there. Without it, Fuzzilli keeps no corpus for the replay.

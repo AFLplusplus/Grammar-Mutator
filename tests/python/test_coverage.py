@@ -618,6 +618,9 @@ class FolderTest(unittest.TestCase):
         self.assertEqual(r.folder_of("../../src/compiler/turboshaft/a.cc", 2), "src/compiler")
         self.assertEqual(r.folder_of("/src/p.c", 2), "src")
         self.assertEqual(r.folder_of("a.cc", 2), ".")
+        # Only the leading parts go away: a ".." in the path goes up one folder
+        self.assertEqual(r.folder_of("../../src/compiler/../objects/a.h", 3), "src/objects")
+        self.assertEqual(r.folder_of("./src/./ic/a.cc", 3), "src/ic")
 
     def test_folder_rows_give_the_regions_of_each_corpus_in_each_folder(self) -> None:
         a = folder_coverage({"compiler": (1, 1), "turboshaft": (0, 0), "wasm": (1, 0)})

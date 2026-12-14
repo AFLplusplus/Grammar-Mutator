@@ -103,7 +103,7 @@ Options:
                    seed sets that their upstream builds run
                    (campaign/seeds/quickjs-upstream.txt and v8-upstream.txt,
                    doc/triage.md); the other runs keep the committed sets
-  --v8-flags LIST  more V8 flags for the v8 runs: a list of --name or
+  --v8-flags LIST  more V8 flags for the v8-status runs: a list of --name or
                    --name=value, separated by commas (the variable
                    GM_V8_FLAGS of the V8 harness, doc/v8.md); the triage of
                    the campaign uses them again
@@ -620,7 +620,9 @@ for run in $(echo "$runs" | tr ',' ' '); do
       [ "$engine_build" != campaign ] || die "the run $run needs --engine-build upstream or upstream-san"
       ;;
     v8-fuzzilli)
-      [ -n "$v8_image" ] || die "the run $run needs --v8-image (d8 of Fuzzilli)"
+      # The image build takes d8 from the V8 image. With --no-build, the
+      # image of the other fuzzers already holds it.
+      [ -n "$v8_image" ] || [ "$no_build" = yes ] || die "the run $run needs --v8-image (d8 of Fuzzilli)"
       ;;
     js-afl-dict|js-nautilus|js-fuzzilli|js-fuzzilli-seeded) ;;
     ruby-afl-dict|ruby-nautilus) ;;
@@ -888,6 +890,9 @@ if [ "$resume" = yes ]; then
   same_value --harness shell "$harness"
   same_value --engine-build campaign "$engine_build"
   same_value --v8-flags none "${v8_flags:-none}"
+  # Another V8 image is another V8: the builds of the bug lane and d8 of
+  # Fuzzilli come from it
+  same_value --v8-image none "${v8_image:-none}"
   same_value --afl-timeout 1000 "$afl_timeout"
   # Stop if the option $1 (a flag) is in the command of the stopped campaign
   # and $2 is no, or the reverse

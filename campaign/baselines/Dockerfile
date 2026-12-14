@@ -243,8 +243,8 @@ RUN for grammar in javascript_new ruby_custom; do \
 COPY --from=v8pick /pick/ /opt/fuzzilli-targets/v8/
 RUN if [ -e /opt/fuzzilli-targets/v8/d8 ]; then \
       uv run --project /opt/campaign/python --frozen --no-dev \
-        python -m grammar_mutator.campaign.reprl check -- /opt/fuzzilli-targets/v8/d8 \
-      && /opt/fuzzilli/FuzzilliCli --profile=v8 --maxIterations=50 \
+        python -m grammar_mutator.campaign.reprl check -- /opt/fuzzilli-targets/v8/d8 || exit 1; \
+      /opt/fuzzilli/FuzzilliCli --profile=v8 --maxIterations=50 \
            --logLevel=warning /opt/fuzzilli-targets/v8/d8 > /tmp/fuzzilli-check.log 2>&1 \
       || { tail -40 /tmp/fuzzilli-check.log; exit 1; }; \
     fi

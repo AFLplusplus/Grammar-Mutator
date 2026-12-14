@@ -73,7 +73,8 @@ The campaign can also run the other fuzzers (see
   and `qjs-afl-dict`.
 - Nautilus: `js-nautilus`, `ruby-nautilus`, and `qjs-nautilus`.
 - Fuzzilli: `js-fuzzilli` and `qjs-fuzzilli`, and with the seeds,
-  `js-fuzzilli-seeded` and `qjs-fuzzilli-seeded`.
+  `js-fuzzilli-seeded` and `qjs-fuzzilli-seeded`. `v8-fuzzilli` runs on d8
+  of `--v8-image` (see [Other fuzzers](../baselines.md)).
 
 Each run fuzzes for 4 hours by default. Each AFL++ run uses
 `afl-fuzz -t 1000`. Each mutator run writes a statistics line every 60 s
@@ -134,7 +135,7 @@ to its section.
 | `--harness H` | `shell` | The target of the mixed runs and the AFL++ runs with a dictionary: `shell` or `status`. |
 | `--engine-build B` | `campaign` | The engines of the status runs: `campaign` (the versions of the comparison), `upstream`, or `upstream-san` (the bug lane: today's upstream engines, plain or with the sanitizers; see [Bug Lane](../triage.md#bug-lane)). |
 | `--upstream-seed-sets` | off | The bug lane only: the qjs and v8 runs take the seed sets of their upstream builds (see [Seed Sets of the Upstream Builds](../triage.md#seed-sets-of-the-upstream-builds)). |
-| `--v8-flags LIST` | none | The bug lane only: more V8 flags for the v8 runs, as `--name` or `--name=value` items separated by commas (the variable `GM_V8_FLAGS` of the V8 harness; see [V8](../v8.md)). The triage of the campaign replays the v8 inputs with the same flags. |
+| `--v8-flags LIST` | none | The bug lane only: more V8 flags for the `v8-status` runs, as `--name` or `--name=value` items separated by commas (the variable `GM_V8_FLAGS` of the V8 harness; see [V8](../v8.md)). The triage of the campaign replays the v8 inputs with the same flags. |
 | `--afl-timeout MS` | 1000 | The `afl-fuzz -t` of each AFL++ run, and the time limit of the validity check. |
 | `--mixed-dict` | off | Give each mixed run the grammar dictionary (`afl-fuzz -x`). |
 | `--mixed-no-det` | off | Give each mixed run `afl-fuzz -z` (no deterministic stage). |

@@ -1224,6 +1224,8 @@ plan_run() {
         *-fuzzilli) RUN_SEEDS=none ;;
       esac
       RUN_CORPUS=${RUN_DIR#"$WORK"/}/corpus
+      # Fuzzilli runs its own build of the engine
+      RUN_TARGET=("$RUN_FUZZILLI_TARGET")
       ;;
   esac
 }
@@ -1458,7 +1460,7 @@ start_checks() {
           if [ "$mode" = print ]; then
             echo "check: d8 of Fuzzilli $FUZZILLI_V8"
           elif [ ! -x "$FUZZILLI_V8" ]; then
-            die "$run needs d8 of Fuzzilli $FUZZILLI_V8 (run-campaign.sh --v8-image)"
+            die "$run needs d8 of Fuzzilli $FUZZILLI_V8: give run-campaign.sh a --v8-image with the build d8-fuzzilli (campaign/v8/build.sh)"
           fi
           checked="$checked$FUZZILLI_V8 "
           ;;

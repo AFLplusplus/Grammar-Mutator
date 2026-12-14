@@ -21,6 +21,7 @@ and as Markdown.
 from __future__ import annotations
 
 import json
+import posixpath
 import subprocess
 from collections import Counter
 from dataclasses import dataclass, field
@@ -544,11 +545,13 @@ def build_report(
 def folder_of(path: str, depth: int) -> str:
     """Return the folder of the source file PATH, cut to DEPTH parts.
 
-    The parts "..", ".", and "/" go away: a V8 file name is relative to the
-    build folder, for example ../../src/compiler/a.cc. A file with no folder
-    gives ".".
+    A ".." in the path goes up one folder. Then the leading parts "/" and
+    ".." go away: a V8 file name is relative to the build folder, for
+    example ../../src/compiler/a.cc. A file with no folder gives ".".
     """
-    parts = [part for part in PurePosixPath(path).parent.parts if part not in ("..", ".", "/")]
+    parts = list(PurePosixPath(posixpath.normpath(path)).parent.parts)
+    while parts and parts[0] in ("/", "..", "."):
+        parts.pop(0)
     return "/".join(parts[:depth]) or "."
 
 
