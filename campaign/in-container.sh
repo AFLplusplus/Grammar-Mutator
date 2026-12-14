@@ -803,6 +803,16 @@ if [ "$engine_build" != campaign ]; then
     esac
   done
 fi
+# The sets of the upstream builds are for the qjs and v8 runs
+if [ "$upstream_seed_sets" = yes ]; then
+  set_run=no
+  for run in "${selected[@]}"; do
+    case "$run" in
+      qjs-*|v8-*) set_run=yes ;;
+    esac
+  done
+  [ "$set_run" = yes ] || die "--upstream-seed-sets needs a qjs or v8 run"
+fi
 # The repeats of the selected runs, in the run order: the run name, or
 # <run>-1 to <run>-N with --repeat N. INSTANCE_RUN gives the run of a repeat.
 case "$repeat" in

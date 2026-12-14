@@ -305,7 +305,7 @@ that the limit leaves out. The campaign stops if the limit leaves no seed in
 a set. `versions.txt` holds the lines `seed_count` (`N` or `all`) and
 `seed_max_bytes` (`N` or `none`). With a limit, the line
 `seed_left_out: js=A qjs=B ruby=C` gives the number of seeds that it leaves
-out of each target.
+out of each target. With `--upstream-seed-sets`, the line also has `v8=D`.
 
 The subset tool also runs alone. It prints the number of copied files:
 

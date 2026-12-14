@@ -508,6 +508,10 @@ fi
 if [ "$upstream_seed_sets" = yes ]; then
   [ "$engine_build" != campaign ] || die "--upstream-seed-sets needs --engine-build upstream or upstream-san"
   [ "$new_seed_sets" = no ] || die "--upstream-seed-sets cannot go with --new-seed-sets"
+  case ",$runs," in
+    *,qjs-*|*,v8-*) ;;
+    *) die "--upstream-seed-sets needs a qjs or v8 run" ;;
+  esac
 fi
 # Only digits, no leading 0, and at most five digits, so that the number
 # test cannot overflow

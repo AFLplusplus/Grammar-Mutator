@@ -2164,6 +2164,10 @@ class RunCampaignOptionsTest(TempDirTest):
                 ["--upstream-seed-sets", "--engine-build", "upstream", "--harness", "status", "--new-seed-sets"],
                 "--upstream-seed-sets cannot go with --new-seed-sets",
             ),
+            (
+                ["--runs", "js-status", "--harness", "status", "--engine-build", "upstream", "--upstream-seed-sets"],
+                "--upstream-seed-sets needs a qjs or v8 run",
+            ),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -3563,6 +3567,10 @@ class RunCampaignRepeatTest(TempDirTest):
         same = ["--seconds", "60", "--runs", "js-status,js-mixed,js-afl-dict"]
         command = "campaign/run-campaign.sh --seconds 60 --runs js-status,js-mixed,js-afl-dict --ref HEAD"
         other = "is not the value of the stopped campaign"
+        # The seed sets of the upstream builds need a qjs or v8 run
+        qjs_same = ["--seconds", "60", "--runs", "qjs-status", "--harness", "status", "--engine-build", "upstream"]
+        qjs_command = "campaign/run-campaign.sh --seconds 60 --runs qjs-status --ref HEAD"
+        qjs_command += " --harness status --engine-build upstream"
         cases = [
             (command, [*same, "--harness", "status"], f"--resume: --harness status {other} (shell)"),
             (f"{command} --harness status", same, f"--resume: --harness shell {other} (status)"),
@@ -3573,13 +3581,13 @@ class RunCampaignRepeatTest(TempDirTest):
             (command, [*same, "--afl-dict-no-det"], "--resume: --afl-dict-no-det is not an option of the stopped"),
             (f"{command} --afl-dict-no-det", same, "--resume: the stopped campaign has --afl-dict-no-det"),
             (
-                f"{command} --harness status --engine-build upstream",
-                [*same, "--harness", "status", "--engine-build", "upstream", "--upstream-seed-sets"],
+                qjs_command,
+                [*qjs_same, "--upstream-seed-sets"],
                 "--resume: --upstream-seed-sets is not an option of the stopped campaign",
             ),
             (
-                f"{command} --harness status --engine-build upstream --upstream-seed-sets",
-                [*same, "--harness", "status", "--engine-build", "upstream"],
+                f"{qjs_command} --upstream-seed-sets",
+                qjs_same,
                 "--resume: the stopped campaign has --upstream-seed-sets",
             ),
         ]
@@ -4184,6 +4192,12 @@ class InContainerPlanTest(TempDirTest):
         result = self.plan("--runs", "qjs-status", "--harness", "status", "--upstream-seed-sets", env=env)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("--upstream-seed-sets needs --engine-build upstream or upstream-san", result.stderr)
+        # The sets are for the qjs and v8 runs only
+        result = self.plan(
+            "--runs", "js-status", "--harness", "status", "--engine-build", "upstream", "--upstream-seed-sets", env=env
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("--upstream-seed-sets needs a qjs or v8 run", result.stderr)
 
     def test_engine_build_uses_the_bug_lane_harnesses(self) -> None:
         triage = self.dir / "triage"
@@ -5218,24 +5232,37 @@ class InContainerSeedsTest(TempDirTest):
         )  # fmt: skip
 
     def test_upstream_seed_sets_replace_the_quickjs_set_and_give_v8_its_set(self) -> None:
-        self.upstream_sets(qjs=("c.js", "d.js"), v8=("a.js", "d.js"))
+        # e.js is in the V8 set only: no other set holds it
+        write(self.dir / "fixtures" / "js-fetch" / "suite" / "e.js", "e")
+        self.upstream_sets(qjs=("c.js", "d.js"), v8=("a.js", "d.js", "e.js"))
         result = self.bug_lane("--upstream-seed-sets")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         seeds = self.work / "seeds"
         self.assertEqual(self.names(seeds / "qjs"), ["c.js", "d.js"])
-        self.assertEqual(self.names(seeds / "v8"), ["a.js", "d.js"])
+        self.assertEqual(self.names(seeds / "v8"), ["a.js", "d.js", "e.js"])
         # The JavaScript set stays the committed set
         self.assertEqual(self.names(seeds / "js"), sorted(SUBSET_JS))
         # The tree parse reads all three sets, and each run gets the trees of its set
-        self.assertEqual(self.names(seeds / "js-qjs"), sorted(SUBSET_JS))
+        self.assertEqual(self.names(seeds / "js-qjs"), [*sorted(SUBSET_JS), "e.js"])
         (runs,) = (self.work / "runs").iterdir()
         self.assertEqual(self.names(runs / "qjs-status" / "default" / "trees"), ["c.js", "d.js"])
-        self.assertEqual(self.names(runs / "v8-status" / "default" / "trees"), ["a.js", "d.js"])
+        self.assertEqual(self.names(runs / "v8-status" / "default" / "trees"), ["a.js", "d.js", "e.js"])
         versions = (self.result / "versions.txt").read_text()
         self.assertIn("upstream_seed_sets: yes\n", versions)
         self.assertIn(f"seeds_v8_upstream_sha256: {collect.seed_sha(seeds / 'v8')}\n", versions)
         # The committed JavaScript and Ruby sets keep their check
         self.assertIn(f"seeds_javascript_sha256: {self.hashes['seeds_javascript_sha256']}\n", versions)
+
+    def test_seed_count_and_size_limit_cut_the_v8_set(self) -> None:
+        write(self.dir / "fixtures" / "js-fetch" / "suite" / "e.js", "a long seed")
+        self.upstream_sets(qjs=("c.js", "d.js"), v8=("a.js", "d.js", "e.js"))
+        result = self.bug_lane("--upstream-seed-sets", "--seed-count", "1", "--seed-max-bytes", "5")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # e.js is over the size limit, and the count keeps one of the others
+        self.assertEqual(len(self.names(self.work / "seeds" / "v8")), 1)
+        self.assertNotIn("e.js", self.names(self.work / "seeds" / "v8"))
+        self.assertIn("v8/e.js", (self.result / "seeds-left-out.txt").read_text().split())
+        self.assertRegex((self.result / "versions.txt").read_text(), r"seed_left_out: .* v8=1\n")
 
     def test_upstream_seed_sets_with_other_content_stop_the_campaign(self) -> None:
         self.upstream_sets(qjs=("c.js",), v8=("a.js",), wrong_hash=True)
