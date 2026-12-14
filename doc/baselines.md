@@ -22,6 +22,14 @@ campaign/run-campaign.sh --seconds 21600 --jobs 4 \
   --runs js-fuzzilli-seeded,qjs-fuzzilli-seeded --parallel 1,4
 ```
 
+The `v8-fuzzilli` run needs the V8 image of the bug lane (see
+[v8.md](v8.md)), which holds d8 of Fuzzilli:
+
+```bash
+campaign/run-campaign.sh --seconds 86400 --runs v8-fuzzilli --repeat 8 \
+  --v8-image grammar-mutator-v8:REVISION
+```
+
 ## The runs
 
 | Run | Tool | Target build | Grammar | Seeds |
@@ -36,6 +44,7 @@ campaign/run-campaign.sh --seconds 21600 --jobs 4 \
 | `js-fuzzilli-seeded` | Fuzzilli | JerryScript v3.0.0 with the Fuzzilli patch | none (FuzzIL) | the JavaScript seed set, compiled to FuzzIL |
 | `qjs-fuzzilli` | Fuzzilli | QuickJS `2788d71e` with the Fuzzilli patch and our patch | none (FuzzIL) | none |
 | `qjs-fuzzilli-seeded` | Fuzzilli | QuickJS `2788d71e` with the Fuzzilli patch and our patch | none (FuzzIL) | the QuickJS seed set, compiled to FuzzIL |
+| `v8-fuzzilli` | Fuzzilli | d8 of `--v8-image` (`d8-fuzzilli`, the V8 commit of the bug lane) | none (FuzzIL) | none |
 
 Fuzzilli has no Ruby support, so there is no `ruby-fuzzilli` run.
 
@@ -100,6 +109,16 @@ helpers with `js_std_add_helpers`. Before the context goes away, the loop
 runs all pending jobs, because a job keeps its context with no reference
 count. The JerryScript target starts its engine again for each script, so it
 has no such problem.
+
+V8 needs no patch: d8 has the REPRL interface and the coverage of Fuzzilli
+when its build has `v8_fuzzilli=true`. The V8 build script makes this d8
+with the options of `Targets/V8/fuzzbuild.sh`, at the V8 commit of the other
+V8 builds (`d8-fuzzilli`, see [v8.md](v8.md)). The image of the other
+fuzzers takes only d8 and `REVISION` from `--v8-image`, in
+`/opt/fuzzilli-targets/v8/`. d8 gets the REPRL check and the short Fuzzilli
+run of the other targets. `versions.txt` records the V8 commit
+(`fuzzilli_v8`). Fuzzilli gives d8 the flags of its `v8` profile, so
+`--v8-flags` is only for the `v8-status` runs.
 
 ### Nautilus builds of the targets
 

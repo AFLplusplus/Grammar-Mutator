@@ -64,6 +64,7 @@ RUN_ORDER = (
     "qjs-nautilus",
     "qjs-fuzzilli",
     "qjs-fuzzilli-seeded",
+    "v8-fuzzilli",
 )
 
 # The tool of an AFL++ run. A run without a tool line is a run of AFL++ too.
