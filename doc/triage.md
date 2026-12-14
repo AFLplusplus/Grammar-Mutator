@@ -206,7 +206,8 @@ suites in `FETCH`):
      -- /opt/triage/bug/quickjs-upstream/qjs-status FETCH/shims.js @@
    ```
 
-   For V8, use `-t 2000` and `/opt/triage/bug/v8-upstream/v8-status`.
+   For V8, use `/opt/triage/bug/v8-upstream/v8-status`. Both use `-t 1000`, the
+   time limit of the runs, so the set has no seed that times out in a run.
 
 3. Write the sorted names of `CMIN` to the list, and the `collect seed-sha`
    of each selected set to `hashes-upstream.txt`.
