@@ -2,10 +2,12 @@
 # Build V8 for the bug lane: the status harness (campaign/harness/v8-status.cc)
 # as a target of the V8 build, in two builds. See doc/v8.md.
 #
-# Usage: campaign/v8/build.sh WORK AFL_RT [REVISION]
+# Usage: campaign/v8/build.sh WORK AFL_SRC [REVISION]
 #   WORK      a folder with room (about 80 GB): depot_tools, v8, and out/
-#   AFL_RT    afl-compiler-rt.o of AFL++ (the runtime of trace-pc-guard and
-#             of the fork server)
+#   AFL_SRC   the AFL++ source folder (include/ and instrumentation/): the
+#             script compiles afl-compiler-rt.o (the runtime of trace-pc-guard
+#             and of the fork server) with the compiler and the system root
+#             of the V8 build, so that it links with V8
 #   REVISION  a V8 commit (default: the head of main)
 #
 # The builds:
@@ -19,12 +21,12 @@
 # compiler and the system root of the build.
 set -euo pipefail
 
-[ $# -ge 2 ] || { echo "Usage: $0 WORK AFL_RT [REVISION]" >&2; exit 2; }
+[ $# -ge 2 ] || { echo "Usage: $0 WORK AFL_SRC [REVISION]" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 harness=$here/../harness
 status_header=$here/../../include/grammar_mutator_status.h
 work=$1
-afl_rt=$(realpath "$2")
+afl_src=$(realpath "$2")
 revision=${3:-}
 jobs=${JOBS:-$(nproc)}
 
@@ -53,7 +55,13 @@ gclient sync -D -j "$jobs"
 # trace-pc-guard and the fork server.
 mkdir -p samples/gm
 cp "$harness/v8-status.cc" "$status_header" samples/gm/
-cp "$afl_rt" samples/gm/afl-compiler-rt.o
+# The runtime of AFL++ with the C library of the system root of V8 (an object
+# of the host C library can need newer symbols, for example __isoc23_strtol)
+sysroot=$(find build/linux -maxdepth 1 -name 'debian_*_amd64-sysroot' | head -n 1)
+[ -n "$sysroot" ] || { echo "no system root of the V8 build in build/linux" >&2; exit 1; }
+third_party/llvm-build/Release+Asserts/bin/clang --sysroot="$sysroot" -O3 -fPIC -w \
+  -I "$afl_src/include" -I "$afl_src/instrumentation" -DVERSION='"++"' -DAFL_PATH='""' -DBIN_PATH='""' \
+  -c "$afl_src/instrumentation/afl-compiler-rt.o.c" -o samples/gm/afl-compiler-rt.o
 # The V8 checkout of an earlier build can hold an older target: start again
 # from the BUILD.gn of the commit
 git checkout -q -- BUILD.gn
