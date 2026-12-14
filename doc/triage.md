@@ -195,6 +195,8 @@ suites in `FETCH`):
    ```
 
    For V8, use the command `/opt/triage/bug/v8-upstream/v8-status {shims} {seed}`.
+   The V8 build runs the intrinsics of the seeds (see [V8](v8.md)), so the
+   set keeps the V8 tests whose forced optimizations add coverage.
 
 2. Put the kept seeds of 51,200 bytes or less in one folder, and minimize
    them on the AFL++ build of the bug lane:
