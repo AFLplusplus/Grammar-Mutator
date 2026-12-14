@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build V8 for the bug lane: the status harness (campaign/harness/v8-status.cc)
-# as a target of the V8 build, in two builds. See doc/v8.md.
+# as a target of the V8 build, in three builds, and d8 for Fuzzilli. See
+# doc/v8.md.
 #
 # Usage: campaign/v8/build.sh WORK AFL_SRC [REVISION]
 #   WORK      a folder with room (about 80 GB): depot_tools, v8, and out/
@@ -14,9 +15,13 @@
 #   v8-upstream      no debug build, DCHECKs and heap checks on, the coverage
 #                    of trace-pc-guard for AFL++
 #   v8-upstream-san  the same with ASan
-# The outputs: WORK/out/v8-upstream/v8-status, WORK/out/v8-upstream-san/
-# v8-status with the shared libraries of its build, and WORK/out/REVISION
-# (the V8 commit and version).
+#   v8-cov           the source coverage of clang (no AFL++), for the replay
+#   d8-fuzzilli      d8 with the options of Targets/V8/fuzzbuild.sh of
+#                    Fuzzilli (v8_fuzzilli=true), for the v8-fuzzilli runs
+# The outputs: WORK/out/<build>/v8-status (d8-fuzzilli: WORK/out/d8-fuzzilli/
+# d8) with the shared libraries of its build, WORK/out/llvm/ (llvm-profdata
+# and llvm-cov of the V8 compiler, which read the profiles of v8-cov), and
+# WORK/out/REVISION (the V8 commit and version).
 #
 # The machine needs git, python3, curl, and xz. The V8 tools download the
 # compiler and the system root of the build.
@@ -49,6 +54,24 @@ cd v8
 git fetch -q origin main
 git checkout -q --detach "${revision:-origin/main}"
 gclient sync -D -j "$jobs"
+# The compiler of V8. "update.py --package=coverage_tools" replaces this
+# folder with the coverage tools, so an earlier run of it can leave a folder
+# with no clang: then fetch the compiler again.
+if [ ! -x "third_party/llvm-build/Release+Asserts/bin/clang" ]; then
+  rm -rf "third_party/llvm-build/Release+Asserts"
+  python3 tools/clang/scripts/update.py
+fi
+# llvm-profdata and llvm-cov of the V8 compiler (the profile format of v8-cov
+# must match them), from the coverage package of the same compiler revision,
+# in a folder of their own
+clang_revision=$(python3 tools/clang/scripts/update.py --print-revision)
+cov_tools=$work/llvm-coverage-$clang_revision
+if [ ! -d "$cov_tools" ]; then
+  mkdir -p "$cov_tools.tmp"
+  curl -fsSL "https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/llvm-code-coverage-$clang_revision.tar.xz" \
+    | tar -xJ -C "$cov_tools.tmp"
+  mv "$cov_tools.tmp" "$cov_tools"
+fi
 
 # The harness, the status header, and the AFL++ runtime go into the V8 tree.
 # The target of the harness goes at the end of BUILD.gn, once, as the target
@@ -70,6 +93,19 @@ if ! grep -q 'v8_executable("gm_v8_status")' BUILD.gn; then
   cat >> BUILD.gn <<'EOF'
 
 # The status harness of the Grammar-Mutator bug lane (campaign/v8/build.sh)
+v8_executable("gm_v8_status_cov") {
+  # The coverage build: no AFL++ runtime, no deferred fork server
+  sources = [ "samples/gm/v8-status.cc" ]
+  include_dirs = [ "samples/gm" ]
+  configs = [ ":internal_config_base" ]
+  deps = [
+    ":v8",
+    ":v8_libbase",
+    ":v8_libplatform",
+    "//build/win:default_exe_manifest",
+  ]
+}
+
 v8_executable("gm_v8_status") {
   # The object file of the AFL++ runtime goes to the link as a source: the
   # template of v8_executable sets ldflags itself
@@ -93,22 +129,52 @@ fi
 common='is_debug=false dcheck_always_on=true v8_enable_verify_heap=true
   v8_use_external_startup_data=false icu_use_data_file=false
   is_component_build=false treat_warnings_as_errors=false symbol_level=1
-  target_cpu="x64" sanitizer_coverage_flags="trace-pc-guard"'
-for build in v8-upstream v8-upstream-san; do
-  args=$common
-  [ "$build" = v8-upstream ] || args="$args is_asan=true"
+  target_cpu="x64"'
+afl_cov='sanitizer_coverage_flags="trace-pc-guard"'
+for build in v8-upstream v8-upstream-san v8-cov d8-fuzzilli; do
+  case $build in
+    v8-upstream) args="$common $afl_cov"; target=gm_v8_status ;;
+    v8-upstream-san) args="$common $afl_cov is_asan=true"; target=gm_v8_status ;;
+    v8-cov) args="$common use_clang_coverage=true"; target=gm_v8_status_cov ;;
+    # The options of Targets/V8/fuzzbuild.sh of Fuzzilli
+    d8-fuzzilli) args="$common $afl_cov v8_static_library=true v8_enable_partition_alloc=false v8_fuzzilli=true"; target=d8 ;;
+  esac
   gn gen "out/$build" --args="$(echo "$args" | tr '\n' ' ')"
-  autoninja -C "out/$build" -j "$jobs" gm_v8_status
+  autoninja -C "out/$build" -j "$jobs" "$target"
   mkdir -p "$work/out/$build"
-  cp "out/$build/gm_v8_status" "$work/out/$build/v8-status"
+  if [ "$build" = d8-fuzzilli ]; then
+    cp "out/$build/d8" "$work/out/$build/d8"
+  else
+    cp "out/$build/$target" "$work/out/$build/v8-status"
+  fi
   # The ASan build needs libsanitizer_shared_hooks.so next to the harness
   # (its run path is $ORIGIN)
   find "out/$build" -maxdepth 1 -name '*.so' -exec cp {} "$work/out/$build/" \;
-  # afl-fuzz starts the fork server late only if the program holds this text
-  # (see v8-status.cc); without it, each run starts V8 again
+done
+# afl-fuzz starts the fork server late only if the program holds this text
+# (see v8-status.cc); without it, each run starts V8 again
+for build in v8-upstream v8-upstream-san; do
   grep -q -a '##SIG_AFL_DEFER_FORKSRV##' "$work/out/$build/v8-status" \
     || { echo "$build: the harness has no marker of the deferred start" >&2; exit 1; }
 done
+mkdir -p "$work/out/llvm"
+for tool in llvm-profdata llvm-cov; do
+  path=$(find "$cov_tools" -type f -name "$tool" | head -n 1)
+  [ -n "$path" ] || { echo "no $tool in the coverage package $cov_tools" >&2; exit 1; }
+  cp "$path" "$work/out/llvm/$tool"
+done
+check=$(mktemp -d)
+printf 'function f(a) { return a + 1; }\nfor (let i = 0; i < 200; i++) f(i);\n' > "$check/hot.js"
+# The coverage build writes a profile that its llvm-cov reads
+LLVM_PROFILE_FILE="$check/cov.profraw" "$work/out/v8-cov/v8-status" "$check/hot.js"
+"$work/out/llvm/llvm-profdata" merge -o "$check/cov.profdata" "$check/cov.profraw"
+"$work/out/llvm/llvm-cov" report -instr-profile="$check/cov.profdata" "$work/out/v8-cov/v8-status" | grep '^TOTAL' \
+  || { echo "v8-cov: llvm-cov gives no totals" >&2; exit 1; }
+# d8 has the built-in function of Fuzzilli (v8_fuzzilli=true). Without the
+# channel of Fuzzilli, FUZZILLI_PRINT writes to stdout.
+grep -q gm-fuzzilli-ok < <("$work/out/d8-fuzzilli/d8" -e 'fuzzilli("FUZZILLI_PRINT", "gm-fuzzilli-ok")' 2> /dev/null) \
+  || { echo "d8-fuzzilli: d8 has no fuzzilli() function" >&2; exit 1; }
+rm -rf "$check"
 {
   echo "v8-upstream: $(git rev-parse HEAD)"
   echo "v8-version: $(sed -n 's/^#define V8_\(MAJOR\|MINOR\|BUILD\|PATCH\)_VERSION \([0-9]*\)$/\2/p' include/v8-version.h | paste -sd.)"
