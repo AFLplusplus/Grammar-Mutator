@@ -77,6 +77,17 @@ RUN { echo '#!/bin/sh'; \
       echo 'ASAN_OPTIONS=detect_leaks=0 "$@" /tmp/triage-empty'; \
       echo 'rm -f /tmp/triage-empty'; } > /opt/triage/bin/triage-check \
  && chmod 755 /opt/triage/bin/triage-check
+# check-no-arenas LIBRARY: stop if a QuickJS library holds the code of the
+# QuickJS arena allocator (js_malloc_new_arena). ASan cannot see a memory error
+# inside an arena, so a sanitizer build of QuickJS must use malloc() for all
+# blocks.
+RUN { echo '#!/bin/sh'; \
+      echo '# check-no-arenas: stop if a QuickJS library has its arena allocator. Usage: check-no-arenas LIBRARY'; \
+      echo 'if nm "$1" 2>/dev/null | grep -q " js_malloc_new_arena$"; then'; \
+      echo '  echo "$1 has the arena allocator of QuickJS: ASan cannot see small objects" >&2'; \
+      echo '  exit 1'; \
+      echo 'fi'; } > /opt/triage/bin/check-no-arenas \
+ && chmod 755 /opt/triage/bin/check-no-arenas
 
 # JerryScript: the options of the build of the status harness (build-status
 # in campaign/Dockerfile), and the Debug build type, which keeps the
@@ -137,15 +148,21 @@ RUN for version in campaign upstream; do \
 # libquickjs.a, the library of the harness, and the shell (qjs). The default
 # build keeps the assertions (no NDEBUG). In the upstream code, the module loader takes
 # the import attributes (QJS_STATUS_IMPORT_ATTRIBUTES in the harness).
+# The upstream code puts each block of 512 bytes or less in an arena of its
+# own allocator, so ASan cannot see a memory error in a small object. It uses
+# malloc() for all blocks only if __SANITIZE_ADDRESS__ is defined, and clang
+# 18 does not define it with -fsanitize=address: SAN_DEFINES gives it, and
+# check_no_arenas stops the build if the arena code is still there.
 RUN for version in campaign upstream; do \
       src=/opt/quickjs-2788d71e; [ "$version" = campaign ] || src=/opt/triage/upstream/quickjs; \
       out=/opt/triage/quickjs-$version; \
       mkdir -p "$out" && cp -a "$src" "$out/src" \
       && cd "$out/src" \
       && make clean > /dev/null \
-      && make -j"${MAKE_JOBS:-$(nproc)}" CC=/opt/triage/bin/san-clang CONFIG_CLANG=y CONFIG_LTO= \
-           libquickjs.a qjs > "$out/build.log" 2>&1 \
+      && SAN_DEFINES=-D__SANITIZE_ADDRESS__=1 make -j"${MAKE_JOBS:-$(nproc)}" CC=/opt/triage/bin/san-clang \
+           CONFIG_CLANG=y CONFIG_LTO= libquickjs.a qjs > "$out/build.log" 2>&1 \
       || { tail -40 "$out/build.log"; exit 1; }; \
+      /opt/triage/bin/check-no-arenas "$out/src/libquickjs.a" || exit 1; \
       attrs=; [ "$version" = campaign ] || attrs=-DQJS_STATUS_IMPORT_ATTRIBUTES; \
       /opt/triage/bin/san-clang $attrs -I "$out/src" -I /opt/campaign/harness -o "$out/qjs-status" \
         /opt/campaign/harness/qjs-status.c "$out/src/libquickjs.a" -lm -ldl -lpthread \
@@ -200,9 +217,10 @@ RUN for kind in upstream upstream-san; do \
       mkdir -p "$out" && cp -a /opt/triage/upstream/quickjs "$out/src" \
       && cd "$out/src" \
       && make clean > /dev/null \
-      && SAN_CC=afl-clang-fast make -j"${MAKE_JOBS:-$(nproc)}" CC=$cc CONFIG_CLANG=y CONFIG_LTO= libquickjs.a \
-           > "$out/build.log" 2>&1 \
+      && SAN_CC=afl-clang-fast SAN_DEFINES=-D__SANITIZE_ADDRESS__=1 make -j"${MAKE_JOBS:-$(nproc)}" CC=$cc \
+           CONFIG_CLANG=y CONFIG_LTO= libquickjs.a > "$out/build.log" 2>&1 \
       || { tail -40 "$out/build.log"; exit 1; }; \
+      { [ "$kind" = upstream ] || /opt/triage/bin/check-no-arenas "$out/src/libquickjs.a"; } || exit 1; \
       SAN_CC=afl-clang-fast $cc -O2 -DQJS_STATUS_IMPORT_ATTRIBUTES -I "$out/src" -I /opt/campaign/harness \
         -o "$out/qjs-status" /opt/campaign/harness/qjs-status.c "$out/src/libquickjs.a" -lm -ldl -lpthread \
       && ASAN_OPTIONS=detect_leaks=0 "$out/qjs-status" "$TRIAGE_SHIMS" /dev/null || exit 1; \
