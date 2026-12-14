@@ -33,7 +33,12 @@ cd "$work"
 if [ ! -d depot_tools ]; then
   git clone -q --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git
 fi
-export PATH=$work/depot_tools:$PATH DEPOT_TOOLS_UPDATE=0
+export PATH=$work/depot_tools:$PATH
+# The first use sets up the Python of depot_tools; later uses do not update it
+if [ ! -e depot_tools/python3_bin_reldir.txt ]; then
+  (cd depot_tools && ./ensure_bootstrap)
+fi
+export DEPOT_TOOLS_UPDATE=0
 if [ ! -d v8 ]; then
   fetch v8
 fi
