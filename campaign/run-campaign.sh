@@ -101,6 +101,10 @@ Options:
                    seed sets that their upstream builds run
                    (campaign/seeds/quickjs-upstream.txt and v8-upstream.txt,
                    doc/triage.md); the other runs keep the committed sets
+  --v8-flags LIST  more V8 flags for the v8 runs: a list of --name or
+                   --name=value, separated by commas (the variable
+                   GM_V8_FLAGS of the V8 harness, doc/v8.md); the triage of
+                   the campaign uses them again
   --afl-timeout MS the time limit of one run of the target in ms, from 5 to
                    10000: the afl-fuzz -t of each AFL++ run, and the time
                    limit of the validity check (default: 1000)
@@ -305,6 +309,8 @@ engine_build=campaign
 v8_image=
 # yes: the qjs and v8 runs take the seed sets of the upstream builds
 upstream_seed_sets=no
+# More V8 flags of the v8 runs (--v8-flags), separated by commas
+v8_flags=
 afl_timeout=1000
 mixed_dict=no
 mixed_no_det=no
@@ -354,6 +360,7 @@ while [ $# -gt 0 ]; do
     --harness) [ $# -ge 2 ] || die "--harness needs a value"; harness=$2; run_options="$run_options --harness"; shift ;;
     --engine-build) [ $# -ge 2 ] || die "--engine-build needs a value"; engine_build=$2; run_options="$run_options --engine-build"; shift ;;
     --upstream-seed-sets) upstream_seed_sets=yes; run_options="$run_options --upstream-seed-sets" ;;
+    --v8-flags) [ $# -ge 2 ] && [ -n "$2" ] || die "--v8-flags needs a value"; v8_flags=$2; run_options="$run_options --v8-flags"; shift ;;
     --v8-image) [ $# -ge 2 ] && [ -n "$2" ] || die "--v8-image needs a value"; v8_image=$2; run_options="$run_options --v8-image"; shift ;;
     --afl-timeout)
       [ $# -ge 2 ] || die "--afl-timeout needs a value"
@@ -511,6 +518,37 @@ if [ "$upstream_seed_sets" = yes ]; then
   case ",$runs," in
     *,qjs-*|*,v8-*) ;;
     *) die "--upstream-seed-sets needs a qjs or v8 run" ;;
+  esac
+fi
+# --v8-flags: each item is --name or --name=value, so the list has no space
+# and the harness can split it
+if [ -n "$v8_flags" ]; then
+  case "$v8_flags" in
+    ,*|*,|*,,*) die "--v8-flags: $v8_flags is not a list of V8 flags" ;;
+  esac
+  # Split at the commas only, with no file name patterns
+  set -f
+  old_ifs=$IFS
+  IFS=,
+  for flag in $v8_flags; do
+    name=${flag#--}
+    value=
+    case "$flag" in
+      *=*) name=${name%%=*}; value=${flag#*=} ;;
+    esac
+    bad=no
+    case "$flag" in --*) ;; *) bad=yes ;; esac
+    case "$name" in ''|*[!A-Za-z0-9_-]*) bad=yes ;; esac
+    case "$flag" in
+      *=*) case "$value" in ''|*[!A-Za-z0-9_.:+-]*) bad=yes ;; esac ;;
+    esac
+    [ "$bad" = no ] || die "--v8-flags: $flag is not a V8 flag (--name or --name=value, separated by commas)"
+  done
+  IFS=$old_ifs
+  set +f
+  case ",$runs," in
+    *,v8-*) ;;
+    *) die "--v8-flags needs a v8 run" ;;
   esac
 fi
 # Only digits, no leading 0, and at most five digits, so that the number
@@ -843,6 +881,7 @@ if [ "$resume" = yes ]; then
   same_value --fuzzilli-max-instructions 10000 "$fuzzilli_max_instructions"
   same_value --harness shell "$harness"
   same_value --engine-build campaign "$engine_build"
+  same_value --v8-flags none "${v8_flags:-none}"
   same_value --afl-timeout 1000 "$afl_timeout"
   # Stop if the option $1 (a flag) is in the command of the stopped campaign
   # and $2 is no, or the reverse
@@ -1139,6 +1178,9 @@ fi
 if [ "$upstream_seed_sets" = yes ]; then
   command_line="$command_line --upstream-seed-sets"
 fi
+if [ -n "$v8_flags" ]; then
+  command_line="$command_line --v8-flags $v8_flags"
+fi
 if [ "$afl_timeout" != 1000 ]; then
   command_line="$command_line --afl-timeout $afl_timeout"
 fi
@@ -1207,6 +1249,7 @@ else
     echo "seed_max_bytes: $seed_max_bytes"
     echo "token_dict: $token_dict"
     echo "donor_snippets: $donor_snippets"
+    echo "v8_flags: ${v8_flags:-none}"
     for pair in $envs; do
       echo "env_${pair%%=*}: ${pair#*=}"
     done
@@ -1286,6 +1329,9 @@ if [ "$engine_build" != campaign ]; then
 fi
 if [ "$upstream_seed_sets" = yes ]; then
   set -- "$@" --upstream-seed-sets
+fi
+if [ -n "$v8_flags" ]; then
+  set -- "$@" --v8-flags "$v8_flags"
 fi
 
 # The container cannot see the CPU model of the host on all machines

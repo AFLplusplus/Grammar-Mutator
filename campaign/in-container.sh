@@ -15,6 +15,7 @@
 #                        [--afl-dict-no-det]
 #                        [--seed-count N] [--seed-max-bytes N] [--token-dict]
 #                        [--donor-snippets] [--upstream-seed-sets]
+#                        [--v8-flags LIST]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
 #                        [--ruby-grammar GRAMMAR] [--afl-timeout MS]
 #                        [--env NAME=VALUE]... [--validity-targets LIST]
@@ -358,6 +359,9 @@ engine_build=campaign
 # yes: the qjs runs and the v8 runs take the seed sets of the upstream builds
 # (campaign/seeds/quickjs-upstream.txt and v8-upstream.txt)
 upstream_seed_sets=no
+# More V8 flags of the v8 runs, separated by commas (--v8-flags). The runs
+# get them with spaces in GM_V8_FLAGS. run-campaign.sh checks them.
+v8_flags=
 afl_timeout=1000
 mixed_dict=no
 mixed_no_det=no
@@ -404,6 +408,7 @@ while [ $# -gt 0 ]; do
     --harness) harness=$2; shift ;;
     --engine-build) engine_build=$2; shift ;;
     --upstream-seed-sets) upstream_seed_sets=yes ;;
+    --v8-flags) v8_flags=$2; shift ;;
     --afl-timeout) afl_timeout=$2; shift ;;
     --mixed-dict) mixed_dict=yes ;;
     --mixed-no-det) mixed_no_det=yes ;;
@@ -552,6 +557,27 @@ select_ruby_mutator "$ruby_grammar"
 
 collect() {
   "${PY[@]}" -m grammar_mutator.campaign.collect "$@"
+}
+
+# Print the V8 flags (with spaces) of the campaigns below the folder $1 that
+# have v8 runs: the v8_flags line of their versions.txt (none for a campaign
+# without the line). Stop if two of these campaigns have other flags.
+triage_v8_flags() {
+  local file value values=
+  while IFS= read -r file; do
+    grep -q -- '^command: .* --runs [^ ]*v8-' "$file" || continue
+    value=$(sed -n 's/^v8_flags: //p' "$file" | head -n 1)
+    value=${value:-none}
+    case " $values " in
+      *" $value "*) ;;
+      *) values="$values${values:+ }$value" ;;
+    esac
+  done < <(find "$1" -name versions.txt | LC_ALL=C sort)
+  case "$values" in
+    *" "*) die "the v8 runs below $1 have other --v8-flags (${values// /, }); triage each campaign apart" ;;
+    ''|none) echo "" ;;
+    *) echo "${values//,/ }" ;;
+  esac
 }
 
 # The process of the long step that is active now
@@ -711,6 +737,8 @@ triage_main() {
   # A group is an engine (the inputs of the status harness) or <engine>-shell
   # (the inputs of the shell). The shells get the arguments of the runs.
   shims=$TOOLS/python/tools/grammar_mutator/seeds/shims.js
+  # The v8 inputs run with the V8 flags of their campaign (--v8-flags)
+  v8_run_flags=$(triage_v8_flags "$triage") || exit 1
   for folder in "$@"; do
     group=$(basename "$folder")
     case "$group" in
@@ -728,10 +756,14 @@ triage_main() {
     if [ "$engine" = v8 ]; then
       versions=(upstream)
     fi
+    run_env=()
+    if [ "$engine" = v8 ]; then
+      run_env=(env GM_V8_FLAGS="$v8_run_flags")
+    fi
     for version in "${versions[@]}"; do
       build=$group-$version
       log "run the inputs of $group on $build"
-      step "${PY[@]}" -m grammar_mutator.campaign.triage run "$folder" "$RESULT" --build "$build" \
+      step ${run_env[@]+"${run_env[@]}"} "${PY[@]}" -m grammar_mutator.campaign.triage run "$folder" "$RESULT" --build "$build" \
         -- "$TRIAGE/$engine-$version/${target[0]}" "${target[@]:1}" @@ \
         || die "the run of the inputs on $build failed"
     done
@@ -812,6 +844,16 @@ if [ "$upstream_seed_sets" = yes ]; then
     esac
   done
   [ "$set_run" = yes ] || die "--upstream-seed-sets needs a qjs or v8 run"
+fi
+# The V8 flags need a run that uses them
+if [ -n "$v8_flags" ]; then
+  v8_run=no
+  for run in "${selected[@]}"; do
+    case "$run" in
+      v8-*) v8_run=yes ;;
+    esac
+  done
+  [ "$v8_run" = yes ] || die "--v8-flags needs a v8 run"
 fi
 # The repeats of the selected runs, in the run order: the run name, or
 # <run>-1 to <run>-N with --repeat N. INSTANCE_RUN gives the run of a repeat.
@@ -1041,6 +1083,7 @@ plan_run() {
   RUN_AFL_DICT=no
   RUN_AFL_ARGS=()
   RUN_TOKEN_DICT=
+  RUN_V8_FLAGS=
   RUN_NAMES_DICT=
   RUN_DONOR_DIR=
   case "$RUN_BASE" in
@@ -1082,6 +1125,7 @@ plan_run() {
       if [ "$upstream_seed_sets" = yes ]; then
         RUN_SEEDS=$SEEDS/v8
       fi
+      RUN_V8_FLAGS=${v8_flags//,/ }
       RUN_LIBRARY=/opt/gm-js/libgrammarmutator-javascript.so
       RUN_TARGET=("$V8_STATUS" "$SEEDS/shims.js" @@)
       status_target=("$V8_STATUS" "$SEEDS/shims.js" @@)
@@ -1427,6 +1471,9 @@ if [ "$dry_run" = yes ]; then
     fi
     if [ -n "$RUN_DONOR_DIR" ]; then
       echo "donor_dir: $RUN_DONOR_DIR"
+    fi
+    if [ -n "$RUN_V8_FLAGS" ]; then
+      echo "v8_flags: $RUN_V8_FLAGS"
     fi
     case "$RUN_KIND" in
       mutator|afl-dict)
@@ -2084,6 +2131,13 @@ start_run() {
           if [ -z "$left" ]; then
             echo "donor_snippets: $(sed -n 's/^snippets=//p' "$(donor_folder "$run")/make.txt")" >> "$dest/run.txt"
           fi
+        fi
+      fi
+      # The V8 flags of the run (--v8-flags): the V8 harness reads them
+      if [ -n "$RUN_V8_FLAGS" ]; then
+        run_env+=(GM_V8_FLAGS="$RUN_V8_FLAGS")
+        if [ -z "$left" ]; then
+          echo "v8_flags: $RUN_V8_FLAGS" >> "$dest/run.txt"
         fi
       fi
       # The dictionary of the grammar of the target (see plan_run). A run
