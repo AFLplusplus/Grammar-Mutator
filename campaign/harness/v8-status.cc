@@ -37,6 +37,14 @@
    reads the last file. --no-hard-abort makes a failed CHECK or DCHECK end
    with abort() (SIGABRT), so that a sanitizer prints the stack.
 
+   The other flags are those of the V8 fuzzers (Fuzzilli and ClusterFuzz):
+   --fuzzing makes the intrinsics fail silently on invalid use,
+   --jit-fuzzing lowers the call counts at which V8 optimizes a function
+   (short inputs then reach Maglev and Turbofan), and --js-staging turns on
+   the features that are nearly ready to ship. The environment variable
+   GM_V8_FLAGS gives more flags after these, for example to check a report
+   without a flag (GM_V8_FLAGS=--no-jit-fuzzing).
+
    The exit code is that of d8: 1 for an unhandled exception or for a file
    that cannot be read, else 0.
 
@@ -87,7 +95,9 @@ static const char *volatile gm_defer_signature;
 #endif
 
 // The flags of V8. They must come before the start of V8.
-static const char kFlags[] = "--single-threaded --expose-gc --no-hard-abort";
+static const char kFlags[] =
+    "--single-threaded --expose-gc --no-hard-abort --fuzzing --jit-fuzzing "
+    "--js-staging";
 
 // The error constructors, in the order of their class numbers from 1
 static const char *const kErrorNames[] = {
@@ -239,6 +249,8 @@ int main(int argc, char **argv) {
   gm_status_t *status = gm_status_attach();
 
   v8::V8::SetFlagsFromString(kFlags);
+  const char *more_flags = getenv("GM_V8_FLAGS");
+  if (more_flags && *more_flags) v8::V8::SetFlagsFromString(more_flags);
   v8::V8::InitializeICUDefaultLocation(argv[0]);
   v8::V8::InitializeExternalStartupData(argv[0]);
   std::unique_ptr<v8::Platform> platform =
