@@ -71,9 +71,10 @@ extern "C" {
 extern "C" void __afl_manual_init(void);
 // afl-fuzz looks for this text in the program. It then starts the fork
 // server only when the program calls __afl_manual_init. The store into a
-// volatile pointer at run time keeps the text in the program, as the
-// __AFL_INIT macro of afl-clang-fast does (a linker can drop an unused one).
-static volatile const char *gm_defer_signature;
+// volatile pointer at run time keeps the text in the program (the pointer
+// itself is volatile, so the compiler keeps the store, and the linker keeps
+// the text that the code uses).
+static const char *volatile gm_defer_signature;
   #define harness_start()                                   \
     do {                                                    \
                                                             \
