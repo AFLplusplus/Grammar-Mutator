@@ -591,6 +591,66 @@ class DiffTest(unittest.TestCase):
         self.assertEqual([row["file"] for row in diff["files"]], ["/src/p.c"])
 
 
+def folder_coverage(counts: dict) -> r.Coverage:
+    """Return a coverage of three V8 files, relative to the build folder: a
+    function in src/compiler, in src/compiler/turboshaft, and in src/wasm.
+    COUNTS gives the execution counts of the two regions of each function."""
+    paths = {
+        "compiler": "../../src/compiler/a.cc",
+        "turboshaft": "../../src/compiler/turboshaft/b.cc",
+        "wasm": "../../src/wasm/c.cc",
+    }
+    functions = [
+        function_record(key, [path], [[1, 1, 5, 2, counts[key][0], 0, 0, 0], [2, 3, 2, 9, counts[key][1], 0, 0, 0]])
+        for key, path in paths.items()
+    ]
+    files = {}
+    for key, path in paths.items():
+        covered = sum(1 for n in counts[key] if n)
+        files[path] = summary_of((covered, 4), (covered, 2), (int(counts[key][0] > 0), 1))
+    return r.parse_export(export_text(functions, files))
+
+
+class FolderTest(unittest.TestCase):
+    def test_folder_of_drops_the_build_prefix_and_cuts_the_depth(self) -> None:
+        self.assertEqual(r.folder_of("../../src/compiler/turboshaft/a.cc", 3), "src/compiler/turboshaft")
+        self.assertEqual(r.folder_of("../../src/compiler/a.cc", 3), "src/compiler")
+        self.assertEqual(r.folder_of("../../src/compiler/turboshaft/a.cc", 2), "src/compiler")
+        self.assertEqual(r.folder_of("/src/p.c", 2), "src")
+        self.assertEqual(r.folder_of("a.cc", 2), ".")
+
+    def test_folder_rows_give_the_regions_of_each_corpus_in_each_folder(self) -> None:
+        a = folder_coverage({"compiler": (1, 1), "turboshaft": (0, 0), "wasm": (1, 0)})
+        b = folder_coverage({"compiler": (1, 0), "turboshaft": (1, 1), "wasm": (0, 0)})
+        row = dict.fromkeys(("regions", "covered_a", "covered_b", "only_a", "only_b", "functions_a", "functions_b"))
+        self.assertEqual(
+            r.folder_rows(a, b, 3),
+            [
+                {**row, "folder": "src/compiler", "regions": 2, "covered_a": 2, "covered_b": 1, "only_a": 1,
+                 "only_b": 0, "functions_a": 1, "functions_b": 1},
+                {**row, "folder": "src/compiler/turboshaft", "regions": 2, "covered_a": 0, "covered_b": 2,
+                 "only_a": 0, "only_b": 2, "functions_a": 0, "functions_b": 1},
+                {**row, "folder": "src/wasm", "regions": 2, "covered_a": 1, "covered_b": 0, "only_a": 1,
+                 "only_b": 0, "functions_a": 1, "functions_b": 0},
+            ],
+        )  # fmt: skip
+        # At depth 2, src/compiler/turboshaft is a part of src/compiler
+        rows = r.folder_rows(a, b, 2)
+        self.assertEqual([row["folder"] for row in rows], ["src/compiler", "src/wasm"])
+        self.assertEqual((rows[0]["regions"], rows[0]["only_a"], rows[0]["only_b"]), (4, 1, 2))
+
+    def test_folder_table_puts_the_largest_gap_of_b_first(self) -> None:
+        a = folder_coverage({"compiler": (1, 1), "turboshaft": (0, 0), "wasm": (1, 0)})
+        b = folder_coverage({"compiler": (1, 0), "turboshaft": (1, 1), "wasm": (0, 0)})
+        report = r.diff_report(a, b, ("ours", "fuzzilli"), r.ALL, depth=3)
+        text = r.format_diff(report)
+        self.assertIn("## Regions by folder", text)
+        table = text[text.index("## Regions by folder") :]
+        self.assertLess(table.index("src/compiler/turboshaft"), table.index("src/wasm"))
+        # Without a depth, the report has no folder table
+        self.assertNotIn("folders", r.diff_report(a, b, ("ours", "fuzzilli"), r.ALL))
+
+
 class ExcludeTest(unittest.TestCase):
     def test_read_exclude_keeps_the_paths_and_the_functions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1080,6 +1140,17 @@ class ReplayTest(CompiledTargetTest):
         self.assertEqual(diff["functions"], {"both": 2, "only_a": 0, "only_b": 1})
         self.assertEqual([short(f["name"]) for f in diff["functions_only_b"]], ["on_b"])
         self.assertIn("on_b", stdout)
+        # --by-folder adds the table by folder
+        status, stdout, err = run_replay_cli(
+            ["diff", str(self.target), *profiles, "--llvm-cov", self.cov_tool, "--json", str(json_out),
+             "--by-folder", "1"]
+        )  # fmt: skip
+        self.assertEqual(status, 0, err)
+        self.assertTrue(json.loads(json_out.read_text(encoding="utf-8"))["folders"])
+        self.assertIn("## Regions by folder", stdout)
+        status, _, err = run_replay_cli(["diff", str(self.target), *profiles, "--by-folder", "0"])
+        self.assertNotEqual(status, 0)
+        self.assertIn("--by-folder must be 1 or more", err)
 
 
 # A header with a dead macro (CHECK: the body is "if (false)") and a live

@@ -17,7 +17,7 @@ Usage: python -m grammar_mutator.coverage.replay run CORPUS OUT
            [--llvm-cov PATH] -- COMMAND...
        python -m grammar_mutator.coverage.replay diff BINARY A B
            [--names NAME_A NAME_B] [--exclude FILE] [--llvm-cov PATH]
-           [--json FILE]
+           [--json FILE] [--by-folder DEPTH]
        python -m grammar_mutator.coverage.replay summary FOLDER
 
 run      Run each test case of CORPUS (a seed folder or an AFL++ queue)
@@ -31,7 +31,9 @@ run      Run each test case of CORPUS (a seed folder or an AFL++ queue)
          reports, if the corpus or the seeds cover excluded code, or if an
          entry matches no file or function.
 diff     Compare the profiles A and B of BINARY: the covered regions and
-         functions of both, only of A, and only of B.
+         functions of both, only of A, and only of B. --by-folder adds a
+         table of the regions of each folder, cut to DEPTH parts (for V8,
+         3 gives src/compiler/turboshaft).
 summary  Print a Markdown table of FOLDER/*/coverage.json.
 
 See doc/coverage.md.
@@ -209,6 +211,7 @@ def parser_for() -> argparse.ArgumentParser:
     compare.add_argument("--exclude", type=Path, help="the exclude list of the target")
     compare.add_argument("--llvm-cov", default="llvm-cov")
     compare.add_argument("--json", type=Path, help="also write the difference to this JSON file")
+    compare.add_argument("--by-folder", type=int, metavar="DEPTH", help="add the regions of each folder of DEPTH parts")
 
     table = commands.add_parser("summary")
     table.add_argument("folder", type=Path, help="the folder with one subfolder for each report")
@@ -225,12 +228,15 @@ def main(argv: list) -> int:
             return 0
         exclusion = read_exclude(args.exclude) if args.exclude else ALL
         if args.command == "diff":
+            if args.by_folder is not None and args.by_folder < 1:
+                parser.error("--by-folder must be 1 or more")
             names = tuple(args.names) if args.names else (args.a.name, args.b.name)
             report = diff_report(
                 export(args.binary, args.a, args.llvm_cov, exclusion),
                 export(args.binary, args.b, args.llvm_cov, exclusion),
                 names,
                 exclusion,
+                depth=args.by_folder,
             )
             if args.json:
                 args.json.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")

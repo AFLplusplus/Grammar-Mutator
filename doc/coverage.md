@@ -69,7 +69,7 @@ python -m grammar_mutator.coverage.replay run CORPUS OUT [--seeds DIR | --seeds-
   [--exclude FILE [--exclude-strict]] [--timeout-ms N] [--jobs N] \
   [--llvm-profdata PATH] [--llvm-cov PATH] -- COMMAND...
 python -m grammar_mutator.coverage.replay diff BINARY A B [--names NAME_A NAME_B] [--exclude FILE] \
-  [--llvm-cov PATH] [--json FILE]
+  [--llvm-cov PATH] [--json FILE] [--by-folder DEPTH]
 python -m grammar_mutator.coverage.replay summary FOLDER
 python -m grammar_mutator.coverage.profile CORPUS PROFDATA [--timeout-ms N] [--jobs N] \
   [--llvm-profdata PATH] [--llvm-cov PATH] -- COMMAND...
@@ -92,7 +92,9 @@ python -m grammar_mutator.coverage.profile CORPUS PROFDATA [--timeout-ms N] [--j
 (see [The JSON Report](#the-json-report)) and `coverage.md`. The reports
 name each run that wrote no profile ("lost runs"). `diff` compares the
 profiles of two corpora `A` and `B` of one coverage build, for example the
-queues of two tools. `summary` prints one table row for each subfolder of
+queues of two tools. `--by-folder DEPTH` adds a table of the regions in each
+folder, cut to `DEPTH` parts of the path. The folders where `B` covers the
+most regions that `A` does not cover come first. `summary` prints one table row for each subfolder of
 `FOLDER` with a `coverage.json`. `profile` merges the runs into `PROFDATA`
 and prints the run results and the totals, with no reports.
 
@@ -387,7 +389,10 @@ The fields of a scope:
 | `stages` | One object for each stage: `stage`, `entries`, `lost`, `regions`, `functions`, `unique_regions`, and `above_seeds` (or `null`). |
 
 `diff --json` writes an object with `format`, `version`, `a` and `b` (the
-names), `exclude`, and `scopes`, with one difference for each scope.
+names), `exclude`, and `scopes`, with one difference for each scope. With
+`--by-folder`, it also has `folders`: one object for each folder, with
+`folder`, `regions` (all regions of the folder), `covered_a`, `covered_b`,
+`only_a`, `only_b`, `functions_a`, and `functions_b` (all files).
 
 ## Replay a Campaign
 
@@ -416,3 +421,27 @@ the Docker volume of `--volume`, and extracts each queue to
 `coverage.md`, `coverage.json`, its merged profile, and `replay.log`. If the
 replay stops before its end, the script removes the result folder that it
 made.
+
+## V8
+
+V8 has no coverage build in the campaign image. The V8 build script makes
+one (`v8-cov`, see [v8.md](v8.md)): the status harness with the source
+coverage of the V8 compiler. The V8 image also holds `llvm-profdata` and
+`llvm-cov` of that compiler (`/opt/v8/llvm/`), because the profile format
+must match the compiler. The triage image copies the V8 image to
+`/opt/triage/v8bin/`. V8 has no proof file, so only the scope `all` counts.
+
+Replay each corpus with the same command, for example the queue of an AFL++
+run and the corpus of a Fuzzilli run (its JavaScript programs):
+
+```bash
+v8=/opt/triage/v8bin
+python -m grammar_mutator.coverage.replay run CORPUS OUT --jobs 12 \
+  --llvm-profdata $v8/llvm/llvm-profdata --llvm-cov $v8/llvm/llvm-cov \
+  -- $v8/v8-cov/v8-status "$TRIAGE_SHIMS" @@
+```
+
+To compare two groups of runs, merge the profiles of each group with
+`llvm-profdata merge`, and give the two merged profiles to `diff`.
+`--by-folder 3` gives the V8 folders, for example `src/compiler/turboshaft`.
+

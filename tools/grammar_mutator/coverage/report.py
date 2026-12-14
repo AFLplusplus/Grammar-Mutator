@@ -24,7 +24,7 @@ import json
 import subprocess
 from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from grammar_mutator.campaign.collect import label_of
 from grammar_mutator.campaign.report import NA, table
@@ -541,9 +541,57 @@ def build_report(
     }
 
 
-def diff_report(a: Coverage, b: Coverage, names: tuple, exclusion: Exclusion) -> dict:
-    """Return the difference between two profiles in both scopes as a JSON object."""
-    return {
+def folder_of(path: str, depth: int) -> str:
+    """Return the folder of the source file PATH, cut to DEPTH parts.
+
+    The parts "..", ".", and "/" go away: a V8 file name is relative to the
+    build folder, for example ../../src/compiler/a.cc. A file with no folder
+    gives ".".
+    """
+    parts = [part for part in PurePosixPath(path).parent.parts if part not in ("..", ".", "/")]
+    return "/".join(parts[:depth]) or "."
+
+
+def folder_rows(a: Coverage, b: Coverage, depth: int) -> list:
+    """Return the covered regions and functions of A and B in each folder.
+
+    A folder is the folder of a file, cut to DEPTH parts (folder_of). The
+    file of a region is the file of its function, as in diff. "regions" is
+    the count of all regions of the folder (the file totals of A: both
+    profiles are of one build). The rows are in the order of the folders.
+    """
+
+    def by_folder(keys) -> Counter:
+        return Counter(folder_of(key[0], depth) for key in keys)
+
+    regions = Counter()
+    for name, kinds in a.files.items():
+        regions[folder_of(name, depth)] += kinds["regions"][1]
+    covered_a, covered_b = by_folder(a.regions), by_folder(b.regions)
+    only_a, only_b = by_folder(a.regions - b.regions), by_folder(b.regions - a.regions)
+    functions_a, functions_b = by_folder(a.covered_functions()), by_folder(b.covered_functions())
+    folders = set(regions) | set(covered_a) | set(covered_b)
+    return [
+        {
+            "folder": folder,
+            "regions": regions[folder],
+            "covered_a": covered_a[folder],
+            "covered_b": covered_b[folder],
+            "only_a": only_a[folder],
+            "only_b": only_b[folder],
+            "functions_a": functions_a[folder],
+            "functions_b": functions_b[folder],
+        }
+        for folder in sorted(folders)
+    ]
+
+
+def diff_report(a: Coverage, b: Coverage, names: tuple, exclusion: Exclusion, depth: int | None = None) -> dict:
+    """Return the difference between two profiles in both scopes as a JSON object.
+
+    With DEPTH, the report also has the rows of folder_rows (scope all).
+    """
+    report = {
         "format": FORMAT,
         "version": VERSION,
         "a": names[0],
@@ -551,6 +599,9 @@ def diff_report(a: Coverage, b: Coverage, names: tuple, exclusion: Exclusion) ->
         "exclude": list(exclusion.entries),
         "scopes": {"all": diff(a, b), "included": diff(a, b, exclusion)},
     }
+    if depth is not None:
+        report["folders"] = folder_rows(a, b, depth)
+    return report
 
 
 def share(pair: dict) -> str:
@@ -693,6 +744,24 @@ def format_diff(report: dict) -> str:
     parts = [f"A: {code(a)}. B: {code(b)}. The exclude list of the scope `included`:", ""]
     parts += [f"- {code(entry)}" for entry in report["exclude"]] or ["- none"]
     parts += ["", table(["Files", "Kind", "Both", "Only A", "Only B"], rows)]
+    if "folders" in report:
+        # The folders where B covers the most regions that A does not, first
+        ordered = sorted(report["folders"], key=lambda row: (-row["only_b"], row["folder"]))
+        folder_table = [
+            [
+                code(row["folder"]),
+                number(row["regions"]),
+                number(row["covered_a"]),
+                number(row["covered_b"]),
+                number(row["only_a"]),
+                number(row["only_b"]),
+                number(row["functions_a"]),
+                number(row["functions_b"]),
+            ]
+            for row in ordered
+        ]
+        header = ["Folder", "Regions", "Covered A", "Covered B", "Only A", "Only B", "Functions A", "Functions B"]
+        parts += ["", "## Regions by folder (all files)", "", table(header, folder_table)]
     for scope in SCOPES:
         difference = report["scopes"][scope]
         parts += ["", f"## Functions only in A ({scope} files)", "", format_functions(difference["functions_only_a"])]
