@@ -503,7 +503,7 @@ SEEDS=$WORK/seeds
 LOGS=$WORK/logs
 
 # The runs in their fixed order
-RUN_ORDER="js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status qjs-custom qjs-mixed qjs-status
+RUN_ORDER="js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status qjs-custom qjs-mixed qjs-status v8-status
 js-afl-dict js-nautilus js-fuzzilli js-fuzzilli-seeded ruby-afl-dict ruby-nautilus
 qjs-afl-dict qjs-nautilus qjs-fuzzilli qjs-fuzzilli-seeded"
 
@@ -653,7 +653,11 @@ TRIAGE=${GM_TRIAGE:-/opt/triage}
 # triage image: $TRIAGE/bug/<engine>-<build>/<harness>. The build with the
 # sanitizers needs the options of afl-fuzz: a report stops the run with
 # SIGABRT, and no symbols (afl-fuzz keeps the crash file).
+# V8 has only the builds of the bug lane (doc/v8.md): no V8_STATUS for the
+# engine build of the comparison
+V8_STATUS=
 if [ "$engine_build" != campaign ]; then
+  V8_STATUS=$TRIAGE/bug/v8-$engine_build/v8-status
   JERRY_STATUS=$TRIAGE/bug/jerryscript-$engine_build/jerry-status
   MRUBY_STATUS=$TRIAGE/bug/mruby-$engine_build/mruby-status
   QJS_STATUS=$TRIAGE/bug/quickjs-$engine_build/qjs-status
@@ -702,11 +706,17 @@ triage_main() {
       jerryscript-shell) engine=jerryscript; target=(jerry "$shims") ;;
       quickjs) engine=quickjs; target=(qjs-status "$shims") ;;
       quickjs-shell) engine=quickjs; target=(qjs --script -I "$shims") ;;
+      v8) engine=v8; target=(v8-status "$shims") ;;
       mruby) engine=mruby; target=(mruby-status) ;;
       mruby-shell) engine=mruby; target=(mruby) ;;
       *) die "no sanitizer build for the group $group" ;;
     esac
-    for version in campaign upstream; do
+    # V8 has only an upstream build (the ASan build of the bug lane)
+    versions=(campaign upstream)
+    if [ "$engine" = v8 ]; then
+      versions=(upstream)
+    fi
+    for version in "${versions[@]}"; do
       build=$group-$version
       log "run the inputs of $group on $build"
       step "${PY[@]}" -m grammar_mutator.campaign.triage run "$folder" "$RESULT" --build "$build" \
@@ -761,6 +771,12 @@ selected=()
 for run in $RUN_ORDER; do
   case ",$runs," in
     *",$run,"*) selected+=("$run") ;;
+  esac
+done
+# V8 has only the builds of the bug lane
+for run in "${selected[@]}"; do
+  case "$run:$engine_build" in
+    v8-*:campaign) die "the run $run needs --engine-build upstream or upstream-san" ;;
   esac
 done
 # The bug lane (--engine-build upstream or upstream-san) has only the status
@@ -851,7 +867,7 @@ token_target() {
   TOKEN_TEXTS=()
   TOKEN_PARSE_MAP=
   case "$1" in
-    js|qjs)
+    js|qjs|v8)
       TOKEN_ARGS=(--token '<Identifier>=[A-Za-z_$][A-Za-z0-9_$]*')
       TOKEN_TEXTS=("$TOOLS/standard-texts/javascript.json")
       TOKEN_PARSE_MAP=$OPT/gm-js/grammars/g4_parse_map.json
@@ -859,6 +875,8 @@ token_target() {
       TOKEN_PROGRAM=$JERRY_STATUS
       if [ "$1" = qjs ]; then
         TOKEN_PROGRAM=$QJS_STATUS
+      elif [ "$1" = v8 ]; then
+        TOKEN_PROGRAM=$V8_STATUS
       fi
       ;;
     ruby)
@@ -1034,6 +1052,14 @@ plan_run() {
         RUN_DICT+=("$OPT/gm-ruby-g4/grammars/g4_grammar.json")
       fi
       RUN_GRAMMAR=$NAUTILUS_GRAMMARS/ruby_custom.py
+      ;;
+    v8-*)
+      # V8 takes the JavaScript seeds, mutator, and dictionary of JerryScript
+      RUN_SEEDS=$SEEDS/js
+      RUN_LIBRARY=/opt/gm-js/libgrammarmutator-javascript.so
+      RUN_TARGET=("$V8_STATUS" "$SEEDS/shims.js" @@)
+      status_target=("$V8_STATUS" "$SEEDS/shims.js" @@)
+      RUN_DICT=("$OPT/gm-js/grammars/g4_grammar.json")
       ;;
     qjs-*)
       RUN_SEEDS=$SEEDS/qjs
@@ -1310,6 +1336,7 @@ start_checks() {
         js) program=$JERRY_STATUS ;;
         ruby) program=$MRUBY_STATUS ;;
         qjs) program=$QJS_STATUS ;;
+        v8) program=$V8_STATUS ;;
       esac
     fi
     case "$checked" in
@@ -1835,7 +1862,7 @@ done
 js_trees=$RUNS_DIR/js-trees
 for run in $kept_runs; do
   case "$(run_kind "$run"):$run" in
-    mutator:js-*|mutator:qjs-*)
+    mutator:js-*|mutator:qjs-*|mutator:v8-*)
       if [ ! -d "$js_trees" ]; then
         log "parse the JavaScript seeds into trees"
         rm -rf "${js_trees:?}.tmp"

@@ -93,6 +93,9 @@ Options:
                    upstream-san are the bug lane: they need --harness
                    status, and the runs use the triage image
                    (campaign/triage/Dockerfile, doc/triage.md)
+  --v8-image REF   an image with the V8 builds of the bug lane in /opt/v8/
+                   (campaign/v8/build.sh); the triage image copies them. The
+                   v8-status runs need it.
   --afl-timeout MS the time limit of one run of the target in ms, from 5 to
                    10000: the afl-fuzz -t of each AFL++ run, and the time
                    limit of the validity check (default: 1000)
@@ -294,6 +297,7 @@ aflpp_commit=
 aflpp_commit_set=no
 harness=shell
 engine_build=campaign
+v8_image=
 afl_timeout=1000
 mixed_dict=no
 mixed_no_det=no
@@ -342,6 +346,7 @@ while [ $# -gt 0 ]; do
     --aflpp-commit) [ $# -ge 2 ] || die "--aflpp-commit needs a value"; aflpp_commit=$2; aflpp_commit_set=yes; shift ;;
     --harness) [ $# -ge 2 ] || die "--harness needs a value"; harness=$2; run_options="$run_options --harness"; shift ;;
     --engine-build) [ $# -ge 2 ] || die "--engine-build needs a value"; engine_build=$2; run_options="$run_options --engine-build"; shift ;;
+    --v8-image) [ $# -ge 2 ] && [ -n "$2" ] || die "--v8-image needs a value"; v8_image=$2; run_options="$run_options --v8-image"; shift ;;
     --afl-timeout)
       [ $# -ge 2 ] || die "--afl-timeout needs a value"
       afl_timeout=$2
@@ -554,6 +559,9 @@ for run in $(echo "$runs" | tr ',' ' '); do
   case "$run" in
     js-custom|js-mixed|js-status|ruby-custom|ruby-mixed|ruby-status) ;;
     qjs-custom|qjs-mixed|qjs-status) ;;
+    v8-status)
+      [ "$engine_build" != campaign ] || die "the run $run needs --engine-build upstream or upstream-san"
+      ;;
     js-afl-dict|js-nautilus|js-fuzzilli|js-fuzzilli-seeded) ;;
     ruby-afl-dict|ruby-nautilus) ;;
     qjs-afl-dict|qjs-nautilus|qjs-fuzzilli|qjs-fuzzilli-seeded) ;;
@@ -564,7 +572,7 @@ done
 # The selected runs in the run order, each once
 selected=
 for run in js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status \
-           qjs-custom qjs-mixed qjs-status \
+           qjs-custom qjs-mixed qjs-status v8-status \
            js-afl-dict js-nautilus js-fuzzilli js-fuzzilli-seeded \
            ruby-afl-dict ruby-nautilus \
            qjs-afl-dict qjs-nautilus qjs-fuzzilli qjs-fuzzilli-seeded; do
@@ -952,6 +960,10 @@ else
     campaign_image=$image
     image="grammar-mutator-triage:$short"
     echo "[*] Build the image $image of the sanitizer builds"
+    # --v8-image gives the image the V8 builds of the bug lane
+    if [ -n "$v8_image" ]; then
+      set -- "$@" --build-arg "V8_IMAGE=$v8_image"
+    fi
     docker build "$@" --build-arg "BASE_IMAGE=$campaign_image" \
       -f campaign/triage/Dockerfile -t "$image" campaign/triage
   fi

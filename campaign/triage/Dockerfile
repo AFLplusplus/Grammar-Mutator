@@ -10,6 +10,13 @@
 # the build log, and the harness. /opt/triage/versions.txt names the source of
 # each build.
 ARG BASE_IMAGE
+# The V8 builds of the bug lane (run-campaign.sh --v8-image): an image with
+# /opt/v8/<build>/v8-status and /opt/v8/REVISION (campaign/v8/build.sh).
+# Without it, the stage gm-no-v8 gives a folder with no build.
+ARG V8_IMAGE=gm-no-v8
+FROM scratch AS gm-no-v8
+COPY no-v8/ /opt/v8/
+FROM ${V8_IMAGE} AS v8bin
 FROM ${BASE_IMAGE}
 
 ARG MAKE_JOBS
@@ -200,3 +207,18 @@ RUN for kind in upstream upstream-san; do \
         -o "$out/qjs-status" /opt/campaign/harness/qjs-status.c "$out/src/libquickjs.a" -lm -ldl -lpthread \
       && ASAN_OPTIONS=detect_leaks=0 "$out/qjs-status" "$TRIAGE_SHIMS" /dev/null || exit 1; \
     done
+
+# The V8 builds of the bug lane, if the V8 image has them: the AFL++ builds of
+# the runs (bug/v8-upstream, bug/v8-upstream-san), and the ASan build again for
+# the triage (v8-upstream). Each must run an empty input with exit code 0. The
+# V8 commit goes to versions.txt.
+COPY --from=v8bin /opt/v8/ /opt/triage/v8bin/
+RUN if [ -f /opt/triage/v8bin/REVISION ]; then \
+      mkdir -p /opt/triage/bug/v8-upstream /opt/triage/bug/v8-upstream-san /opt/triage/v8-upstream \
+      && cp /opt/triage/v8bin/v8-upstream/v8-status /opt/triage/bug/v8-upstream/ \
+      && cp /opt/triage/v8bin/v8-upstream-san/v8-status /opt/triage/bug/v8-upstream-san/ \
+      && cp /opt/triage/v8bin/v8-upstream-san/v8-status /opt/triage/v8-upstream/ \
+      && /opt/triage/bug/v8-upstream/v8-status "$TRIAGE_SHIMS" /dev/null \
+      && ASAN_OPTIONS=detect_leaks=0 /opt/triage/bug/v8-upstream-san/v8-status "$TRIAGE_SHIMS" /dev/null \
+      && cat /opt/triage/v8bin/REVISION >> /opt/triage/versions.txt || exit 1; \
+    fi
