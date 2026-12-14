@@ -5219,6 +5219,20 @@ class InContainerSeedsTest(TempDirTest):
         self.assertEqual(result.stderr, "")
         self.assertEqual(self.names(dest), ["a.js", "b.js", "c.js"])
 
+    def test_v8_run_gets_the_trees_of_its_seeds(self) -> None:
+        triage = self.dir / "triage"
+        harness = triage / "bug" / "v8-upstream" / "v8-status"
+        write(harness, "#!/bin/sh\nexit 0\n")
+        harness.chmod(0o755)
+        result = self.run_container(
+            "--runs", "v8-status", "--seconds", "1", "--ruby-grammar", "json", "--harness", "status",
+            "--engine-build", "upstream", env={"GM_TRIAGE": str(triage)},
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        (runs,) = (self.work / "runs").iterdir()
+        self.assertEqual(self.names(runs / "v8-status" / "default" / "trees"), sorted(SUBSET_JS))
+        self.assertIn(f"seed_trees: {len(SUBSET_JS)}\n", (self.result / "v8-status" / "run.txt").read_text())
+
     def test_js_run_gets_only_the_trees_of_the_js_subset(self) -> None:
         self.container("--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--seed-count", "2")
         (runs,) = (self.work / "runs").iterdir()

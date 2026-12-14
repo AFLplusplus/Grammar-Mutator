@@ -1947,8 +1947,8 @@ start_run() {
     esac
     if [ "$RUN_KIND" != mutator ]; then
       :
-    elif [ "${run%%-*}" = js ] || [ "${run%%-*}" = qjs ]; then
-      # Only the trees of the seeds of the run
+    elif [ "${run%%-*}" = js ] || [ "${run%%-*}" = qjs ] || [ "${run%%-*}" = v8 ]; then
+      # Only the trees of the seeds of the run (all JavaScript targets)
       trees=$(seed_trees "$RUN_SEEDS" "$js_trees" "$out/default/trees") \
         || die "$run: the copy of the tree files failed"
     fi
