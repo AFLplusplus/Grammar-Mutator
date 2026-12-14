@@ -1,6 +1,7 @@
 # The triage image (doc/triage.md): builds of the three targets with
 # AddressSanitizer, UndefinedBehaviorSanitizer, and assertions. Each engine
-# has two builds: the version of the campaigns and a fixed upstream commit.
+# has a build of the version of the campaigns and a build of a fixed upstream
+# commit. JerryScript also has a 32-bit upstream build (jerryscript-upstream32).
 # Each build links the status harness of the campaign runs. The image starts
 # from the campaign image, which holds the engine sources of the campaigns and
 # the harness sources (/opt/campaign/harness). run-campaign.sh --triage gives
@@ -129,19 +130,22 @@ RUN for version in campaign upstream; do \
       || exit 1; \
     done
 
-# JerryScript upstream in a 32-bit build with the system allocator: each
-# engine object is a malloc() block, so ASan sees a use-after-free or an
-# overflow of one object (with the static engine heap, ASan sees only an
-# access past the whole heap). The engine stores each object pointer in its
-# 32-bit compressed pointer (--cpointer-32bit=on), so the build is 32-bit
-# (-m32). It has the options of the upstream build above and only the status
-# harness: the triage runs the jerryscript group on it too. The probe frees an
-# engine object and reads it: the build stops unless ASan reports it.
-COPY jerryscript-asan-probe.c /opt/triage/bin/jerryscript-asan-probe.c
+# JerryScript upstream in a 32-bit build with the system allocator. Each
+# engine object is then a malloc() block, so ASan sees a use-after-free or an
+# overflow of one object. With the static engine heap, ASan sees only an
+# access past the whole heap. The engine stores each object pointer in a
+# 32-bit compressed pointer (--cpointer-32bit=on), so the build is 32-bit.
+# The engine also keeps freed chunks of 8 and 16 bytes in its own pools:
+# jerryscript-pools-free.patch gives each chunk back to free() at once. The
+# build has the options of the upstream build above and the status harness
+# only. The probe frees an engine object and reads it, and the build stops
+# unless ASan reports it.
+COPY jerryscript-asan-probe.c jerryscript-pools-free.patch /opt/triage/bin/
 RUN out=/opt/triage/jerryscript-upstream32 \
  && mkdir -p "$out" && cp -a /opt/triage/upstream/jerryscript "$out/src" \
  && rm -rf "$out/src/build" "$out/src/build-status" \
  && cd "$out/src" \
+ && patch -p1 < /opt/triage/bin/jerryscript-pools-free.patch \
  && { CC=/opt/triage/bin/san-clang python3 tools/build.py --toolchain= --profile=es.next \
         --lto=off --stack-limit=32 --error-messages=on --line-info=on --vm-throw=on \
         --jerry-cmdline=off --build-type=Debug --logging=on --compile-flag=-m32 --linker-flag=-m32 \
@@ -162,8 +166,8 @@ RUN out=/opt/triage/jerryscript-upstream32 \
  && { grep -q heap-use-after-free /tmp/jerry-probe.log \
       || { cat /tmp/jerry-probe.log >&2; echo "jerryscript-upstream32: the probe gave no use-after-free report" >&2; exit 1; }; } \
  && rm -f /tmp/jerry-probe /tmp/jerry-probe.log \
- && echo "jerryscript-upstream32: $(sed -n 's/^jerryscript-upstream: //p' /opt/triage/versions.txt) (32-bit, system allocator)" \
-      >> /opt/triage/versions.txt
+ && { echo "jerryscript-upstream32: $(sed -n 's/^jerryscript-upstream: //p' /opt/triage/versions.txt) (32-bit, system allocator, jerryscript-pools-free.patch)"; \
+      echo "gcc-multilib: $(dpkg-query -W -f='${Version}' gcc-multilib)"; } >> /opt/triage/versions.txt
 
 # mruby: the default build configuration, as the campaign build, with
 # MRB_DEBUG for the assertions (mrb_assert). The harness uses the flags of the

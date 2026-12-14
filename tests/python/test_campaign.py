@@ -2652,7 +2652,15 @@ class RunCampaignBuildTest(TempDirTest):
         self.assertIn(f"-t grammar-mutator-triage:{short}", calls[1])
         self.assertEqual(
             files,
-            {"Dockerfile", "san-clang", "quickjs-asan-probe.c", "jerryscript-asan-probe.c", "no-v8", "no-v8/README.md"},
+            {
+                "Dockerfile",
+                "san-clang",
+                "quickjs-asan-probe.c",
+                "jerryscript-asan-probe.c",
+                "jerryscript-pools-free.patch",
+                "no-v8",
+                "no-v8/README.md",
+            },
         )
 
     def test_engine_build_builds_the_triage_image(self) -> None:
@@ -5789,7 +5797,7 @@ class InContainerTriageTest(TempDirTest):
         self.assertIn("the v8 runs below", result.stderr)
         self.assertIn("have other --v8-flags (--a, none); triage each campaign apart", result.stderr)
 
-    def test_triage_replays_each_engine_on_both_builds(self) -> None:
+    def test_triage_replays_each_engine_on_its_builds(self) -> None:
         builds = self.dir / "triage"
         write(builds / "versions.txt", "jerryscript-campaign: v3.0.0\nmruby-campaign: 4.0.0\n")
         for build, harness in (

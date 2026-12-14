@@ -721,7 +721,8 @@ triage_stop() {
 }
 
 # --triage: collect the AFL++ crash files below $triage (one copy of each
-# content), run them on the campaign and upstream builds of their engine,
+# content), run them on the campaign and upstream builds of their engine (and
+# the JerryScript harness inputs also on the 32-bit upstream build),
 # and write the report to $RESULT. The JavaScript builds run shims.js before
 # the input, as the runs do. Each module command is a step, so that a stop
 # does not wait for its end.
