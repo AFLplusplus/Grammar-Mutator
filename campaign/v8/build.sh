@@ -15,7 +15,8 @@
 #                    of trace-pc-guard for AFL++
 #   v8-upstream-san  the same with ASan
 # The outputs: WORK/out/v8-upstream/v8-status, WORK/out/v8-upstream-san/
-# v8-status, and WORK/out/REVISION (the V8 commit and version).
+# v8-status with the shared libraries of its build, and WORK/out/REVISION
+# (the V8 commit and version).
 #
 # The machine needs git, python3, curl, and xz. The V8 tools download the
 # compiler and the system root of the build.
@@ -103,6 +104,10 @@ for build in v8-upstream v8-upstream-san; do
   # The ASan build needs libsanitizer_shared_hooks.so next to the harness
   # (its run path is $ORIGIN)
   find "out/$build" -maxdepth 1 -name '*.so' -exec cp {} "$work/out/$build/" \;
+  # afl-fuzz starts the fork server late only if the program holds this text
+  # (see v8-status.cc); without it, each run starts V8 again
+  grep -q -a '##SIG_AFL_DEFER_FORKSRV##' "$work/out/$build/v8-status" \
+    || { echo "$build: the harness has no marker of the deferred start" >&2; exit 1; }
 done
 {
   echo "v8-upstream: $(git rev-parse HEAD)"
