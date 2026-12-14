@@ -146,3 +146,57 @@ RUN for version in campaign upstream; do \
       && cp "$out/src/qjs" "$out/qjs" \
       && /opt/triage/bin/triage-check "$out/src/libquickjs.a" "$out/qjs" --script -I "$TRIAGE_SHIMS" || exit 1; \
     done
+
+# The bug lane (run-campaign.sh --engine-build): AFL++ builds of the status
+# harnesses of the upstream engines, so that runs fuzz the code of today.
+# - upstream: the options of the status harness builds of the campaign image
+#   (afl-clang-fast, no sanitizer);
+# - upstream-san: the options of the triage builds above (the sanitizers of
+#   san-clang, the assertions, the stack limit of 32 KB) with afl-clang-fast
+#   (SAN_CC), so that a run also stops at a memory error that does not crash.
+# Each harness must run an empty input with exit code 0.
+RUN for kind in upstream upstream-san; do \
+      out=/opt/triage/bug/jerryscript-$kind; \
+      if [ "$kind" = upstream ]; then cc=afl-clang-fast; opts="--stack-limit=15"; \
+      else cc=/opt/triage/bin/san-clang; opts="--stack-limit=32 --build-type=Debug --logging=on"; fi; \
+      mkdir -p "$out" && cp -a /opt/triage/upstream/jerryscript "$out/src" \
+      && cd "$out/src" \
+      && SAN_CC=afl-clang-fast CC=$cc python3 tools/build.py --toolchain= --profile=es.next --lto=off \
+           $opts --error-messages=on --line-info=on --vm-throw=on --jerry-cmdline=off \
+           --builddir="$out/build" -j "${MAKE_JOBS:-$(nproc)}" > "$out/build.log" 2>&1 \
+      || { tail -40 "$out/build.log"; exit 1; }; \
+      SAN_CC=afl-clang-fast $cc -O2 -I "$out/src/jerry-core/include" -I "$out/src/jerry-ext/include" \
+        -I /opt/campaign/harness -o "$out/jerry-status" /opt/campaign/harness/jerry-status.c \
+        "$out/build/lib/libjerry-ext.a" "$out/build/lib/libjerry-core.a" "$out/build/lib/libjerry-port.a" -lm \
+      && ASAN_OPTIONS=detect_leaks=0 "$out/jerry-status" "$TRIAGE_SHIMS" /dev/null || exit 1; \
+    done \
+ && for kind in upstream upstream-san; do \
+      out=/opt/triage/bug/mruby-$kind; \
+      if [ "$kind" = upstream ]; then cc=afl-clang-fast; cxx=afl-clang-fast++; defines=; \
+      else cc=/opt/triage/bin/san-clang; cxx=/opt/triage/bin/san-clang++; defines=-DMRB_DEBUG; fi; \
+      mkdir -p "$out" && cp -a /opt/triage/upstream/mruby "$out/src" && rm -rf "$out/src/build" "$out/src/bin" \
+      && cd "$out/src" \
+      && SAN_CC=afl-clang-fast SAN_CXX=afl-clang-fast++ SAN_DEFINES=$defines CC=$cc CXX=$cxx LD=$cc \
+           MRUBY_BUILD_DIR="$out/src/build" INSTALL_DIR=/tmp/mruby-bug rake -m -j"${MAKE_JOBS:-$(nproc)}" \
+           > "$out/build.log" 2>&1 \
+      || { tail -40 "$out/build.log"; exit 1; }; \
+      rm -rf /tmp/mruby-bug; \
+      config=$out/src/build/host/bin/mruby-config; \
+      SAN_CC=afl-clang-fast SAN_DEFINES=$defines $cc $("$config" --cflags) -I /opt/campaign/harness \
+        -o "$out/mruby-status" /opt/campaign/harness/mruby-status.c \
+        $("$config" --ldflags) $("$config" --libs) \
+      && ASAN_OPTIONS=detect_leaks=0 "$out/mruby-status" /dev/null || exit 1; \
+    done \
+ && for kind in upstream upstream-san; do \
+      out=/opt/triage/bug/quickjs-$kind; \
+      cc=afl-clang-fast; [ "$kind" = upstream ] || cc=/opt/triage/bin/san-clang; \
+      mkdir -p "$out" && cp -a /opt/triage/upstream/quickjs "$out/src" \
+      && cd "$out/src" \
+      && make clean > /dev/null \
+      && SAN_CC=afl-clang-fast make -j"${MAKE_JOBS:-$(nproc)}" CC=$cc CONFIG_CLANG=y CONFIG_LTO= libquickjs.a \
+           > "$out/build.log" 2>&1 \
+      || { tail -40 "$out/build.log"; exit 1; }; \
+      SAN_CC=afl-clang-fast $cc -O2 -DQJS_STATUS_IMPORT_ATTRIBUTES -I "$out/src" -I /opt/campaign/harness \
+        -o "$out/qjs-status" /opt/campaign/harness/qjs-status.c "$out/src/libquickjs.a" -lm -ldl -lpthread \
+      && ASAN_OPTIONS=detect_leaks=0 "$out/qjs-status" "$TRIAGE_SHIMS" /dev/null || exit 1; \
+    done

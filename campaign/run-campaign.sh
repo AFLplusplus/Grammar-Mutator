@@ -86,6 +86,13 @@ Options:
                    dictionary: shell (default; the shell of the engine) or
                    status (the status harness of the target, as in the
                    status runs)
+  --engine-build B the engine build of the status runs: campaign (default;
+                   the engine versions of the comparison), upstream (AFL++
+                   builds of today's upstream engines), or upstream-san (the
+                   same with ASan, UBSan, and the assertions). upstream and
+                   upstream-san are the bug lane: they need --harness
+                   status, and the runs use the triage image
+                   (campaign/triage/Dockerfile, doc/triage.md)
   --afl-timeout MS the time limit of one run of the target in ms, from 5 to
                    10000: the afl-fuzz -t of each AFL++ run, and the time
                    limit of the validity check (default: 1000)
@@ -286,6 +293,7 @@ resume=no
 aflpp_commit=
 aflpp_commit_set=no
 harness=shell
+engine_build=campaign
 afl_timeout=1000
 mixed_dict=no
 mixed_no_det=no
@@ -333,6 +341,7 @@ while [ $# -gt 0 ]; do
     --env) [ $# -ge 2 ] || die "--env needs a value"; add_env "$2"; replay_refused="$replay_refused --env"; shift ;;
     --aflpp-commit) [ $# -ge 2 ] || die "--aflpp-commit needs a value"; aflpp_commit=$2; aflpp_commit_set=yes; shift ;;
     --harness) [ $# -ge 2 ] || die "--harness needs a value"; harness=$2; run_options="$run_options --harness"; shift ;;
+    --engine-build) [ $# -ge 2 ] || die "--engine-build needs a value"; engine_build=$2; run_options="$run_options --engine-build"; shift ;;
     --afl-timeout)
       [ $# -ge 2 ] || die "--afl-timeout needs a value"
       afl_timeout=$2
@@ -476,6 +485,13 @@ case "$harness" in
   shell|status) ;;
   *) die "--harness: unknown harness $harness (shell or status)" ;;
 esac
+case "$engine_build" in
+  campaign|upstream|upstream-san) ;;
+  *) die "--engine-build: unknown engine build $engine_build (campaign, upstream, or upstream-san)" ;;
+esac
+if [ "$engine_build" != campaign ] && [ "$harness" != status ]; then
+  die "--engine-build $engine_build needs --harness status: the bug lane runs the status harness"
+fi
 # Only digits, no leading 0, and at most five digits, so that the number
 # test cannot overflow
 case "$afl_timeout" in
@@ -673,6 +689,12 @@ if [ -n "$replay" ]; then
   if [ "$campaign_ruby" != "$ruby_seeds" ]; then
     die "--replay: the Ruby runs of the campaign in $replay used the Ruby seed set ${campaign_ruby:-unknown}, not $ruby_seeds; give --ruby-seeds ${campaign_ruby:-SET}"
   fi
+  # The coverage builds have the engine versions of the comparison, so a run
+  # of the bug lane (the upstream engines) has no coverage build
+  campaign_engines=$(sed -n 's/^engine_build: //p' "$replay/versions.txt" | head -n 1)
+  if [ -n "$campaign_engines" ] && [ "$campaign_engines" != campaign ]; then
+    die "--replay: the campaign in $replay ran the upstream engines (engine_build: $campaign_engines); the coverage builds have the engine versions of the comparison"
+  fi
 fi
 
 # --resume and --replay use the seed subset of the campaign: the seed_count
@@ -796,6 +818,7 @@ if [ "$resume" = yes ]; then
   same_value --fuzzilli-seed-sample 0 "$fuzzilli_seed_sample"
   same_value --fuzzilli-max-instructions 10000 "$fuzzilli_max_instructions"
   same_value --harness shell "$harness"
+  same_value --engine-build campaign "$engine_build"
   same_value --afl-timeout 1000 "$afl_timeout"
   # Stop if the option $1 (a flag) is in the command of the stopped campaign
   # and $2 is no, or the reverse
@@ -858,7 +881,7 @@ if [ "$no_build" = yes ]; then
     image="grammar-mutator-baselines:$short"
     need_image "$image"
   fi
-  if [ -n "$triage" ]; then
+  if [ -n "$triage" ] || [ "$engine_build" != campaign ]; then
     image="grammar-mutator-triage:$short"
     need_image "$image"
   fi
@@ -923,8 +946,9 @@ else
   fi
 
   # The triage image (the sanitizer builds) starts from the campaign image.
-  # Its context is campaign/triage/ of the working tree.
-  if [ -n "$triage" ]; then
+  # Its context is campaign/triage/ of the working tree. The bug lane
+  # (--engine-build upstream or upstream-san) runs in it too.
+  if [ -n "$triage" ] || [ "$engine_build" != campaign ]; then
     campaign_image=$image
     image="grammar-mutator-triage:$short"
     echo "[*] Build the image $image of the sanitizer builds"
@@ -1080,6 +1104,9 @@ fi
 if [ "$harness" != shell ]; then
   command_line="$command_line --harness $harness"
 fi
+if [ "$engine_build" != campaign ]; then
+  command_line="$command_line --engine-build $engine_build"
+fi
 if [ "$afl_timeout" != 1000 ]; then
   command_line="$command_line --afl-timeout $afl_timeout"
 fi
@@ -1222,6 +1249,9 @@ if [ "$seed_max_bytes" != none ]; then
   set -- "$@" --seed-max-bytes "$seed_max_bytes"
 fi
 set -- "$@" --ruby-seeds "$ruby_seeds" --ruby-grammar "$ruby_grammar"
+if [ "$engine_build" != campaign ]; then
+  set -- "$@" --engine-build "$engine_build"
+fi
 
 # The container cannot see the CPU model of the host on all machines
 if [ "$(uname -s)" = Darwin ]; then

@@ -16,9 +16,11 @@
 # Stack-use-after-return detection is off: it moves the local variables to
 # the heap, and the stack limit checks of the engines then see an overflow
 # at each call.
+# SAN_CC and SAN_CXX change the compiler, for example afl-clang-fast for the
+# AFL++ builds of the bug lane (--engine-build upstream-san).
 case "$0" in
-  *++) compiler=clang++-18 ;;
-  *) compiler=clang-18 ;;
+  *++) compiler=${SAN_CXX:-clang++-18} ;;
+  *) compiler=${SAN_CC:-clang-18} ;;
 esac
 # SAN_DEFINES holds words that the shell splits
 # shellcheck disable=SC2086
