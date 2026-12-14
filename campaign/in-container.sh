@@ -559,9 +559,11 @@ collect() {
   "${PY[@]}" -m grammar_mutator.campaign.collect "$@"
 }
 
-# Print the V8 flags (with spaces) of the campaigns below the folder $1 that
-# have v8 runs: the v8_flags line of their versions.txt (none for a campaign
-# without the line). Stop if two of these campaigns have other flags.
+# Print the V8 flags (as --v8-flags gives them, with commas) of the campaigns
+# below the folder $1 that have v8 runs: the v8_flags line of their
+# versions.txt (none for a campaign without the line). Print nothing if
+# there is no such campaign or none of them has flags. Stop if two of these
+# campaigns have other flags.
 triage_v8_flags() {
   local file value values=
   while IFS= read -r file; do
@@ -576,7 +578,7 @@ triage_v8_flags() {
   case "$values" in
     *" "*) die "the v8 runs below $1 have other --v8-flags (${values// /, }); triage each campaign apart" ;;
     ''|none) echo "" ;;
-    *) echo "${values//,/ }" ;;
+    *) echo "$values" ;;
   esac
 }
 
@@ -758,7 +760,7 @@ triage_main() {
     fi
     run_env=()
     if [ "$engine" = v8 ]; then
-      run_env=(env GM_V8_FLAGS="$v8_run_flags")
+      run_env=(env GM_V8_FLAGS="${v8_run_flags//,/ }")
     fi
     for version in "${versions[@]}"; do
       build=$group-$version
@@ -777,6 +779,7 @@ triage_main() {
     echo "image_id: ${GM_IMAGE_ID:-unknown}"
     echo "tools_commit: ${GM_TOOLS_COMMIT:-unknown}"
     echo "working_tree: ${GM_WORKING_TREE:-unknown}"
+    echo "v8_flags: ${v8_run_flags:-none}"
   } > "$RESULT/versions.txt"
   # README.md comes last: it marks a finished triage
   {
@@ -785,6 +788,11 @@ triage_main() {
     echo "The AFL++ crash files of the campaign results, on the sanitizer builds of"
     echo "the triage image (doc/triage.md). report.md gives the reports, and"
     echo "versions.txt the builds. inputs/ holds the smallest input of each report."
+    if [ -n "$v8_run_flags" ]; then
+      echo
+      echo "The v8 inputs ran with the V8 flags of their campaign. Run one again with"
+      echo "GM_V8_FLAGS='${v8_run_flags//,/ }' in the environment of the V8 harness."
+    fi
   } > "$RESULT/README.md"
   rm -rf "$work"
   log "the triage report is in $RESULT/report.md"
@@ -1019,6 +1027,10 @@ make_donor_snippets() {
     language=ruby
   fi
   cmd="stdbuf -oL"
+  # The V8 flags of the runs (--v8-flags) can add builtins
+  if [ -n "$RUN_V8_FLAGS" ]; then
+    cmd="env $(printf '%q' "GM_V8_FLAGS=$RUN_V8_FLAGS") $cmd"
+  fi
   for arg in "${RUN_STATUS_TARGET[@]}"; do
     if [ "$arg" = @@ ]; then
       arg="{script}"
@@ -1444,6 +1456,24 @@ start_checks() {
         --import-mode "$fuzzilli_import_mode" --sample "$fuzzilli_seed_sample" || exit 1
     fi
   fi
+  # V8 prints an error for an unknown flag or a bad value of GM_V8_FLAGS and
+  # ignores it (and the flags after it), so the runs would not get the flags
+  if [ -n "$v8_flags" ]; then
+    if [ "$mode" = print ]; then
+      echo "check: v8 flags ${v8_flags//,/ }"
+    else
+      check_v8_flags
+    fi
+  fi
+}
+
+# Stop if the V8 harness does not take the flags of --v8-flags: it runs an
+# empty file with them, and V8 writes a line that starts with "Error: "
+check_v8_flags() {
+  local out error
+  out=$(GM_V8_FLAGS="${v8_flags//,/ }" ASAN_OPTIONS=detect_leaks=0 "$V8_STATUS" /dev/null 2>&1) || true
+  error=$(printf '%s\n' "$out" | grep -m 1 '^Error: ' || true)
+  [ -z "$error" ] || die "--v8-flags: V8 does not take ${v8_flags//,/ } ($error)"
 }
 
 if [ "$dry_run" = yes ]; then

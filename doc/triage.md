@@ -78,13 +78,13 @@ unchanged engine gives a false report on an empty input or a small program:
 - The QuickJS harness uses the module loader with import attributes on
   upstream (`QJS_STATUS_IMPORT_ATTRIBUTES`).
 - The QuickJS builds get `-D__SANITIZE_ADDRESS__=1`. Upstream QuickJS puts
-  each block of 512 bytes or less in an arena of its own allocator, and ASan
+  each block of 512 bytes or less in an arena of its own allocator. ASan
   cannot see a memory error inside an arena. QuickJS uses `malloc()` for all
   blocks only with this macro, and clang 18 does not define it. The bug
   lane build `upstream-san` gets the same macro. Each QuickJS sanitizer
-  build ends with a probe ([quickjs-asan-probe.c](../campaign/triage/quickjs-asan-probe.c)):
-  it frees a small object and then reads it, and the build stops if ASan
-  gives no heap-use-after-free report (`check-asan-objects`).
+  build ends with a probe ([quickjs-asan-probe.c](../campaign/triage/quickjs-asan-probe.c)),
+  which frees a small object and then reads it. The build stops if ASan gives
+  no heap-use-after-free report (`check-asan-objects`).
 
 Each program ends its build with three checks. The engine library calls the
 ASan and UBSan checks. The program holds the ASan runtime. An empty input
@@ -171,8 +171,8 @@ The crash files of the bug lane go through the triage as usual.
 
 ### Seed Sets of the Upstream Builds
 
-The committed seed sets come from JerryScript 3.0.0: the JavaScript set is
-the suite seeds that JerryScript runs, minimized on its coverage, and the
+The committed seed sets come from JerryScript 3.0.0. The JavaScript set is
+the suite seeds that JerryScript runs, minimized on its coverage. The
 QuickJS set is a part of it. So the QuickJS and V8 runs get no seed for a
 feature that JerryScript does not have. With `--upstream-seed-sets`, the bug
 lane gives these runs the sets of their own upstream builds:
@@ -231,3 +231,9 @@ python -m grammar_mutator.campaign.triage minimize INPUT OUT [--key KEY] -- \
 `--max-runs` (default 2000) stops the removals after that many runs. OUT
 then holds the smallest input so far, which still gives the key. The runs use
 the sanitizer options of `run`, and each run has an empty folder.
+
+For a v8 input of a campaign with `--v8-flags`, give the V8 harness the same
+flags. The `v8_flags` line of the `versions.txt` of the triage has them,
+separated by commas. Set `GM_V8_FLAGS` to them with spaces, for example
+`GM_V8_FLAGS='--turbolev' python -m grammar_mutator.campaign.triage minimize ...`.
+The `README.md` of the triage gives the value.

@@ -4266,6 +4266,8 @@ class InContainerPlanTest(TempDirTest):
         runs = self.runs(result.stdout)
         self.assertEqual(runs["v8-status"]["v8_flags"], "--turbolev --max-inlined-bytecode-size=100")
         self.assertNotIn("v8_flags", runs["qjs-status"])
+        # V8 checks the flags before the runs
+        self.assertIn("check: v8 flags --turbolev --max-inlined-bytecode-size=100\n", result.stdout)
         result = self.plan("--runs", "qjs-status", "--harness", "status", "--engine-build", "upstream",
                            "--v8-flags", "--turbolev", env=env)  # fmt: skip
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -5326,6 +5328,49 @@ class InContainerSeedsTest(TempDirTest):
             "--engine-build", "upstream", *args, env={"GM_TRIAGE": str(triage), **(env or {})},
         )  # fmt: skip
 
+    def test_v8_flags_that_v8_does_not_take_stop_the_campaign(self) -> None:
+        # V8 prints an error for an unknown flag and ignores it: the check
+        # before the runs stops the campaign
+        triage = self.dir / "triage"
+        v8 = triage / "bug" / "v8-upstream" / "v8-status"
+        write(
+            v8,
+            '#!/bin/sh\ncase " $GM_V8_FLAGS " in *" --bogus "*) echo "Error: unrecognized flag --bogus" >&2 ;; esac\n'
+            "exit 0\n",
+        )
+        v8.chmod(0o755)
+        log = self.dir / "afl-env.log"
+        afl = self.dir / "tool-bin" / "afl-fuzz"
+        write(afl, '#!/bin/sh\necho "$*" >> "$FAKE_ENV_LOG"\nexit 0\n')
+        afl.chmod(0o755)
+        result = self.run_container(
+            "--runs", "v8-status", "--seconds", "1", "--ruby-grammar", "json", "--harness", "status",
+            "--engine-build", "upstream", "--v8-flags", "--turbolev,--bogus",
+            env={"GM_TRIAGE": str(triage), "FAKE_ENV_LOG": str(log)},
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(
+            "--v8-flags: V8 does not take --turbolev --bogus (Error: unrecognized flag --bogus)", result.stderr
+        )
+        self.assertFalse(log.exists())
+
+    def test_v8_flags_reach_the_donor_reflection(self) -> None:
+        self.donor_files()
+        triage = self.dir / "triage"
+        jerry = (self.dir / "opt" / "harness" / "jerry-status").read_text()
+        v8 = triage / "bug" / "v8-upstream" / "v8-status"
+        write(v8, jerry.replace('echo "jerry-status $*"', 'echo "v8-status [${GM_V8_FLAGS:-}] $*"'))
+        v8.chmod(0o755)
+        result = self.run_container(
+            "--runs", "v8-status", "--seconds", "1", "--ruby-grammar", "json", "--harness", "status",
+            "--engine-build", "upstream", "--donor-snippets", "--v8-flags", "--turbolev",
+            env={"GM_TRIAGE": str(triage)},
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = [line for line in (self.dir / "harness.log").read_text().splitlines() if line.startswith("v8-status")]
+        self.assertGreater(len(lines), 1, lines)
+        self.assertTrue(all(line.startswith("v8-status [--turbolev] ") for line in lines), lines)
+
     def test_v8_flags_are_the_variable_of_the_v8_runs(self) -> None:
         log = self.dir / "afl-env.log"
         afl = self.dir / "tool-bin" / "afl-fuzz"
@@ -5723,10 +5768,15 @@ class InContainerTriageTest(TempDirTest):
         result, flags = self.v8_triage({"host-01": f"{command} --v8-flags --a,--b=1\nv8_flags: --a,--b=1\n"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(flags, ["[--a --b=1]"])
+        # The triage records the flags, so a report can be run again
+        self.assertIn("v8_flags: --a,--b=1\n", (self.dir / "out" / "versions.txt").read_text())
+        self.assertIn("GM_V8_FLAGS='--a --b=1'", (self.dir / "out" / "README.md").read_text())
         # A campaign without the option: no flags
         result, flags = self.v8_triage({"host-01": f"{command}\nv8_flags: none\n"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(flags, ["[]"])
+        self.assertIn("v8_flags: none\n", (self.dir / "out" / "versions.txt").read_text())
+        self.assertNotIn("GM_V8_FLAGS", (self.dir / "out" / "README.md").read_text())
         # V8 campaigns with other flags cannot share one triage
         result, _ = self.v8_triage(
             {"host-01": f"{command}\nv8_flags: --a\n", "host-02": f"{command}\nv8_flags: none\n"}
