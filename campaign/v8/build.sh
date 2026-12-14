@@ -100,6 +100,9 @@ for build in v8-upstream v8-upstream-san; do
   autoninja -C "out/$build" -j "$jobs" gm_v8_status
   mkdir -p "$work/out/$build"
   cp "out/$build/gm_v8_status" "$work/out/$build/v8-status"
+  # The ASan build needs libsanitizer_shared_hooks.so next to the harness
+  # (its run path is $ORIGIN)
+  find "out/$build" -maxdepth 1 -name '*.so' -exec cp {} "$work/out/$build/" \;
 done
 {
   echo "v8-upstream: $(git rev-parse HEAD)"

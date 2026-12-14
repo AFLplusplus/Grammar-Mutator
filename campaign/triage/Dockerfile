@@ -210,14 +210,15 @@ RUN for kind in upstream upstream-san; do \
 
 # The V8 builds of the bug lane, if the V8 image has them: the AFL++ builds of
 # the runs (bug/v8-upstream, bug/v8-upstream-san), and the ASan build again for
-# the triage (v8-upstream). Each must run an empty input with exit code 0. The
+# the triage (v8-upstream). A build folder can hold shared libraries of the
+# build (the ASan build has libsanitizer_shared_hooks.so). Each must run an empty input with exit code 0. The
 # V8 commit goes to versions.txt.
 COPY --from=v8bin /opt/v8/ /opt/triage/v8bin/
 RUN if [ -f /opt/triage/v8bin/REVISION ]; then \
       mkdir -p /opt/triage/bug/v8-upstream /opt/triage/bug/v8-upstream-san /opt/triage/v8-upstream \
-      && cp /opt/triage/v8bin/v8-upstream/v8-status /opt/triage/bug/v8-upstream/ \
-      && cp /opt/triage/v8bin/v8-upstream-san/v8-status /opt/triage/bug/v8-upstream-san/ \
-      && cp /opt/triage/v8bin/v8-upstream-san/v8-status /opt/triage/v8-upstream/ \
+      && cp -a /opt/triage/v8bin/v8-upstream/. /opt/triage/bug/v8-upstream/ \
+      && cp -a /opt/triage/v8bin/v8-upstream-san/. /opt/triage/bug/v8-upstream-san/ \
+      && cp -a /opt/triage/v8bin/v8-upstream-san/. /opt/triage/v8-upstream/ \
       && /opt/triage/bug/v8-upstream/v8-status "$TRIAGE_SHIMS" /dev/null \
       && ASAN_OPTIONS=detect_leaks=0 /opt/triage/bug/v8-upstream-san/v8-status "$TRIAGE_SHIMS" /dev/null \
       && cat /opt/triage/v8bin/REVISION >> /opt/triage/versions.txt || exit 1; \
