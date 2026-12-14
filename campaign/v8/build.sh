@@ -54,15 +54,22 @@ gclient sync -D -j "$jobs"
 mkdir -p samples/gm
 cp "$harness/v8-status.cc" "$status_header" samples/gm/
 cp "$afl_rt" samples/gm/afl-compiler-rt.o
+# The V8 checkout of an earlier build can hold an older target: start again
+# from the BUILD.gn of the commit
+git checkout -q -- BUILD.gn
 if ! grep -q 'v8_executable("gm_v8_status")' BUILD.gn; then
   cat >> BUILD.gn <<'EOF'
 
 # The status harness of the Grammar-Mutator bug lane (campaign/v8/build.sh)
 v8_executable("gm_v8_status") {
-  sources = [ "samples/gm/v8-status.cc" ]
+  # The object file of the AFL++ runtime goes to the link as a source: the
+  # template of v8_executable sets ldflags itself
+  sources = [
+    "samples/gm/afl-compiler-rt.o",
+    "samples/gm/v8-status.cc",
+  ]
   include_dirs = [ "samples/gm" ]
   defines = [ "GM_AFL_DEFER" ]
-  ldflags = [ rebase_path("samples/gm/afl-compiler-rt.o", root_build_dir) ]
   configs = [ ":internal_config_base" ]
   deps = [
     ":v8",
