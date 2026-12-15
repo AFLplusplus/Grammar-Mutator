@@ -16,6 +16,7 @@ Run them with `make test-python`.
 from __future__ import annotations
 
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -5589,6 +5590,41 @@ class InContainerSeedsTest(TempDirTest):
         # No warning in the campaign log (cp -n warns with coreutils 9.4)
         self.assertEqual(result.stderr, "")
         self.assertEqual(self.names(dest), ["a.js", "b.js", "c.js"])
+
+    def test_resume_removes_a_broken_fast_resume_file(self) -> None:
+        # A stop of the VM (a spot VM) can end afl-fuzz in the middle of
+        # fastresume.bin. Then the resume stops with "Short read from
+        # trace_mini". A whole file stays; a cut file goes, and AFL++
+        # calibrates the queue again.
+        whole = self.dir / "whole" / "default" / "fastresume.bin"
+        cut = self.dir / "cut" / "default" / "fastresume.bin"
+        data = gzip.compress(b"x" * 100000)
+        write(whole, "")
+        whole.write_bytes(data)
+        write(cut, "")
+        cut.write_bytes(data[: len(data) // 2])
+        calls = "; ".join(
+            f'drop_broken_fastresume "{folder}"'
+            for folder in (whole.parent.parent, cut.parent.parent, self.dir / "none")
+        )
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'. "$1"; {calls}',
+                "bash",
+                str(CAMPAIGN_DIR / "in-container.sh"),
+            ],
+            env=dict(os.environ, GM_FUNCTIONS_ONLY="1"),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(whole.is_file())
+        self.assertFalse(cut.exists())
+        self.assertIn(f"{cut} is cut short: AFL++ calibrates the queue again", result.stdout)
 
     def test_v8_run_gets_the_trees_of_its_seeds(self) -> None:
         triage = self.dir / "triage"

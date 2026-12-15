@@ -236,7 +236,10 @@ of these steps:
 - A run that ended by itself stays as it is.
 - A stopped AFL++ run continues from its output folder with
   `afl-fuzz -i -`, for the time that is left. AFL++ writes `fuzzer_stats`
-  every 60 s, so the run can fuzz up to 60 s more for each stop.
+  every 60 s, so the run can fuzz up to 60 s more for each stop. A stop of
+  the machine can cut the file `fastresume.bin` short, and AFL++ then
+  stops at the resume. So the script removes a cut file first (`gzip -t`),
+  and AFL++ calibrates the queue again.
 - A stopped Nautilus or Fuzzilli run continues as
   [baselines.md](../baselines.md#resumed-runs) tells.
 - A run with no fuzz time starts again.
