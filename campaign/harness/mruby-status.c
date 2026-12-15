@@ -33,6 +33,9 @@
    campaign image) does not have it. There, `exit` is an undefined method, so
    it gives GM_RESULT_ERROR.
 
+   The harness removes the methods that make a child process or send a
+   signal (process_methods below), so a call of one gives NoMethodError.
+
    `error` is the number of the exception class in error_classes below (the
    most specific class that matches), or 0 if there is no exception. `stop`
    is a byte offset in the last file:
@@ -62,6 +65,7 @@
 
 #include <mruby.h>
 #include <mruby/array.h>
+#include <mruby/class.h>
 #include <mruby/compile.h>
 #include <mruby/dump.h>
 #include <mruby/error.h>
@@ -128,6 +132,50 @@ static void find_error_classes(mrb_state *mrb) {
     // keeps its own reference, so that the garbage collection does not free
     // the class while error_class can still read it.
     mrb_gc_register(mrb, mrb_obj_value(error_class_ptr[i]));
+
+  }
+
+}
+
+// The methods that make a child process or send a signal to a process, as
+// {class or module, name}. afl-fuzz stops only its own child at a time
+// limit, so a child process of a run stays, and the child of IO.popen("-")
+// or fork runs the rest of the input. Process.kill can stop the fork server
+// or afl-fuzz. mruby-io has popen and the backquotes in each build.
+// mruby-process (in the default build of the mruby head, not of 4.0.0) has
+// fork, exec, and kill, and mruby-process-spawn has spawn and system.
+static const char *const process_methods[][2] = {
+
+    {"Kernel", "`"},       {"Kernel", "fork"},     {"Kernel", "exec"},
+    {"Kernel", "spawn"},   {"Kernel", "system"},   {"IO", "popen"},
+    {"IO", "_popen"},      {"Process", "fork"},    {"Process", "__fork"},
+    {"Process", "exec"},   {"Process", "spawn"},   {"Process", "kill"}
+
+};
+
+// Remove a method if instances of the class have it, so that a call gives
+// NoMethodError. mrb_undef_method_id raises for a method that is not there.
+static void remove_method(mrb_state *mrb, struct RClass *c, mrb_sym name) {
+
+  if (mrb_obj_respond_to(mrb, c, name)) mrb_undef_method_id(mrb, c, name);
+
+}
+
+static void remove_process_methods(mrb_state *mrb) {
+
+  mrb_value top = mrb_obj_value(mrb->object_class);
+  for (size_t i = 0; i < sizeof(process_methods) / sizeof(process_methods[0]);
+       ++i) {
+
+    mrb_sym owner = mrb_intern_cstr(mrb, process_methods[i][0]);
+    if (!mrb_const_defined(mrb, top, owner)) continue;
+    mrb_value v = mrb_const_get(mrb, top, owner);
+    if (mrb_type(v) != MRB_TT_CLASS && mrb_type(v) != MRB_TT_MODULE) continue;
+    mrb_sym name = mrb_intern_cstr(mrb, process_methods[i][1]);
+    // A module function of Kernel is also a private method of each object
+    if (mrb_class_ptr(v) == mrb->kernel_module)
+      remove_method(mrb, mrb->kernel_module, name);
+    remove_method(mrb, mrb_class_ptr(mrb_singleton_class(mrb, v)), name);
 
   }
 
@@ -268,6 +316,8 @@ int main(int argc, char **argv) {
   }
 
   find_error_classes(mrb);
+  // Before the fork server starts, so that each run gets the change
+  remove_process_methods(mrb);
 
   // As the mruby command sets them
   int ai = mrb_gc_arena_save(mrb);

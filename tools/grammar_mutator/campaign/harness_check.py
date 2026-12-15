@@ -226,6 +226,27 @@ def mruby_cases(case: Case, other: Other) -> None:
     # class, so it does not read a freed class
     other("removed constant of an error class", b"NoMethodError = 2\nGC.start\nnil.zz\n")
 
+    # The harness removes the methods that make a child process or send a
+    # signal: afl-fuzz cannot stop a child of a run, and IO.popen("-") gives a
+    # child that runs the rest of the input. Each case has an earlier file, so
+    # that the check does not compare the exit code with mruby, which has the
+    # methods.
+    text = b"IO.popen('-')\n"
+    case("IO.popen gives no child process", [b"x = 1\n", text], ERROR, MRB_NO_METHOD, 0, 1)
+    text = b"`true`\n"
+    case("backquotes give no child process", [b"x = 1\n", text], ERROR, MRB_NO_METHOD, 0, 1)
+    # mruby-process (in the default build of the mruby head, not of 4.0.0)
+    # has the Process methods
+    text = (
+        b"%i[fork __fork exec spawn kill].each do |m|\n"
+        b"  raise m.to_s if Object.const_defined?(:Process) && Process.respond_to?(m, true)\n"
+        b"end\n"
+        b"%i[` fork exec spawn system].each do |m|\n"
+        b"  raise m.to_s if Kernel.respond_to?(m, true) || Object.new.respond_to?(m, true)\n"
+        b"end\n"
+    )
+    case("no method that makes a process", [b"x = 1\n", text], OK, MRB_NONE, len(text), 0)
+
     # Bytes that are not valid Ruby text: a result, no crash
     other("NUL byte", b"a = 1\x00\n")
     other("invalid UTF-8", b"a = '\xff\xfe'\n")
