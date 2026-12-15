@@ -28,6 +28,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from typing import Any
 
 from g4_helpers import ROOT, require_antlr_jar, require_meta_parser
 
@@ -82,7 +83,8 @@ def generate(rules: dict[str, list[list[str]]], symbol: str, rng: random.Random,
 class RubyGrammarTest(unittest.TestCase):
     tmp: tempfile.TemporaryDirectory
     files: list[Path]
-    lexer: type
+    # ANTLR writes the lexer at test time, so ty cannot see its token types
+    lexer: Any
     parser: type
     recursion_limit: int
 
