@@ -236,10 +236,15 @@ def mruby_cases(case: Case, other: Other) -> None:
     text = b"`true`\n"
     case("backquotes give no child process", [b"x = 1\n", text], ERROR, MRB_NO_METHOD, 0, 1)
     # mruby-process (in the default build of the mruby head, not of 4.0.0)
-    # has the Process methods
+    # has the Process methods. Each is a module function: also a private
+    # instance method of Process, which a program can reach with "include
+    # Process". The campaign image has mruby 4.0.0, so only a check with a
+    # build of the head tests this part.
     text = (
-        b"%i[fork __fork exec spawn kill].each do |m|\n"
-        b"  raise m.to_s if Object.const_defined?(:Process) && Process.respond_to?(m, true)\n"
+        b"%i[fork __fork exec spawn __spawn kill].each do |m|\n"
+        b"  next unless Object.const_defined?(:Process)\n"
+        b"  raise m.to_s if Process.respond_to?(m, true)\n"
+        b"  raise m.to_s if Process.method_defined?(m) || Process.private_method_defined?(m)\n"
         b"end\n"
         b"%i[` fork exec spawn system].each do |m|\n"
         b"  raise m.to_s if Kernel.respond_to?(m, true) || Object.new.respond_to?(m, true)\n"

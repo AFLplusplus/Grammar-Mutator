@@ -114,6 +114,7 @@ For the last file, the results are:
 The error class is the place of the exception class in the list at the top of the file (4 is `NoMethodError`).
 The harness gets these classes before the first file runs, and keeps its own reference to each, so that a program that removes a constant (`NoMethodError = 2`) cannot change them or free them.
 Before the first file runs, the harness also removes the methods that make a child process or send a signal: `IO.popen`, the backquotes, and, where the build has them, `fork`, `exec`, `spawn`, `system`, and `Process.kill`.
+It removes each one also as an instance method of its module, so `include Process` does not give it back.
 A call of one of these methods gives `NoMethodError`.
 afl-fuzz stops only its own child at the time limit, so a child process of a run stays, and the child of `IO.popen("-")` or `fork` runs the rest of the input.
 The default build of the mruby head has mruby-process, and such children filled the memory of a campaign VM.

@@ -143,13 +143,15 @@ static void find_error_classes(mrb_state *mrb) {
 // or fork runs the rest of the input. Process.kill can stop the fork server
 // or afl-fuzz. mruby-io has popen and the backquotes in each build.
 // mruby-process (in the default build of the mruby head, not of 4.0.0) has
-// fork, exec, and kill, and mruby-process-spawn has spawn and system.
+// fork, exec, and kill, and mruby-process-spawn has spawn, system, and
+// __spawn.
 static const char *const process_methods[][2] = {
 
-    {"Kernel", "`"},       {"Kernel", "fork"},     {"Kernel", "exec"},
-    {"Kernel", "spawn"},   {"Kernel", "system"},   {"IO", "popen"},
-    {"IO", "_popen"},      {"Process", "fork"},    {"Process", "__fork"},
-    {"Process", "exec"},   {"Process", "spawn"},   {"Process", "kill"}
+    {"Kernel", "`"},        {"Kernel", "fork"},     {"Kernel", "exec"},
+    {"Kernel", "spawn"},    {"Kernel", "system"},   {"IO", "popen"},
+    {"IO", "_popen"},       {"Process", "fork"},    {"Process", "__fork"},
+    {"Process", "exec"},    {"Process", "spawn"},   {"Process", "__spawn"},
+    {"Process", "kill"}
 
 };
 
@@ -172,9 +174,10 @@ static void remove_process_methods(mrb_state *mrb) {
     mrb_value v = mrb_const_get(mrb, top, owner);
     if (mrb_type(v) != MRB_TT_CLASS && mrb_type(v) != MRB_TT_MODULE) continue;
     mrb_sym name = mrb_intern_cstr(mrb, process_methods[i][1]);
-    // A module function of Kernel is also a private method of each object
-    if (mrb_class_ptr(v) == mrb->kernel_module)
-      remove_method(mrb, mrb->kernel_module, name);
+    // A module function is also a private instance method of the module. A
+    // program can reach it with "include Process", or as a method of each
+    // object for Kernel.
+    if (mrb_type(v) == MRB_TT_MODULE) remove_method(mrb, mrb_class_ptr(v), name);
     remove_method(mrb, mrb_class_ptr(mrb_singleton_class(mrb, v)), name);
 
   }
