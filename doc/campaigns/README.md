@@ -228,7 +228,9 @@ campaign/run-campaign.sh --runs ruby-custom --seconds 3600 \
 ```
 
 The script stops if an option of the runs is not the option of the stopped
-campaign. `--only`, `--parallel`, and `--cpuset-cpus` can change. If the
+campaign. `--only`, `--parallel`, and `--cpuset-cpus` can change. The script
+compares `--v8-image` only if the `command` line of `versions.txt` has it (an
+older campaign did not record it). If the
 default AFL++ commit of `campaign/Dockerfile` changed, give
 `--aflpp-commit` with the old commit. For each run, the container does one
 of these steps:

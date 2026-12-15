@@ -891,8 +891,11 @@ if [ "$resume" = yes ]; then
   same_value --engine-build campaign "$engine_build"
   same_value --v8-flags none "${v8_flags:-none}"
   # Another V8 image is another V8: the builds of the bug lane and d8 of
-  # Fuzzilli come from it
-  same_value --v8-image none "${v8_image:-none}"
+  # Fuzzilli come from it. An older campaign did not record the option, so
+  # compare it only if the command of the stopped campaign has it.
+  case " $old_command " in
+    *" --v8-image "*) same_value --v8-image none "${v8_image:-none}" ;;
+  esac
   same_value --afl-timeout 1000 "$afl_timeout"
   # Stop if the option $1 (a flag) is in the command of the stopped campaign
   # and $2 is no, or the reverse
@@ -1194,6 +1197,9 @@ if [ "$upstream_seed_sets" = yes ]; then
 fi
 if [ -n "$v8_flags" ]; then
   command_line="$command_line --v8-flags $v8_flags"
+fi
+if [ -n "$v8_image" ]; then
+  command_line="$command_line --v8-image $v8_image"
 fi
 if [ "$afl_timeout" != 1000 ]; then
   command_line="$command_line --afl-timeout $afl_timeout"
