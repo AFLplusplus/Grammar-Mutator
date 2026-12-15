@@ -146,7 +146,7 @@ With the 1,191 mruby test seeds of the smoke campaign (see [ruby-seeds.md](ruby-
 | Grammar | Seeds that parse with no error | Seed text in the trees | Rule nodes per tree |
 |---|---|---|---:|
 | `grammars/ruby.json` | 0 (0%) | 3.3% in tokens, 37.8% in error leaves, 58.8% lost | 13 |
-| Ruby `.g4`, with all local changes | 1,154 (96.9%) | 96.1%, all in exact trees; the other seeds get no tree | 1,394 |
+| Ruby `.g4`, with all local changes | 1,165 (97.8%) | 97.3%, all in exact trees; the other seeds get no tree | 1,394 |
 | Ruby `.g4`, with the local changes before the mruby forms | 1,037 (87.1%) | 83.4%, all in exact trees; the other seeds get no tree | 1,329 |
 | Ruby `.g4`, with no change (`--no-changes`) | 853 (71.6%) | 69.3%, all in exact trees; the other seeds get no tree | 1,335 |
 
@@ -154,8 +154,9 @@ With the 1,191 mruby test seeds of the smoke campaign (see [ruby-seeds.md](ruby-
 The local changes add three frequent forms: a keyword as a method name (`x.class`), a call after `.` with arguments and no parentheses, and `yield 1`.
 The later sigil change makes `@x` or `$!` one token.
 The mruby forms add the forms that the failing seeds used at the first error, for example a method call with a constant name (`Complex(1, 2)`), a symbol such as `:@a`, a newline after a comma, a percent literal, and a beginless range (`(..10)`).
+Pattern matching (`case`/`in`, `expr => pattern`) and the label token (`a:`) came after them.
 The full list is in the [local changes](../grammars/g4/ruby/README.md#local-changes).
-The 37 seeds that still fail use a form out of the [scope of the grammar](../grammars/g4/ruby/README.md#scope) at the first error, most often `case`/`in` pattern matching or rightward assignment (13 seeds), a percent literal of another form (6), a splat on the left side (4), or a heredoc (3).
+The 26 seeds that still fail use a form out of the [scope of the grammar](../grammars/g4/ruby/README.md#scope) at the first error, most often a percent literal of another form (6), a splat on the left side or in `for` variables (5), or a heredoc (3).
 
 Three 1-hour `ruby-custom` runs for each grammar used these seeds with an older prelude.
 The `.g4` runs reached 18,640 edges (mean) and the `ruby.json` runs 14,474, and the same seeds alone reach 13,426.

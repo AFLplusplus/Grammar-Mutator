@@ -20,8 +20,8 @@ dd6683bcb0d09729fea5b7d47eb4c234200b7ac988c3b53a3223b2b6a09e3033  RubyParser.g4
   default fetch):
 
 ```
-5a411064ca36012687985116074e54d8e8c3c4e29a293e912cb8431b399f8fad  RubyLexer.g4
-d713da6ab513d2f4d497d43bb0cdd87e0b2f04e7ae5ac07d758ddbad21282946  RubyParser.g4
+fb2a27406fcd513dda17fd249736923fbdcdabbdf3fe736a23f6a8dd6469830a  RubyLexer.g4
+0a1cb69afa9642118e98f67d22af9921eac0c49ae9a34a4224760a867f6d0c18  RubyParser.g4
 ```
 
 ## Fetch and Build
@@ -50,8 +50,9 @@ the same way (see [campaigns/README.md](../../../doc/campaigns/README.md#the-rub
 The fetch module (`RUBY_CHANGES` in
 `tools/grammar_mutator/grammar/fetch_g4.py`) holds a short list of changes
 to `RubyLexer.g4` and `RubyParser.g4`. Each change replaces one line, or a
-part of one line, that is in its file exactly one time. So the repository
-holds almost no text of the upstream files.
+part of one line, that is in its file exactly one time (or a given number of
+times: the change then replaces each). So the repository holds almost no
+text of the upstream files.
 
 The lexer changes make a variable with a sigil one token, as in Ruby.
 Examples are `@x`, `@@x`, `$g`, and the special global variables, such as
@@ -64,6 +65,14 @@ numbered reference has no leading zero, so `$01` is not a name.
 The token does not have the option variables, such as `$-w`. These names
 are rare in programs, and no seed of the smoke campaign uses one. So the
 token stays small.
+
+A label is one token for the same reason: the generator wrote `a : 1`, and
+Ruby rejects it. A label with a lowercase name (`a:`) needs no space after
+it, for example `{a:1}`. A label with a constant name needs a space or a tab
+after the colon (`Foo: 1`), so that `Foo::Bar` stays a scope. A lowercase
+name before `::` is one token too (`self::X`, `m::C`), so that the lexer
+does not read `self:` as a label. A label has no `?` or `!`, because a
+parameter cannot have one.
 
 The parser changes let the parser accept these forms:
 
@@ -117,6 +126,15 @@ that upstream does not have:
 - a splat on the right side of `=` and in a `when` clause, for example
   `a = *b`, `x, y = *a, *b`, or `when *list`;
 - the power of a negative number, for example `2 ** -1`;
+- pattern matching: `case`/`in` with a guard (`in x if x > 0`), and
+  `expr => pattern` and `expr in pattern` as statements, also in
+  parentheses. Ruby rejects them as arguments (`p(1 in Integer)`). The
+  patterns are values, ranges (also with no start or no end), pins (`^x`,
+  `^@a`, `^(expr)`), names, arrays (also with a rest and a find pattern
+  `[*, x, *]`), hashes (`{a:, **rest}`, `**nil`), alternatives of values,
+  a binding (`=> name`), a constant with an optional `::` before it, and a
+  lambda. A list or pairs with no brackets are a pattern too (`in a, *b`,
+  `in a:`);
 - block parameters `||` (which the lexer reads as one token) and a trailing
   comma, for example `|a,|`;
 - `rescue` and `ensure` in a `do` block and in a `do` lambda. `else` comes
@@ -132,10 +150,13 @@ reads `a / b / c` as two divisions, as Ruby does. A literal of spaces only,
 for example `/ /`, cannot be two divisions, so the lexer reads it as a
 regular expression.
 
-With all changes, 1,154 of the 1,191 mruby seeds parse (1,037 before the
-last list, 853 with no change), and 94 of the 100 generated seeds (71). No
-seed that parsed before fails now. Of the test files of the mruby head
-(2026-12-13), 146 of 179 parse (86 before). See
+With all changes, 1,165 of the 1,191 mruby seeds parse (1,154 before the
+pattern matching and the labels, 1,037 before the last list, 853 with no
+change), and 94 of the 100 generated seeds (71). No seed that parsed before
+fails now. Of the test files of the mruby head (2026-12-13), 152 of 179
+parse (146 before the pattern matching, 86 before the last list). Of 300
+generated programs, 173 pass `mruby -c` of the mruby head (156 before the
+pattern matching and the labels). See
 [customizing-grammars.md](../../../doc/customizing-grammars.md#the-ruby-g4-grammar).
 
 ## License
@@ -159,8 +180,17 @@ parse of the mruby test seeds):
 
 - heredocs (`<<~ID`), and the other percent literals (`%r`, `%s`, `%()`,
   and other delimiters);
-- `case`/`in` pattern matching, rightward assignment (`1 => x`), and the
-  flip-flop operator;
+- the flip-flop operator;
+- in a pattern: an alternative of arrays or hashes (`[1] | [2]`), a
+  constant with arguments (`Point(x:)`, `Point[1, 2]`), `A::B`, and a
+  negative number. The generator writes `Point ( x: )`, `A :: B`, and
+  `- 1`, which Ruby rejects in a pattern, and a name in an alternative is
+  an error;
+- a pattern match in a condition or in an expression (`if x in [a]`), and
+  a modifier after a pattern match;
+- a label with `?` or `!` (`{a?: 1}`), a label with a constant name and no
+  space after it (`{Foo:1}`), and a label in a ternary operator
+  (`x ? y: z`);
 - character literals (`?a`), `BEGIN`/`END`, `__END__`, `_1`, and `it`;
 - a splat in a `rescue` clause (`rescue *list => e`), on the left side of
   an assignment with one name (`*a = b`, `* = b`), and in `for` variables;
@@ -190,8 +220,8 @@ another way. These forms are valid Ruby, but they do not parse:
 - a number before a keyword with no space, for example `5if x` or
   `1rescue nil`: the lexer reads `5i` and `1r` as numbers;
 - `:` before a string, a symbol, or a variable with no space, for example
-  `x ? 1 :"a"`, `x ? 1 :@a`, or `{a:"b"}`: the lexer reads `:"a"`, `:@a`, and
-  `:"b"` as symbols;
+  `x ? 1 :"a"` or `x ? 1 :@a`: the lexer reads `:"a"` and `:@a` as
+  symbols;
 - `%q`, `%w`, and the other percent letters after an operand, for example
   `10 %q(3)`: the lexer reads a percent literal.
 

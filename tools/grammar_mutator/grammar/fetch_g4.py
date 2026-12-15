@@ -73,6 +73,7 @@ RUBY_CHANGES = (
         "RubyParser.g4",
         "(DOT | AMPDOT | COLON2) methodNamePart parenArgs? block?",
         "(DOT | AMPDOT | COLON2) (methodNamePart | keywordName) (parenArgs | commandArgs)? block?\n"
+        "    | (DOT | AMPDOT | COLON2) IDENT_SCOPE+ (methodNamePart | keywordName) (parenArgs | commandArgs)? block?\n"
         "    | (DOT | AMPDOT) parenArgs block?",
     ),
     # yield with arguments and no parentheses (yield 1)
@@ -121,7 +122,7 @@ doBody
     ;
 
 commandArg
-    : (IDENTIFIER | CONSTANT) COLON expr?
+    : (LABEL | CONST_LABEL) expr?
     | SYMBOL_ARROW NEWLINE* expr
     | literal
     | variableRef
@@ -157,7 +158,8 @@ fragment GVAR_NAME: VAR_NAME | '0' | [1-9] [0-9]* | [~*$?!@/\\;,.=:<>"&`'+];""",
     Change(
         "RubyParser.g4",
         "| IDENTIFIER (parenArgs | bareArgList)? block?",
-        "| CONSTANT parenArgs block?\n    | IDENTIFIER (parenArgs | bareArgs)? block?",
+        "| CONSTANT parenArgs block?\n    | IDENTIFIER (parenArgs | bareArgs)? block?\n"
+        "    | IDENT_SCOPE+ (methodNamePart | keywordName) (parenArgs | commandArgs)? block?",
     ),
     Change(
         "RubyParser.g4",
@@ -256,11 +258,12 @@ fragment GVAR_NAME: VAR_NAME | '0' | [1-9] [0-9]* | [~*$?!@/\\;,.=:<>"&`'+];""",
         "| REGEX_LIT",
         "| REGEX_LIT\n    | NUM_SUFFIX_LIT\n    | PERCENT_WORDS\n    | PERCENT_STRING\n    | dsymLiteral",
     ),
-    # The alias statement
+    # The alias statement, and "expr => pattern" and "expr in pattern" as
+    # statements (Ruby rejects them as arguments: p(1 in Integer))
     Change(
         "RubyParser.g4",
         "| exprStmt (stmtModifier)?",
-        "| exprStmt (stmtModifier)?\n    | KW_ALIAS aliasName aliasName",
+        "| exprStmt ((ARROW | KW_IN) patternTop | stmtModifier)?\n    | KW_ALIAS aliasName aliasName",
     ),
     Change("RubyLexer.g4", "KW_SUPER: 'super';", "KW_SUPER: 'super';\nKW_ALIAS: 'alias';"),
     Change(
@@ -370,6 +373,106 @@ DM_NEWLINE: '\r'? '\n'+ -> type(NEWLINE);""",
     ),
     # A "#" at the end of a string ("#", "a#")
     Change("RubyLexer.g4", r"""STR_TEXT: (~["\\#] | '#' ~[{"])+;""", r"""STR_TEXT: (~["\\#] | '#' ~[{"])+ | '#';"""),
+    # Pattern matching (case/in), from p_top_expr of parse.y of CRuby. The
+    # generator writes "Foo ( a )", "A :: B", and "- 1", which Ruby rejects
+    # in a pattern, so the patterns have no constant with arguments, no
+    # scope, and no negative number. A binding in an alternative is an
+    # error, so an alternative has only values.
+    Change(
+        "RubyParser.g4",
+        "    : KW_CASE exprStmt? terminator* whenClause+ (KW_ELSE stmtList)? KW_END",
+        "    : KW_CASE exprStmt? terminator* whenClause+ (KW_ELSE stmtList)? KW_END\n"
+        "    | KW_CASE exprStmt terminator* inClause+ (KW_ELSE stmtList)? KW_END",
+    ),
+    Change(
+        "RubyParser.g4",
+        "// ---------- Control-flow expressions ----------",
+        """inClause
+    : KW_IN patternTop ((KW_IF | KW_UNLESS) exprStmt)? (KW_THEN | terminator) stmtList
+    ;
+
+patternTop
+    : patternList
+    | patternKwargs
+    ;
+
+patternList
+    : pattern (COMMA pattern)* (COMMA (patternRest (COMMA pattern)*)?)?
+    | patternRest (COMMA pattern)*
+    | patternRest (COMMA pattern)+ COMMA patternRest
+    ;
+
+patternRest
+    : STAR IDENTIFIER?
+    ;
+
+patternKwargs
+    : patternKw (COMMA NEWLINE* patternKw)* (COMMA NEWLINE* patternKwRest?)?
+    | patternKwRest
+    ;
+
+patternKw
+    : LABEL pattern?
+    ;
+
+patternKwRest
+    : POW (IDENTIFIER | KW_NIL)?
+    ;
+
+pattern
+    : patternAlt (ARROW IDENTIFIER)?
+    ;
+
+patternAlt
+    : patternPrimary
+    | patternValue (PIPE patternValue)+
+    ;
+
+patternPrimary
+    : patternValue
+    | IDENTIFIER
+    | LBRACK patternList? RBRACK
+    | LBRACE NEWLINE* (patternKwargs NEWLINE*)? RBRACE
+    | LPAREN pattern RPAREN
+    ;
+
+patternValue
+    : literal ((DOT2 | DOT3) literal?)?
+    | (DOT2 | DOT3) literal
+    | CARET (IDENTIFIER | IVAR | CVAR | GVAR)
+    | CARET LPAREN expr RPAREN
+    | COLON2? CONSTANT
+    | KW_NIL
+    | KW_SELF
+    | KW_TRUE
+    | KW_FALSE
+    | lambdaLiteral
+    ;
+
+// ---------- Control-flow expressions ----------""",
+    ),
+    # A label is one token ("a:", and "Foo: " with a space, so that "Foo::Bar"
+    # stays a scope), as in Ruby: the generator writes "a: 1", not "a : 1",
+    # which Ruby rejects. A lowercase name before "::" is one token too, so
+    # that "self::X" is not a label
+    Change("RubyParser.g4", "| (IDENTIFIER | CONSTANT) COLON expr?", "| (LABEL | CONST_LABEL) expr?", 2),
+    Change("RubyParser.g4", "| IDENTIFIER COLON expr?", "| LABEL expr?"),
+    Change(
+        "RubyLexer.g4",
+        "IDENTIFIER: [a-z_] [A-Za-z0-9_]* [?!]?;",
+        """LABEL: [a-z_] [A-Za-z0-9_]* ':';
+CONST_LABEL: [A-Z] [A-Za-z0-9_]* ':' [ \\t];
+IDENT_SCOPE: [a-z_] [A-Za-z0-9_]* '::';
+IDENTIFIER: [a-z_] [A-Za-z0-9_]* [?!]?;""",
+    ),
+    Change(
+        "RubyLexer.g4",
+        "DM_IDENTIFIER: [a-z_] [A-Za-z0-9_]* [?!]? -> type(IDENTIFIER);",
+        """DM_LABEL: [a-z_] [A-Za-z0-9_]* ':' -> type(LABEL);
+DM_CONST_LABEL: [A-Z] [A-Za-z0-9_]* ':' [ \\t] -> type(CONST_LABEL);
+DM_IDENT_SCOPE: [a-z_] [A-Za-z0-9_]* '::' -> type(IDENT_SCOPE);
+DM_IDENTIFIER: [a-z_] [A-Za-z0-9_]* [?!]? -> type(IDENTIFIER);""",
+    ),
 )
 
 GRAMMARS: dict[str, Grammar] = {
@@ -385,8 +488,8 @@ GRAMMARS: dict[str, Grammar] = {
         dest="grammars/g4/ruby",
         changes=RUBY_CHANGES,
         changed={
-            "RubyLexer.g4": "5a411064ca36012687985116074e54d8e8c3c4e29a293e912cb8431b399f8fad",
-            "RubyParser.g4": "d713da6ab513d2f4d497d43bb0cdd87e0b2f04e7ae5ac07d758ddbad21282946",
+            "RubyLexer.g4": "fb2a27406fcd513dda17fd249736923fbdcdabbdf3fe736a23f6a8dd6469830a",
+            "RubyParser.g4": "0a1cb69afa9642118e98f67d22af9921eac0c49ae9a34a4224760a867f6d0c18",
         },
     ),
 }

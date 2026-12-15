@@ -230,6 +230,107 @@ class RubyGrammarTest(unittest.TestCase):
                 with self.subTest(group=group, text=text):
                     self.assertEqual(syntax_errors(self.lexer, self.parser, text), [])
 
+    def test_accepts_pattern_matching_labels_and_names_before_a_scope(self) -> None:
+        # Pattern matching is new code of the mruby head compiler. A label is
+        # one token, so the generator writes "a: 1" and not "a : 1", which Ruby
+        # rejects. A lowercase name before "::" is then one token too.
+        groups = {
+            "case and in": [
+                "case [1, 2]\nin [a, b]\n  p a\nend\n",
+                "case x\nin Integer | Float => n if n > 0 then n\nin String unless x.empty?; 1\nelse 2\nend\n",
+                "r = case 5\n    in 1..5 then :low\n    in 6.. then :high\n    in ..0 then :neg\n    end\n",
+                "case [1, [2, 3]]\nin [x, [y, *]]\n  y\nend\n",
+                "case a\nin [*, 2, *post] then post\nin [*pre, 1]\n  pre\nend\n",
+                "case a\nin first, *rest then rest\nin x, then x\nin *, 3, * then 3\nend\n",
+            ],
+            "hash pattern": [
+                "case h\nin {a: Integer => n, b: [*, 2, *]} then n\nin {a:, **rest} then rest\nend\n",
+                "case h\nin {a: 1, **nil}\n  1\nin {}\n  2\nin {a: 1,} then 3\nend\n",
+                "case h\nin a:, b: String\n  a\nend\n",
+                "case h\nin {\n  a: 1,\n  b: 2\n}\n  1\nend\n",
+            ],
+            "value pattern": [
+                "case 1\nin ^x then 1\nin ^@a | ^@@b | ^$c then 2\nin ^(x + 1) then 3\nend\n",
+                'case s\nin "a" | :b | /c/ | %w[d] | nil | true | false | self then 1\nend\n',
+                "case v\nin ::Integer | Comparable then 1\nin -> (x) { x > 0 } then 2\nin (1 | 2) then 3\nend\n",
+                "case v\nin [] then 1\nin 1.5 | 2r | 'a'..'z' then 2\nend\n",
+            ],
+            "one-line pattern": [
+                "v => a\np a\n",
+                "{name: 'x'} => {name:}\np name\n",
+                "[1, 2] => [a, *]\np a\n",
+                "x in Integer\n",
+                "assert_true ([*a] in [1, 2])\n",
+                "r = (1 in String)\n",
+                "[1, 2] => a, b\np a\n",
+            ],
+            "label": [
+                "h = {a: 1, b:2}\n",
+                'h = {a:"b"}\n',
+                "f(a: 1, b:)\n",
+                "f a: 1\n",
+                "def f(a:, b: 2) end\n",
+                "x.each { |a: 1| a }\n",
+                "h = {Foo: 1}\n",
+                "h = {if: 1, nil: 2}\n",
+            ],
+            "name before ::": ["p self::X\n", "m::C\n", "x = obj.class::X\n", "Foo::bar::Baz\n", "a::b::C\n"],
+        }
+        for group, texts in groups.items():
+            for text in texts:
+                with self.subTest(group=group, text=text):
+                    self.assertEqual(syntax_errors(self.lexer, self.parser, text), [])
+
+    def test_rejects_patterns_that_ruby_rejects(self) -> None:
+        for text in [
+            # A pattern is not an element or an argument, and a pattern needs a
+            # subject. The parser does not see spaces, so it reads
+            # "p(1 in Integer)" as "p (1 in Integer)", which Ruby accepts
+            "x = [1 in Integer]\n",
+            "case\nin 1 then 2\nend\n",
+            # A binding in an alternative
+            "case x\nin a | b then 1\nend\n",
+            # The generator writes "Foo ( a )" and "- 1", which Ruby rejects
+            # in a pattern, so the grammar does not have these forms
+            "case x\nin Foo(a) then 1\nend\n",
+            "case x\nin -1 then 1\nend\n",
+            # Two splats that are not a find pattern
+            "case x\nin [*a, *b] then 1\nend\n",
+        ]:
+            with self.subTest(text=text):
+                self.assertNotEqual(syntax_errors(self.lexer, self.parser, text), [])
+
+    def test_generated_labels_have_no_space_before_the_colon(self) -> None:
+        from antlr4 import InputStream  # noqa: PLC0415
+
+        require_meta_parser()
+        rules, parse_map = convert_with_map(self.files)
+        rng = random.Random(3)
+        name_types = {self.lexer.IDENTIFIER, self.lexer.CONSTANT}
+        for rule in ["hashEntry", "argItem", "param", "patternKw"]:
+            texts = {generate(rules, parse_map["parser_rules"][rule], rng) for _ in range(300)}
+            labels = 0
+            for text in sorted(texts):
+                with self.subTest(rule=rule, text=text):
+                    tokens = self.lexer(InputStream(text)).getAllTokens()
+                    labels += tokens[0].type in {self.lexer.LABEL, self.lexer.CONST_LABEL}
+                    self.assertFalse(
+                        len(tokens) > 1 and tokens[0].type in name_types and tokens[1].type == self.lexer.COLON
+                    )
+            self.assertGreater(labels, 0, rule)
+
+    def test_generated_patterns_parse(self) -> None:
+        require_meta_parser()
+        rules, parse_map = convert_with_map(self.files)
+        rng = random.Random(4)
+        texts = [generate(rules, parse_map["parser_rules"]["inClause"], rng) for _ in range(400)]
+        # The generator writes each kind of pattern
+        for part in ["=>", "^", "**", "[", "{", " | ", "..", "*"]:
+            self.assertTrue(any(part in text for text in texts), part)
+        for text in sorted(set(texts)):
+            with self.subTest(text=text):
+                self.assertEqual(syntax_errors(self.lexer, self.parser, f"case x\n{text}\nend\n"), [])
+
     def test_still_rejects_these_forms(self) -> None:
         # A new form must not make the grammar accept a common error
         for text in [
@@ -266,6 +367,14 @@ class RubyGrammarTest(unittest.TestCase):
             "begin\n  1\nrescue A => e\n  2\nelse\n  3\nensure\n  4\nend\n",
             "def m(a, *b, k: 1, **o, &blk)\n  yield a\nend\n",
             "class A < B\n  def x; end\nend\n",
+            # Forms near the new tokens and the new rules
+            "x = Foo::Bar.new(Foo::BAR)\n",
+            "x = a ? 1: 2\n",
+            "foo a => 1\n",
+            "for a in b do end\n",
+            "case x\nwhen 1 then 2\nend\n",
+            "begin\n  1\nrescue => e\n  2\nend\n",
+            "x = {a => 1, :b => 2}\n",
         ]:
             with self.subTest(text=text):
                 self.assertEqual(syntax_errors(self.lexer, self.parser, text), [])
