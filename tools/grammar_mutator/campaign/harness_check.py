@@ -41,6 +41,7 @@ ERROR_NONE, ERROR_COMMON, ERROR_RANGE, ERROR_REFERENCE, ERROR_SYNTAX, ERROR_TYPE
 ERROR_INTERNAL = 9
 # The error classes of mruby-status.c (the index in error_classes plus 1)
 MRB_NONE, MRB_SYNTAX, MRB_SCRIPT, MRB_NO_METHOD, MRB_RUNTIME, MRB_EXCEPTION = 0, 1, 3, 4, 7, 22
+MRB_STANDARD = 19
 
 IPC_PRIVATE, IPC_CREAT, IPC_RMID = 0, 0o1000, 0
 
@@ -251,6 +252,12 @@ def mruby_cases(case: Case, other: Other) -> None:
         b"end\n"
     )
     case("no method that makes a process", [b"x = 1\n", text], OK, MRB_NONE, len(text), 0)
+
+    # A write to a pipe with no reader raises Errno::EPIPE (a StandardError),
+    # not the end of the process by SIGPIPE: the harness ignores the signal,
+    # as CRuby does. mruby does not, so the case has an earlier file.
+    text = b"r, w = IO.pipe\nr.close\nw.write('x' * 100000)\n"
+    case("write to a closed pipe", [b"x = 1\n", text], ERROR, MRB_STANDARD, text.index(b"w.write"), 1)
 
     # Bytes that are not valid Ruby text: a result, no crash
     other("NUL byte", b"a = 1\x00\n")

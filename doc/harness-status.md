@@ -118,6 +118,7 @@ It removes each one also as an instance method of its module, so `include Proces
 A call of one of these methods gives `NoMethodError`.
 afl-fuzz stops only its own child at the time limit, so a child process of a run stays, and the child of `IO.popen("-")` or `fork` runs the rest of the input.
 The default build of the mruby head has mruby-process, and such children filled the memory of a campaign VM.
+The harness also ignores `SIGPIPE`, as CRuby does: a write to a pipe with no reader raises an error, and does not end the process with a signal that afl-fuzz counts as a crash.
 For a parse error, the stop offset is the bad token if the token has one byte.
 The campaign image has the default build of mruby 4.0.0 with no mruby-exit gem, so there `exit` gives `GM_RESULT_ERROR` with `NoMethodError`.
 The harness compiles with the flags of `mruby-config`, because these flags change the data structures of mruby.

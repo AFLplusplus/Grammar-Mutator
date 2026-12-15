@@ -34,7 +34,8 @@
    it gives GM_RESULT_ERROR.
 
    The harness removes the methods that make a child process or send a
-   signal (process_methods below), so a call of one gives NoMethodError.
+   signal (process_methods below), so a call of one gives NoMethodError. It
+   ignores SIGPIPE, so a write to a pipe with no reader raises an error.
 
    `error` is the number of the exception class in error_classes below (the
    most specific class that matches), or 0 if there is no exception. `stop`
@@ -57,6 +58,7 @@
 
  */
 
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -307,6 +309,11 @@ int main(int argc, char **argv) {
     return 1;
 
   }
+
+  // A write to a pipe with no reader gives EPIPE, so mruby raises an error,
+  // as CRuby does. The default action of SIGPIPE ends the process, and
+  // afl-fuzz counts that as a crash.
+  signal(SIGPIPE, SIG_IGN);
 
   gm_status_t *status = gm_status_attach();
   mrb_state   *mrb = mrb_open();
