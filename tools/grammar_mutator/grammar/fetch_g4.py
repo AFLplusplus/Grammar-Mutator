@@ -44,11 +44,13 @@ GRAMMARS_V4 = "https://github.com/antlr/grammars-v4"
 @dataclass(frozen=True)
 class Change:
     """A change of a fetched file: replace `old` with `new`. `old` is one
-    line or a part of one line, and the fetched file has it exactly one time."""
+    line or a part of one line, and the fetched file has it exactly `count`
+    times. The change replaces each of them."""
 
     file: str
     old: str
     new: str
+    count: int = 1
 
 
 @dataclass(frozen=True)
@@ -418,7 +420,7 @@ def apply_changes(grammar: Grammar, data: dict[str, bytes]) -> None:
     an old text has one of these problems:
 
     - it is not in one line;
-    - it is not in the fetched file exactly one time;
+    - it is not in the fetched file exactly `count` times;
     - it overlaps another old text.
     """
     places: dict[str, list[tuple[int, int, Change]]] = {}
@@ -428,10 +430,15 @@ def apply_changes(grammar: Grammar, data: dict[str, bytes]) -> None:
             raise SystemExit(f"[-] {where}: the old text {change.old!r} is not in one line")
         text = data[change.file].decode()
         count = text.count(change.old)
-        if count != 1:
-            raise SystemExit(f"[-] {where}: the old text {change.old!r} is there {count} times, not 1 time")
-        start = text.index(change.old)
-        places.setdefault(change.file, []).append((start, start + len(change.old), change))
+        if count != change.count:
+            want = "1 time" if change.count == 1 else f"{change.count} times"
+            raise SystemExit(f"[-] {where}: the old text {change.old!r} is there {count} times, not {want}")
+        # The places of str.count, which do not overlap
+        stop = 0
+        for _ in range(count):
+            start = text.index(change.old, stop)
+            stop = start + len(change.old)
+            places.setdefault(change.file, []).append((start, stop, change))
     for file, found in sorted(places.items()):
         text = data[file].decode()
         found.sort(key=lambda place: place[0])
