@@ -114,8 +114,13 @@ commandArgs
     : commandArg (COMMA NEWLINE* argItem)*
     ;
 
+doBody
+    : stmtList (rescueClause+ elseClause?)? ensureClause?
+    ;
+
 commandArg
     : (IDENTIFIER | CONSTANT) COLON expr?
+    | SYMBOL_ARROW NEWLINE* expr
     | literal
     | variableRef
     | IDENTIFIER
@@ -191,11 +196,12 @@ fragment GVAR_NAME: VAR_NAME | '0' | [1-9] [0-9]* | [~*$?!@/\\;,.=:<>"&`'+];""",
     ),
     # The power of a negative number (2 ** -1)
     Change("RubyParser.g4", "unaryExpr (POW powExpr)?", "unaryExpr (POW NEWLINE* unaryMinusExpr)?"),
-    # A splat on the right side of an assignment (a = *b)
+    # A splat on the right side of "=" (a = *b)
     Change(
         "RubyParser.g4",
         "| CARET_ASSIGN | ANDAND_ASSIGN | OROR_ASSIGN) assignExpr)?",
-        "| CARET_ASSIGN | ANDAND_ASSIGN | OROR_ASSIGN) NEWLINE* (STAR rescueModExpr | assignExpr))?",
+        "| CARET_ASSIGN | ANDAND_ASSIGN | OROR_ASSIGN) NEWLINE* assignExpr\n"
+        "                      | ASSIGN NEWLINE* STAR rescueModExpr)?",
     ),
     Change(
         "RubyParser.g4",
@@ -209,7 +215,8 @@ fragment GVAR_NAME: VAR_NAME | '0' | [1-9] [0-9]* | [~*$?!@/\\;,.=:<>"&`'+];""",
         "STAR? rescueModExpr (COMMA NEWLINE* STAR? rescueModExpr)*",
     ),
     # A range with no start, as an argument or in parentheses ((..2),
-    # a[...3]). mruby rejects it in other places, for example after "not"
+    # a[...3]). In other places it could come after "not", and mruby rejects
+    # that
     Change(
         "RubyParser.g4",
         "| LPAREN stmtList RPAREN",
@@ -222,11 +229,12 @@ fragment GVAR_NAME: VAR_NAME | '0' | [1-9] [0-9]* | [~*$?!@/\\;,.=:<>"&`'+];""",
     Change(
         "RubyParser.g4",
         "PIPE paramList? (SEMI IDENTIFIER (COMMA IDENTIFIER)*)? PIPE",
-        "PIPE paramList? COMMA? (SEMI IDENTIFIER (COMMA IDENTIFIER)*)? PIPE\n    | OROR",
+        "PIPE (paramList COMMA?)? (SEMI IDENTIFIER (COMMA IDENTIFIER)*)? PIPE\n    | OROR",
     ),
     # rescue and ensure in a do block and in a do lambda
-    Change("RubyParser.g4", "KW_DO blockParams? stmtList KW_END", "KW_DO blockParams? bodyStmt KW_END"),
-    Change("RubyParser.g4", "| KW_DO stmtList KW_END)", "| KW_DO bodyStmt KW_END)"),
+    # (else only after rescue: the mruby head rejects it with no rescue)
+    Change("RubyParser.g4", "KW_DO blockParams? stmtList KW_END", "KW_DO blockParams? doBody KW_END"),
+    Change("RubyParser.g4", "| KW_DO stmtList KW_END)", "| KW_DO doBody KW_END)"),
     # A method of an expression (def (o = Object.new).each)
     Change(
         "RubyParser.g4",
@@ -288,28 +296,39 @@ DSYM_START: ':"' -> pushMode(STR_INTERP_D);
 DM_SYMBOL_ARROW: ':' [A-Za-z_] [A-Za-z0-9_]* [?!]? '=>' -> type(SYMBOL_ARROW);
 DM_DSYM_START: ':"' -> pushMode(STR_INTERP_D), type(DSYM_START);""",
     ),
-    # Rational and imaginary numbers (5r, 1.5r, 3i, 2ri)
+    # Rational and imaginary numbers (5r, 1.5r, 3i, 2ri), with no "_" before
+    # the suffix or two "_" in a row, which Ruby rejects
     Change(
         "RubyLexer.g4",
         "fragment DIGITS: [0-9] [0-9_]*;",
-        "NUM_SUFFIX_LIT: (DIGITS ('.' DIGITS)? | '0' [xX] HEXDIGITS | '0' [bB] BINDIGITS | '0' [oO]? OCTDIGITS\n"
-        "               | '0' [dD] DIGITS) ('r' | 'i' | 'ri');\n"
+        "NUM_SUFFIX_LIT: (S_DIGITS ('.' S_DIGITS)? | '0' [xX] S_HEX | '0' [bB] S_BIN | '0' [oO]? S_OCT\n"
+        "               | '0' [dD] S_DIGITS) ('r' | 'i' | 'ri');\n"
+        "fragment S_DIGITS: [0-9]+ ('_' [0-9]+)*;\n"
+        "fragment S_HEX: [0-9a-fA-F]+ ('_' [0-9a-fA-F]+)*;\n"
+        "fragment S_OCT: [0-7]+ ('_' [0-7]+)*;\n"
+        "fragment S_BIN: [01]+ ('_' [01]+)*;\n"
         "fragment DIGITS: [0-9] [0-9_]*;",
     ),
     Change(
         "RubyLexer.g4",
         "DM_CONSTANT: [A-Z] [A-Za-z0-9_]* -> type(CONSTANT);",
-        "DM_NUM_SUFFIX_LIT: (DIGITS ('.' DIGITS)? | '0' [xX] HEXDIGITS | '0' [bB] BINDIGITS | '0' [oO]? OCTDIGITS\n"
-        "                  | '0' [dD] DIGITS) ('r' | 'i' | 'ri') -> type(NUM_SUFFIX_LIT);\n"
+        "DM_NUM_SUFFIX_LIT: (S_DIGITS ('.' S_DIGITS)? | '0' [xX] S_HEX | '0' [bB] S_BIN | '0' [oO]? S_OCT\n"
+        "                  | '0' [dD] S_DIGITS) ('r' | 'i' | 'ri') -> type(NUM_SUFFIX_LIT);\n"
         "DM_CONSTANT: [A-Z] [A-Za-z0-9_]* -> type(CONSTANT);",
     ),
-    # Percent literals: word and symbol arrays, and strings
+    # Percent literals: word and symbol arrays, and strings. The body has no
+    # open delimiter (Ruby counts nested pairs) and no lone last backslash
     Change(
         "RubyLexer.g4",
         "PERCENT: '%';",
         r"""PERCENT_WORDS: '%' [wWiI] PERCENT_BODY;
 PERCENT_STRING: '%' [qQ] PERCENT_BODY;
-fragment PERCENT_BODY: '[' ~[\]]* ']' | '(' ~[)]* ')' | '{' ~[}]* '}' | '<' ~[>]* '>';
+fragment PERCENT_BODY
+    : '[' ('\\' . | ~[[\]\\])* ']'
+    | '(' ('\\' . | ~[()\\])* ')'
+    | '{' ('\\' . | ~[{}\\])* '}'
+    | '<' ('\\' . | ~[<>\\])* '>'
+    ;
 PERCENT: '%';""",
     ),
     Change(
@@ -320,16 +339,19 @@ DM_PERCENT_STRING: '%' [qQ] PERCENT_BODY -> type(PERCENT_STRING);
 DM_PERCENT: '%' -> type(PERCENT);""",
     ),
     # A regular expression literal does not start with a space, so that
-    # "a / b / c" is two divisions, as in Ruby
+    # "a / b / c" is two divisions, as in Ruby. A literal of spaces only (/ /)
+    # cannot be two divisions
     Change(
         "RubyLexer.g4",
         r"REGEX_LIT: '/' (~[/\r\n\\] | '\\' .)* '/' [a-z]*;",
-        r"REGEX_LIT: '/' ((~[/\r\n\\ \t] | '\\' .) (~[/\r\n\\] | '\\' .)*)? '/' [a-z]*;",
+        r"""REGEX_LIT: '/' ((~[/\r\n\\ \t] | '\\' .) (~[/\r\n\\] | '\\' .)*)? '/' [a-z]*
+         | '/' [ \t]+ '/' [a-z]*;""",
     ),
     Change(
         "RubyLexer.g4",
         r"DM_REGEX_LIT: '/' (~[/\r\n\\] | '\\' .)* '/' [a-z]* -> type(REGEX_LIT);",
-        r"DM_REGEX_LIT: '/' ((~[/\r\n\\ \t] | '\\' .) (~[/\r\n\\] | '\\' .)*)? '/' [a-z]* -> type(REGEX_LIT);",
+        r"""DM_REGEX_LIT: ('/' ((~[/\r\n\\ \t] | '\\' .) (~[/\r\n\\] | '\\' .)*)? '/' [a-z]*
+             | '/' [ \t]+ '/' [a-z]*) -> type(REGEX_LIT);""",
     ),
     # Comment blocks (=begin ... =end) in both modes
     Change(
@@ -361,8 +383,8 @@ GRAMMARS: dict[str, Grammar] = {
         dest="grammars/g4/ruby",
         changes=RUBY_CHANGES,
         changed={
-            "RubyLexer.g4": "50b1587e87e46d6c4349d32c689120dfb8e98c6d28619065c01cb49a3d479cba",
-            "RubyParser.g4": "4cb75b4e581308a8500375795f4ec71c926b8c0a53b1ba3e7380b2730f1d7a35",
+            "RubyLexer.g4": "5a411064ca36012687985116074e54d8e8c3c4e29a293e912cb8431b399f8fad",
+            "RubyParser.g4": "d713da6ab513d2f4d497d43bb0cdd87e0b2f04e7ae5ac07d758ddbad21282946",
         },
     ),
 }

@@ -159,6 +159,8 @@ class RubyGrammarTest(unittest.TestCase):
                 "x = [:@@a, :$a, :=~, :!~, :===, :+@, :-@, :[]=]\n",
                 "h = {:a=>1, :b? => 2}\n",
                 "foo :a=>1\n",
+                "x.foo :a=>1\n",
+                "yield :a=>1\n",
                 "x.respond_to?(:a=)\n",
                 "x = { a: 1 }\n",
             ],
@@ -201,7 +203,7 @@ class RubyGrammarTest(unittest.TestCase):
                 "case x\nwhen 1, *list\n  2\nend\n",
             ],
             "rational and imaginary number": ["x = 5r\n", "x = 1.5r\n", "x = 3i\n", "x = 2ri\n", "x = 6/5r\n"],
-            "power of a negative number": ["x = 2 ** -1\n", "x = 2 ** -a ** 2\n"],
+            "power of a negative number": ["x = 2 ** -1\n", "x = 2 ** -1 ** 2\n", "x = 2 ** -@a ** 2\n"],
             "division": [
                 "x = a / b / c\n",
                 "x = 1.0 / Math.sqrt(2) / 4\n",
@@ -209,12 +211,14 @@ class RubyGrammarTest(unittest.TestCase):
                 "x = y =~ /a b+/\n",
                 'assert_equal 0, "" =~ //\n',
                 '"a=b".index(/=/)\n',
+                'x = "a b".split(/ /)\n',
             ],
             "block parameters": ["x = f {||}\n", "f { || 1 }\n", "f { |a,| a }\n", "f do |a, b,| end\n"],
             "rescue and ensure in a do block": [
                 "f do\n  1\nrescue => e\n  2\nensure\n  3\nend\n",
                 "l = lambda do\n  1\nensure\n  2\nend\n",
                 "l = -> do\n  1\nrescue\n  2\nend\n",
+                "f do\n  1\nrescue\n  2\nelse\n  3\nend\n",
             ],
             "method of an expression": ["def (o = Object.new).each; end\n", "def (x).y(a) a end\n"],
             "alias": ["alias a b\n", "alias :a :b\n", "alias eql? ==\n", "alias [] fetch\n"],
@@ -233,7 +237,11 @@ class RubyGrammarTest(unittest.TestCase):
             "foo(,)\n",
             "x = 1 +\n",
             "x = %w\n",
-            "class a::B; end\n",
+            "class A::; end\n",
+            # mruby rejects these forms
+            "f { |,| 1 }\n",
+            "a += *b\n",
+            "f do\n  1\nelse\n  2\nend\n",
             "alias a\n",
             "x = :\n",
             # mruby rejects an alias of a global variable, and a range with no
@@ -243,6 +251,50 @@ class RubyGrammarTest(unittest.TestCase):
         ]:
             with self.subTest(text=text):
                 self.assertNotEqual(syntax_errors(self.lexer, self.parser, text), [])
+
+    def test_still_accepts_the_forms_of_the_old_grammar(self) -> None:
+        # A new token must not take a form that the grammar took before
+        for text in [
+            "x.foo :a, :b\n",
+            "x.foo :a=>1\n",
+            "yield :a=>1, :b=>2\n",
+            "p :a=\n",
+            "x = a ? b : c\n",
+            "x = y / 2\n",
+            "x = 10 % 3\n",
+            "foo 1, 2 do |a| a end\n",
+            "begin\n  1\nrescue A => e\n  2\nelse\n  3\nensure\n  4\nend\n",
+            "def m(a, *b, k: 1, **o, &blk)\n  yield a\nend\n",
+            "class A < B\n  def x; end\nend\n",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(syntax_errors(self.lexer, self.parser, text), [])
+
+    def test_generated_percent_literals_and_numbers_are_valid(self) -> None:
+        require_meta_parser()
+        rules, parse_map = convert_with_map(self.files)
+        symbol = parse_map["parser_rules"]["literal"]
+        rng = random.Random(2)
+        texts = [generate(rules, symbol, rng).rstrip() for _ in range(2000)]
+        closers = {"[": "]", "(": ")", "{": "}", "<": ">"}
+        percent = [t for t in texts if t[:1] == "%"]
+        numbers = [t for t in texts if t[:1].isdigit() and t[-1:] in "ri"]
+        self.assertGreater(len(percent), 20)
+        self.assertGreater(len(numbers), 20)
+        for text in percent:
+            with self.subTest(text=text):
+                # Ruby counts a nested open delimiter, and a backslash escapes
+                # the next character
+                body = text[3:-1]
+                self.assertEqual(text[-1], closers[text[2]])
+                self.assertNotIn(text[2], body.replace("\\" + text[2], ""))
+                self.assertFalse((len(body) - len(body.rstrip("\\"))) % 2)
+        for text in numbers:
+            with self.subTest(text=text):
+                # Ruby rejects "_" before the suffix and two "_" in a row
+                digits = text.rstrip("ri")
+                self.assertFalse(digits.endswith("_"), text)
+                self.assertNotIn("__", digits)
 
     def test_generated_literals_parse(self) -> None:
         require_meta_parser()
