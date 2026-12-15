@@ -142,6 +142,123 @@ class RubyGrammarTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(syntax_errors(self.lexer, self.parser, text), [])
 
+    def test_accepts_more_forms_of_the_mruby_tests(self) -> None:
+        # The changes of grammar_mutator.grammar.fetch_g4 add these forms. The
+        # tests and benchmarks of mruby (the campaign seeds) use each of them.
+        groups = {
+            "call of a method with a constant name": [
+                'assert_operator(26, :eql?, Integer("0x1a"))\n',
+                "assert_true Complex(2, 3) == Complex(2, 3)\n",
+                "x = Array(1)\n",
+            ],
+            "symbol": [
+                'x = :"a b"\n',
+                'x = :"a#{1}b"\n',
+                "x = :'a b'\n",
+                "o.instance_variable_set(:@a, 1)\n",
+                "x = [:@@a, :$a, :=~, :!~, :===, :+@, :-@, :[]=]\n",
+                "h = {:a=>1, :b? => 2}\n",
+                "foo :a=>1\n",
+                "x.respond_to?(:a=)\n",
+                "x = { a: 1 }\n",
+            ],
+            "newline after an open token": [
+                "foo(1,\n  2)\n",
+                "foo(\n  1\n)\n",
+                "x = [\n  1,\n  2,\n]\n",
+                "x = {\n  1 => 2,\n  3 => 4\n}\n",
+                "a[1,\n  2]\n",
+                "assert_equal 1,\n  2\n",
+                "x = 1 +\n  2 *\n  3\n",
+                "x = a ||\n  b &&\n  c\n",
+                "x = a ==\n  b\n",
+                "x =\n  1\n",
+                "x = a ?\n  1 :\n  2\n",
+                "x = a and\n  b\n",
+                "foo(1, 2,)\n",
+            ],
+            "percent literal": [
+                "x = %w[a b c]\n",
+                "x = %w{a b}.sort_by { |e| e }\n",
+                "x = %W(a b)\n",
+                "x = %i<a b>\n",
+                "x = %I[a]\n",
+                "x = %q{abc}\n",
+                "x = %Q(a b)\n",
+                "x = 7 % 2\n",
+            ],
+            "range with no start": ["x = (..2)\n", "a[...3]\n", "assert_true (..'z').cover?('a')\n", "x = (1..)\n"],
+            "class or module name with ::": [
+                "class A::B; end\n",
+                "class ::C; end\n",
+                "class A::B < C; end\n",
+                "module X::Y; end\n",
+            ],
+            "splat": [
+                "a = *b\n",
+                "c, d, *e = *a, *b\n",
+                "case x\nwhen *odds then 1\nend\n",
+                "case x\nwhen 1, *list\n  2\nend\n",
+            ],
+            "rational and imaginary number": ["x = 5r\n", "x = 1.5r\n", "x = 3i\n", "x = 2ri\n", "x = 6/5r\n"],
+            "power of a negative number": ["x = 2 ** -1\n", "x = 2 ** -a ** 2\n"],
+            "division": [
+                "x = a / b / c\n",
+                "x = 1.0 / Math.sqrt(2) / 4\n",
+                "x /= 2\n",
+                "x = y =~ /a b+/\n",
+                'assert_equal 0, "" =~ //\n',
+                '"a=b".index(/=/)\n',
+            ],
+            "block parameters": ["x = f {||}\n", "f { || 1 }\n", "f { |a,| a }\n", "f do |a, b,| end\n"],
+            "rescue and ensure in a do block": [
+                "f do\n  1\nrescue => e\n  2\nensure\n  3\nend\n",
+                "l = lambda do\n  1\nensure\n  2\nend\n",
+                "l = -> do\n  1\nrescue\n  2\nend\n",
+            ],
+            "method of an expression": ["def (o = Object.new).each; end\n", "def (x).y(a) a end\n"],
+            "alias": ["alias a b\n", "alias :a :b\n", "alias eql? ==\n", "alias [] fetch\n"],
+            "comment block": ["=begin\nanything ( [\n=end\nx = 1\n", "x = 1\n=begin\n=end\n"],
+            "string with a #": ['x = "#"\n', 'x = "a#"\n', 'x = "#b"\n'],
+        }
+        for group, texts in groups.items():
+            for text in texts:
+                with self.subTest(group=group, text=text):
+                    self.assertEqual(syntax_errors(self.lexer, self.parser, text), [])
+
+    def test_still_rejects_these_forms(self) -> None:
+        # A new form must not make the grammar accept a common error
+        for text in [
+            "x = [1,, 2]\n",
+            "foo(,)\n",
+            "x = 1 +\n",
+            "x = %w\n",
+            "class a::B; end\n",
+            "alias a\n",
+            "x = :\n",
+            # mruby rejects an alias of a global variable, and a range with no
+            # start after "not"
+            "alias $a $b\n",
+            "x = not ..2\n",
+        ]:
+            with self.subTest(text=text):
+                self.assertNotEqual(syntax_errors(self.lexer, self.parser, text), [])
+
+    def test_generated_literals_parse(self) -> None:
+        require_meta_parser()
+        rules, parse_map = convert_with_map(self.files)
+        symbol = parse_map["parser_rules"]["literal"]
+        rng = random.Random(1)
+        texts = {generate(rules, symbol, rng) for _ in range(400)}
+        # The generator writes each form of the new tokens (and a space after
+        # each token)
+        for start in ["%w", ":@", ':"']:
+            self.assertTrue(any(text.startswith(start) for text in texts), start)
+        self.assertTrue(any(text.rstrip().endswith("r") and text[0].isdigit() for text in texts))
+        for text in sorted(texts):
+            with self.subTest(text=text):
+                self.assertEqual(syntax_errors(self.lexer, self.parser, f"p {text}\n"), [])
+
     def test_a_variable_with_a_sigil_is_one_token(self) -> None:
         from antlr4 import InputStream  # noqa: PLC0415
 

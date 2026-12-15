@@ -20,8 +20,8 @@ dd6683bcb0d09729fea5b7d47eb4c234200b7ac988c3b53a3223b2b6a09e3033  RubyParser.g4
   default fetch):
 
 ```
-69ec8d50118fe8e60f3ed372afcfe4004fbfe117c9714eb74114ba1c828d0a6c  RubyLexer.g4
-a5ebb037472acd31839457b9ed06911e4963f4abddf5fa3dfeb9668680bc58e3  RubyParser.g4
+50b1587e87e46d6c4349d32c689120dfb8e98c6d28619065c01cb49a3d479cba  RubyLexer.g4
+4cb75b4e581308a8500375795f4ec71c926b8c0a53b1ba3e7380b2730f1d7a35  RubyParser.g4
 ```
 
 ## Fetch and Build
@@ -90,8 +90,47 @@ The parser does not see spaces, so it cannot tell `foo.bar -1` from
 The tree keeps all of the text, so the mutator can use it. But
 `foo.bar x + 1, y` does not parse.
 
-With the changes, 1,037 of the 1,191 mruby seeds parse, not 853. No seed
-that parsed before fails now. See
+More changes add the forms that the tests and benchmarks of mruby use and
+that upstream does not have:
+
+- a call of a method with a constant name, for example `Integer("1")` or
+  `Complex(1, 2)`;
+- a call of a proc with `.()`, for example `f.(1)`;
+- a newline after an open token: in the parentheses, brackets, and braces
+  of arguments, arrays, and hashes, after a comma of a call with no
+  parentheses, after a binary operator, after `=` and the assignment
+  operators, and after `?` and `:` of the ternary operator. A trailing comma
+  in arguments and arrays;
+- symbols: `:"a #{b}"`, `:'a'`, `:@a`, `:@@a`, `:$a`, `:=~`, `:!~`, `:===`,
+  `:+@`, and `:-@`. A hash key `:a=>` is one token, so that the lexer does
+  not read the setter symbol `:a=` and then `>`;
+- percent literals `%w`, `%W`, `%i`, `%I`, `%q`, and `%Q` with `[]`, `()`,
+  `{}`, or `<>`;
+- rational and imaginary numbers, for example `5r`, `1.5r`, `3i`, and `2ri`;
+- a range with no start as an argument or in parentheses, for example
+  `(..2)` or `a[...3]`. mruby rejects it in other places, for example after
+  `not`;
+- a class or module name with `::`, for example `class A::B` or
+  `class ::C`;
+- a splat on the right side of an assignment and in a `when` clause, for
+  example `a = *b`, `x, y = *a, *b`, or `when *list`;
+- the power of a negative number, for example `2 ** -1`;
+- block parameters `||` (which the lexer reads as one token) and a trailing
+  comma, for example `|a,|`;
+- `rescue` and `ensure` in a `do` block and in a `do` lambda;
+- `def (expr).name`;
+- `alias a b`, `alias :a :b`, and `alias eql? ==`. mruby rejects an alias
+  of a global variable, so the grammar does not have it;
+- comment blocks (`=begin` ... `=end`);
+- a `#` at the end of a string, for example `"a#"`.
+
+A regular expression literal does not start with a space, so the lexer
+reads `a / b / c` as two divisions, as Ruby does.
+
+With all changes, 1,154 of the 1,191 mruby seeds parse (1,037 before the
+last list, 853 with no change), and 94 of the 100 generated seeds (71). No
+seed that parsed before fails now. Of the test files of the mruby head
+(2026-12-13), 146 of 179 parse (86 before). See
 [customizing-grammars.md](../../../doc/customizing-grammars.md#the-ruby-g4-grammar).
 
 ## License
@@ -113,22 +152,21 @@ their precedence, and multiple assignment.
 The grammar does not have these forms (from its upstream notes and from a
 parse of the mruby test seeds):
 
-- heredocs (`<<~ID`) and percent literals (`%w[]`, `%i[]`, `%q()`);
-- `case`/`in` pattern matching and the flip-flop operator;
-- character literals (`?a`), rational and complex literals (`3r`, `2i`),
-  `BEGIN`/`END`, `__END__`, `_1`, and `it`;
-- a splat in a `rescue` clause (`rescue *list => e`) and in a `when`
-  clause;
+- heredocs (`<<~ID`), and the other percent literals (`%r`, `%s`, `%()`,
+  and other delimiters);
+- `case`/`in` pattern matching, rightward assignment (`1 => x`), and the
+  flip-flop operator;
+- character literals (`?a`), `BEGIN`/`END`, `__END__`, `_1`, and `it`;
+- a splat in a `rescue` clause (`rescue *list => e`) and on the left side
+  of an assignment with one name (`*a = b`);
 - a method call after `.` with no parentheses and a complex first
   argument, for example `foo.bar x + 1, y` (see
   [Local Changes](#local-changes));
-- `class A::B`;
-- an expression that continues on the next line after a comma, for example
-  a long argument list or array;
-- two divisions on one line: the lexer reads `a / b / c` as a regular
-  expression literal `/ b /`. The generator can write such a line, for
-  example with two `/=`. So some generated test cases do not parse again.
-  The CI round trip of the generated test cases allows these skips.
+- a method chain that starts a line with `.`;
+- a line with `/=` and a later `/`: the lexer reads the text between them as
+  a regular expression literal. The generator can write such a line. So
+  some generated test cases do not parse again. The CI round trip of the
+  generated test cases allows these skips.
 
 Deep nesting is slow to parse. Each nested array has about 27 rule levels,
 and the parse time grows faster than the depth. In `grammar_parser-ruby`,
