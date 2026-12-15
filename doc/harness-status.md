@@ -106,7 +106,7 @@ For the last file, the results are:
 | Result | Error class | Stop offset | When |
 |---|---|---|---|
 | `GM_RESULT_SYNTAX` | 1 (`SyntaxError`) | The last byte that the lexer read when it found the first error | The mruby parser rejected the file |
-| `GM_RESULT_SYNTAX` | 3 (`ScriptError`) | `GM_STOP_NONE` | The code generation failed (for example "too many formal arguments") |
+| `GM_RESULT_SYNTAX` | 3 (`ScriptError`) | `GM_STOP_NONE` | The code generation failed (mruby 4.0.0, for example "too many formal arguments") |
 | `GM_RESULT_ERROR` | The class of the exception | The start of the line of the innermost frame in the file | The run stopped at an exception. A `SyntaxError` of `eval` at run time is also an error of the run. |
 | `GM_RESULT_OK` | 0 | The length of the file | The run ended with no exception |
 | `GM_RESULT_OK` | 0 | As for an exception | The run called `exit` (only with the mruby-exit gem) |
@@ -119,6 +119,13 @@ A call of one of these methods gives `NoMethodError`.
 afl-fuzz stops only its own child at the time limit, so a child process of a run stays, and the child of `IO.popen("-")` or `fork` runs the rest of the input.
 The default build of the mruby head has mruby-process, and such children filled the memory of a campaign VM.
 The harness also ignores `SIGPIPE`, as CRuby does: a write to a pipe with no reader raises an error, and does not end the process with a signal that afl-fuzz counts as a crash.
+
+mruby 4.1 and later (the mruby head) compile with a new code generator.
+It writes the code of each file and reads it again, and the reader checks each instruction.
+If the reader rejects the code, mruby raises the `ScriptError` "codegen error", which looks like a normal syntax error.
+On these versions, the code generator reports its own errors in the parse step, with a location (for example "too many local variables").
+So the harness calls `abort()` for this `ScriptError`, and afl-fuzz keeps the input as a crash.
+mruby 4.0.0 gives the same error for a normal code generation error, so there the harness reports it as before.
 For a parse error, the stop offset is the bad token if the token has one byte.
 The campaign image has the default build of mruby 4.0.0 with no mruby-exit gem, so there `exit` gives `GM_RESULT_ERROR` with `NoMethodError`.
 The harness compiles with the flags of `mruby-config`, because these flags change the data structures of mruby.
