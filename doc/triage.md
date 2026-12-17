@@ -77,6 +77,14 @@ unchanged engine gives a false report on an empty input or a small program:
   function after 40 calls.
 - The QuickJS harness uses the module loader with import attributes on
   upstream (`QJS_STATUS_IMPORT_ATTRIBUTES`).
+- The QuickJS builds get `-D__SANITIZE_ADDRESS__=1`. Upstream QuickJS puts
+  each block of 512 bytes or less in an arena of its own allocator, and ASan
+  cannot see a memory error inside an arena. QuickJS uses `malloc()` for all
+  blocks only with this macro, and clang 18 does not define it. The bug
+  lane build `upstream-san` gets the same macro. Each QuickJS sanitizer
+  build ends with a probe ([quickjs-asan-probe.c](../campaign/triage/quickjs-asan-probe.c)):
+  it frees a small object and then reads it, and the build stops if ASan
+  gives no heap-use-after-free report (`check-asan-objects`).
 
 Each program ends its build with three checks. The engine library calls the
 ASan and UBSan checks. The program holds the ASan runtime. An empty input
