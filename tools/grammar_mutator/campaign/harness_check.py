@@ -41,6 +41,7 @@ ERROR_NONE, ERROR_COMMON, ERROR_RANGE, ERROR_REFERENCE, ERROR_SYNTAX, ERROR_TYPE
 ERROR_INTERNAL = 9
 # The error classes of mruby-status.c (the index in error_classes plus 1)
 MRB_NONE, MRB_SYNTAX, MRB_SCRIPT, MRB_NO_METHOD, MRB_RUNTIME, MRB_EXCEPTION = 0, 1, 3, 4, 7, 22
+MRB_STANDARD = 19
 
 IPC_PRIVATE, IPC_CREAT, IPC_RMID = 0, 0o1000, 0
 
@@ -225,6 +226,38 @@ def mruby_cases(case: Case, other: Other) -> None:
     # collection then runs: the harness keeps its own reference to each error
     # class, so it does not read a freed class
     other("removed constant of an error class", b"NoMethodError = 2\nGC.start\nnil.zz\n")
+
+    # The harness removes the methods that make a child process or send a
+    # signal: afl-fuzz cannot stop a child of a run, and IO.popen("-") gives a
+    # child that runs the rest of the input. Each case has an earlier file, so
+    # that the check does not compare the exit code with mruby, which has the
+    # methods.
+    text = b"IO.popen('-')\n"
+    case("IO.popen gives no child process", [b"x = 1\n", text], ERROR, MRB_NO_METHOD, 0, 1)
+    text = b"`true`\n"
+    case("backquotes give no child process", [b"x = 1\n", text], ERROR, MRB_NO_METHOD, 0, 1)
+    # mruby-process (in the default build of the mruby head, not of 4.0.0)
+    # has the Process methods. Each is a module function: also a private
+    # instance method of Process, which a program can reach with "include
+    # Process". The campaign image has mruby 4.0.0, so only a check with a
+    # build of the head tests this part.
+    text = (
+        b"%i[fork __fork exec spawn __spawn kill].each do |m|\n"
+        b"  next unless Object.const_defined?(:Process)\n"
+        b"  raise m.to_s if Process.respond_to?(m, true)\n"
+        b"  raise m.to_s if Process.method_defined?(m) || Process.private_method_defined?(m)\n"
+        b"end\n"
+        b"%i[` fork exec spawn system].each do |m|\n"
+        b"  raise m.to_s if Kernel.respond_to?(m, true) || Object.new.respond_to?(m, true)\n"
+        b"end\n"
+    )
+    case("no method that makes a process", [b"x = 1\n", text], OK, MRB_NONE, len(text), 0)
+
+    # A write to a pipe with no reader raises Errno::EPIPE (a StandardError),
+    # not the end of the process by SIGPIPE: the harness ignores the signal,
+    # as CRuby does. mruby does not, so the case has an earlier file.
+    text = b"r, w = IO.pipe\nr.close\nw.write('x' * 100000)\n"
+    case("write to a closed pipe", [b"x = 1\n", text], ERROR, MRB_STANDARD, text.index(b"w.write"), 1)
 
     # Bytes that are not valid Ruby text: a result, no crash
     other("NUL byte", b"a = 1\x00\n")
