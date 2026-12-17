@@ -1,0 +1,16 @@
+--- a/jerry-core/jmem/jmem-poolman.c
++++ b/jerry-core/jmem/jmem-poolman.c
+@@ -126,6 +126,13 @@
+ 
+   JMEM_VALGRIND_DEFINED_SPACE (chunk_to_free_p, size);
+ 
++#if JERRY_SYSTEM_ALLOCATOR
++  /* Grammar-Mutator triage build: give each chunk back to the system
++     allocator at once, so that ASan sees a use of a freed chunk */
++  jmem_heap_free_block_internal (chunk_p, size <= 8 ? 8 : 16);
++  return;
++#endif /* JERRY_SYSTEM_ALLOCATOR */
++
+ #if JERRY_CPOINTER_32_BIT
+   if (size <= 8)
+   {

@@ -387,6 +387,18 @@ class RunAndReportTest(unittest.TestCase):
         self.assertIn("heap-buffer-overflow", text)
         self.assertIn("mrb_vm_exec < mrb_vm_run < mrb_load_exec", text)
 
+    def test_report_counts_a_key_of_the_32_bit_upstream_build_as_upstream(self) -> None:
+        # jerryscript-upstream32 is the upstream code in a 32-bit build with
+        # the system allocator: its keys are keys of the upstream code
+        self.write_input("a", "asan")
+        self.run_build("jerryscript-upstream32")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(triage.main(["report", str(self.out)]), 0)
+        data = json.loads((self.out / "report.json").read_text())
+        (entry,) = data["keys"]
+        self.assertEqual(entry["engine"], "jerryscript")
+        self.assertTrue(entry["upstream"])
+
     def test_report_gives_the_other_build_outcome_of_a_key(self) -> None:
         # Each input gives the heap overflow on the campaign build. On the
         # upstream build, one input gives a report with other frames (renamed

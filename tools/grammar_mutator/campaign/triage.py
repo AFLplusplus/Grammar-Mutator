@@ -85,7 +85,9 @@ OUTCOMES = ("report", "timeout", "killed", "exit", "clean")
 # The number of frames in a key
 KEY_FRAMES = 3
 STACK_OVERFLOW = "stack-overflow"
-UPSTREAM_SUFFIX = "-upstream"
+# The version of a build of the upstream code starts with this word: upstream,
+# or upstream32 (the 32-bit JerryScript build with the system allocator)
+UPSTREAM_VERSION = "upstream"
 # The default limit of the runs of minimize
 MAX_MINIMIZE_RUNS = 2000
 REPORT_FILES = ("report.json",)
@@ -460,6 +462,11 @@ def engine_of(build: str) -> str:
     return build.rsplit("-", 1)[0] if "-" in build else build
 
 
+def is_upstream(build: str) -> bool:
+    """Return True if the build name <engine>-<version> is a build of the upstream code."""
+    return "-" in build and build.rsplit("-", 1)[1].startswith(UPSTREAM_VERSION)
+
+
 def read_builds(out: Path) -> list:
     """Return the data of the build files in OUT, sorted by build name."""
     builds = []
@@ -544,7 +551,7 @@ def merge(builds: list, sources: dict) -> dict:
             count=len(inputs),
             smallest=smallest,
             smallest_size=sizes[smallest],
-            upstream=any(build.endswith(UPSTREAM_SUFFIX) for build in entry["builds"]),
+            upstream=any(is_upstream(build) for build in entry["builds"]),
             other_builds=other_outcomes(entry, inputs, engine_builds, results),
             runs=runs,
         )

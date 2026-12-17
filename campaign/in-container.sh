@@ -721,7 +721,8 @@ triage_stop() {
 }
 
 # --triage: collect the AFL++ crash files below $triage (one copy of each
-# content), run them on the campaign and upstream builds of their engine,
+# content), run them on the campaign and upstream builds of their engine (and
+# the JerryScript harness inputs also on the 32-bit upstream build),
 # and write the report to $RESULT. The JavaScript builds run shims.js before
 # the input, as the runs do. Each module command is a step, so that a stop
 # does not wait for its end.
@@ -753,10 +754,14 @@ triage_main() {
       mruby-shell) engine=mruby; target=(mruby) ;;
       *) die "no sanitizer build for the group $group" ;;
     esac
-    # V8 has only an upstream build (the ASan build of the bug lane)
+    # V8 has only an upstream build (the ASan build of the bug lane). The
+    # status harness of JerryScript also runs on the 32-bit upstream build
+    # with the system allocator, where ASan sees each engine object.
     versions=(campaign upstream)
     if [ "$engine" = v8 ]; then
       versions=(upstream)
+    elif [ "$group" = jerryscript ]; then
+      versions=(campaign upstream upstream32)
     fi
     run_env=()
     if [ "$engine" = v8 ]; then

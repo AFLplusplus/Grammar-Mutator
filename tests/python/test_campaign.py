@@ -2650,7 +2650,18 @@ class RunCampaignBuildTest(TempDirTest):
         self.assertIn(f"--build-arg BASE_IMAGE=grammar-mutator-campaign:{short}", calls[1])
         self.assertIn("-f campaign/triage/Dockerfile", calls[1])
         self.assertIn(f"-t grammar-mutator-triage:{short}", calls[1])
-        self.assertEqual(files, {"Dockerfile", "san-clang", "quickjs-asan-probe.c", "no-v8", "no-v8/README.md"})
+        self.assertEqual(
+            files,
+            {
+                "Dockerfile",
+                "san-clang",
+                "quickjs-asan-probe.c",
+                "jerryscript-asan-probe.c",
+                "jerryscript-pools-free.patch",
+                "no-v8",
+                "no-v8/README.md",
+            },
+        )
 
     def test_engine_build_builds_the_triage_image(self) -> None:
         short = subprocess.run(
@@ -2703,11 +2714,12 @@ class RunCampaignBuildTest(TempDirTest):
         # another compiler has no references to the sanitizers.
         text = (CAMPAIGN_DIR / "triage" / "Dockerfile").read_text(encoding="utf-8")
         calls = re.findall(r"/opt/triage/bin/triage-check (\S+) (\S+)", text)
-        # Three harnesses and three shells
-        self.assertEqual(len(calls), 6, calls)
+        # Three harnesses and three shells, and the harness of the 32-bit
+        # JerryScript build (jerryscript-upstream32)
+        self.assertEqual(len(calls), 7, calls)
         self.assertEqual(
             sorted(harness.strip('"').rsplit("/", 1)[-1] for _, harness in calls),
-            ["jerry", "jerry-status", "mruby", "mruby-status", "qjs", "qjs-status"],
+            ["jerry", "jerry-status", "jerry-status", "mruby", "mruby-status", "qjs", "qjs-status"],
         )
         for library, harness in calls:
             with self.subTest(harness=harness):
@@ -5785,12 +5797,13 @@ class InContainerTriageTest(TempDirTest):
         self.assertIn("the v8 runs below", result.stderr)
         self.assertIn("have other --v8-flags (--a, none); triage each campaign apart", result.stderr)
 
-    def test_triage_replays_each_engine_on_both_builds(self) -> None:
+    def test_triage_replays_each_engine_on_its_builds(self) -> None:
         builds = self.dir / "triage"
         write(builds / "versions.txt", "jerryscript-campaign: v3.0.0\nmruby-campaign: 4.0.0\n")
         for build, harness in (
             ("jerryscript-campaign", "jerry-status"),
             ("jerryscript-upstream", "jerry-status"),
+            ("jerryscript-upstream32", "jerry-status"),
             ("jerryscript-campaign", "jerry"),
             ("jerryscript-upstream", "jerry"),
             ("mruby-campaign", "mruby-status"),
@@ -5837,6 +5850,7 @@ class InContainerTriageTest(TempDirTest):
         for build in (
             "jerryscript-campaign",
             "jerryscript-upstream",
+            "jerryscript-upstream32",
             "jerryscript-shell-campaign",
             "jerryscript-shell-upstream",
             "mruby-campaign",
@@ -5844,6 +5858,9 @@ class InContainerTriageTest(TempDirTest):
         ):
             with self.subTest(build=build):
                 self.assertTrue((out / f"{build}.json").is_file())
+        # The 32-bit build has the status harness only, and mruby has none
+        self.assertFalse((out / "jerryscript-shell-upstream32.json").exists())
+        self.assertFalse((out / "mruby-upstream32.json").exists())
         report = json.loads((out / "report.json").read_text())
         self.assertEqual(sorted(k["engine"] for k in report["keys"]), ["jerryscript", "jerryscript-shell"])
         shell = next(k for k in report["keys"] if k["engine"] == "jerryscript-shell")
@@ -5873,7 +5890,7 @@ class InContainerTriageTest(TempDirTest):
         self.assertEqual(len(shell_calls), 2, calls)
         self.assertTrue(all(c.split()[1] == shims for c in shell_calls), shell_calls)
         rb_calls = [c for c in calls if "/mruby-status " in c]
-        self.assertEqual(len(js_calls), 6, calls)
+        self.assertEqual(len(js_calls), 9, calls)
         self.assertTrue(all(c.split()[1] == shims for c in js_calls), js_calls)
         self.assertEqual(len(rb_calls), 2, calls)
         self.assertTrue(all(len(c.split()) == 2 for c in rb_calls), rb_calls)

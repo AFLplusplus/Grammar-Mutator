@@ -28,7 +28,8 @@ network then does the steps below. The report goes to `DIR/triage` (then
    target is the target of the run (see the next list).
 3. Keep one copy of each file content. Each input keeps the list of its runs.
 4. Run each input on the campaign build and on the upstream build of its
-   engine and target, with a time limit of 5 s.
+   engine and target, with a time limit of 5 s. The inputs of the JerryScript
+   harness also run on the 32-bit upstream build.
 5. Group the reports, and write the report.
 
 The target of a run follows the rule of the campaign:
@@ -49,12 +50,13 @@ at once and leaves no `README.md`.
 
 | Engine | Campaign build | Upstream build |
 |---|---|---|
-| JerryScript | v3.0.0 | `b7069350` (2025-10-08) |
+| JerryScript | v3.0.0 | `b7069350` (2025-10-08); also `jerryscript-upstream32` |
 | mruby | 4.0.0 | `39021c3e` (2026-12-13) |
 | QuickJS | `2788d71e` | `1cbb32a0` (2026-12-12) |
 
 Each version of an engine has two programs: the status harness of the runs,
-and the shell (`jerry`, `qjs`, `mruby`). The harness uses the engine options
+and the shell (`jerry`, `qjs`, `mruby`). The 32-bit JerryScript build has the
+status harness only. The harness uses the engine options
 of the status harness build. The shell uses the options of the shell build
 of the campaign. The JavaScript programs run `shims.js` before the input, as
 the runs do. The compiler wrapper [san-clang](../campaign/triage/san-clang)
@@ -85,6 +87,32 @@ unchanged engine gives a false report on an empty input or a small program:
   build ends with a probe ([quickjs-asan-probe.c](../campaign/triage/quickjs-asan-probe.c)),
   which frees a small object and then reads it. The build stops if ASan gives
   no heap-use-after-free report (`check-asan-objects`).
+
+JerryScript keeps its objects in a static engine heap. ASan then sees only an
+access past the whole heap, not a use-after-free or an overflow of one
+object. The build `jerryscript-upstream32` uses the system allocator, where
+each engine object is a `malloc()` block:
+
+- The engine stores each object pointer in a 32-bit compressed pointer. So a
+  pointer must fit in 32 bits, and the build is 32-bit
+  (`-m32 --system-allocator=on --cpointer-32bit=on`). The ASan job of the
+  JerryScript CI uses the same options.
+- The engine also keeps freed chunks of 8 and 16 bytes in its own pools.
+  [jerryscript-pools-free.patch](../campaign/triage/jerryscript-pools-free.patch)
+  gives each chunk back to `free()` at once, so ASan sees a use of a freed
+  chunk.
+- The build ends with a probe
+  ([jerryscript-asan-probe.c](../campaign/triage/jerryscript-asan-probe.c)).
+  The probe frees an engine object, runs a usual garbage collection, and
+  reads the object. The build stops if ASan gives no heap-use-after-free
+  report.
+- It has the status harness only, and the triage runs the `jerryscript`
+  group on it too. A key of this build counts as a key of the upstream code.
+- The costs: each JerryScript harness input runs a third time, and a 32-bit
+  sanitizer build is slower. The system allocator has no heap limit (the
+  static heap has 512 KB), so an input that runs out of the engine heap
+  elsewhere can run on. The frames are smaller, so a deep recursion goes
+  further before the stack limit.
 
 Each program ends its build with three checks. The engine library calls the
 ASan and UBSan checks. The program holds the ASan runtime. An empty input
@@ -132,8 +160,8 @@ The kinds are:
 - `signal N`, a signal with no report.
 
 How to read a row: "Builds" gives the inputs of the key on each build. "On
-upstream" is yes if the upstream build shows the key, so the bug is still
-there. "Runs" gives the run folders that found the inputs.
+upstream" is yes if an upstream build (also `jerryscript-upstream32`) shows
+the key, so the bug is still there. "Runs" gives the run folders that found the inputs.
 
 A "no" does not always mean that upstream fixed the bug. The parentheses
 give the outcome of the inputs of the key on each build that does not show
