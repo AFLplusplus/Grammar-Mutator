@@ -65,11 +65,13 @@ class Grammar:
 # this list holds as little upstream text as possible.
 RUBY_CHANGES = (
     # A keyword as a method name after ".", "&.", or "::" (x.class, x.end),
-    # and arguments with no parentheses after such a method (foo.bar 1, 2)
+    # arguments with no parentheses after such a method (foo.bar 1, 2), and
+    # the call of a proc with ".()" (f.(1))
     Change(
         "RubyParser.g4",
         "(DOT | AMPDOT | COLON2) methodNamePart parenArgs? block?",
-        "(DOT | AMPDOT | COLON2) (methodNamePart | keywordName) (parenArgs | commandArgs)? block?",
+        "(DOT | AMPDOT | COLON2) (methodNamePart | keywordName) (parenArgs | commandArgs)? block?\n"
+        "    | (DOT | AMPDOT) parenArgs block?",
     ),
     # yield with arguments and no parentheses (yield 1)
     Change("RubyParser.g4", "KW_YIELD parenArgs?", "KW_YIELD (parenArgs | commandArgs)?"),
@@ -78,7 +80,8 @@ RUBY_CHANGES = (
     # "-1" from a subtraction "- 1". Ruby reads "if", "unless", "while", and
     # "until" after a method name as modifiers. With a full expression as the
     # first argument, the parser looks ahead to the end of the file at each
-    # modifier.
+    # modifier. Ruby ignores a newline after an open token (a comma, an open
+    # bracket, an operator), so the argument lists take one there.
     Change(
         "RubyParser.g4",
         "// ---------- Literals ----------",
@@ -86,15 +89,38 @@ RUBY_CHANGES = (
     : KW_DEF | KW_END | KW_CLASS | KW_MODULE | KW_IF | KW_ELSIF | KW_ELSE | KW_UNLESS | KW_THEN
     | KW_WHILE | KW_UNTIL | KW_FOR | KW_IN | KW_DO | KW_CASE | KW_WHEN | KW_BEGIN | KW_RESCUE
     | KW_ENSURE | KW_RETRY | KW_RAISE | KW_RETURN | KW_BREAK | KW_NEXT | KW_REDO | KW_YIELD
-    | KW_SELF | KW_NIL | KW_TRUE | KW_FALSE | KW_AND | KW_OR | KW_NOT | KW_SUPER
+    | KW_SELF | KW_NIL | KW_TRUE | KW_FALSE | KW_AND | KW_OR | KW_NOT | KW_SUPER | KW_ALIAS
+    ;
+
+callArgs
+    : NEWLINE* (argItem (COMMA NEWLINE* argItem)* COMMA? NEWLINE*)?
+    ;
+
+bareArgs
+    : argItem (COMMA NEWLINE* argItem)*
+    ;
+
+aliasName
+    : methodNamePart
+    | keywordName
+    | SYMBOL
+    ;
+
+dsymLiteral
+    : DSYM_START dqPart* DQ_STRING_END
     ;
 
 commandArgs
-    : commandArg (COMMA argItem)*
+    : commandArg (COMMA NEWLINE* argItem)*
+    ;
+
+doBody
+    : stmtList (rescueClause+ elseClause?)? ensureClause?
     ;
 
 commandArg
     : (IDENTIFIER | CONSTANT) COLON expr?
+    | SYMBOL_ARROW NEWLINE* expr
     | literal
     | variableRef
     | IDENTIFIER
@@ -124,6 +150,224 @@ fragment GVAR_NAME: VAR_NAME | '0' | [1-9] [0-9]* | [~*$?!@/\\;,.=:<>"&`'+];""",
     Change("RubyLexer.g4", "DM_AT_AT: '@@' -> type(AT_AT);", "DM_CVAR: '@@' VAR_NAME -> type(CVAR);"),
     Change("RubyLexer.g4", "DM_IVAR_SIGIL: '@' -> type(IVAR_SIGIL);", "DM_IVAR: '@' VAR_NAME -> type(IVAR);"),
     Change("RubyLexer.g4", "DM_GVAR_SIGIL: '$' -> type(GVAR_SIGIL);", "DM_GVAR: '$' GVAR_NAME -> type(GVAR);"),
+    # The forms of the mruby tests that the grammar did not accept. A call of
+    # a method with a constant name (Integer("1"), Complex(1, 2))
+    Change(
+        "RubyParser.g4",
+        "| IDENTIFIER (parenArgs | bareArgList)? block?",
+        "| CONSTANT parenArgs block?\n    | IDENTIFIER (parenArgs | bareArgs)? block?",
+    ),
+    Change(
+        "RubyParser.g4",
+        "| KW_SUPER (parenArgs | bareArgList)? block?",
+        "| KW_SUPER (parenArgs | bareArgs)? block?",
+    ),
+    Change("RubyParser.g4", "| KW_RAISE (parenArgs | bareArgList)?", "| KW_RAISE (parenArgs | bareArgs)?"),
+    # A newline after an open token, and a trailing comma, in the arguments,
+    # an index, an array, and a hash
+    Change("RubyParser.g4", "| LBRACK argList? RBRACK", "| LBRACK callArgs RBRACK"),
+    Change("RubyParser.g4", "LPAREN argList? RPAREN", "LPAREN callArgs RPAREN"),
+    Change("RubyParser.g4", ": LBRACK argList? RBRACK", ": LBRACK callArgs RBRACK"),
+    Change("RubyParser.g4", "LBRACE hashEntries? RBRACE", "LBRACE NEWLINE* (hashEntries NEWLINE*)? RBRACE"),
+    Change("RubyParser.g4", "hashEntry (COMMA hashEntry)* COMMA?", "hashEntry (COMMA NEWLINE* hashEntry)* COMMA?"),
+    # A hash key ":a=>" is one token, so that the lexer does not read the
+    # setter symbol ":a=" and then ">"
+    Change("RubyParser.g4", ": expr ARROW expr", ": expr ARROW NEWLINE* expr\n    | SYMBOL_ARROW NEWLINE* expr"),
+    Change(
+        "RubyParser.g4",
+        "| expr ARROW expr",
+        "| expr ARROW NEWLINE* expr\n    | SYMBOL_ARROW NEWLINE* expr\n    | (DOT2 | DOT3) orOrExpr",
+    ),
+    # A newline after a binary operator, after "=" and the assignment
+    # operators, and after "?" and ":" of the ternary operator
+    Change("RubyParser.g4", "notExpr ((KW_AND | KW_OR) notExpr)*", "notExpr ((KW_AND | KW_OR) NEWLINE* notExpr)*"),
+    Change("RubyParser.g4", "(OROR andAndExpr)*", "(OROR NEWLINE* andAndExpr)*"),
+    Change("RubyParser.g4", "(ANDAND equalityExpr)*", "(ANDAND NEWLINE* equalityExpr)*"),
+    Change("RubyParser.g4", "| MATCH | NMATCH) relExpr)*", "| MATCH | NMATCH) NEWLINE* relExpr)*"),
+    Change("RubyParser.g4", "(GT | GEQ | LT | LEQ) bitorExpr)*", "(GT | GEQ | LT | LEQ) NEWLINE* bitorExpr)*"),
+    Change("RubyParser.g4", "(PIPE | CARET) bitandExpr)*", "(PIPE | CARET) NEWLINE* bitandExpr)*"),
+    Change("RubyParser.g4", "(AMP shiftExpr)*", "(AMP NEWLINE* shiftExpr)*"),
+    Change("RubyParser.g4", "(LSHIFT | RSHIFT) addExpr)*", "(LSHIFT | RSHIFT) NEWLINE* addExpr)*"),
+    Change("RubyParser.g4", "(PLUS | MINUS) mulExpr)*", "(PLUS | MINUS) NEWLINE* mulExpr)*"),
+    Change(
+        "RubyParser.g4",
+        "(STAR | SLASH | PERCENT) unaryMinusExpr)*",
+        "(STAR | SLASH | PERCENT) NEWLINE* unaryMinusExpr)*",
+    ),
+    # The power of a negative number (2 ** -1)
+    Change("RubyParser.g4", "unaryExpr (POW powExpr)?", "unaryExpr (POW NEWLINE* unaryMinusExpr)?"),
+    # A splat on the right side of "=" (a = *b)
+    Change(
+        "RubyParser.g4",
+        "| CARET_ASSIGN | ANDAND_ASSIGN | OROR_ASSIGN) assignExpr)?",
+        "| CARET_ASSIGN | ANDAND_ASSIGN | OROR_ASSIGN) NEWLINE* assignExpr\n"
+        "                      | ASSIGN NEWLINE* STAR rescueModExpr)?",
+    ),
+    Change(
+        "RubyParser.g4",
+        "(QUESTION rangeExpr COLON rangeExpr)?",
+        "(QUESTION NEWLINE* rangeExpr COLON NEWLINE* rangeExpr)?",
+    ),
+    # Splats on the right side of a multiple assignment (x, y = *a, *b)
+    Change(
+        "RubyParser.g4",
+        "rescueModExpr (COMMA rescueModExpr)*",
+        "STAR? rescueModExpr (COMMA NEWLINE* STAR? rescueModExpr)*",
+    ),
+    # A range with no start, as an argument or in parentheses ((..2),
+    # a[...3]). In other places it could come after "not", and mruby rejects
+    # that
+    Change(
+        "RubyParser.g4",
+        "| LPAREN stmtList RPAREN",
+        "| LPAREN stmtList RPAREN\n    | LPAREN (DOT2 | DOT3) orOrExpr RPAREN",
+    ),
+    # A splat in a when clause (when *list)
+    Change("RubyParser.g4", "KW_WHEN expr (COMMA expr)*", "KW_WHEN STAR? expr (COMMA NEWLINE* STAR? expr)*"),
+    # Block parameters: none ({||}, which the lexer reads as one token) and a
+    # trailing comma (|a,|)
+    Change(
+        "RubyParser.g4",
+        "PIPE paramList? (SEMI IDENTIFIER (COMMA IDENTIFIER)*)? PIPE",
+        "PIPE (paramList COMMA?)? (SEMI IDENTIFIER (COMMA IDENTIFIER)*)? PIPE\n    | OROR",
+    ),
+    # rescue and ensure in a do block and in a do lambda
+    # (else only after rescue: the mruby head rejects it with no rescue)
+    Change("RubyParser.g4", "KW_DO blockParams? stmtList KW_END", "KW_DO blockParams? doBody KW_END"),
+    Change("RubyParser.g4", "| KW_DO stmtList KW_END)", "| KW_DO doBody KW_END)"),
+    # A method of an expression (def (o = Object.new).each)
+    Change(
+        "RubyParser.g4",
+        "(KW_SELF DOT | IDENTIFIER DOT | CONSTANT DOT)?",
+        "(KW_SELF DOT | IDENTIFIER DOT | CONSTANT DOT | LPAREN expr RPAREN DOT)?",
+    ),
+    # A class or module name with "::" (class A::B, class ::C)
+    Change(
+        "RubyParser.g4",
+        "KW_CLASS CONSTANT (LT constantPath)? bodyStmt KW_END",
+        "KW_CLASS COLON2? constantPath (LT COLON2? constantPath)? bodyStmt KW_END",
+    ),
+    Change("RubyParser.g4", "KW_MODULE CONSTANT bodyStmt KW_END", "KW_MODULE COLON2? constantPath bodyStmt KW_END"),
+    # Rational and imaginary numbers, percent literals, and symbols in quotes
+    Change(
+        "RubyParser.g4",
+        "| REGEX_LIT",
+        "| REGEX_LIT\n    | NUM_SUFFIX_LIT\n    | PERCENT_WORDS\n    | PERCENT_STRING\n    | dsymLiteral",
+    ),
+    # The alias statement
+    Change(
+        "RubyParser.g4",
+        "| exprStmt (stmtModifier)?",
+        "| exprStmt (stmtModifier)?\n    | KW_ALIAS aliasName aliasName",
+    ),
+    Change("RubyLexer.g4", "KW_SUPER: 'super';", "KW_SUPER: 'super';\nKW_ALIAS: 'alias';"),
+    Change(
+        "RubyLexer.g4",
+        "DM_KW_SUPER: 'super' -> type(KW_SUPER);",
+        "DM_KW_SUPER: 'super' -> type(KW_SUPER);\nDM_KW_ALIAS: 'alias' -> type(KW_ALIAS);",
+    ),
+    # Symbols: :@a, :@@a, :$a, :'a', :=~, :!~, :===, :+@, :-@ (the same in
+    # the code mode), ":a=>" as one token, and :"a" with interpolation
+    Change("RubyLexer.g4", "      | ':' OPERATOR_METHOD_NAME", "      | ':' SYMBOL_BODY"),
+    Change(
+        "RubyLexer.g4",
+        "    : '+' | '-' | '*' | '/' | '%' | '**' | '==' | '!=' | '<=>' | '<' | '<='",
+        "    : '=~' | '!~' | '===' | '+@' | '-@'\n"
+        "    | '+' | '-' | '*' | '/' | '%' | '**' | '==' | '!=' | '<=>' | '<' | '<='",
+    ),
+    Change(
+        "RubyLexer.g4",
+        "// ---------- Strings ----------",
+        r"""fragment SYMBOL_BODY
+    : [A-Za-z_] [A-Za-z0-9_]* [?!=]?
+    | OPERATOR_METHOD_NAME
+    | '@' '@'? VAR_NAME
+    | '$' GVAR_NAME
+    | '\'' ('\\' . | ~['\\])* '\''
+    ;
+SYMBOL_ARROW: ':' [A-Za-z_] [A-Za-z0-9_]* [?!]? '=>';
+DSYM_START: ':"' -> pushMode(STR_INTERP_D);
+// ---------- Strings ----------""",
+    ),
+    Change(
+        "RubyLexer.g4",
+        "DM_SYMBOL: ':' [A-Za-z_] [A-Za-z0-9_]* [?!=]? -> type(SYMBOL);",
+        """DM_SYMBOL: ':' SYMBOL_BODY -> type(SYMBOL);
+DM_SYMBOL_ARROW: ':' [A-Za-z_] [A-Za-z0-9_]* [?!]? '=>' -> type(SYMBOL_ARROW);
+DM_DSYM_START: ':"' -> pushMode(STR_INTERP_D), type(DSYM_START);""",
+    ),
+    # Rational and imaginary numbers (5r, 1.5r, 3i, 2ri), with no "_" before
+    # the suffix or two "_" in a row, which Ruby rejects
+    Change(
+        "RubyLexer.g4",
+        "fragment DIGITS: [0-9] [0-9_]*;",
+        "NUM_SUFFIX_LIT: (S_DIGITS ('.' S_DIGITS)? | '0' [xX] S_HEX | '0' [bB] S_BIN | '0' [oO]? S_OCT\n"
+        "               | '0' [dD] S_DIGITS) ('r' | 'i' | 'ri');\n"
+        "fragment S_DIGITS: [0-9]+ ('_' [0-9]+)*;\n"
+        "fragment S_HEX: [0-9a-fA-F]+ ('_' [0-9a-fA-F]+)*;\n"
+        "fragment S_OCT: [0-7]+ ('_' [0-7]+)*;\n"
+        "fragment S_BIN: [01]+ ('_' [01]+)*;\n"
+        "fragment DIGITS: [0-9] [0-9_]*;",
+    ),
+    Change(
+        "RubyLexer.g4",
+        "DM_CONSTANT: [A-Z] [A-Za-z0-9_]* -> type(CONSTANT);",
+        "DM_NUM_SUFFIX_LIT: (S_DIGITS ('.' S_DIGITS)? | '0' [xX] S_HEX | '0' [bB] S_BIN | '0' [oO]? S_OCT\n"
+        "                  | '0' [dD] S_DIGITS) ('r' | 'i' | 'ri') -> type(NUM_SUFFIX_LIT);\n"
+        "DM_CONSTANT: [A-Z] [A-Za-z0-9_]* -> type(CONSTANT);",
+    ),
+    # Percent literals: word and symbol arrays, and strings. The body has no
+    # open delimiter (Ruby counts nested pairs) and no lone last backslash
+    Change(
+        "RubyLexer.g4",
+        "PERCENT: '%';",
+        r"""PERCENT_WORDS: '%' [wWiI] PERCENT_BODY;
+PERCENT_STRING: '%' [qQ] PERCENT_BODY;
+fragment PERCENT_BODY
+    : '[' ('\\' . | ~[[\]\\])* ']'
+    | '(' ('\\' . | ~[()\\])* ')'
+    | '{' ('\\' . | ~[{}\\])* '}'
+    | '<' ('\\' . | ~[<>\\])* '>'
+    ;
+PERCENT: '%';""",
+    ),
+    Change(
+        "RubyLexer.g4",
+        "DM_PERCENT: '%' -> type(PERCENT);",
+        """DM_PERCENT_WORDS: '%' [wWiI] PERCENT_BODY -> type(PERCENT_WORDS);
+DM_PERCENT_STRING: '%' [qQ] PERCENT_BODY -> type(PERCENT_STRING);
+DM_PERCENT: '%' -> type(PERCENT);""",
+    ),
+    # A regular expression literal does not start with a space, so that
+    # "a / b / c" is two divisions, as in Ruby. A literal of spaces only (/ /)
+    # cannot be two divisions
+    Change(
+        "RubyLexer.g4",
+        r"REGEX_LIT: '/' (~[/\r\n\\] | '\\' .)* '/' [a-z]*;",
+        r"""REGEX_LIT: '/' ((~[/\r\n\\ \t] | '\\' .) (~[/\r\n\\] | '\\' .)*)? '/' [a-z]*
+         | '/' [ \t]+ '/' [a-z]*;""",
+    ),
+    Change(
+        "RubyLexer.g4",
+        r"DM_REGEX_LIT: '/' (~[/\r\n\\] | '\\' .)* '/' [a-z]* -> type(REGEX_LIT);",
+        r"""DM_REGEX_LIT: ('/' ((~[/\r\n\\ \t] | '\\' .) (~[/\r\n\\] | '\\' .)*)? '/' [a-z]*
+             | '/' [ \t]+ '/' [a-z]*) -> type(REGEX_LIT);""",
+    ),
+    # Comment blocks (=begin ... =end) in both modes
+    Change(
+        "RubyLexer.g4",
+        r"NEWLINE: '\r'? '\n'+;",
+        r"""BLOCK_COMMENT: '=begin' ~[\r\n]* '\r'? '\n' (~[\r\n]* '\r'? '\n')*? '=end' ~[\r\n]* -> skip;
+NEWLINE: '\r'? '\n'+;""",
+    ),
+    Change(
+        "RubyLexer.g4",
+        r"DM_NEWLINE: '\r'? '\n'+ -> type(NEWLINE);",
+        r"""DM_BLOCK_COMMENT: '=begin' ~[\r\n]* '\r'? '\n' (~[\r\n]* '\r'? '\n')*? '=end' ~[\r\n]* -> skip;
+DM_NEWLINE: '\r'? '\n'+ -> type(NEWLINE);""",
+    ),
+    # A "#" at the end of a string ("#", "a#")
+    Change("RubyLexer.g4", r"""STR_TEXT: (~["\\#] | '#' ~[{"])+;""", r"""STR_TEXT: (~["\\#] | '#' ~[{"])+ | '#';"""),
 )
 
 GRAMMARS: dict[str, Grammar] = {
@@ -139,8 +383,8 @@ GRAMMARS: dict[str, Grammar] = {
         dest="grammars/g4/ruby",
         changes=RUBY_CHANGES,
         changed={
-            "RubyLexer.g4": "69ec8d50118fe8e60f3ed372afcfe4004fbfe117c9714eb74114ba1c828d0a6c",
-            "RubyParser.g4": "a5ebb037472acd31839457b9ed06911e4963f4abddf5fa3dfeb9668680bc58e3",
+            "RubyLexer.g4": "5a411064ca36012687985116074e54d8e8c3c4e29a293e912cb8431b399f8fad",
+            "RubyParser.g4": "d713da6ab513d2f4d497d43bb0cdd87e0b2f04e7ae5ac07d758ddbad21282946",
         },
     ),
 }
