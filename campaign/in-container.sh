@@ -347,6 +347,9 @@ only=
 resume=no
 # The afl-fuzz options of the runs. run-campaign.sh checks them.
 harness=shell
+# The engine build of the status runs: campaign, upstream, or upstream-san
+# (the bug lane). run-campaign.sh checks it.
+engine_build=campaign
 afl_timeout=1000
 mixed_dict=no
 mixed_no_det=no
@@ -391,6 +394,7 @@ while [ $# -gt 0 ]; do
     --fuzzilli-seed-sample) fuzzilli_seed_sample=$2; shift ;;
     --fuzzilli-max-instructions) fuzzilli_max_instructions=$2; shift ;;
     --harness) harness=$2; shift ;;
+    --engine-build) engine_build=$2; shift ;;
     --afl-timeout) afl_timeout=$2; shift ;;
     --mixed-dict) mixed_dict=yes ;;
     --mixed-no-det) mixed_no_det=yes ;;
@@ -415,6 +419,10 @@ esac
 case "$harness" in
   shell|status) ;;
   *) die "unknown harness $harness" ;;
+esac
+case "$engine_build" in
+  campaign|upstream|upstream-san) ;;
+  *) die "unknown engine build $engine_build" ;;
 esac
 # The campaign sets TOKEN_DICT of each run itself
 if [ "$token_dict" = yes ]; then
@@ -640,6 +648,20 @@ read_or_unknown() {
 # The sanitizer builds of --triage: <engine>-<version>/<harness>, and
 # versions.txt (campaign/triage/Dockerfile)
 TRIAGE=${GM_TRIAGE:-/opt/triage}
+# The bug lane (--engine-build upstream or upstream-san): the status runs use
+# the AFL++ builds of the status harnesses of the upstream engines, in the
+# triage image: $TRIAGE/bug/<engine>-<build>/<harness>. The build with the
+# sanitizers needs the options of afl-fuzz: a report stops the run with
+# SIGABRT, and no symbols (afl-fuzz keeps the crash file).
+if [ "$engine_build" != campaign ]; then
+  JERRY_STATUS=$TRIAGE/bug/jerryscript-$engine_build/jerry-status
+  MRUBY_STATUS=$TRIAGE/bug/mruby-$engine_build/mruby-status
+  QJS_STATUS=$TRIAGE/bug/quickjs-$engine_build/qjs-status
+fi
+if [ "$engine_build" = upstream-san ]; then
+  export ASAN_OPTIONS="abort_on_error=1:symbolize=0:detect_leaks=0:allocator_may_return_null=1:handle_abort=1:malloc_context_size=0"
+  export UBSAN_OPTIONS="halt_on_error=1:abort_on_error=1:print_stacktrace=0:symbolize=0"
+fi
 
 # A stop of the triage ends the current step at once. It writes no
 # README.md, so the result does not look finished. (on_stop is for the runs
@@ -741,6 +763,18 @@ for run in $RUN_ORDER; do
     *",$run,"*) selected+=("$run") ;;
   esac
 done
+# The bug lane (--engine-build upstream or upstream-san) has only the status
+# harnesses of the upstream engines, so each run must run the status harness
+if [ "$engine_build" != campaign ]; then
+  [ "$harness" = status ] \
+    || die "--engine-build $engine_build needs --harness status: the bug lane runs the status harness"
+  for run in "${selected[@]}"; do
+    case "${run#*-}" in
+      status|mixed|afl-dict) ;;
+      *) die "--engine-build $engine_build: the run $run does not run the status harness (only status, mixed, and afl-dict runs)" ;;
+    esac
+  done
+fi
 # The repeats of the selected runs, in the run order: the run name, or
 # <run>-1 to <run>-N with --repeat N. INSTANCE_RUN gives the run of a repeat.
 case "$repeat" in
@@ -1739,6 +1773,11 @@ done
 if [ "$resume" = no ]; then
   {
     echo "harness: $harness"
+    echo "engine_build: $engine_build"
+    # The upstream commits of the bug lane (versions.txt of the triage image)
+    if [ "$engine_build" != campaign ] && [ -f "$TRIAGE/versions.txt" ]; then
+      grep -E '^[a-z]+-upstream: ' "$TRIAGE/versions.txt" || true
+    fi
     echo "afl_timeout_ms: $afl_timeout"
     echo "mixed_dict: $mixed_dict"
     echo "mixed_no_det: $mixed_no_det"

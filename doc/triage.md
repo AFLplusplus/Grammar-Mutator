@@ -136,6 +136,31 @@ compare the two before you decide that a bug is fixed.
 The crash inputs stay in the result folder. Do not put a crash input of a
 bug that is not public into the repository, a test, or a pull request.
 
+## Bug Lane
+
+The campaigns of the comparison fuzz fixed engine versions. A bug report
+needs a bug in the code of today, so the bug lane fuzzes the upstream
+engines of the triage image:
+
+```bash
+campaign/run-campaign.sh --runs qjs-status --harness status \
+  --engine-build upstream-san --seconds 43200 --token-dict --donor-snippets
+```
+
+- `--engine-build upstream` runs AFL++ builds of the status harnesses of
+  the upstream engines, with the options of the campaign builds.
+- `--engine-build upstream-san` adds the options of the triage builds: ASan,
+  UBSan, the assertions, and the stack limit of 32 KB for JerryScript. A run
+  then also stops at a memory error that does not crash. The runs are slower.
+- The runs use the triage image (`run-campaign.sh` builds it), and need
+  `--harness status`. Only the status, mixed, and AFL++ dictionary runs can
+  use the bug lane.
+- `versions.txt` records `engine_build` and the upstream commits. A result
+  of the bug lane has no coverage replay: the coverage builds have the engine
+  versions of the comparison.
+
+The crash files of the bug lane go through the triage as usual.
+
 ## Minimize an Input
 
 `minimize` makes one input smaller and keeps its report key. It is for the
