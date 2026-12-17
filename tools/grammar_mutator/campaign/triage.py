@@ -90,7 +90,7 @@ UPSTREAM_SUFFIX = "-upstream"
 MAX_MINIMIZE_RUNS = 2000
 REPORT_FILES = ("report.json",)
 # The engine of a run folder: the target at the start of the run name
-ENGINES = {"js": "jerryscript", "qjs": "quickjs", "ruby": "mruby"}
+ENGINES = {"js": "jerryscript", "qjs": "quickjs", "ruby": "mruby", "v8": "v8"}
 # The runs of Fuzzilli and Nautilus keep their crash files in other layouts
 OTHER_FUZZER = re.compile(r".*-(fuzzilli|fuzzilli-seeded|nautilus)(-\d+)?")
 CRASH_ARCHIVE = "crashes.tar.gz"
@@ -114,6 +114,13 @@ JERRY_ASSERT = re.compile(r"^ICE: Assertion '(.*)' failed at .*?\((\w+)\):\d+", 
 JERRY_UNREACHABLE = re.compile(r"^ICE: Unreachable control path at .*?\((\w+)\):\d+", re.M)
 # JerryScript: Error: JERRY_FATAL_<CODE>, for example the reference count limit
 JERRY_FATAL = re.compile(r"^Error: (JERRY_FATAL_\w+)$", re.M)
+# V8 (--no-hard-abort): "# Fatal error in FILE, line N", then "# Check failed:
+# EXPR." or "# Debug check failed: EXPR." (or another text)
+V8_FATAL = re.compile(r"^# Fatal error in (?:\.\./)*([^,\n]+), line \d+\n# (.+?)\.?$", re.M)
+V8_CHECKS = (("Debug check failed: ", "dcheck"), ("Check failed: ", "check"))
+# V8 out of memory: "# Fatal JavaScript out of memory: TEXT" or "# Fatal process
+# out of memory: TEXT". It is a limit of the engine, not a bug.
+V8_OOM = re.compile(r"^# Fatal ((?:JavaScript|process) out of memory: .*?)$", re.M)
 # The C library: PROGRAM: FILE:LINE: FUNCTION: Assertion `EXPR' failed.
 LIBC_ASSERT = re.compile(r"^(?:[^\s:]+: )?[^\s:]+:\d+: (.+?): Assertion `(.*)' failed\.", re.M)
 # A stack frame of a sanitizer report: #N 0xADDR in FUNCTION LOCATION
@@ -133,6 +140,13 @@ REPORT_FUNCTIONS = frozenset(
         "__assert_fail_base",
         "jerry_port_fatal",
         "jerry_fatal",
+        # The report of a failed CHECK or DCHECK, and of out of memory in V8
+        "v8::base::OS::Abort",
+        "V8_Fatal",
+        "V8_Dcheck",
+        "v8::base::FatalOOM",
+        "v8::internal::V8::FatalProcessOutOfMemory",
+        "v8::Utils::ReportOOMFailure",
         "jerry_assert_fail",
         "jerry_unreachable",
     }
@@ -161,9 +175,11 @@ class Found:
 def program_frames(text: str) -> tuple:
     """Return the first KEY_FRAMES function names of the program in a stack trace."""
     frames = []
-    for function, location in FRAME.findall(text):
+    for name, location in FRAME.findall(text):
         if location.startswith("(") or "/compiler-rt/" in location:
             continue
+        # A C++ frame has its arguments after the name: keep the name only
+        function = name.split("(", 1)[0]
         if function.startswith(RUNTIME_PREFIXES) or function in REPORT_FUNCTIONS:
             continue
         frames.append(function)
@@ -215,6 +231,16 @@ def classify(returncode: int | None, timed_out: bool, text: str) -> Found:
     found = JERRY_FATAL.search(text)
     if found:
         return Found("report", "fatal", found.group(1), frames)
+    found = V8_OOM.search(text)
+    if found:
+        return Found("report", "out of memory", found.group(1), frames)
+    found = V8_FATAL.search(text)
+    if found:
+        where, message = found.group(1), found.group(2)
+        for prefix, kind in V8_CHECKS:
+            if message.startswith(prefix):
+                return Found("report", kind, f"{message[len(prefix) :]} in {where}", frames)
+        return Found("report", "fatal", f"{message} in {where}", frames)
     asan = ASAN_ERROR.search(text)
     ubsan = UBSAN_ERROR.search(text)
     if asan and (not ubsan or asan.start() < ubsan.start()):

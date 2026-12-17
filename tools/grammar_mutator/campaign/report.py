@@ -53,6 +53,7 @@ RUN_ORDER = (
     "qjs-custom",
     "qjs-mixed",
     "qjs-status",
+    "v8-status",
     "js-afl-dict",
     "js-nautilus",
     "js-fuzzilli",

@@ -1159,6 +1159,7 @@ class ReportTest(TempDirTest):
             self.assertEqual(
                 order[order.index("qjs-status") + 1 :],
                 [
+                    "v8-status",
                     "js-afl-dict",
                     "js-nautilus",
                     "js-fuzzilli",
@@ -2151,6 +2152,12 @@ class RunCampaignOptionsTest(TempDirTest):
                 ["--engine-build", "upstream-san", "--harness", "shell"],
                 "--engine-build upstream-san needs --harness status",
             ),
+            # V8 has only the builds of the bug lane
+            (
+                ["--runs", "v8-status", "--harness", "status"],
+                "the run v8-status needs --engine-build upstream or upstream-san",
+            ),
+            (["--v8-image"], "--v8-image needs a value"),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -2580,7 +2587,7 @@ class RunCampaignBuildTest(TempDirTest):
         self.assertIn(f"--build-arg BASE_IMAGE=grammar-mutator-campaign:{short}", calls[1])
         self.assertIn("-f campaign/triage/Dockerfile", calls[1])
         self.assertIn(f"-t grammar-mutator-triage:{short}", calls[1])
-        self.assertEqual(files, {"Dockerfile", "san-clang"})
+        self.assertEqual(files, {"Dockerfile", "san-clang", "no-v8", "no-v8/README.md"})
 
     def test_engine_build_builds_the_triage_image(self) -> None:
         short = subprocess.run(
@@ -2600,6 +2607,20 @@ class RunCampaignBuildTest(TempDirTest):
         # The scoreboard runs build only the campaign image
         calls, _ = self.builds("--harness", "status", "--build-only")
         self.assertEqual(len(calls), 1, calls)
+        # --v8-image gives the triage image the V8 builds
+        calls, _ = self.builds(
+            "--engine-build", "upstream", "--harness", "status", "--v8-image", "grammar-mutator-v8:abc", "--build-only"
+        )
+        self.assertIn("--build-arg V8_IMAGE=grammar-mutator-v8:abc", calls[1])
+        self.assertNotIn("V8_IMAGE", calls[0])
+
+    def test_triage_image_takes_the_v8_builds(self) -> None:
+        dockerfile = (CAMPAIGN_DIR / "triage" / "Dockerfile").read_text()
+        self.assertIn("ARG V8_IMAGE=gm-no-v8", dockerfile)
+        self.assertIn("COPY --from=v8bin /opt/v8/ /opt/triage/v8bin/", dockerfile)
+        for path in ("/opt/triage/bug/v8-upstream", "/opt/triage/bug/v8-upstream-san", "/opt/triage/v8-upstream"):
+            self.assertIn(path, dockerfile)
+        self.assertTrue((CAMPAIGN_DIR / "triage" / "no-v8" / "README.md").is_file())
 
     def test_bug_lane_layer_builds_the_harnesses_of_the_run_script(self) -> None:
         dockerfile = (CAMPAIGN_DIR / "triage" / "Dockerfile").read_text()
@@ -4104,6 +4125,22 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.runs(result.stdout)["ruby-afl-dict"]["dictionary"], f"{opt}/gm-ruby/grammars/ruby.json")
 
+    def test_v8_runs_use_the_v8_harness_and_the_javascript_seeds(self) -> None:
+        triage = self.dir / "triage"
+        env = {"GM_TRIAGE": str(triage)}
+        result = self.plan("--runs", "v8-status", "--harness", "status", "--engine-build", "upstream-san", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertEqual(runs["v8-status"]["target"], f"{triage}/bug/v8-upstream-san/v8-status /work/seeds/shims.js @@")
+        self.assertIn("/work/seeds/js", runs["v8-status"]["afl_command"])
+        self.assertEqual(runs["v8-status"]["library"], "/opt/gm-js/libgrammarmutator-javascript.so")
+        checks = [line for line in result.stdout.splitlines() if line.startswith("check: harness")]
+        self.assertEqual(checks, [f"check: harness {triage}/bug/v8-upstream-san/v8-status"])
+        # V8 has no build of the comparison
+        result = self.plan("--runs", "v8-status", "--harness", "status", env=env)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("the run v8-status needs --engine-build upstream or upstream-san", result.stderr)
+
     def test_engine_build_uses_the_bug_lane_harnesses(self) -> None:
         triage = self.dir / "triage"
         env = {"GM_TRIAGE": str(triage)}
@@ -5181,6 +5218,20 @@ class InContainerSeedsTest(TempDirTest):
         # No warning in the campaign log (cp -n warns with coreutils 9.4)
         self.assertEqual(result.stderr, "")
         self.assertEqual(self.names(dest), ["a.js", "b.js", "c.js"])
+
+    def test_v8_run_gets_the_trees_of_its_seeds(self) -> None:
+        triage = self.dir / "triage"
+        harness = triage / "bug" / "v8-upstream" / "v8-status"
+        write(harness, "#!/bin/sh\nexit 0\n")
+        harness.chmod(0o755)
+        result = self.run_container(
+            "--runs", "v8-status", "--seconds", "1", "--ruby-grammar", "json", "--harness", "status",
+            "--engine-build", "upstream", env={"GM_TRIAGE": str(triage)},
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        (runs,) = (self.work / "runs").iterdir()
+        self.assertEqual(self.names(runs / "v8-status" / "default" / "trees"), sorted(SUBSET_JS))
+        self.assertIn(f"seed_trees: {len(SUBSET_JS)}\n", (self.result / "v8-status" / "run.txt").read_text())
 
     def test_js_run_gets_only_the_trees_of_the_js_subset(self) -> None:
         self.container("--runs", "js-custom", "--seconds", "1", "--ruby-grammar", "json", "--seed-count", "2")

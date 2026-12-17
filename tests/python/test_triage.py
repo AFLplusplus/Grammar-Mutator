@@ -127,6 +127,48 @@ Error: JERRY_FATAL_REF_COUNT_LIMIT
 """
 
 
+# V8 with --no-hard-abort: a failed DCHECK prints its text, then abort(), and
+# ASan (handle_abort) prints the stack with C++ names and their arguments
+V8_DCHECK = """\
+
+#
+# Fatal error in ../../src/objects/js-array.cc, line 212
+# Debug check failed: length->IsSmi().
+#
+#
+#
+#FailureMessage Object: 0x7ffd1234
+==== C stack trace ===============================
+
+    /opt/triage/v8-upstream/v8-status(+0x1234) [0x55d0]
+Received signal 6
+==7==ERROR: AddressSanitizer: ABRT on unknown address 0x000000000007 (pc 0x7f bp 0x7f sp 0x7f T0)
+    #0 0x7f00 in __pthread_kill_implementation nptl/pthread_kill.c:44:76
+    #1 0x7f01 in raise signal/../sysdeps/posix/raise.c:26:13
+    #2 0x7f02 in abort stdlib/abort.c:79:7
+    #3 0x5501 in v8::base::OS::Abort() src/base/platform/platform-posix.cc:741:5
+    #4 0x5502 in V8_Fatal(char const*, int, char const*, ...) src/base/logging.cc:215:3
+    #5 0x5503 in V8_Dcheck(char const*, int, char const*) src/base/logging.cc:229:3
+    #6 0x5504 in v8::internal::JSArray::SetLength(Handle<JSArray>, unsigned int) src/objects/js-array.cc:212:3
+    #7 0x5505 in v8::internal::Builtin_ArrayPush(int, Isolate*) src/builtins/builtins-array.cc:100:3
+    #8 0x5506 in v8::internal::Runtime_Foo(int) src/runtime/runtime.cc:1:1
+SUMMARY: AddressSanitizer: ABRT (/lib/x86_64-linux-gnu/libc.so.6+0x1) in __pthread_kill_implementation
+"""
+
+V8_OOM = """\
+
+#
+# Fatal JavaScript out of memory: Reached heap limit
+#
+==7==ERROR: AddressSanitizer: ABRT on unknown address 0x000000000007 (pc 0x7f bp 0x7f sp 0x7f T0)
+    #0 0x7f02 in abort stdlib/abort.c:79:7
+    #1 0x5501 in v8::base::OS::Abort() src/base/platform/platform-posix.cc:741:5
+    #2 0x5507 in v8::internal::V8::FatalProcessOutOfMemory(Isolate*, char const*) src/utils/oom.cc:1:1
+    #3 0x5508 in v8::internal::Heap::CollectGarbage(v8::internal::AllocationSpace) src/heap/heap.cc:1:1
+SUMMARY: AddressSanitizer: ABRT in abort
+"""
+
+
 class ClassifyTest(unittest.TestCase):
     def test_asan_report_gives_its_kind_and_the_first_frames_of_the_program(self) -> None:
         found = triage.classify(-6, False, ASAN)
@@ -145,6 +187,30 @@ class ClassifyTest(unittest.TestCase):
             found.kind,
             "runtime error: load of misaligned address ADDR for type 'int', which requires N byte alignment",
         )
+
+    def test_v8_dcheck_gives_the_check_and_the_frames_of_v8(self) -> None:
+        found = triage.classify(-6, False, V8_DCHECK)
+        self.assertEqual(found.outcome, "report")
+        self.assertEqual(found.kind, "dcheck")
+        self.assertEqual(found.detail, "length->IsSmi() in src/objects/js-array.cc")
+        # The frames lose their arguments, and the frames of the report go
+        self.assertEqual(
+            found.frames,
+            ("v8::internal::JSArray::SetLength", "v8::internal::Builtin_ArrayPush", "v8::internal::Runtime_Foo"),
+        )
+        check = triage.classify(-6, False, V8_DCHECK.replace("# Debug check failed:", "# Check failed:"))
+        self.assertEqual(check.kind, "check")
+        self.assertEqual(check.detail, "length->IsSmi() in src/objects/js-array.cc")
+
+    def test_v8_out_of_memory_is_a_kind_of_its_own(self) -> None:
+        found = triage.classify(-6, False, V8_OOM)
+        self.assertEqual(found.kind, "out of memory")
+        self.assertEqual(found.detail, "JavaScript out of memory: Reached heap limit")
+        self.assertEqual(found.frames, ("v8::internal::Heap::CollectGarbage",))
+
+    def test_v8_runs_have_the_engine_v8(self) -> None:
+        self.assertEqual(triage.engine_of_run("v8-status-3"), "v8")
+        self.assertEqual(triage.engine_of_run("v8-status"), "v8")
 
     def test_jerryscript_assertion_gives_the_assertion_text(self) -> None:
         found = triage.classify(-6, False, JERRY_ASSERT)
