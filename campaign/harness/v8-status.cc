@@ -45,6 +45,12 @@
    GM_V8_FLAGS gives more flags after these, for example to check a report
    without a flag (GM_V8_FLAGS=--no-jit-fuzzing).
 
+   --allow-natives-syntax lets the files call V8 intrinsics. The seed tool
+   writes each intrinsic call of the test suites as `__v8native("Name")(`,
+   and the harness gives it back its form `%Name(` before the compile of
+   each file (v8-natives.h). With --fuzzing, V8 runs only the intrinsics of
+   its fuzzing list, and another intrinsic gives undefined.
+
    The exit code is that of d8: 1 for an unhandled exception or for a file
    that cannot be read, else 0.
 
@@ -75,6 +81,8 @@ extern "C" {
 
 }
 
+#include "v8-natives.h"
+
 #ifdef GM_AFL_DEFER
 extern "C" void __afl_manual_init(void);
 // afl-fuzz looks for this text in the program. It then starts the fork
@@ -97,7 +105,7 @@ static const char *volatile gm_defer_signature;
 // The flags of V8. They must come before the start of V8.
 static const char kFlags[] =
     "--single-threaded --expose-gc --no-hard-abort --fuzzing --jit-fuzzing "
-    "--js-staging";
+    "--js-staging --allow-natives-syntax";
 
 // The error constructors, in the order of their class numbers from 1
 static const char *const kErrorNames[] = {
@@ -289,6 +297,10 @@ int main(int argc, char **argv) {
 
       }
 
+      // The stop of an ok run stays the length of the file as read
+      size_t read_len = len;
+      len = gm_rewrite_natives(src, len);
+
       {
 
         v8::HandleScope       scope(isolate);
@@ -328,7 +340,9 @@ int main(int argc, char **argv) {
         }
 
         RunTasks(platform.get(), isolate);
-        if (last) stop = len > UINT32_MAX - 1 ? UINT32_MAX - 1 : (uint32_t)len;
+        if (last)
+          stop = read_len > UINT32_MAX - 1 ? UINT32_MAX - 1
+                                           : (uint32_t)read_len;
 
       }
 

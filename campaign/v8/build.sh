@@ -55,7 +55,7 @@ gclient sync -D -j "$jobs"
 # of samples/hello-world.cc. The runtime of AFL++ gives the functions of
 # trace-pc-guard and the fork server.
 mkdir -p samples/gm
-cp "$harness/v8-status.cc" "$status_header" samples/gm/
+cp "$harness/v8-status.cc" "$harness/v8-natives.h" "$status_header" samples/gm/
 # The runtime of AFL++ with the C library of the system root of V8 (an object
 # of the host C library can need newer symbols, for example __isoc23_strtol)
 sysroot=$(find build/linux -maxdepth 1 -name 'debian_*_amd64-sysroot' | head -n 1)

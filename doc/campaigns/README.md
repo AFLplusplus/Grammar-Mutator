@@ -134,6 +134,7 @@ to its section.
 | `--harness H` | `shell` | The target of the mixed runs and the AFL++ runs with a dictionary: `shell` or `status`. |
 | `--engine-build B` | `campaign` | The engines of the status runs: `campaign` (the versions of the comparison), `upstream`, or `upstream-san` (the bug lane: today's upstream engines, plain or with the sanitizers; see [Bug Lane](../triage.md#bug-lane)). |
 | `--upstream-seed-sets` | off | The bug lane only: the qjs and v8 runs take the seed sets of their upstream builds (see [Seed Sets of the Upstream Builds](../triage.md#seed-sets-of-the-upstream-builds)). |
+| `--v8-flags LIST` | none | The bug lane only: more V8 flags for the v8 runs, as `--name` or `--name=value` items separated by commas (the variable `GM_V8_FLAGS` of the V8 harness; see [V8](../v8.md)). The triage of the campaign replays the v8 inputs with the same flags. |
 | `--afl-timeout MS` | 1000 | The `afl-fuzz -t` of each AFL++ run, and the time limit of the validity check. |
 | `--mixed-dict` | off | Give each mixed run the grammar dictionary (`afl-fuzz -x`). |
 | `--mixed-no-det` | off | Give each mixed run `afl-fuzz -z` (no deterministic stage). |

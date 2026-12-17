@@ -2168,6 +2168,57 @@ class RunCampaignOptionsTest(TempDirTest):
                 ["--runs", "js-status", "--harness", "status", "--engine-build", "upstream", "--upstream-seed-sets"],
                 "--upstream-seed-sets needs a qjs or v8 run",
             ),
+            # V8 flags: a comma-separated list of --name or --name=value
+            (["--v8-flags"], "--v8-flags needs a value"),
+            (
+                [
+                    "--runs",
+                    "v8-status",
+                    "--harness",
+                    "status",
+                    "--engine-build",
+                    "upstream",
+                    "--v8-image",
+                    "grammar-mutator-v8:abc",
+                    "--v8-flags",
+                    "turbolev",
+                ],
+                "--v8-flags: turbolev is not a V8 flag (--name or --name=value, separated by commas)",
+            ),
+            (
+                [
+                    "--runs",
+                    "v8-status",
+                    "--harness",
+                    "status",
+                    "--engine-build",
+                    "upstream",
+                    "--v8-image",
+                    "grammar-mutator-v8:abc",
+                    "--v8-flags",
+                    "--a,--b c",
+                ],
+                "--v8-flags: --b c is not a V8 flag",
+            ),
+            (
+                [
+                    "--runs",
+                    "v8-status",
+                    "--harness",
+                    "status",
+                    "--engine-build",
+                    "upstream",
+                    "--v8-image",
+                    "grammar-mutator-v8:abc",
+                    "--v8-flags",
+                    "--a,",
+                ],
+                "--v8-flags: --a, is not a list of V8 flags",
+            ),
+            (
+                ["--runs", "qjs-status", "--harness", "status", "--engine-build", "upstream", "--v8-flags", "--a"],
+                "--v8-flags needs a v8 run",
+            ),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -2200,6 +2251,7 @@ class RunCampaignOptionsTest(TempDirTest):
             (["--triage", folder, "--volume", "other"], "--triage cannot go with --volume"),
             (["--triage", folder, "--engine-build", "upstream"], "--triage cannot go with --engine-build"),
             (["--triage", folder, "--upstream-seed-sets"], "--triage cannot go with --upstream-seed-sets"),
+            (["--triage", folder, "--v8-flags", "--turbolev"], "--triage cannot go with --v8-flags"),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -3084,6 +3136,17 @@ class RunCampaignEnvTest(TempDirTest):
         self.assertIn("grammar-mutator-campaign:", call)
         self.assertNotIn("--engine-build", versions)
 
+    def test_v8_flags_option_reaches_the_container(self) -> None:
+        flags = "--turbolev,--max-inlined-bytecode-size=100"
+        base = ["--harness", "status", "--engine-build", "upstream", "--v8-image", "grammar-mutator-v8:abc"]
+        call, versions = self.run_campaign(*base, "--v8-flags", flags, runs="v8-status")
+        self.assertIn(f" --v8-flags {flags}", call)
+        self.assertIn(f"--engine-build upstream --v8-flags {flags}\n", versions)
+        self.assertIn(f"v8_flags: {flags}\n", versions)
+        call, versions = self.run_campaign(*base, runs="v8-status")
+        self.assertNotIn("--v8-flags", call)
+        self.assertIn("v8_flags: none\n", versions)
+
     def test_upstream_seed_sets_option_reaches_the_container(self) -> None:
         call, versions = self.run_campaign(
             "--harness", "status", "--engine-build", "upstream", "--upstream-seed-sets", runs="qjs-status"
@@ -3598,6 +3661,25 @@ class RunCampaignRepeatTest(TempDirTest):
                 self.assertIn(message, result.stderr)
         options = ["--harness", "status", "--afl-timeout", "200", "--mixed-dict", "--mixed-no-det", "--afl-dict-no-det"]
         result = self.resume_result(self.stopped_versions(command=" ".join([command, *options])), *same, *options)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_resume_with_other_v8_flags_stops(self) -> None:
+        same = ["--seconds", "60", "--runs", "v8-status", "--harness", "status", "--engine-build", "upstream"]
+        same += ["--v8-image", "grammar-mutator-v8:abc"]
+        command = " ".join(["campaign/run-campaign.sh", "--seconds", "60", "--runs", "v8-status", "--ref", "HEAD"])
+        command += " --harness status --engine-build upstream --v8-image grammar-mutator-v8:abc"
+        other = "is not the value of the stopped campaign"
+        cases = [
+            (command, [*same, "--v8-flags", "--turbolev"], f"--resume: --v8-flags --turbolev {other} (none)"),
+            (f"{command} --v8-flags --turbolev", same, f"--resume: --v8-flags none {other} (--turbolev)"),
+        ]
+        for old, args, message in cases:
+            with self.subTest(old=old, args=args):
+                result = self.resume_result(self.stopped_versions(command=old), *args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+        old = f"{command} --v8-flags --turbolev"
+        result = self.resume_result(self.stopped_versions(command=old), *same, "--v8-flags", "--turbolev")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_resume_follows_the_run_kind_rule_of_the_first_start(self) -> None:
@@ -4175,6 +4257,21 @@ class InContainerPlanTest(TempDirTest):
         result = self.plan("--runs", "v8-status", "--harness", "status", env=env)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("the run v8-status needs --engine-build upstream or upstream-san", result.stderr)
+
+    def test_v8_flags_reach_only_the_v8_runs(self) -> None:
+        env = {"GM_TRIAGE": str(self.dir / "triage")}
+        base = ["--runs", "v8-status,qjs-status", "--harness", "status", "--engine-build", "upstream"]
+        result = self.plan(*base, "--v8-flags", "--turbolev,--max-inlined-bytecode-size=100", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.runs(result.stdout)
+        self.assertEqual(runs["v8-status"]["v8_flags"], "--turbolev --max-inlined-bytecode-size=100")
+        self.assertNotIn("v8_flags", runs["qjs-status"])
+        # V8 checks the flags before the runs
+        self.assertIn("check: v8 flags --turbolev --max-inlined-bytecode-size=100\n", result.stdout)
+        result = self.plan("--runs", "qjs-status", "--harness", "status", "--engine-build", "upstream",
+                           "--v8-flags", "--turbolev", env=env)  # fmt: skip
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("--v8-flags needs a v8 run", result.stderr)
 
     def test_upstream_seed_sets_give_the_v8_runs_their_own_set(self) -> None:
         env = {"GM_TRIAGE": str(self.dir / "triage")}
@@ -5220,16 +5317,76 @@ class InContainerSeedsTest(TempDirTest):
             f"seeds_quickjs_upstream_sha256: {collect.seed_sha(sets / 'qjs')}\nseeds_v8_upstream_sha256: {v8_sha}\n",
         )
 
-    def bug_lane(self, *args: str) -> subprocess.CompletedProcess:
-        """Run a qjs-status run and a v8-status run of the bug lane with ARGS."""
+    def bug_lane(self, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+        """Run a qjs-status run and a v8-status run of the bug lane with ARGS (and the variables ENV)."""
         triage = self.dir / "triage"
         for harness in ("quickjs-upstream/qjs-status", "v8-upstream/v8-status"):
             write(triage / "bug" / harness, "#!/bin/sh\nexit 0\n")
             (triage / "bug" / harness).chmod(0o755)
         return self.run_container(
             "--runs", "qjs-status,v8-status", "--seconds", "1", "--ruby-grammar", "json", "--harness", "status",
-            "--engine-build", "upstream", *args, env={"GM_TRIAGE": str(triage)},
+            "--engine-build", "upstream", *args, env={"GM_TRIAGE": str(triage), **(env or {})},
         )  # fmt: skip
+
+    def test_v8_flags_that_v8_does_not_take_stop_the_campaign(self) -> None:
+        # V8 prints an error for an unknown flag and ignores it: the check
+        # before the runs stops the campaign
+        triage = self.dir / "triage"
+        v8 = triage / "bug" / "v8-upstream" / "v8-status"
+        write(
+            v8,
+            '#!/bin/sh\ncase " $GM_V8_FLAGS " in *" --bogus "*) echo "Error: unrecognized flag --bogus" >&2 ;; esac\n'
+            "exit 0\n",
+        )
+        v8.chmod(0o755)
+        log = self.dir / "afl-env.log"
+        afl = self.dir / "tool-bin" / "afl-fuzz"
+        write(afl, '#!/bin/sh\necho "$*" >> "$FAKE_ENV_LOG"\nexit 0\n')
+        afl.chmod(0o755)
+        result = self.run_container(
+            "--runs", "v8-status", "--seconds", "1", "--ruby-grammar", "json", "--harness", "status",
+            "--engine-build", "upstream", "--v8-flags", "--turbolev,--bogus",
+            env={"GM_TRIAGE": str(triage), "FAKE_ENV_LOG": str(log)},
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(
+            "--v8-flags: V8 does not take --turbolev --bogus (Error: unrecognized flag --bogus)", result.stderr
+        )
+        self.assertFalse(log.exists())
+
+    def test_v8_flags_reach_the_donor_reflection(self) -> None:
+        self.donor_files()
+        triage = self.dir / "triage"
+        jerry = (self.dir / "opt" / "harness" / "jerry-status").read_text()
+        v8 = triage / "bug" / "v8-upstream" / "v8-status"
+        write(v8, jerry.replace('echo "jerry-status $*"', 'echo "v8-status [${GM_V8_FLAGS:-}] $*"'))
+        v8.chmod(0o755)
+        result = self.run_container(
+            "--runs", "v8-status", "--seconds", "1", "--ruby-grammar", "json", "--harness", "status",
+            "--engine-build", "upstream", "--donor-snippets", "--v8-flags", "--turbolev",
+            env={"GM_TRIAGE": str(triage)},
+        )  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = [line for line in (self.dir / "harness.log").read_text().splitlines() if line.startswith("v8-status")]
+        self.assertGreater(len(lines), 1, lines)
+        self.assertTrue(all(line.startswith("v8-status [--turbolev] ") for line in lines), lines)
+
+    def test_v8_flags_are_the_variable_of_the_v8_runs(self) -> None:
+        log = self.dir / "afl-env.log"
+        afl = self.dir / "tool-bin" / "afl-fuzz"
+        write(afl, '#!/bin/sh\necho "[${GM_V8_FLAGS:-}] $*" >> "$FAKE_ENV_LOG"\nexit 0\n')
+        afl.chmod(0o755)
+        result = self.bug_lane("--v8-flags", "--turbolev,--no-lazy-feedback-allocation", env={"FAKE_ENV_LOG": str(log)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        flags = {
+            line.split(" -o ")[1].split()[0].rsplit("/", 1)[1]: line.split("]")[0][1:]
+            for line in log.read_text().splitlines()
+        }
+        self.assertEqual(flags, {"v8-status": "--turbolev --no-lazy-feedback-allocation", "qjs-status": ""})
+        self.assertIn(
+            "v8_flags: --turbolev --no-lazy-feedback-allocation\n", (self.result / "v8-status" / "run.txt").read_text()
+        )
+        self.assertNotIn("v8_flags", (self.result / "qjs-status" / "run.txt").read_text())
 
     def test_upstream_seed_sets_replace_the_quickjs_set_and_give_v8_its_set(self) -> None:
         # e.js is in the V8 set only: no other set holds it
@@ -5571,6 +5728,62 @@ exit 0
 @unittest.skipUnless(bash_has_maps(), "in-container.sh needs bash 4 or later")
 class InContainerTriageTest(TempDirTest):
     """in-container.sh --triage with fake sanitizer builds."""
+
+    def v8_triage(self, versions: dict) -> tuple:
+        """Triage one v8-status crash archive for each campaign folder of
+        VERSIONS ({folder: versions.txt text}) with a fake V8 build that logs
+        its GM_V8_FLAGS. Return the result and the logged flags."""
+        for old in (self.dir / "results", self.dir / "out", self.dir / "harness.log"):
+            if old.is_dir():
+                shutil.rmtree(old)
+            elif old.exists():
+                old.unlink()
+        builds = self.dir / "triage"
+        write(builds / "versions.txt", "v8-upstream: abc\n")
+        harness = builds / "v8-upstream" / "v8-status"
+        write(harness, '#!/bin/sh\necho "[${GM_V8_FLAGS:-}]" >> "$FAKE_HARNESS_LOG"\nexit 0\n')
+        harness.chmod(0o755)
+        tools = self.dir / "tools"
+        write(tools / "python" / "tools" / "grammar_mutator" / "seeds" / "shims.js", "// shims\n")
+        results = self.dir / "results"
+        for i, (folder, text) in enumerate(versions.items()):
+            write(results / folder / "versions.txt", text)
+            write_crash_archive(results / folder / "v8-status-1" / "crashes.tar.gz", {"id:000000,sig:06": b"x%d" % i})
+        log = self.dir / "harness.log"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GM_")}
+        env.update(
+            GM_PYTHON=sys.executable, GM_TRIAGE=str(builds), GM_TOOLS=str(tools), GM_MUTATOR_COMMIT="abc123",
+            GM_IMAGE_ID="sha256:fake", GM_TOOLS_COMMIT="def456", GM_WORKING_TREE="clean",
+            FAKE_HARNESS_LOG=str(log), TMPDIR=str(self.dir),
+        )  # fmt: skip
+        command = ["bash", str(CAMPAIGN_DIR / "in-container.sh"), "--result", str(self.dir / "out")]
+        result = subprocess.run(
+            [*command, "--triage", str(results)],
+            cwd=self.dir, env=env, capture_output=True, text=True, timeout=120, check=False,
+        )  # fmt: skip
+        return result, sorted(set(log.read_text().splitlines())) if log.exists() else []
+
+    def test_triage_replays_the_v8_inputs_with_the_v8_flags_of_their_campaign(self) -> None:
+        command = "command: campaign/run-campaign.sh --runs v8-status --harness status --engine-build upstream"
+        result, flags = self.v8_triage({"host-01": f"{command} --v8-flags --a,--b=1\nv8_flags: --a,--b=1\n"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(flags, ["[--a --b=1]"])
+        # The triage records the flags, so a report can be run again
+        self.assertIn("v8_flags: --a,--b=1\n", (self.dir / "out" / "versions.txt").read_text())
+        self.assertIn("GM_V8_FLAGS='--a --b=1'", (self.dir / "out" / "README.md").read_text())
+        # A campaign without the option: no flags
+        result, flags = self.v8_triage({"host-01": f"{command}\nv8_flags: none\n"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(flags, ["[]"])
+        self.assertIn("v8_flags: none\n", (self.dir / "out" / "versions.txt").read_text())
+        self.assertNotIn("GM_V8_FLAGS", (self.dir / "out" / "README.md").read_text())
+        # V8 campaigns with other flags cannot share one triage
+        result, _ = self.v8_triage(
+            {"host-01": f"{command}\nv8_flags: --a\n", "host-02": f"{command}\nv8_flags: none\n"}
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("the v8 runs below", result.stderr)
+        self.assertIn("have other --v8-flags (--a, none); triage each campaign apart", result.stderr)
 
     def test_triage_replays_each_engine_on_both_builds(self) -> None:
         builds = self.dir / "triage"

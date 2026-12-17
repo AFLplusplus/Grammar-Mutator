@@ -236,7 +236,8 @@ RUN for kind in upstream upstream-san; do \
 # the runs (bug/v8-upstream, bug/v8-upstream-san), and the ASan build again for
 # the triage (v8-upstream). A build folder can hold shared libraries of the
 # build (the ASan build has libsanitizer_shared_hooks.so). Each must run an empty input with exit code 0. The
-# V8 commit goes to versions.txt.
+# harness check of the AFL++ build checks the records and the intrinsics of
+# the seeds (v8-natives.h). The V8 commit goes to versions.txt.
 COPY --from=v8bin /opt/v8/ /opt/triage/v8bin/
 RUN if [ -f /opt/triage/v8bin/REVISION ]; then \
       mkdir -p /opt/triage/bug/v8-upstream /opt/triage/bug/v8-upstream-san /opt/triage/v8-upstream \
@@ -245,5 +246,7 @@ RUN if [ -f /opt/triage/v8bin/REVISION ]; then \
       && cp -a /opt/triage/v8bin/v8-upstream-san/. /opt/triage/v8-upstream/ \
       && /opt/triage/bug/v8-upstream/v8-status "$TRIAGE_SHIMS" /dev/null \
       && ASAN_OPTIONS=detect_leaks=0 /opt/triage/bug/v8-upstream-san/v8-status "$TRIAGE_SHIMS" /dev/null \
+      && uv run --project /opt/campaign/python --frozen --no-default-groups \
+           python -m grammar_mutator.campaign.harness_check v8 /opt/triage/bug/v8-upstream/v8-status - \
       && cat /opt/triage/v8bin/REVISION >> /opt/triage/versions.txt || exit 1; \
     fi
