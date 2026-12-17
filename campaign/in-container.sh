@@ -40,7 +40,8 @@
 # after a stop. The work folder of the campaign is the work_folder line of
 # versions.txt. A run that ended by itself has the finished mark and stays.
 # A stopped AFL++ run continues from its output folder (afl-fuzz -i -) for
-# the rest of its time. A run without fuzzer_stats starts again. A stopped
+# the rest of its time, without a cut fastresume.bin (see
+# drop_broken_fastresume). A run without fuzzer_stats starts again. A stopped
 # Fuzzilli run continues from its storage folder (Fuzzilli --resume) for the
 # rest of its time. A stopped Nautilus run starts a new session for the rest
 # of its time. Its stopped session stays in workdir-<i>, with its corpus and
@@ -318,6 +319,19 @@ keep_session() {
       fi
       ;;
   esac
+}
+
+# Before a resume of the AFL++ run in the folder $1, remove its
+# fastresume.bin if the gzip stream is cut short. A stop of the machine (for
+# example a spot VM) can end afl-fuzz while it writes the file, and AFL++
+# then stops with "Short read from trace_mini". Without the file, AFL++
+# calibrates the queue again.
+drop_broken_fastresume() {
+  local file=$1/default/fastresume.bin
+  if [ -f "$file" ] && ! gzip -t "$file" 2> /dev/null; then
+    rm -f "$file"
+    echo "[*] $file is cut short: AFL++ calibrates the queue again"
+  fi
 }
 
 # A test sources this file with GM_FUNCTIONS_ONLY=1 to get the functions
@@ -2098,6 +2112,7 @@ start_run() {
     mkdir -p "$RUN_WORK"
     case "$RUN_KIND" in
       nautilus|fuzzilli) keep_session "$out" "$RUN_KIND" ;;
+      *) drop_broken_fastresume "$out" ;;
     esac
   else
     input=$RUN_SEEDS

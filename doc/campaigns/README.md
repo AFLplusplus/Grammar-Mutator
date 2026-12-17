@@ -228,7 +228,9 @@ campaign/run-campaign.sh --runs ruby-custom --seconds 3600 \
 ```
 
 The script stops if an option of the runs is not the option of the stopped
-campaign. `--only`, `--parallel`, and `--cpuset-cpus` can change. If the
+campaign. `--only`, `--parallel`, and `--cpuset-cpus` can change. The script
+compares `--v8-image` only if the `command` line of `versions.txt` has it (an
+older campaign did not record it). If the
 default AFL++ commit of `campaign/Dockerfile` changed, give
 `--aflpp-commit` with the old commit. For each run, the container does one
 of these steps:
@@ -236,7 +238,10 @@ of these steps:
 - A run that ended by itself stays as it is.
 - A stopped AFL++ run continues from its output folder with
   `afl-fuzz -i -`, for the time that is left. AFL++ writes `fuzzer_stats`
-  every 60 s, so the run can fuzz up to 60 s more for each stop.
+  every 60 s, so the run can fuzz up to 60 s more for each stop. A stop of
+  the machine can cut the file `fastresume.bin` short, and AFL++ then
+  stops at the resume. So the script removes a cut file first (`gzip -t`),
+  and AFL++ calibrates the queue again.
 - A stopped Nautilus or Fuzzilli run continues as
   [baselines.md](../baselines.md#resumed-runs) tells.
 - A run with no fuzz time starts again.

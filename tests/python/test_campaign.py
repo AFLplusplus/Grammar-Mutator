@@ -16,6 +16,7 @@ Run them with `make test-python`.
 from __future__ import annotations
 
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -3187,7 +3188,7 @@ class RunCampaignEnvTest(TempDirTest):
         base = ["--harness", "status", "--engine-build", "upstream", "--v8-image", "grammar-mutator-v8:abc"]
         call, versions = self.run_campaign(*base, "--v8-flags", flags, runs="v8-status")
         self.assertIn(f" --v8-flags {flags}", call)
-        self.assertIn(f"--engine-build upstream --v8-flags {flags}\n", versions)
+        self.assertIn(f"--engine-build upstream --v8-flags {flags} --v8-image grammar-mutator-v8:abc\n", versions)
         self.assertIn(f"v8_flags: {flags}\n", versions)
         call, versions = self.run_campaign(*base, runs="v8-status")
         self.assertNotIn("--v8-flags", call)
@@ -3557,6 +3558,16 @@ class RunCampaignRepeatTest(TempDirTest):
         self.assertIn(" --repeat 2", command[0])
         self.assertIn(" --allow-network", command[0])
 
+    def test_v8_image_is_in_the_recorded_command(self) -> None:
+        # A resume compares it with the --v8-image of the stopped campaign
+        _, versions = self.run_campaign(
+            "--runs", "v8-status", "--harness", "status", "--engine-build", "upstream",
+            "--v8-image", "grammar-mutator-v8:abc",
+        )  # fmt: skip
+        command = [line for line in versions.splitlines() if line.startswith("command: ")]
+        self.assertEqual(len(command), 1)
+        self.assertIn(" --v8-image grammar-mutator-v8:abc", command[0])
+
     def test_only_reaches_the_container(self) -> None:
         calls, versions = self.run_campaign(
             "--runs", "ruby-status,js-status", "--repeat", "2", "--only", "ruby-status-1,js-status-1",
@@ -3729,6 +3740,10 @@ class RunCampaignRepeatTest(TempDirTest):
                 self.assertIn(message, result.stderr)
         old = f"{command} --v8-flags --turbolev"
         result = self.resume_result(self.stopped_versions(command=old), *same, "--v8-flags", "--turbolev")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # An older campaign did not record --v8-image: its resume goes on
+        unrecorded = command.replace(" --v8-image grammar-mutator-v8:abc", "")
+        result = self.resume_result(self.stopped_versions(command=unrecorded), *same)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_resume_follows_the_run_kind_rule_of_the_first_start(self) -> None:
@@ -5589,6 +5604,41 @@ class InContainerSeedsTest(TempDirTest):
         # No warning in the campaign log (cp -n warns with coreutils 9.4)
         self.assertEqual(result.stderr, "")
         self.assertEqual(self.names(dest), ["a.js", "b.js", "c.js"])
+
+    def test_resume_removes_a_broken_fast_resume_file(self) -> None:
+        # A stop of the VM (a spot VM) can end afl-fuzz in the middle of
+        # fastresume.bin. Then the resume stops with "Short read from
+        # trace_mini". A whole file stays; a cut file goes, and AFL++
+        # calibrates the queue again.
+        whole = self.dir / "whole" / "default" / "fastresume.bin"
+        cut = self.dir / "cut" / "default" / "fastresume.bin"
+        data = gzip.compress(b"x" * 100000)
+        write(whole, "")
+        whole.write_bytes(data)
+        write(cut, "")
+        cut.write_bytes(data[: len(data) // 2])
+        calls = "; ".join(
+            f'drop_broken_fastresume "{folder}"'
+            for folder in (whole.parent.parent, cut.parent.parent, self.dir / "none")
+        )
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'. "$1"; {calls}',
+                "bash",
+                str(CAMPAIGN_DIR / "in-container.sh"),
+            ],
+            env=dict(os.environ, GM_FUNCTIONS_ONLY="1"),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(whole.is_file())
+        self.assertFalse(cut.exists())
+        self.assertIn(f"{cut} is cut short: AFL++ calibrates the queue again", result.stdout)
 
     def test_v8_run_gets_the_trees_of_its_seeds(self) -> None:
         triage = self.dir / "triage"
