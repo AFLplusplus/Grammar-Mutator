@@ -22,6 +22,14 @@ campaign/run-campaign.sh --seconds 21600 --jobs 4 \
   --runs js-fuzzilli-seeded,qjs-fuzzilli-seeded --parallel 1,4
 ```
 
+The `v8-fuzzilli` run needs the V8 image of the bug lane (see
+[v8.md](v8.md)), which holds d8 of Fuzzilli:
+
+```bash
+campaign/run-campaign.sh --seconds 86400 --runs v8-fuzzilli --repeat 8 \
+  --parallel 0,1,2,3,4,5,6,7 --v8-image grammar-mutator-v8:REVISION
+```
+
 ## The runs
 
 | Run | Tool | Target build | Grammar | Seeds |
@@ -36,6 +44,7 @@ campaign/run-campaign.sh --seconds 21600 --jobs 4 \
 | `js-fuzzilli-seeded` | Fuzzilli | JerryScript v3.0.0 with the Fuzzilli patch | none (FuzzIL) | the JavaScript seed set, compiled to FuzzIL |
 | `qjs-fuzzilli` | Fuzzilli | QuickJS `2788d71e` with the Fuzzilli patch and our patch | none (FuzzIL) | none |
 | `qjs-fuzzilli-seeded` | Fuzzilli | QuickJS `2788d71e` with the Fuzzilli patch and our patch | none (FuzzIL) | the QuickJS seed set, compiled to FuzzIL |
+| `v8-fuzzilli` | Fuzzilli | d8 of `--v8-image` (`d8-fuzzilli`, the V8 commit of the bug lane) | none (FuzzIL) | none |
 
 Fuzzilli has no Ruby support, so there is no `ruby-fuzzilli` run.
 
@@ -45,7 +54,8 @@ Fuzzilli has no Ruby support, so there is no `ruby-fuzzilli` run.
 
 - All tools fuzz the same engine revision: JerryScript v3.0.0, mruby 4.0.0,
   and QuickJS `2788d71e`. Each target build starts from the source tarball
-  of the campaign image, with the same SHA-256.
+  of the campaign image, with the same SHA-256. For V8, all builds of one
+  `--v8-image` come from one V8 checkout at one commit.
 - Each tool runs in its documented setup. The sections below give each
   option that is not the default of the tool, and its reason.
 - Each run has the same time, and the steps that prepare the seeds do not
@@ -100,6 +110,16 @@ helpers with `js_std_add_helpers`. Before the context goes away, the loop
 runs all pending jobs, because a job keeps its context with no reference
 count. The JerryScript target starts its engine again for each script, so it
 has no such problem.
+
+V8 needs no patch: d8 has the REPRL interface and the coverage of Fuzzilli
+when its build has `v8_fuzzilli=true`. The V8 build script makes this d8
+with the options of `Targets/V8/fuzzbuild.sh`, at the V8 commit of the other
+V8 builds (`d8-fuzzilli`, see [v8.md](v8.md)). The image of the other
+fuzzers takes only d8 and `REVISION` from `--v8-image`, in
+`/opt/fuzzilli-targets/v8/`. d8 gets the REPRL check and the short Fuzzilli
+run of the other targets. `versions.txt` records the V8 commit
+(`fuzzilli_v8`). Fuzzilli gives d8 the flags of its `v8` profile, so
+`--v8-flags` is only for the `v8-status` runs.
 
 ### Nautilus builds of the targets
 
@@ -186,9 +206,11 @@ crashes to `outputs/signaled`, and the timeouts to `outputs/timeout`.
 FuzzilliCli --profile=PROFILE --storagePath=STORAGE [--resume] TARGET
 ```
 
-`PROFILE` is `jerryscript` or `qjs`. All other settings are the defaults of
-Fuzzilli and of its profile, for example 1 job and the mutation engine. The
-time limit of the profile is 250 ms. The options that are not defaults:
+`PROFILE` is `jerryscript`, `qjs`, or `v8`. All other settings are the
+defaults of Fuzzilli and of its profile, for example 1 job and the mutation
+engine. The time limit of the `jerryscript` and `qjs` profiles is 250 ms.
+The `v8` profile measures its time limit at the start, in the range 300 to
+900 ms (the AFL++ runs have 1000 ms). The options that are not defaults:
 
 - `--storagePath`: Fuzzilli writes its corpus, its crashes, and its settings
   there. Without it, Fuzzilli keeps no corpus for the replay.

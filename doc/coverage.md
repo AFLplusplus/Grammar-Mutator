@@ -69,7 +69,7 @@ python -m grammar_mutator.coverage.replay run CORPUS OUT [--seeds DIR | --seeds-
   [--exclude FILE [--exclude-strict]] [--timeout-ms N] [--jobs N] \
   [--llvm-profdata PATH] [--llvm-cov PATH] -- COMMAND...
 python -m grammar_mutator.coverage.replay diff BINARY A B [--names NAME_A NAME_B] [--exclude FILE] \
-  [--llvm-cov PATH] [--json FILE]
+  [--llvm-cov PATH] [--json FILE] [--by-folder DEPTH]
 python -m grammar_mutator.coverage.replay summary FOLDER
 python -m grammar_mutator.coverage.profile CORPUS PROFDATA [--timeout-ms N] [--jobs N] \
   [--llvm-profdata PATH] [--llvm-cov PATH] -- COMMAND...
@@ -92,8 +92,10 @@ python -m grammar_mutator.coverage.profile CORPUS PROFDATA [--timeout-ms N] [--j
 (see [The JSON Report](#the-json-report)) and `coverage.md`. The reports
 name each run that wrote no profile ("lost runs"). `diff` compares the
 profiles of two corpora `A` and `B` of one coverage build, for example the
-queues of two tools. `summary` prints one table row for each subfolder of
-`FOLDER` with a `coverage.json`. `profile` merges the runs into `PROFDATA`
+queues of two tools. `--by-folder DEPTH` adds a table of the regions in each
+folder, cut to `DEPTH` parts of the path. The folders where `B` covers the
+most regions that `A` does not cover come first. `summary` prints one table
+row for each subfolder of `FOLDER` with a `coverage.json`. `profile` merges the runs into `PROFDATA`
 and prints the run results and the totals, with no reports.
 
 For example, this command makes the profile of the JavaScript seed set of
@@ -387,7 +389,14 @@ The fields of a scope:
 | `stages` | One object for each stage: `stage`, `entries`, `lost`, `regions`, `functions`, `unique_regions`, and `above_seeds` (or `null`). |
 
 `diff --json` writes an object with `format`, `version`, `a` and `b` (the
-names), `exclude`, and `scopes`, with one difference for each scope.
+names), `exclude`, and `scopes`, with one difference for each scope. With
+`--by-folder`, it also has `folders`, with one object for each folder (all
+files):
+
+- `folder` and `regions`, the count of all regions of the folder;
+- `covered_a` and `covered_b`, the covered regions of `A` and of `B`;
+- `only_a` and `only_b`, the covered regions of one profile only;
+- `functions_a` and `functions_b`, the covered functions of `A` and of `B`.
 
 ## Replay a Campaign
 
@@ -416,3 +425,67 @@ the Docker volume of `--volume`, and extracts each queue to
 `coverage.md`, `coverage.json`, its merged profile, and `replay.log`. If the
 replay stops before its end, the script removes the result folder that it
 made.
+
+## V8
+
+V8 has no coverage build in the campaign image. The V8 build script makes
+one (`v8-cov`, see [v8.md](v8.md)): the status harness with the source
+coverage of the V8 compiler. The V8 image also holds `llvm-profdata` and
+`llvm-cov` of that compiler (`/opt/v8/llvm/`), because the profile format
+must match the compiler. V8 has no proof file, so only the scope `all`
+counts.
+
+To compare the corpora of two groups of runs, for example our V8 runs and
+the `v8-fuzzilli` runs:
+
+1. Build the triage image with the V8 image. It copies the V8 image to
+   `/opt/triage/v8bin/`.
+
+   ```bash
+   campaign/run-campaign.sh --build-only --runs v8-status --harness status \
+     --engine-build upstream --v8-image grammar-mutator-v8:REVISION
+   ```
+
+2. Extract the `queue.tar.gz` of each run folder to a folder of its own,
+   for example `corpus/<run>`. The archive of a Fuzzilli run holds its
+   corpus programs.
+3. Replay each corpus with the same command. Give the same `GM_V8_FLAGS` to
+   all replays (see the limits below).
+
+   ```bash
+   docker run --rm -e GM_V8_FLAGS=--expose-externalize-string \
+     -v "$PWD/corpus:/in:ro" -v "$PWD/coverage:/out" \
+     grammar-mutator-triage:<commit> \
+     uv run --project /opt/campaign/python --frozen --no-default-groups --quiet \
+     python -m grammar_mutator.coverage.replay run /in/<run> /out/<run> --jobs 12 \
+     --llvm-profdata /opt/triage/v8bin/llvm/llvm-profdata \
+     --llvm-cov /opt/triage/v8bin/llvm/llvm-cov \
+     -- /opt/triage/v8bin/v8-cov/v8-status \
+     /opt/campaign/python/tools/grammar_mutator/seeds/shims.js @@
+   ```
+
+4. Merge the `corpus.profdata` files of each group with
+   `llvm-profdata merge`. Give the merged profile of our runs as `A`, and
+   the profile of the other tool as `B`, to `diff --by-folder 3`. The
+   folder table then starts with the largest gaps of our runs. Depth 3
+   gives the V8 folders, for example `src/compiler/turboshaft`.
+
+The replay runs each Fuzzilli program in the status harness, not in d8. So
+some programs reach less code than in Fuzzilli, and the gap of our runs
+looks smaller:
+
+- The harness has no d8 shell objects. `shims.js` makes `Realm`, `d8`, and
+  `Worker` empty functions, so a code string of `Realm.eval`, a worker
+  body, and the `d8.test` objects do not run.
+- The harness has none of the fixed flags of the Fuzzilli `v8` profile, for
+  example `--expose-externalize-string`, `--expose-fast-api`, `--harmony`,
+  and `--future`. Without the first flag, a call of
+  `createExternalizableString` stops the program. `GM_V8_FLAGS` gives it to
+  all replays.
+- Fuzzilli gives each d8 process random flags too. The replay does not.
+
+A report of the gap gives the share of the Fuzzilli programs that use these
+names, and the share of the replay runs with the result `exit`. Two more
+notes for a report: the CSA and Torque builtins run from the snapshot, so
+`src/builtins` holds only the C++ builtins. The folders below `gen/` hold
+generated code, apart from `src/`.

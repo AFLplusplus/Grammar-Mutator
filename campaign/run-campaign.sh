@@ -30,8 +30,9 @@ Options:
                    fuzzers (doc/baselines.md) are js-afl-dict,
                    ruby-afl-dict, qjs-afl-dict (AFL++ with a dictionary of
                    the grammar), js-nautilus, ruby-nautilus, qjs-nautilus,
-                   js-fuzzilli, qjs-fuzzilli, js-fuzzilli-seeded, and
-                   qjs-fuzzilli-seeded; a Nautilus or Fuzzilli run of
+                   js-fuzzilli, qjs-fuzzilli, js-fuzzilli-seeded,
+                   qjs-fuzzilli-seeded, and v8-fuzzilli (Fuzzilli on d8 of
+                   --v8-image); a Nautilus or Fuzzilli run of
                    --only (or of the selection) also builds the image
                    campaign/baselines/Dockerfile
   --repeat N       run each run N times (default: 1); repeat i of a run
@@ -94,14 +95,15 @@ Options:
                    status, and the runs use the triage image
                    (campaign/triage/Dockerfile, doc/triage.md)
   --v8-image REF   an image with the V8 builds of the bug lane in /opt/v8/
-                   (campaign/v8/build.sh); the triage image copies them. The
-                   v8-status runs need it.
+                   (campaign/v8/build.sh); the triage image copies them, and
+                   the image of the other fuzzers copies d8 of Fuzzilli. The
+                   v8-status and v8-fuzzilli runs need it.
   --upstream-seed-sets
                    the bug lane only: the qjs runs and the v8 runs take the
                    seed sets that their upstream builds run
                    (campaign/seeds/quickjs-upstream.txt and v8-upstream.txt,
                    doc/triage.md); the other runs keep the committed sets
-  --v8-flags LIST  more V8 flags for the v8 runs: a list of --name or
+  --v8-flags LIST  more V8 flags for the v8-status runs: a list of --name or
                    --name=value, separated by commas (the variable
                    GM_V8_FLAGS of the V8 harness, doc/v8.md); the triage of
                    the campaign uses them again
@@ -546,9 +548,10 @@ if [ -n "$v8_flags" ]; then
   done
   IFS=$old_ifs
   set +f
+  # Fuzzilli gives d8 its own flags, so only the v8-status runs take them
   case ",$runs," in
-    *,v8-*) ;;
-    *) die "--v8-flags needs a v8 run" ;;
+    *,v8-status,*) ;;
+    *) die "--v8-flags needs a v8-status run" ;;
   esac
 fi
 # Only digits, no leading 0, and at most five digits, so that the number
@@ -616,6 +619,11 @@ for run in $(echo "$runs" | tr ',' ' '); do
     v8-status)
       [ "$engine_build" != campaign ] || die "the run $run needs --engine-build upstream or upstream-san"
       ;;
+    v8-fuzzilli)
+      # The image build takes d8 from the V8 image. With --no-build, the
+      # image of the other fuzzers already holds it.
+      [ -n "$v8_image" ] || [ "$no_build" = yes ] || die "the run $run needs --v8-image (d8 of Fuzzilli)"
+      ;;
     js-afl-dict|js-nautilus|js-fuzzilli|js-fuzzilli-seeded) ;;
     ruby-afl-dict|ruby-nautilus) ;;
     qjs-afl-dict|qjs-nautilus|qjs-fuzzilli|qjs-fuzzilli-seeded) ;;
@@ -629,7 +637,7 @@ for run in js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status \
            qjs-custom qjs-mixed qjs-status v8-status \
            js-afl-dict js-nautilus js-fuzzilli js-fuzzilli-seeded \
            ruby-afl-dict ruby-nautilus \
-           qjs-afl-dict qjs-nautilus qjs-fuzzilli qjs-fuzzilli-seeded; do
+           qjs-afl-dict qjs-nautilus qjs-fuzzilli qjs-fuzzilli-seeded v8-fuzzilli; do
   case ",$runs," in
     *",$run,"*) selected="${selected:+$selected }$run" ;;
   esac
@@ -882,6 +890,9 @@ if [ "$resume" = yes ]; then
   same_value --harness shell "$harness"
   same_value --engine-build campaign "$engine_build"
   same_value --v8-flags none "${v8_flags:-none}"
+  # Another V8 image is another V8: the builds of the bug lane and d8 of
+  # Fuzzilli come from it
+  same_value --v8-image none "${v8_image:-none}"
   same_value --afl-timeout 1000 "$afl_timeout"
   # Stop if the option $1 (a flag) is in the command of the stopped campaign
   # and $2 is no, or the reverse
@@ -999,6 +1010,13 @@ else
     docker build "$@" -f campaign/Dockerfile -t "$image" "$context"
   fi
 
+  # --v8-image gives the next images the V8 builds: d8 of Fuzzilli to the
+  # image of the other fuzzers, and the builds of the bug lane to the triage
+  # image
+  if [ -n "$v8_image" ]; then
+    set -- "$@" --build-arg "V8_IMAGE=$v8_image"
+  fi
+
   # The image of the other fuzzers starts from the campaign image. Its context
   # is campaign/baselines/ of the working tree.
   if [ "$baselines" = yes ]; then
@@ -1016,10 +1034,6 @@ else
     campaign_image=$image
     image="grammar-mutator-triage:$short"
     echo "[*] Build the image $image of the sanitizer builds"
-    # --v8-image gives the image the V8 builds of the bug lane
-    if [ -n "$v8_image" ]; then
-      set -- "$@" --build-arg "V8_IMAGE=$v8_image"
-    fi
     docker build "$@" --build-arg "BASE_IMAGE=$campaign_image" \
       -f campaign/triage/Dockerfile -t "$image" campaign/triage
   fi
@@ -1238,6 +1252,9 @@ else
         echo "nautilus_commit: $(cat /opt/nautilus/COMMIT)"
         echo "rust: $(cat /opt/nautilus/RUST_VERSION)"
         echo "node: $(node --version)"
+      fi
+      if [ -f /opt/fuzzilli-targets/v8/REVISION ]; then
+        echo "fuzzilli_v8: $(paste -sd " " /opt/fuzzilli-targets/v8/REVISION)"
       fi'
     if [ "$baselines" = yes ]; then
       echo "campaign_image_id: $(docker image inspect -f '{{.Id}}' "$campaign_image")"

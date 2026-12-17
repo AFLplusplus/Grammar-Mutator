@@ -1170,6 +1170,7 @@ class ReportTest(TempDirTest):
                     "qjs-nautilus",
                     "qjs-fuzzilli",
                     "qjs-fuzzilli-seeded",
+                    "v8-fuzzilli",
                 ],
             )
 
@@ -1935,6 +1936,7 @@ class RunCampaignOptionsTest(TempDirTest):
             ],
             "runs": [
                 (["--runs", "ruby-fuzzilli"], "unknown run ruby-fuzzilli"),
+                (["--runs", "v8-fuzzilli"], "the run v8-fuzzilli needs --v8-image (d8 of Fuzzilli)"),
             ],
             "fuzzilli seed sample": [
                 (["--fuzzilli-seed-sample", value], "--fuzzilli-seed-sample must be a whole number greater than 0")
@@ -2217,7 +2219,11 @@ class RunCampaignOptionsTest(TempDirTest):
             ),
             (
                 ["--runs", "qjs-status", "--harness", "status", "--engine-build", "upstream", "--v8-flags", "--a"],
-                "--v8-flags needs a v8 run",
+                "--v8-flags needs a v8-status run",
+            ),
+            (
+                ["--runs", "v8-fuzzilli", "--v8-image", "grammar-mutator-v8:abc", "--v8-flags", "--a"],
+                "--v8-flags needs a v8-status run",
             ),
         ]
         for args, message in cases:
@@ -2631,6 +2637,24 @@ class RunCampaignBuildTest(TempDirTest):
         calls, _ = self.builds("--runs", "js-afl-dict,ruby-afl-dict")
         self.assertEqual(len(calls), 1, calls)
 
+    def test_v8_fuzzilli_run_gives_the_image_of_the_other_fuzzers_the_v8_image(self) -> None:
+        calls, files = self.builds("--runs", "v8-fuzzilli", "--v8-image", "grammar-mutator-v8:abc")
+        self.assertEqual(len(calls), 2, calls)
+        self.assertNotIn("V8_IMAGE", calls[0])
+        self.assertIn("-f campaign/baselines/Dockerfile", calls[1])
+        self.assertIn("--build-arg V8_IMAGE=grammar-mutator-v8:abc", calls[1])
+        self.assertIn("no-v8/README.md", files)
+
+    def test_baselines_image_takes_d8_of_fuzzilli_from_the_v8_image(self) -> None:
+        dockerfile = (CAMPAIGN_DIR / "baselines" / "Dockerfile").read_text()
+        self.assertIn("ARG V8_IMAGE=gm-no-v8", dockerfile)
+        self.assertIn("COPY --from=v8bin /opt/v8/ /v8/", dockerfile)
+        self.assertIn("/opt/fuzzilli-targets/v8/d8", dockerfile)
+        # The checks of the other targets: the REPRL check and a short run
+        self.assertIn("reprl check -- /opt/fuzzilli-targets/v8/d8 || exit 1;", dockerfile)
+        self.assertIn("--profile=v8", dockerfile)
+        self.assertTrue((CAMPAIGN_DIR / "baselines" / "no-v8" / "README.md").is_file())
+
     def test_triage_builds_the_triage_image_after_the_campaign_image(self) -> None:
         short = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
@@ -2828,6 +2852,16 @@ class RunCampaignNoBuildTest(TempDirTest):
         self.assertIn(f"--no-build: there is no image {image}", result.stderr)
         self.assertIn(f"image inspect grammar-mutator-campaign:{self.short()}", calls)
         self.assertEqual([c for c in calls if c.startswith(("build ", "run "))], [])
+
+    def test_no_build_v8_fuzzilli_run_uses_the_d8_of_the_image(self) -> None:
+        # The image of the other fuzzers already holds d8: no --v8-image
+        image = f"grammar-mutator-baselines:{self.short()}"
+        result, _ = self.run_script(
+            "--runs", "v8-fuzzilli", "--no-build", "--out", str(self.dir / "result"), missing=image
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("needs --v8-image", result.stderr)
+        self.assertIn(f"--no-build: there is no image {image}", result.stderr)
 
     def test_no_build_cannot_go_with_build_only(self) -> None:
         result, calls = self.run_script("--build-only", "--no-build")
@@ -3681,9 +3715,12 @@ class RunCampaignRepeatTest(TempDirTest):
         command = " ".join(["campaign/run-campaign.sh", "--seconds", "60", "--runs", "v8-status", "--ref", "HEAD"])
         command += " --harness status --engine-build upstream --v8-image grammar-mutator-v8:abc"
         other = "is not the value of the stopped campaign"
+        new_image = [*same[: same.index("--v8-image") + 1], "grammar-mutator-v8:new"]
         cases = [
             (command, [*same, "--v8-flags", "--turbolev"], f"--resume: --v8-flags --turbolev {other} (none)"),
             (f"{command} --v8-flags --turbolev", same, f"--resume: --v8-flags none {other} (--turbolev)"),
+            # Another V8 image is another V8 (the builds of the bug lane, d8 of Fuzzilli)
+            (command, new_image, f"--resume: --v8-image grammar-mutator-v8:new {other} (grammar-mutator-v8:abc)"),
         ]
         for old, args, message in cases:
             with self.subTest(old=old, args=args):
@@ -4270,6 +4307,25 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("the run v8-status needs --engine-build upstream or upstream-san", result.stderr)
 
+    def test_v8_fuzzilli_run_runs_fuzzilli_on_d8_with_the_v8_profile(self) -> None:
+        # The run needs no engine build of the bug lane and no seeds
+        result = self.plan("--runs", "v8-fuzzilli")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = self.runs(result.stdout)["v8-fuzzilli"]
+        self.assertEqual(run["kind"], "fuzzilli")
+        self.assertEqual(run["seeds_dir"], "none")
+        self.assertEqual(run["fuzzilli_target"], "v8 /opt/fuzzilli-targets/v8/d8")
+        # The target is the program that Fuzzilli runs
+        self.assertEqual(run["target"], "/opt/fuzzilli-targets/v8/d8")
+        self.assertIn("check: d8 of Fuzzilli /opt/fuzzilli-targets/v8/d8\n", result.stdout)
+        # The other Fuzzilli runs keep their targets
+        result = self.plan("--runs", "qjs-fuzzilli")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        qjs = self.runs(result.stdout)["qjs-fuzzilli"]
+        self.assertEqual(qjs["fuzzilli_target"], "qjs /opt/fuzzilli-targets/quickjs-2788d71e/qjs")
+        self.assertEqual(qjs["target"], "/opt/fuzzilli-targets/quickjs-2788d71e/qjs")
+        self.assertNotIn("check: d8 of Fuzzilli", result.stdout)
+
     def test_v8_flags_reach_only_the_v8_runs(self) -> None:
         env = {"GM_TRIAGE": str(self.dir / "triage")}
         base = ["--runs", "v8-status,qjs-status", "--harness", "status", "--engine-build", "upstream"]
@@ -4283,7 +4339,11 @@ class InContainerPlanTest(TempDirTest):
         result = self.plan("--runs", "qjs-status", "--harness", "status", "--engine-build", "upstream",
                            "--v8-flags", "--turbolev", env=env)  # fmt: skip
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("--v8-flags needs a v8 run", result.stderr)
+        self.assertIn("--v8-flags needs a v8-status run", result.stderr)
+        # Fuzzilli gives d8 its own flags
+        result = self.plan("--runs", "v8-fuzzilli", "--v8-flags", "--turbolev")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("--v8-flags needs a v8-status run", result.stderr)
 
     def test_upstream_seed_sets_give_the_v8_runs_their_own_set(self) -> None:
         env = {"GM_TRIAGE": str(self.dir / "triage")}
@@ -4814,6 +4874,15 @@ class InContainerSeedsTest(TempDirTest):
         result = self.run_container(*args)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return (self.dir / "python.log").read_text().splitlines()
+
+    def test_v8_fuzzilli_run_without_d8_names_the_v8_build_it_needs(self) -> None:
+        result = self.run_container("--runs", "v8-fuzzilli", "--seconds", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "v8-fuzzilli needs d8 of Fuzzilli /opt/fuzzilli-targets/v8/d8: give run-campaign.sh a --v8-image"
+            " with the build d8-fuzzilli (campaign/v8/build.sh)",
+            result.stderr,
+        )
 
     def run_container(self, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
         """Run in-container.sh with ARGS (and the variables ENV), and return the result."""

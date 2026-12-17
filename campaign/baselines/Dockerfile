@@ -8,6 +8,19 @@
 # at a fixed commit or checksum.
 
 ARG BASE_IMAGE
+# The V8 builds (run-campaign.sh --v8-image): d8 of Fuzzilli in
+# /opt/v8/d8-fuzzilli/d8 and /opt/v8/REVISION (campaign/v8/build.sh). Without
+# it, the stage gm-no-v8 gives a folder with no build.
+ARG V8_IMAGE=gm-no-v8
+FROM scratch AS gm-no-v8
+COPY no-v8/ /opt/v8/
+FROM ${V8_IMAGE} AS v8bin
+# Only d8 and REVISION go on: the V8 image also holds the large harness
+# builds of the bug lane
+FROM ${BASE_IMAGE} AS v8pick
+COPY --from=v8bin /opt/v8/ /v8/
+RUN mkdir -p /pick \
+ && if [ -e /v8/d8-fuzzilli/d8 ]; then cp /v8/d8-fuzzilli/d8 /v8/REVISION /pick/; fi
 
 # Stage 1: Fuzzilli at a fixed commit, built with the official Swift image of
 # a fixed release, pinned by its digest. Package.resolved fixes the versions
@@ -223,3 +236,15 @@ RUN for grammar in javascript_new ruby_custom; do \
       && test -s /tmp/nautilus-check.txt || exit 1; \
     done \
  && rm /tmp/nautilus-check.txt
+
+# Layer 7: d8 of Fuzzilli from the V8 image (the v8-fuzzilli runs), at the
+# V8 commit of the bug lane. It gets the checks of the other targets: the
+# REPRL check and a short Fuzzilli run. Without --v8-image, there is no d8.
+COPY --from=v8pick /pick/ /opt/fuzzilli-targets/v8/
+RUN if [ -e /opt/fuzzilli-targets/v8/d8 ]; then \
+      uv run --project /opt/campaign/python --frozen --no-dev \
+        python -m grammar_mutator.campaign.reprl check -- /opt/fuzzilli-targets/v8/d8 || exit 1; \
+      /opt/fuzzilli/FuzzilliCli --profile=v8 --maxIterations=50 \
+           --logLevel=warning /opt/fuzzilli-targets/v8/d8 > /tmp/fuzzilli-check.log 2>&1 \
+      || { tail -40 /tmp/fuzzilli-check.log; exit 1; }; \
+    fi

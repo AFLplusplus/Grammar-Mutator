@@ -502,6 +502,8 @@ FUZZILLI=/opt/fuzzilli/FuzzilliCli
 FUZZILTOOL=/opt/fuzzilli/FuzzILTool
 FUZZILLI_JERRY=/opt/fuzzilli-targets/jerryscript-3.0.0/build/bin/jerry
 FUZZILLI_QJS=/opt/fuzzilli-targets/quickjs-2788d71e/qjs
+# d8 of Fuzzilli, from the V8 image of run-campaign.sh --v8-image
+FUZZILLI_V8=/opt/fuzzilli-targets/v8/d8
 NAUTILUS=/opt/nautilus/fuzzer
 NAUTILUS_CONFIG=/opt/nautilus/config.ron
 NAUTILUS_GRAMMARS=/opt/nautilus/grammars
@@ -522,7 +524,7 @@ LOGS=$WORK/logs
 # The runs in their fixed order
 RUN_ORDER="js-custom js-mixed js-status ruby-custom ruby-mixed ruby-status qjs-custom qjs-mixed qjs-status v8-status
 js-afl-dict js-nautilus js-fuzzilli js-fuzzilli-seeded ruby-afl-dict ruby-nautilus
-qjs-afl-dict qjs-nautilus qjs-fuzzilli qjs-fuzzilli-seeded"
+qjs-afl-dict qjs-nautilus qjs-fuzzilli qjs-fuzzilli-seeded v8-fuzzilli"
 
 # The time limit of the tree parse of the JavaScript seeds in seconds. A
 # seed without a tree file is parsed by the mutator instead.
@@ -830,9 +832,10 @@ for run in $RUN_ORDER; do
     *",$run,"*) selected+=("$run") ;;
   esac
 done
-# V8 has only the builds of the bug lane
+# V8 has only the builds of the bug lane. Fuzzilli runs its own d8.
 for run in "${selected[@]}"; do
   case "$run:$engine_build" in
+    v8-fuzzilli:*) ;;
     v8-*:campaign) die "the run $run needs --engine-build upstream or upstream-san" ;;
   esac
 done
@@ -863,10 +866,11 @@ if [ -n "$v8_flags" ]; then
   v8_run=no
   for run in "${selected[@]}"; do
     case "$run" in
-      v8-*) v8_run=yes ;;
+      v8-status) v8_run=yes ;;
     esac
   done
-  [ "$v8_run" = yes ] || die "--v8-flags needs a v8 run"
+  # Fuzzilli gives d8 its own flags, so only the v8-status runs take them
+  [ "$v8_run" = yes ] || die "--v8-flags needs a v8-status run"
 fi
 # The repeats of the selected runs, in the run order: the run name, or
 # <run>-1 to <run>-N with --repeat N. INSTANCE_RUN gives the run of a repeat.
@@ -1142,11 +1146,15 @@ plan_run() {
       if [ "$upstream_seed_sets" = yes ]; then
         RUN_SEEDS=$SEEDS/v8
       fi
-      RUN_V8_FLAGS=${v8_flags//,/ }
+      if [ "$RUN_KIND" != fuzzilli ]; then
+        RUN_V8_FLAGS=${v8_flags//,/ }
+      fi
       RUN_LIBRARY=/opt/gm-js/libgrammarmutator-javascript.so
       RUN_TARGET=("$V8_STATUS" "$SEEDS/shims.js" @@)
       status_target=("$V8_STATUS" "$SEEDS/shims.js" @@)
       RUN_DICT=("$OPT/gm-js/grammars/g4_grammar.json")
+      RUN_PROFILE=v8
+      RUN_FUZZILLI_TARGET=$FUZZILLI_V8
       ;;
     qjs-*)
       RUN_SEEDS=$SEEDS/qjs
@@ -1216,6 +1224,8 @@ plan_run() {
         *-fuzzilli) RUN_SEEDS=none ;;
       esac
       RUN_CORPUS=${RUN_DIR#"$WORK"/}/corpus
+      # Fuzzilli runs its own build of the engine
+      RUN_TARGET=("$RUN_FUZZILLI_TARGET")
       ;;
   esac
 }
@@ -1442,6 +1452,20 @@ start_checks() {
     case "$(run_kind "$run")" in
       nautilus|fuzzilli) image=yes ;;
     esac
+    # d8 of Fuzzilli comes from the V8 image (run-campaign.sh --v8-image)
+    if [ "$base" = v8-fuzzilli ]; then
+      case "$checked" in
+        *" $FUZZILLI_V8 "*) ;;
+        *)
+          if [ "$mode" = print ]; then
+            echo "check: d8 of Fuzzilli $FUZZILLI_V8"
+          elif [ ! -x "$FUZZILLI_V8" ]; then
+            die "$run needs d8 of Fuzzilli $FUZZILLI_V8: give run-campaign.sh a --v8-image with the build d8-fuzzilli (campaign/v8/build.sh)"
+          fi
+          checked="$checked$FUZZILLI_V8 "
+          ;;
+      esac
+    fi
     case "${INSTANCE_RUN[$run]:-$run}" in
       *-fuzzilli-seeded) cpus=yes ;;
     esac
@@ -1511,6 +1535,7 @@ if [ "$dry_run" = yes ]; then
       echo "v8_flags: $RUN_V8_FLAGS"
     fi
     case "$RUN_KIND" in
+      fuzzilli) echo "fuzzilli_target: $RUN_PROFILE $RUN_FUZZILLI_TARGET" ;;
       mutator|afl-dict)
         afl_command "${RUN_CPU[$run]:-any}" "$RUN_SEEDS" "$seconds"
         echo "afl_command: ${AFL_CMD[*]}"
