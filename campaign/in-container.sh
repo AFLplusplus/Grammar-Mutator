@@ -14,7 +14,7 @@
 #                        [--afl-timeout MS] [--mixed-dict] [--mixed-no-det]
 #                        [--afl-dict-no-det]
 #                        [--seed-count N] [--seed-max-bytes N] [--token-dict]
-#                        [--donor-snippets]
+#                        [--donor-snippets] [--upstream-seed-sets]
 #        in-container.sh --validity [--result DIR] [--ruby-seeds SET]
 #                        [--ruby-grammar GRAMMAR] [--afl-timeout MS]
 #                        [--env NAME=VALUE]... [--validity-targets LIST]
@@ -238,16 +238,21 @@ fuzzilli_import() {
   log "$prefix: the import kept $(sed -n 's/^seeds_imported: //p' "$dir/import.txt") programs in $(sed -n 's/^seed_import_seconds: //p' "$dir/import.txt") s"
 }
 
-# Copy the JavaScript seeds and the QuickJS seeds into the new folder $1.
-# The QuickJS seeds are a part of the JavaScript seeds. But with
-# --seed-count, the QuickJS subset can hold seeds that the JavaScript subset
-# does not hold. The tree parse and the FuzzIL compile read this folder, so
-# that each run of both targets gets the trees and programs of its seeds. A
-# seed of both sets has the same content in both.
+# Copy the JavaScript seeds, the QuickJS seeds, and the V8 seeds (if
+# --upstream-seed-sets gives them) into the new folder $1. The committed
+# QuickJS seeds are a part of the JavaScript seeds. But with --seed-count, the
+# QuickJS subset can hold seeds that the JavaScript subset does not hold, and
+# the sets of the upstream builds are not a part of the JavaScript set. The
+# tree parse and the FuzzIL compile read this folder, so that each run gets the
+# trees and programs of its seeds. A seed of two sets has the same content in
+# both.
 js_qjs_seeds() {
   rm -rf "${1:?}"
   mkdir -p "$1"
   cp -R "$SEEDS/qjs/." "$1/"
+  if [ -d "$SEEDS/v8" ]; then
+    cp -R "$SEEDS/v8/." "$1/"
+  fi
   cp -R "$SEEDS/js/." "$1/"
 }
 
@@ -350,6 +355,9 @@ harness=shell
 # The engine build of the status runs: campaign, upstream, or upstream-san
 # (the bug lane). run-campaign.sh checks it.
 engine_build=campaign
+# yes: the qjs runs and the v8 runs take the seed sets of the upstream builds
+# (campaign/seeds/quickjs-upstream.txt and v8-upstream.txt)
+upstream_seed_sets=no
 afl_timeout=1000
 mixed_dict=no
 mixed_no_det=no
@@ -395,6 +403,7 @@ while [ $# -gt 0 ]; do
     --fuzzilli-max-instructions) fuzzilli_max_instructions=$2; shift ;;
     --harness) harness=$2; shift ;;
     --engine-build) engine_build=$2; shift ;;
+    --upstream-seed-sets) upstream_seed_sets=yes ;;
     --afl-timeout) afl_timeout=$2; shift ;;
     --mixed-dict) mixed_dict=yes ;;
     --mixed-no-det) mixed_no_det=yes ;;
@@ -424,6 +433,9 @@ case "$engine_build" in
   campaign|upstream|upstream-san) ;;
   *) die "unknown engine build $engine_build" ;;
 esac
+if [ "$upstream_seed_sets" = yes ] && [ "$engine_build" = campaign ]; then
+  die "--upstream-seed-sets needs --engine-build upstream or upstream-san"
+fi
 # The campaign sets TOKEN_DICT of each run itself
 if [ "$token_dict" = yes ]; then
   for pair in "${envs[@]}"; do
@@ -791,6 +803,16 @@ if [ "$engine_build" != campaign ]; then
     esac
   done
 fi
+# The sets of the upstream builds are for the qjs and v8 runs
+if [ "$upstream_seed_sets" = yes ]; then
+  set_run=no
+  for run in "${selected[@]}"; do
+    case "$run" in
+      qjs-*|v8-*) set_run=yes ;;
+    esac
+  done
+  [ "$set_run" = yes ] || die "--upstream-seed-sets needs a qjs or v8 run"
+fi
 # The repeats of the selected runs, in the run order: the run name, or
 # <run>-1 to <run>-N with --repeat N. INSTANCE_RUN gives the run of a repeat.
 case "$repeat" in
@@ -1054,8 +1076,12 @@ plan_run() {
       RUN_GRAMMAR=$NAUTILUS_GRAMMARS/ruby_custom.py
       ;;
     v8-*)
-      # V8 takes the JavaScript seeds, mutator, and dictionary of JerryScript
+      # V8 takes the mutator and the dictionary of JerryScript, and its own
+      # seed set (--upstream-seed-sets) or the JavaScript seeds
       RUN_SEEDS=$SEEDS/js
+      if [ "$upstream_seed_sets" = yes ]; then
+        RUN_SEEDS=$SEEDS/v8
+      fi
       RUN_LIBRARY=/opt/gm-js/libgrammarmutator-javascript.so
       RUN_TARGET=("$V8_STATUS" "$SEEDS/shims.js" @@)
       status_target=("$V8_STATUS" "$SEEDS/shims.js" @@)
@@ -1574,6 +1600,28 @@ elif ! collect check-hashes "$TOOLS/seeds/hashes.txt" \
   fi
   die "the seeds are not the committed seed sets; make new seed sets with --new-seed-sets (this starts a new baseline)"
 fi
+# --upstream-seed-sets: the QuickJS set of the upstream build replaces the
+# committed QuickJS set (after the check of the committed sets), and V8 gets
+# the set of its build. Each set has its hash in hashes-upstream.txt, and the
+# result records it.
+rm -rf "${SEEDS:?}/v8"
+if [ "$upstream_seed_sets" = yes ]; then
+  upstream_hashes=$TOOLS/seeds/hashes-upstream.txt
+  for file in quickjs-upstream.txt v8-upstream.txt hashes-upstream.txt; do
+    [ -f "$TOOLS/seeds/$file" ] || die "no upstream seed sets in campaign/seeds ($file)"
+  done
+  log "select the seed sets of the upstream builds (QuickJS and V8)"
+  collect select "$TOOLS/seeds/quickjs-upstream.txt" "$FETCH/seeds" "$SEEDS/qjs" > /dev/null
+  collect select "$TOOLS/seeds/v8-upstream.txt" "$FETCH/seeds" "$SEEDS/v8" > /dev/null
+  for pair in quickjs:qjs v8:v8; do
+    key=seeds_${pair%%:*}_upstream_sha256
+    expected=$(sed -n "s/^$key: //p" "$upstream_hashes" | head -n 1)
+    actual=$(collect seed-sha "$SEEDS/${pair#*:}") || die "the hash of the seed set $key failed"
+    [ -n "$expected" ] && [ "$expected" = "$actual" ] \
+      || die "the seeds are not the upstream seed sets ($key)"
+    echo "$key: $actual" >> "$WORK/hashes.txt"
+  done
+fi
 # A replay needs the seeds of its campaign: both Ruby sets and the QuickJS
 # set, as in the check of the committed sets. The check sees the full sets,
 # so it comes before the cut below.
@@ -1587,8 +1635,8 @@ fi
 # is new (a resume uses the same seed count), so no step reads trees or
 # FuzzIL programs of another subset. The tree parse and the FuzzIL compile
 # read the folder JS_QJS_SEEDS. Without a subset, it is the JavaScript seed
-# folder, which holds the QuickJS seeds. With a subset, it holds the seeds of
-# both subsets.
+# folder, which holds the QuickJS seeds. With a subset or with
+# --upstream-seed-sets, it holds the seeds of all sets (js_qjs_seeds).
 rm -rf "${SEEDS:?}/js-qjs"
 JS_QJS_SEEDS=$SEEDS/js
 seed_left_out=
@@ -1596,7 +1644,11 @@ if [ -n "$seed_count" ] || [ -n "$seed_max_bytes" ]; then
   # --seed-max-bytes: the names of the seeds over the limit go to
   # seeds-left-out.txt of the result, and their numbers to versions.txt
   limit_args=()
-  for target in js qjs ruby; do
+  subset_targets=(js qjs ruby)
+  if [ "$upstream_seed_sets" = yes ]; then
+    subset_targets+=(v8)
+  fi
+  for target in "${subset_targets[@]}"; do
     if [ -n "$seed_max_bytes" ]; then
       limit_args=(--max-bytes "$seed_max_bytes" --left-out "$WORK/left-out-$target.txt")
     fi
@@ -1621,10 +1673,13 @@ if [ -n "$seed_count" ] || [ -n "$seed_max_bytes" ]; then
   done
   # The record comes after the last cut, so that a stop leaves none
   if [ -n "$seed_max_bytes" ]; then
-    for target in js qjs ruby; do
+    for target in "${subset_targets[@]}"; do
       sed "s|^|$target/|" "$WORK/left-out-$target.txt"
     done > "$RESULT/seeds-left-out.txt"
   fi
+  JS_QJS_SEEDS=$SEEDS/js-qjs
+  js_qjs_seeds "$JS_QJS_SEEDS"
+elif [ "$upstream_seed_sets" = yes ]; then
   JS_QJS_SEEDS=$SEEDS/js-qjs
   js_qjs_seeds "$JS_QJS_SEEDS"
 fi
@@ -1633,6 +1688,7 @@ if [ "$resume" = no ]; then
   {
     cat "$WORK/hashes.txt"
     echo "seed_sets: $seed_sets"
+    echo "upstream_seed_sets: $upstream_seed_sets"
     echo "ruby_seeds: $ruby_seeds"
     echo "ruby_grammar: $ruby_grammar"
     if [ -n "$seed_max_bytes" ]; then
