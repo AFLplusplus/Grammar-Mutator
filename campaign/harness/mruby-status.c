@@ -120,9 +120,16 @@ enum { RAN_OK, RAN_SYNTAX, RAN_ERROR, RAN_OTHER };
 
 static void find_error_classes(mrb_state *mrb) {
 
-  for (size_t i = 0; i < ERROR_CLASS_COUNT; ++i)
-    if (mrb_class_defined(mrb, error_classes[i]))
-      error_class_ptr[i] = mrb_class_get(mrb, error_classes[i]);
+  for (size_t i = 0; i < ERROR_CLASS_COUNT; ++i) {
+
+    if (!mrb_class_defined(mrb, error_classes[i])) continue;
+    error_class_ptr[i] = mrb_class_get(mrb, error_classes[i]);
+    // The input can remove the constant (NoMethodError = 2). The harness
+    // keeps its own reference, so that the garbage collection does not free
+    // the class while error_class can still read it.
+    mrb_gc_register(mrb, mrb_obj_value(error_class_ptr[i]));
+
+  }
 
 }
 
