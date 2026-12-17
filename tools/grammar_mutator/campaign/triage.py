@@ -15,6 +15,8 @@ Usage: python -m grammar_mutator.campaign.triage collect ROOT (DEST | --dry-run)
            [--timeout-ms N] [--jobs N] -- COMMAND...
        python -m grammar_mutator.campaign.triage report OUT [--sources FILE]
            [--inputs DIR]
+       python -m grammar_mutator.campaign.triage minimize INPUT OUT [--key KEY]
+           [--timeout-ms N] [--max-runs N] -- COMMAND...
 
 collect Find the crash archives (crashes.tar.gz) below ROOT and keep one copy
         of each AFL++ crash file content: DEST/<group>/<group>-<hash>. The
@@ -34,6 +36,12 @@ report  Merge the build files OUT/*.json into OUT/report.json and
         and its builds. --sources names a JSON file {input: [run, ...]}, the
         runs that found each input. --inputs copies the smallest input of
         each key from DIR/<engine>/ to OUT/inputs/.
+minimize
+        Make the file INPUT smaller and keep its report key (or KEY): first
+        remove lines, then bytes, and keep each removal that still gives the
+        key on COMMAND. Write the result to OUT. --max-runs stops the
+        removals after that many runs (default: 2000); OUT then holds the
+        smallest input so far, which still gives the key.
 
 A result is a report (a sanitizer report, an engine failure, or a signal
 with no report), a timeout, killed (SIGKILL: out of memory), an exit code
@@ -78,6 +86,8 @@ OUTCOMES = ("report", "timeout", "killed", "exit", "clean")
 KEY_FRAMES = 3
 STACK_OVERFLOW = "stack-overflow"
 UPSTREAM_SUFFIX = "-upstream"
+# The default limit of the runs of minimize
+MAX_MINIMIZE_RUNS = 2000
 REPORT_FILES = ("report.json",)
 # The engine of a run folder: the target at the start of the run name
 ENGINES = {"js": "jerryscript", "qjs": "quickjs", "ruby": "mruby"}
@@ -325,17 +335,71 @@ def collect(root: Path, dest: Path | None) -> dict:
     return counts
 
 
+def sanitizer_env() -> dict:
+    """The environment of a run: this environment with the sanitizer options."""
+    return {**os.environ, "ASAN_OPTIONS": ASAN_OPTIONS, "UBSAN_OPTIONS": UBSAN_OPTIONS}
+
+
+def run_one_input(cmd: list, path: Path, timeout_ms: int, env: dict) -> tuple:
+    """Run PATH with CMD in an empty folder (a program can write files).
+    Return (the exit code, the Found of the run)."""
+    with tempfile.TemporaryDirectory(prefix="gm-triage-") as work:
+        returncode, timed_out, text = run_output(
+            command_for(cmd, path), timeout_ms, cwd=Path(work), env=env, keep_stdout=False, keep_tail=True
+        )
+    return returncode, classify(returncode, timed_out, text)
+
+
+def minimize(cmd: list, path: Path, key: str, *, timeout_ms: int, max_runs: int) -> tuple:
+    """Return (the smallest content of PATH found that still gives KEY on CMD,
+    the number of runs, True if the run limit stopped the search).
+
+    Each pass removes parts of the content: first whole lines, then single
+    bytes. A pass tries to remove one of N equal parts; a removal that still
+    gives KEY stays, and a pass with no removal makes the parts smaller. The
+    candidates go to a file with the name of PATH in a new folder.
+    """
+    env = sanitizer_env()
+    data = path.read_bytes()
+    runs = 0
+    with tempfile.TemporaryDirectory(prefix="gm-triage-min-") as work:
+        candidate = Path(work) / path.name
+
+        def keeps(content: bytes) -> bool:
+            nonlocal runs
+            runs += 1
+            candidate.write_bytes(content)
+            found = run_one_input(cmd, candidate, timeout_ms, env)[1]
+            return found.outcome == "report" and found.key == key
+
+        for by_line in (True, False):
+            units = data.splitlines(keepends=True) if by_line else [bytes([b]) for b in data]
+            parts = 2
+            while len(units) >= 2 and runs < max_runs:
+                size = -(-len(units) // parts)
+                removed = False
+                for start in range(0, len(units), size):
+                    if runs >= max_runs:
+                        break
+                    rest = units[:start] + units[start + size :]
+                    if rest and keeps(b"".join(rest)):
+                        units, parts, removed = rest, max(parts - 1, 2), True
+                        break
+                if removed:
+                    continue
+                if parts >= len(units):
+                    break
+                parts = min(len(units), parts * 2)
+            data = b"".join(units)
+    return data, runs, runs >= max_runs
+
+
 def run_inputs(cmd: list, files: list, *, timeout_ms: int, jobs: int) -> list:
     """Run each file of FILES with CMD; return one result dict for each file."""
-    env = {**os.environ, "ASAN_OPTIONS": ASAN_OPTIONS, "UBSAN_OPTIONS": UBSAN_OPTIONS}
+    env = sanitizer_env()
 
     def run_one(path: Path) -> dict:
-        # Each run gets an empty folder, because a program can write files
-        with tempfile.TemporaryDirectory(prefix="gm-triage-") as work:
-            returncode, timed_out, text = run_output(
-                command_for(cmd, path), timeout_ms, cwd=Path(work), env=env, keep_stdout=False, keep_tail=True
-            )
-        found = classify(returncode, timed_out, text)
+        returncode, found = run_one_input(cmd, path, timeout_ms, env)
         result = {"input": path.name, "size": path.stat().st_size, "outcome": found.outcome, "exit": returncode}
         if found.outcome == "report":
             result.update(kind=found.kind, detail=found.detail, frames=list(found.frames), key=found.key)
@@ -559,6 +623,14 @@ def parser_for() -> argparse.ArgumentParser:
     report.add_argument("out", type=Path, metavar="OUT", help="the folder of the build files")
     report.add_argument("--sources", type=Path, help="a JSON file {input: [run, ...]}")
     report.add_argument("--inputs", type=Path, help="the folder of the inputs of collect")
+    small = commands.add_parser("minimize", help="make an input smaller and keep its report key")
+    small.add_argument("input", type=Path, metavar="INPUT", help="the input file")
+    small.add_argument("out", type=Path, metavar="OUT", help="the file of the result")
+    small.add_argument("--key", help="the key to keep (default: the key of INPUT)")
+    small.add_argument("--timeout-ms", type=int, default=5000, help="the time limit of one run (default: 5000)")
+    small.add_argument(
+        "--max-runs", type=int, default=MAX_MINIMIZE_RUNS, help=f"the most runs (default: {MAX_MINIMIZE_RUNS})"
+    )
     return parser
 
 
@@ -596,6 +668,24 @@ def main(argv: list) -> int:
                 f"triage: {args.build}: {data['inputs']} inputs, {counts['report']} reports, "
                 f"{counts['timeout']} timeouts, {counts['exit']} other exit codes"
             )
+        elif args.command == "minimize":
+            cmd = argv[split + 1 :]
+            if not cmd:
+                parser.error("minimize needs a command after --")
+            if args.timeout_ms < 1 or args.max_runs < 1:
+                parser.error("--timeout-ms and --max-runs must be 1 or more")
+            found = run_one_input(cmd, args.input, args.timeout_ms, sanitizer_env())[1]
+            if found.outcome != "report":
+                raise TriageError(f"the input gives no report ({found.outcome})")
+            key = args.key or found.key
+            if found.key != key:
+                raise TriageError(f"the input does not give the key (it gives: {found.key})")
+            data, runs, limited = minimize(cmd, args.input, key, timeout_ms=args.timeout_ms, max_runs=args.max_runs)
+            args.out.write_bytes(data)
+            print(f"key: {key}")
+            print(f"size: {args.input.stat().st_size} -> {len(data)} in {runs + 1} runs")
+            if limited:
+                print(f"the run limit ({args.max_runs}) stopped the minimization")
         else:
             report = write_report(args.out, args.sources, args.inputs)
             print(f"triage: {len(report['keys'])} keys in {args.out / 'report.md'}")

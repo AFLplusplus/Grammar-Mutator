@@ -135,3 +135,24 @@ compare the two before you decide that a bug is fixed.
 
 The crash inputs stay in the result folder. Do not put a crash input of a
 bug that is not public into the repository, a test, or a pull request.
+
+## Minimize an Input
+
+`minimize` makes one input smaller and keeps its report key. It is for the
+reproducer of a report:
+
+```bash
+python -m grammar_mutator.campaign.triage minimize INPUT OUT [--key KEY] -- \
+  /opt/triage/quickjs-upstream/qjs-status SHIMS @@
+```
+
+1. The command runs INPUT once. It stops if INPUT gives no report, or another
+   key than `--key`. Without `--key`, it keeps the key of INPUT.
+2. It removes whole lines, then single bytes. Each removal that still gives
+   the key stays. A pass with no removal tries smaller parts.
+3. It writes the smallest input to OUT, and prints the key, the sizes, and
+   the number of runs.
+
+`--max-runs` (default 2000) stops the removals after that many runs. OUT
+then holds the smallest input so far, which still gives the key. The runs use
+the sanitizer options of `run`, and each run has an empty folder.

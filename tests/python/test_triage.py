@@ -368,6 +368,82 @@ class RunAndReportTest(unittest.TestCase):
         self.assertIn("no build file", err.getvalue())
 
 
+# A fake target for the minimizer: an input with "BUG" and "KEEP" gives the
+# ASan report, an input with only "BUG" gives the assertion, and any other
+# input ends with no report
+MIN_TARGET = """\
+import os, signal, sys
+from pathlib import Path
+data = Path(sys.argv[1]).read_bytes()
+name = "asan" if b"BUG" in data and b"KEEP" in data else ("assert" if b"BUG" in data else "")
+if not name:
+    sys.exit(0)
+sys.stderr.write(Path(sys.argv[2], name).read_text())
+sys.stderr.flush()
+os.kill(os.getpid(), signal.SIGABRT)
+"""
+
+ASAN_KEY = "heap-buffer-overflow | ecma_string_copy < ecma_op_concat < vm_loop"
+
+
+class MinimizeTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="gm-triage-min-"))
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.reports = self.dir / "reports"
+        self.reports.mkdir()
+        (self.reports / "asan").write_text(ASAN)
+        (self.reports / "assert").write_text(LIBC_ASSERT)
+        self.target = self.dir / "target.py"
+        self.target.write_text(MIN_TARGET)
+        self.input = self.dir / "crash"
+        self.out = self.dir / "small"
+
+    def minimize(self, content: bytes, *extra: str) -> tuple:
+        self.input.write_bytes(content)
+        cmd = [sys.executable, str(self.target), "@@", str(self.reports)]
+        argv = ["minimize", str(self.input), str(self.out), "--timeout-ms", "2000", *extra, "--", *cmd]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = triage.main(argv)
+        return status, out.getvalue(), err.getvalue()
+
+    def test_minimize_keeps_the_key(self) -> None:
+        noise = b"".join(b"let x%d = %d;\\n" % (i, i) for i in range(30))
+        status, out, err = self.minimize(noise + b"call(BUG);\\n" + noise + b"KEEP\\n" + noise)
+        self.assertEqual(status, 0, err)
+        small = self.out.read_bytes()
+        # Only the bytes that the key needs stay
+        self.assertIn(b"BUG", small)
+        self.assertIn(b"KEEP", small)
+        self.assertLessEqual(len(small), 8)
+        self.assertIn(f"key: {ASAN_KEY}", out)
+        self.assertIn(f"size: {len(self.input.read_bytes())} -> {len(small)}", out)
+
+    def test_minimize_takes_a_given_key(self) -> None:
+        status, _, err = self.minimize(b"a BUG b KEEP c", "--key", ASAN_KEY)
+        self.assertEqual(status, 0, err)
+        self.assertIn(b"KEEP", self.out.read_bytes())
+
+    def test_an_input_without_the_key_stops(self) -> None:
+        status, _, err = self.minimize(b"a BUG b", "--key", ASAN_KEY)
+        self.assertEqual(status, 1)
+        self.assertIn("the input does not give the key", err)
+        self.assertFalse(self.out.exists())
+        status, _, err = self.minimize(b"nothing here")
+        self.assertEqual(status, 1)
+        self.assertIn("the input gives no report", err)
+
+    def test_the_run_limit_keeps_a_good_result(self) -> None:
+        noise = b"".join(b"line %d\\n" % i for i in range(40))
+        status, out, err = self.minimize(noise + b"BUG KEEP\\n" + noise, "--max-runs", "3")
+        self.assertEqual(status, 0, err)
+        small = self.out.read_bytes()
+        self.assertIn(b"BUG", small)
+        self.assertIn(b"KEEP", small)
+        self.assertIn("the run limit (3) stopped the minimization", out)
+
+
 def write_archive(path: Path, members: dict) -> None:
     """Write a gzip tar archive with the files of MEMBERS ({name: bytes})."""
     path.parent.mkdir(parents=True, exist_ok=True)
