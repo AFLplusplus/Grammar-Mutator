@@ -52,6 +52,10 @@ if [ ! -d v8 ]; then
 fi
 cd v8
 git fetch -q origin main
+# The checkout of an earlier build has the harness target at the end of
+# BUILD.gn (below), and git refuses to check out another commit over it.
+# Start again from the BUILD.gn of the commit.
+git checkout -q -- BUILD.gn
 git checkout -q --detach "${revision:-origin/main}"
 gclient sync -D -j "$jobs"
 # The compiler of V8. "update.py --package=coverage_tools" replaces this
@@ -86,9 +90,6 @@ sysroot=$(find build/linux -maxdepth 1 -name 'debian_*_amd64-sysroot' | head -n 
 third_party/llvm-build/Release+Asserts/bin/clang --sysroot="$sysroot" -O3 -fPIC -w \
   -I "$afl_src/include" -I "$afl_src/instrumentation" -DVERSION='"++"' -DAFL_PATH='""' -DBIN_PATH='""' \
   -c "$afl_src/instrumentation/afl-compiler-rt.o.c" -o samples/gm/afl-compiler-rt.o
-# The V8 checkout of an earlier build can hold an older target: start again
-# from the BUILD.gn of the commit
-git checkout -q -- BUILD.gn
 if ! grep -q 'v8_executable("gm_v8_status")' BUILD.gn; then
   cat >> BUILD.gn <<'EOF'
 

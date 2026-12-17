@@ -2786,6 +2786,51 @@ exit 0
 """.replace("@AFL_COMMIT@", AFL_COMMIT)
 
 
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class V8BuildScriptTest(TempDirTest):
+    """campaign/v8/build.sh in the work folder of an earlier build."""
+
+    def git(self, *args: str, cwd: Path) -> str:
+        command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main"]
+        return subprocess.run([*command, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_a_new_revision_checks_out_over_the_harness_target(self) -> None:
+        # The V8 repository with two commits of BUILD.gn
+        origin = self.dir / "origin"
+        origin.mkdir()
+        self.git("init", "-q", cwd=origin)
+        (origin / "BUILD.gn").write_text("one\n")
+        self.git("add", "BUILD.gn", cwd=origin)
+        self.git("commit", "-q", "-m", "one", cwd=origin)
+        old = self.git("rev-parse", "HEAD", cwd=origin)
+        (origin / "BUILD.gn").write_text("two\n")
+        self.git("commit", "-q", "-am", "two", cwd=origin)
+        new = self.git("rev-parse", "HEAD", cwd=origin)
+        # The work folder of a build of the old commit: the checkout has the
+        # harness target at the end of BUILD.gn, and depot_tools is ready
+        work = self.dir / "work"
+        work.mkdir()
+        self.git("clone", "-q", str(origin), "v8", cwd=work)
+        self.git("checkout", "-q", "--detach", old, cwd=work / "v8")
+        with open(work / "v8" / "BUILD.gn", "a") as handle:
+            handle.write('v8_executable("gm_v8_status") {}\n')
+        tools = work / "depot_tools"
+        tools.mkdir()
+        (tools / "python3_bin_reldir.txt").write_text("bin\n")
+        gclient = tools / "gclient"
+        gclient.write_text("#!/bin/sh\nexit 0\n")
+        gclient.chmod(0o755)
+        # The script stops later, at the compiler of V8, which the folder does
+        # not have
+        subprocess.run(
+            ["bash", str(CAMPAIGN_DIR / "v8" / "build.sh"), str(work), str(self.dir), new],
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=work / "v8"), new)
+        self.assertEqual((work / "v8" / "BUILD.gn").read_text(), "two\n")
+
+
 @unittest.skipUnless(sys.platform.startswith("linux"), "the fake docker runs on Linux")
 class RunCampaignNoBuildTest(TempDirTest):
     """run-campaign.sh --no-build with a fake docker."""
