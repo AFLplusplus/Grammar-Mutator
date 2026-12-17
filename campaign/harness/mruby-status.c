@@ -22,7 +22,9 @@
    `mruby` loads them. The harness reports on the last file:
 
    - a parse error or a code generation error of the last file:
-     GM_RESULT_SYNTAX;
+     GM_RESULT_SYNTAX. On mruby 4.1 and later, code that mruby cannot read
+     again is a bug of the code generator: the harness calls abort() (see
+     CODEGEN_CHECK);
    - an exception of the run of the last file: GM_RESULT_ERROR;
    - an error or a call of `exit` in an earlier file: no report (the run
      stops there);
@@ -118,8 +120,23 @@ static const char *const error_classes[] = {
 // them.
 static struct RClass *error_class_ptr[ERROR_CLASS_COUNT];
 
-// The value of `error` for a parse error
+// The values of `error` for a parse error and for a ScriptError
 #define ERROR_SYNTAX 1
+#define ERROR_SCRIPT 3
+
+// mruby 4.1 compiles with a new code generator. It writes the code, reads it
+// again, and the reader checks each instruction. There, only a failed write
+// or read gives the ScriptError "codegen error" of mrb_load_exec after a
+// parse with no error: the code generator reports its own errors in the
+// parse step. So this error is a bug of the code generator, and the harness
+// makes a crash of it. mruby 4.0.0 gives the same error for a normal code
+// generation error (for example "too many formal arguments").
+#if MRUBY_RELEASE_MAJOR > 4 || \
+    (MRUBY_RELEASE_MAJOR == 4 && MRUBY_RELEASE_MINOR >= 1)
+  #define CODEGEN_CHECK 1
+#else
+  #define CODEGEN_CHECK 0
+#endif
 
 // How a file ended. RAN_OTHER: the parser could not start (no memory).
 enum { RAN_OK, RAN_SYNTAX, RAN_ERROR, RAN_OTHER };
@@ -194,6 +211,18 @@ static uint32_t error_class(mrb_state *mrb, struct RObject *exc) {
         mrb_obj_is_kind_of(mrb, mrb_obj_value(exc), error_class_ptr[i]))
       return (uint32_t)(i + 1);
   return 0;
+
+}
+
+// True if the exception is the ScriptError "codegen error" of mrb_load_exec
+// (see CODEGEN_CHECK)
+static bool is_codegen_error(mrb_state *mrb, struct RObject *exc) {
+
+  static const char message[] = "codegen error";
+  if (error_class(mrb, exc) != ERROR_SCRIPT) return false;
+  mrb_value text = mrb_exc_mesg_get(mrb, (struct RException *)exc);
+  return mrb_string_p(text) && RSTRING_LEN(text) == sizeof(message) - 1 &&
+         memcmp(RSTRING_PTR(text), message, sizeof(message) - 1) == 0;
 
 }
 
@@ -296,7 +325,20 @@ static int run_file(mrb_state *mrb, mrb_ccontext *c, const char *name,
   // failed, and then the code did not run.
   mrb_value v = mrb_load_exec(mrb, p, c);
   if (!mrb->exc) return RAN_OK;
-  if (mrb_undef_p(v)) return RAN_SYNTAX;
+  if (mrb_undef_p(v)) {
+
+    if (CODEGEN_CHECK && is_codegen_error(mrb, mrb->exc)) {
+
+      fprintf(stderr, "%s: mruby cannot read the code of its code generator\n",
+              name);
+      abort();
+
+    }
+
+    return RAN_SYNTAX;
+
+  }
+
   return RAN_ERROR;
 
 }
