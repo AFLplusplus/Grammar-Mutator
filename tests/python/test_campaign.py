@@ -2141,10 +2141,16 @@ class RunCampaignOptionsTest(TempDirTest):
     def test_engine_build_option_errors(self) -> None:
         cases = [
             (["--engine-build"], "--engine-build needs a value"),
-            (["--engine-build", "old"], "--engine-build: unknown engine build old (campaign, upstream, or upstream-san)"),
+            (
+                ["--engine-build", "old"],
+                "--engine-build: unknown engine build old (campaign, upstream, or upstream-san)",
+            ),
             # The bug lane runs the status harness
             (["--engine-build", "upstream"], "--engine-build upstream needs --harness status"),
-            (["--engine-build", "upstream-san", "--harness", "shell"], "--engine-build upstream-san needs --harness status"),
+            (
+                ["--engine-build", "upstream-san", "--harness", "shell"],
+                "--engine-build upstream-san needs --harness status",
+            ),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -2586,7 +2592,7 @@ class RunCampaignBuildTest(TempDirTest):
         ).stdout.strip()
         for engine_build in ("upstream", "upstream-san"):
             with self.subTest(engine_build=engine_build):
-                calls, files = self.builds("--engine-build", engine_build, "--harness", "status", "--build-only")
+                calls, _ = self.builds("--engine-build", engine_build, "--harness", "status", "--build-only")
                 self.assertEqual(len(calls), 2, calls)
                 self.assertIn("-f campaign/Dockerfile", calls[0])
                 self.assertIn(f"--build-arg BASE_IMAGE=grammar-mutator-campaign:{short}", calls[1])
@@ -2601,11 +2607,11 @@ class RunCampaignBuildTest(TempDirTest):
         for engine, harness in (("jerryscript", "jerry-status"), ("mruby", "mruby-status"), ("quickjs", "qjs-status")):
             with self.subTest(engine=engine):
                 self.assertIn(f"$TRIAGE/bug/{engine}-$engine_build/{harness}", script)
-                self.assertIn(f'out=/opt/triage/bug/{engine}-$kind', dockerfile)
+                self.assertIn(f"out=/opt/triage/bug/{engine}-$kind", dockerfile)
                 self.assertIn(f'-o "$out/{harness}"', dockerfile)
         # The build with the sanitizers is an AFL++ build with the flags of san-clang
         self.assertIn("SAN_CC=afl-clang-fast", dockerfile)
-        self.assertIn('${SAN_CC:-clang-18}', (CAMPAIGN_DIR / "triage" / "san-clang").read_text())
+        self.assertIn("${SAN_CC:-clang-18}", (CAMPAIGN_DIR / "triage" / "san-clang").read_text())
 
     def test_each_triage_build_checks_its_engine_library(self) -> None:
         # The harness always holds the sanitizer runtime, so the check of a
@@ -4108,7 +4114,9 @@ class InContainerPlanTest(TempDirTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         runs = self.runs(result.stdout)
         bug = f"{triage}/bug"
-        self.assertEqual(runs["js-status"]["target"], f"{bug}/jerryscript-upstream-san/jerry-status /work/seeds/shims.js @@")
+        self.assertEqual(
+            runs["js-status"]["target"], f"{bug}/jerryscript-upstream-san/jerry-status /work/seeds/shims.js @@"
+        )
         self.assertEqual(runs["ruby-afl-dict"]["target"], f"{bug}/mruby-upstream-san/mruby-status @@")
         self.assertEqual(runs["qjs-mixed"]["target"], f"{bug}/quickjs-upstream-san/qjs-status /work/seeds/shims.js @@")
         checks = sorted(line for line in result.stdout.splitlines() if line.startswith("check: harness"))
@@ -4973,7 +4981,10 @@ class InContainerSeedsTest(TempDirTest):
         harness = triage / "bug" / "jerryscript-upstream" / "jerry-status"
         write(harness, "#!/bin/sh\nexit 0\n")
         harness.chmod(0o755)
-        write(triage / "versions.txt", "jerryscript-campaign: v3.0.0\njerryscript-upstream: abc123\nmruby-upstream: def456\n")
+        write(
+            triage / "versions.txt",
+            "jerryscript-campaign: v3.0.0\njerryscript-upstream: abc123\nmruby-upstream: def456\n",
+        )
         result = self.run_container(
             "--runs", "js-mixed", "--seconds", "1", "--ruby-grammar", "json", "--harness", "status",
             "--engine-build", "upstream", env={"GM_TRIAGE": str(triage)},
