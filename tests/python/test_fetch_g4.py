@@ -16,6 +16,7 @@ The tests replace the git checkout with a fake, so they need no network.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import io
 import tempfile
@@ -147,6 +148,25 @@ class FetchTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx:
             fetch_g4.fetch("c", self.dest)
         self.assertIn("2 times", str(ctx.exception))
+        self.assertFalse((self.dest / "TParser.g4").exists())
+
+    def with_counted_change(self, old: str, new: str, count: int, result: bytes) -> None:
+        self.with_changes([(old, new)], result)
+        grammar = fetch_g4.GRAMMARS["c"]
+        fetch_g4.GRAMMARS["c"] = dataclasses.replace(grammar, changes=(Change("TParser.g4", old, new, count),))
+
+    def test_a_change_with_a_count_changes_each_place(self) -> None:
+        # The parser file has "T" in "TParser" and in "TLexer"
+        result = PARSER.replace(b"T", b"U")
+        self.with_counted_change("T", "U", 2, result)
+        fetch_g4.fetch("c", self.dest)
+        self.assertEqual((self.dest / "TParser.g4").read_bytes(), result)
+
+    def test_an_old_text_must_be_there_count_times(self) -> None:
+        self.with_counted_change("s: A;", "s: B;", 2, PARSER)
+        with self.assertRaises(SystemExit) as ctx:
+            fetch_g4.fetch("c", self.dest)
+        self.assertIn("'s: A;' is there 1 times, not 2 times", str(ctx.exception))
         self.assertFalse((self.dest / "TParser.g4").exists())
 
     def test_an_old_text_is_counted_in_the_fetched_file(self) -> None:
