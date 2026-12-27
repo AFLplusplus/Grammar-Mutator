@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.8.0 (2026-12-17)
+
+<!-- Release notes generated using configuration in .github/release.yml at stable -->
+
+## What's Changed
+* feat: add an option to use the campaign images as they are by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/159
+* feat: add a triage of the crash files on sanitizer builds by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/161
+* feat: add a minimize command to the crash triage by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/162
+* feat: add a bug lane that fuzzes the upstream engines by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/163
+* fix: remove two causes of false crashes in the harnesses by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/164
+* feat: add a V8 status harness and a V8 build script by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/165
+* feat: run V8 in the bug lane and triage its crashes by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/166
+* feat: add seed sets of the upstream builds to the bug lane by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/167
+* fix: let ASan see the small objects of upstream QuickJS by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/168
+* feat: run the V8 intrinsics of the seeds and add V8 flags by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/169
+* feat: let ASan see the objects of 32-bit JerryScript by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/170
+* feat: add a Fuzzilli run and a coverage replay on V8 by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/171
+* fix: remove a cut fast resume file before an AFL++ resume by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/172
+* fix: remove the process methods from the mruby harness by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/173
+* fix: build another V8 revision in an earlier work folder by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/174
+* feat: accept more Ruby forms in the Ruby grammar by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/175
+* feat: abort the mruby harness on a code generator bug by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/176
+* feat: add pattern matching to the Ruby grammar by @h1994st in https://github.com/AFLplusplus/Grammar-Mutator/pull/177
+
+
+**Full Changelog**: https://github.com/AFLplusplus/Grammar-Mutator/compare/v1.7.0...v1.8.0
+
 ## 1.7.0 (2026-12-12)
 
 <!-- Release notes generated using configuration in .github/release.yml at stable -->
